@@ -60,8 +60,9 @@ export class Combat {
 
   // ---- Ввод пользователя: клик по карте ---------------
   handleClick(x, y) {
+    if (!this.world || this.busy || this.over) return;
     const actor = this.world.actors.find((a) => a.isPlayer);
-    if (!actor || this.busy || this.over) return;
+    if (!actor) return;
     const tile = this.world.get(x, y);
     if (!tile) return;
 
@@ -186,7 +187,6 @@ export class Combat {
     if (this.busy) return;
     if (actor.ap <= 0 || actor.skipTurn) {
       actor.skipTurn = false;
-      actor.ap = 3;
       this.ui?.endPlayerTurn?.();
     }
   }

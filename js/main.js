@@ -40,6 +40,7 @@ class Game {
     };
 
     this.ui = new UI(canvas, this.els, cb);
+    this.ui.endPlayerTurn = () => this.endPlayerTurn();
     this.combat = new Combat(null, this.ui);
     this.dm = new DM(null, this.combat, this.ui);
 
@@ -76,7 +77,7 @@ class Game {
 
     // Враги
     const spawns = [
-      ['goblin', 3, 3], ['goblin', 5, 3], ['archer', 16, 3],
+      ['goblin', 2, 3], ['goblin', 5, 3], ['archer', 16, 3],
       ['slime', 7, 9], ['brute', 16, 10], ['mage_foe', 14, 6],
     ];
     for (const [tpl, x, y] of spawns) {
@@ -95,12 +96,18 @@ class Game {
     this.ui.start();
     this.syncUI();
 
-    // Первичная проверка LLM
-    this.dm.ping().then((ok) => {
-      this.ui.setDMStatus(ok ? 'online' : 'offline');
-      if (ok) this.ui.addDMMessage('LLM-мастер подключён. Я описываю мир и управляю врагами.', 'llm');
-      else this.ui.addDMMessage('LLM не найден на настроенном адресе. Использую встроенного мастера — игра полностью играбельна.', 'script');
-    });
+    // LLM выключен по умолчанию: сразу сценарный мастер, без ожидания сети.
+    if (!this.dm.config.enabled) {
+      this.dm.status = 'scripted';
+      this.ui.setDMStatus('scripted');
+      this.ui.addDMMessage('Встроенный мастер ведёт игру. Локальный LLM можно включить в окне «LLM».', 'script');
+    } else {
+      this.dm.ping().then((ok) => {
+        this.ui.setDMStatus(ok ? 'online' : 'offline');
+        if (ok) this.ui.addDMMessage('LLM-мастер подключён. Я описываю мир и управляю врагами.', 'llm');
+        else this.ui.addDMMessage('LLM не найден на настроенном адресе. Использую встроенного мастера — игра полностью играбельна.', 'script');
+      });
+    }
 
     this.ui.addDMMessage('Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.', 'script');
   }
@@ -179,7 +186,14 @@ class Game {
     };
 
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') this.combat.cancelSpell();
+      const tag = e.target?.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
+      if (e.key === 'Escape') {
+        this.combat.cancelSpell();
+        return;
+      }
+      // Пробел и цифры — игровые хоткеи. В поле мастера они должны печататься.
+      if (typing) return;
       if (e.key === ' ') { e.preventDefault(); this.rest(); }
       const n = parseInt(e.key, 10);
       if (n >= 1 && n <= 9) {

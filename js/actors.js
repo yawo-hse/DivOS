@@ -186,7 +186,7 @@ export function createHero(clsId, x, y) {
     x, y, isPlayer: true, template: clsId,
     maxHp: cls.hp, maxMp: cls.mp, str: cls.str, dex: cls.dex, int: cls.int,
     attack: 4 + cls.str, reach: 1, moveSpeed: 4,
-    armor: cls.proficiency === 'warrior' ? 6 : 2,
+    armor: cls.proficiency === 'physical' ? 6 : 2,
     color: '#d8d8e8', spells: cls.spells, items: cls.startItems,
     size: 0.95,
   });

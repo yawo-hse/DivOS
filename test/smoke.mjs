@@ -32,7 +32,7 @@ hero.ap = 3; hero.world = world;
 world.addActor(hero);
 
 // Спавн врагов
-const spawns = [['goblin', 3, 3], ['goblin', 5, 3], ['archer', 16, 3], ['slime', 7, 9], ['brute', 16, 10], ['mage_foe', 14, 6]];
+const spawns = [['goblin', 2, 3], ['goblin', 5, 3], ['archer', 16, 3], ['slime', 7, 9], ['brute', 16, 10], ['mage_foe', 14, 6]];
 for (const [tpl, x, y] of spawns) {
   if (world.canWalk(x, y) && !world.actorAt(x, y)) {
     const c = createCreature(tpl, x, y); c.world = world; world.addActor(c);
