@@ -153,7 +153,7 @@ export class UI {
   refresh() {
     const actor = this.cb.getPlayer();
     if (!this.targeting && actor) this.highlightMove(actor);
-    this.cb.renderSpells?.(actor);
+    if (actor) this.renderSpells(actor);
   }
 
   clearTargeting() {
@@ -282,6 +282,7 @@ export class UI {
 
   drawGround(t) {
     if (!t || t.destroyed) return;
+    const ctx = this.ctx;
     const p = this.gridToScreen(t.x, t.y, 0);
     const tile = t.tile;
     ctx.beginPath();
@@ -300,6 +301,7 @@ export class UI {
   }
 
   diamondPath(x, y) {
+    const ctx = this.ctx;
     ctx.moveTo(x, y - TH / 2);
     ctx.lineTo(x + TW / 2, y);
     ctx.lineTo(x, y + TH / 2);
@@ -308,6 +310,7 @@ export class UI {
   }
 
   drawHighlight(t, color, alpha, ring = false) {
+    const ctx = this.ctx;
     const p = this.gridToScreen(t.x, t.y, 0);
     ctx.globalAlpha = alpha;
     if (ring) {
@@ -324,6 +327,7 @@ export class UI {
   }
 
   drawFields() {
+    const ctx = this.ctx;
     for (let y = 0; y < this.world.h; y++) {
       for (let x = 0; x < this.world.w; x++) {
         const t = this.world.get(x, y);
@@ -347,6 +351,7 @@ export class UI {
   }
 
   drawTile3D(t) {
+    const ctx = this.ctx;
     const tile = t.tile;
     const h = tile.height || 0;
     const p = this.gridToScreen(t.x, t.y, h);
@@ -388,6 +393,7 @@ export class UI {
   }
 
   drawActor(a) {
+    const ctx = this.ctx;
     const p = this.gridToScreen(a.x, a.y, 0);
     const bob = Math.sin(this.time * 2 + a.anim.bob) * 1.5;
     const hurt = a.anim.hurt;
