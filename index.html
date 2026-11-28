@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DivOS — тактика с элементальной физикой и LLM-мастером</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Шапка -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">⚔</span>
+        <span class="title">DivOS</span>
+        <span class="subtitle">тактика · стихии · мастер</span>
+      </div>
+      <div class="top-actions">
+        <button id="btnRest" class="btn">Отдых (проход)</button>
+        <button id="btnPotion" class="btn">Зелье</button>
+        <button id="btnSettings" class="btn">LLM</button>
+        <button id="btnHelp" class="btn">Как играть</button>
+        <button id="btnRestart" class="btn ghost">Заново</button>
+      </div>
+      <div id="dmStatus" class="dm-status idle">Мастер: ожидание</div>
+    </header>
+
+    <!-- Окна -->
+    <main class="layout">
+      <section class="stage">
+        <canvas id="game" width="1088" height="720"></canvas>
+        <div id="toast" class="toast"></div>
+      </section>
+
+      <aside class="side">
+        <div class="panel hero-panel" id="hero"></div>
+
+        <div class="panel spells-panel">
+          <div class="panel-title">Заклинания</div>
+          <div id="spells" class="spells"></div>
+        </div>
+
+        <div class="panel log-panel">
+          <div class="panel-title">Хронология</div>
+          <div id="log" class="log"></div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Окно мастера -->
+    <section class="dm-panel">
+      <div class="dm-header">
+        <span class="panel-title">Мастер</span>
+        <span class="dm-hint">Спросите о мире, сюжете, врагах — или просто читайте нарратив</span>
+      </div>
+      <div id="dmChat" class="dm-chat"></div>
+      <div class="dm-input">
+        <input id="dmInput" type="text" placeholder="Спросите мастера…" autocomplete="off" />
+        <button id="btnAsk" class="btn">Ответить</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Модалка выбора класса -->
+  <div id="classModal" class="modal show">
+    <div class="modal-card">
+      <h2>Выберите героя</h2>
+      <p class="muted">Класс влияет на стартовые очки, броню и доступные стихии.</p>
+      <div class="class-grid">
+        <div class="class-card" data-class="warrior">
+          <div class="cc-name">Воин</div>
+          <div class="cc-desc">Выносливый бойц с тяжёлой бронёй. Низкая магия, но выживаемость.</div>
+          <div class="cc-tags">Броня · сила · ближний бой</div>
+        </div>
+        <div class="class-card" data-class="mage">
+          <div class="cc-name">Маг</div>
+          <div class="cc-desc">Полный спектр стихий. Слаб физически, но разрушителен на расстоянии.</div>
+          <div class="cc-tags">Мана · стихии · дальний бой</div>
+        </div>
+        <div class="class-card" data-class="trickster">
+          <div class="cc-name">Трикстер</div>
+          <div class="cc-desc">Контроль поля: нефть, ветер, ядовитые облака. Задаёт условия для комбинаций.</div>
+          <div class="cc-tags">Функциональ · комбо · контроль</div>
+        </div>
+      </div>
+      <p class="muted small">Игра может запускать локальный LLM (Ollama / LM Studio / llama.cpp). Если его нет — встроенный мастер ведёт игру сам.</p>
+    </div>
+  </div>
+
+  <!-- Модалка настроек LLM -->
+  <div id="settingsModal" class="modal">
+    <div class="modal-card">
+      <h2>LLM-мастер</h2>
+      <p class="muted">Укажите локальный эндпоинт. Программа не обращается в интернет.</p>
+      <label class="field">
+        <span>Включить LLM-мастера</span>
+        <input id="llmEnabled" type="checkbox" checked />
+      </label>
+      <label class="field">
+        <span>Провайдер</span>
+        <select id="llmProvider">
+          <option value="ollama">Ollama (localhost:11434)</option>
+          <option value="openai">OpenAI-совместимый (LM Studio / vLLM / llama.cpp)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Адрес (base URL)</span>
+        <input id="llmBase" type="text" value="http://localhost:11434" />
+      </label>
+      <label class="field">
+        <span>Модель</span>
+        <input id="llmModel" type="text" value="llama3.1:8b" />
+      </label>
+      <div class="modal-actions">
+        <button id="btnTestLLM" class="btn ghost">Проверить</button>
+        <div id="llmTestOut" class="llm-out"></div>
+        <button id="btnSaveLLM" class="btn">Сохранить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модалка помощи -->
+  <div id="helpModal" class="modal">
+    <div class="modal-card">
+      <h2>Как играть</h2>
+      <ul class="help-list">
+        <li><b>Ход:</b> у героя 3 действия (АП) в ход. Перемещение — 1 АП, атака — 1 АП, заклинание — 1–2 АП.</li>
+        <li><b>Комбинации стихий</b> — суть игры. Нанесите один элемент, потом второй на ту же клетку:
+          <ul>
+            <li>Огонь + Вода = <b>Пар</b> (обзор падает, огонь бьёт в 2 раза сильнее)</li>
+            <li>Огонь + Нефть = <b>Взрыв</b> (масштабный урон и отбрасывание)</li>
+            <li>Вода + Электричество = <b>Молния</b> (цепь по врагам, оглушение)</li>
+            <li>Огонь + Яд = <b>Токсичное облако</b> (постоянный урон)</li>
+            <li>Вода + Земля = <b>Грязь</b> (замедление)</li>
+            <li>Земля + Огонь = <b>Лава</b> (горит несколько раундов)</li>
+            <li>Вода + Лёд = <b>Ледяная корка</b> (заморозка)</li>
+            <li>Воздух + Вода = <b>Туман</b>, Воздух + Земля = <b>Вихрь</b> (отбрасывание)</li>
+          </ul>
+        </li>
+        <li><b>Местность:</b> ящики и бочки разрушамы. Бочка с нефтью взрывается от огня/электричества. Лёд/вода/нефть — поверхности для комбинаций.</li>
+        <li><b>Создайте условия:</b> залейте воду → потом ударьте молнией; налив нефть → поджгите; покройте паром → кидайте огненные заклинания.</li>
+        <li><b>Мастер:</b> общайтесь с ним внизу. При включённом LLM он управляет врагами и сюжетом; без него — встроенный нарратор.</li>
+        <li><b>Управление:</b> клик по клетке (атака/ход/заклинание), цифры 1–9 — заклинания, Esc — отмена, Пробел — отдых.</li>
+      </ul>
+      <div class="modal-actions">
+        <button class="btn" onclick="document.getElementById('helpModal').classList.remove('show')">Понятно</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Оверлей конца игры -->
+  <div id="overOverlay" class="overlay">
+    <div class="over-card">
+      <div class="over-title">Победа!</div>
+      <div class="over-text"></div>
+      <button id="btnRestart2" class="btn" onclick="location.reload()">Заново</button>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,324 @@
+// =============================================================
+// DivOS — боевая система: очки действий, очередь, цель, ИИ
+// =============================================================
+import { SPELLS, STATUSES } from './config.js';
+import { applySpellToTile, applyStatus, computeDamage, makeField } from './physics.js';
+
+export class Combat {
+  constructor(world, ui) {
+    this.world = world;
+    this.ui = ui;
+    this.turn = 0;
+    this.selectedSpell = null;
+    this.busy = false; // блокируем ввод, пока идёт анимация/ход ИИ
+    this.log = [];
+    this.over = false;
+  }
+
+  addLog(text, kind = '') {
+    this.log.push({ text, kind, turn: this.turn });
+    if (this.log.length > 120) this.log.shift();
+    this.ui?.renderLog();
+  }
+
+  // ---- Начало раунда -----------------------------------
+  startTurn(actor) {
+    actor.mp = actor.maxMp;
+    const dmg = actor.tickStatuses(1);
+    for (const d of dmg) {
+      this.addLog(`${actor.name} горит/отравлен (${d.dmg})`, 'tick');
+      this.ui?.flashActor(actor, d.el);
+    }
+    actor.endTurn();
+    actor.statuses.forEach((s, k) => {
+      if (STATUSES[k]?.skip) {
+        this.addLog(`${actor.name} в состоянии «${STATUSES[k].name}» — пропускает ход`, 'status');
+        actor.skipTurn = true;
+      }
+    });
+  }
+
+  // ---- Выбор заклинания -------------------------------
+  selectSpell(id) {
+    if (this.busy || this.over) return;
+    const actor = this.world.actors.find((a) => a.isPlayer);
+    if (!actor) return;
+    if (!actor.knowsSpell(id)) return;
+    const spell = SPELLS[id];
+    if (actor.mp < spell.mp) {
+      this.ui?.toast('Недостаточно маны');
+      return;
+    }
+    this.selectedSpell = id;
+    this.ui?.setTargeting(spell);
+  }
+
+  cancelSpell() {
+    this.selectedSpell = null;
+    this.ui?.setTargeting(null);
+  }
+
+  // ---- Ввод пользователя: клик по карте ---------------
+  handleClick(x, y) {
+    const actor = this.world.actors.find((a) => a.isPlayer);
+    if (!actor || this.busy || this.over) return;
+    const tile = this.world.get(x, y);
+    if (!tile) return;
+
+    if (!this.selectedSpell) {
+      // Без заклинания — обычная атака или перемещение
+      const target = this.world.actorAt(x, y);
+      if (target && !target.isPlayer && this.dist(actor, target) <= actor.reach) {
+        this.doAttack(actor, target);
+        return;
+      }
+      if (this.dist(actor, { x, y }) <= actor.movePerAp && this.world.canWalk(x, y) && !this.world.actorAt(x, y)) {
+        this.doMove(actor, x, y);
+      }
+      return;
+    }
+
+    const spell = SPELLS[this.selectedSpell];
+    if (actor.mp < spell.mp) { this.cancelSpell(); return; }
+    this.castSpell(actor, spell, x, y);
+  }
+
+  dist(a, b) { return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)); }
+
+  // ---- Атака -------------------------------------------
+  doAttack(actor, target) {
+    const dmg = computeDamage(actor.attack + actor.str, 'physical', target, 1);
+    target.takeDamage(dmg, { el: 'physical', source: 'attack', name: actor.name });
+    actor.facing = actor.facingTo(target.x, target.y);
+    actor.anim.act = 1;
+    this.ui?.flashActor(target, 'physical');
+    this.addLog(`${actor.name} бьёт ${target.name} — ${dmg}`, target.isDead ? 'kill' : 'hit');
+    this.spendAp(actor, 1);
+    this.afterAction(actor);
+  }
+
+  // ---- Перемещение --------------------------------------
+  doMove(actor, x, y) {
+    actor.moveTo(x, y, this.world);
+    actor.facing = actor.facingTo(x, y);
+    this.spendAp(actor, 1);
+    this.addLog(`${actor.name} перемещается`, 'move');
+    this.afterAction(actor);
+  }
+
+  // ---- Заклинание --------------------------------------
+  castSpell(actor, spell, tx, ty) {
+    const d = this.dist(actor, { x: tx, y: ty });
+    if (d > spell.range) {
+      this.ui?.toast(`Вне дальности (${spell.range})`);
+      return;
+    }
+    actor.mp -= spell.mp;
+    actor.facing = actor.facingTo(tx, ty);
+    actor.anim.act = 1;
+    this.selectedSpell = null;
+    this.ui?.setTargeting(null);
+    this.busy = true;
+
+    // Собираем клетки по форме заклинания
+    const tiles = this.shapeTiles(actor, spell, tx, ty);
+    let totalDmg = 0;
+    let comboFired = null;
+
+    for (const t of tiles) {
+      // Проверка обзора: туман/пар не пропускает линейные заклинания
+      if (spell.shape === 'line' && t.field?.obscure && !spell.pierceObscure) {
+        // линия прерывается туманом
+        break;
+      }
+      const res = applySpellToTile(
+        { world: this.world, combat: this, log: (m) => this.addLog(m, 'spell'), origin: { x: actor.x, y: actor.y } },
+        spell, t, t.field, 1
+      );
+      if (res.combo) {
+        comboFired = res.combo;
+        this.addLog(`Комбинация: ${comboFired.name}`, 'combo');
+        this.ui?.flashCombo(t.x, t.y, comboFired.color);
+      }
+      totalDmg += res.damage.reduce((s, x) => s + x.dmg, 0);
+      for (const d of res.damage) this.ui?.floatDamage(d.actor, d.dmg, d.el);
+      res.statuses.forEach((s) => this.ui?.flashStatus(s.actor, s.status));
+      t.flash = 1;
+    }
+
+    // Анимационные эффекты заклинания
+    this.ui?.castEffect(actor, spell, tx, ty, tiles);
+
+    // Убийства и опыт
+    this.resolveDeaths(actor);
+
+    this.addLog(
+      spell.power > 0
+        ? `${actor.name} применяет ${spell.name}${totalDmg ? ` (${totalDmg})` : ''}`
+        : `${actor.name} применяет ${spell.name}`,
+      'spell'
+    );
+
+    this.spendAp(actor, spell.ap);
+    setTimeout(() => { this.busy = false; this.afterAction(actor); }, 260);
+  }
+
+  shapeTiles(actor, spell, tx, ty) {
+    switch (spell.shape) {
+      case 'self': return [this.world.get(actor.x, actor.y)];
+      case 'point': return [this.world.get(tx, ty)];
+      case 'zone': return this.world.tilesInRadius(tx, ty, spell.radius ?? 1);
+      case 'line': return this.world.lineTiles(actor.x, actor.y, tx, ty).slice(0, spell.length ?? 99);
+      case 'cone': return this.world.coneTiles(actor.x, actor.y, actor.facing, spell.angle ?? 90, spell.range ?? 4);
+      default: return [this.world.get(tx, ty)];
+    }
+  }
+
+  // ---- Потребление AP и окончание хода ----------------
+  spendAp(actor, amount) {
+    actor.ap = Math.max(0, actor.ap - amount);
+    actor.lastAction = 'action';
+  }
+
+  afterAction(actor) {
+    // При применении действий от LLM-мастера / ходе врагов конец хода не завершаем
+    if (this.suppressTurnEnd) return;
+    if (this.busy) return;
+    if (actor.ap <= 0 || actor.skipTurn) {
+      actor.skipTurn = false;
+      actor.ap = 3;
+      this.ui?.endPlayerTurn?.();
+    }
+  }
+
+  // ---- Смерть врага, опыт и побочные эффекты ----------
+  resolveDeaths(killer) {
+    for (const a of this.world.actors.filter((x) => x.justDied)) {
+      a.justDied = false;
+      if (killer && !killer.isPlayer) {
+        // враг убил врага — опыт не даётся
+      } else if (killer) {
+        const xp = a.templateData?.xp ?? 10;
+        killer.gainXp(xp);
+        this.addLog(`${killer.name} получает ${xp} опыта за ${a.name}`, 'xp');
+      }
+      this.onEnemyDeath(a);
+      this.ui?.onActorDeath?.(a);
+      this.world.removeActor(a);
+    }
+    const player = this.world.actors.find((a) => a.isPlayer);
+    if (!player || player.isDead) this.over = true;
+  }
+
+  onEnemyDeath(a) {
+    if (a.templateData?.onDeath?.field) {
+      const { field, radius = 1 } = a.templateData.onDeath;
+      for (const t of this.world.tilesInRadius(a.x, a.y, radius)) {
+        this.world.setField(t, makeField(field, 3, 1));
+      }
+      this.addLog(`${a.name} разрывается, оставляя лужу`, 'effect');
+    }
+  }
+
+  // ---- Ход ИИ одного врага -----------------------------
+  enemyTurn(actor) {
+    if (actor.isDead || actor.skipTurn) { actor.skipTurn = false; actor.ap = 3; return Promise.resolve(); }
+    actor.ap = 3;
+    const player = this.world.actors.find((a) => a.isPlayer);
+    if (!player || player.isDead) { this.over = true; return Promise.resolve(); }
+    return this.aiAct(actor, player).then(() => {
+      actor.ap = 0;
+    });
+  }
+
+  async aiAct(actor, player) {
+    const d = this.dist(actor, player);
+
+    // 1) Если могу кинуть заклинание и в лёгкую достаю — кидаю
+    for (const sid of actor.spells || []) {
+      const spell = SPELLS[sid];
+      if (!spell || actor.mp < spell.mp) continue;
+      if (d <= spell.range && spell.shape !== 'self') {
+        const target = this.pickSpellTarget(actor, player, spell);
+        if (target) {
+          const { x, y } = target;
+          actor.mp -= spell.mp;
+          actor.facing = actor.facingTo(x, y);
+          this.suppressTurnEnd = true; // враг не должен завершить ход игрока
+          const tiles = this.shapeTiles(actor, spell, x, y);
+          for (const t of tiles) {
+            const res = applySpellToTile(
+              { world: this.world, combat: this, log: () => {}, origin: { x: actor.x, y: actor.y } },
+              spell, t, t.field, 1
+            );
+            if (res.combo) {
+              this.addLog(`${actor.name} вызывает комбинацию: ${res.combo.name}`, 'combo');
+              this.ui?.flashCombo(t.x, t.y, res.combo.color);
+            }
+            for (const dd of res.damage) this.ui?.floatDamage(dd.actor, dd.dmg, dd.el);
+            t.flash = 1;
+          }
+          this.ui?.castEffect(actor, spell, x, y, tiles);
+          this.addLog(`${actor.name} колдует ${spell.name}`, 'spell');
+          this.suppressTurnEnd = false;
+          actor.ap -= spell.ap;
+          await this.wait(340);
+          this.resolveDeaths(actor);
+          break;
+        }
+      }
+    }
+
+    // 2) Атака, если в пределах досягаемости и остались AP
+    if (d <= actor.reach && actor.ap > 0) {
+      const dmg = computeDamage(actor.attack + actor.str, 'physical', player, 1);
+      player.takeDamage(dmg, { el: 'physical', source: 'attack', name: actor.name });
+      actor.facing = actor.facingTo(player.x, player.y);
+      this.ui?.flashActor(player, 'physical');
+      this.ui?.floatDamage(player, dmg, 'physical');
+      this.addLog(`${actor.name} бьёт ${player.name} — ${dmg}`, player.isDead ? 'kill' : 'hit');
+      actor.ap -= 1;
+      await this.wait(260);
+      this.resolveDeaths(actor);
+      if (player.isDead) { this.over = true; return; }
+    }
+
+    // 3) Движение к игроку
+    if (actor.ap > 0) {
+      const step = this.stepTowards(actor, player);
+      if (step) {
+        actor.moveTo(step.x, step.y, this.world);
+        actor.facing = actor.facingTo(step.x, step.y);
+        this.addLog(`${actor.name} приближается`, 'move');
+        await this.wait(180);
+        actor.ap -= 1;
+      }
+    }
+  }
+
+  pickSpellTarget(actor, player, spell) {
+    if (spell.shape === 'zone' || spell.shape === 'point') {
+      // Ставим цель рядом с игроком
+      const r = spell.radius ?? 1;
+      return { x: player.x, y: player.y };
+    }
+    return { x: player.x, y: player.y };
+  }
+
+  stepTowards(actor, target) {
+    const path = this.world.findPath(actor.x, actor.y, target.x, target.y);
+    if (path && path.length) return path[0];
+    // Разрешает возникшие в лабиринте ситуации: гребанём в направлении
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = actor.x + dx, ny = actor.y + dy;
+      if (this.world.canWalk(nx, ny) && !this.world.actorAt(nx, ny)) {
+        if (Math.abs(nx - target.x) + Math.abs(ny - target.y) < Math.abs(actor.x - target.x) + Math.abs(actor.y - target.y)) {
+          return { x: nx, y: ny };
+        }
+      }
+    }
+    return null;
+  }
+
+  wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
+}

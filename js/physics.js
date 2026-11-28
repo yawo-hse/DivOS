@@ -1,0 +1,222 @@
+// =============================================================
+// DivOS — физическая/элементальная система
+// Поля (fields) на клетках, их взаимодействие, комбо, урон по обстоятельствам
+// =============================================================
+import { COMBOS, getCombo, ELEMENTS, STATUSES } from './config.js';
+
+// Поле на клетке: { el, turns, power }
+// power — накопленная «зарядка» (для однородного наложения одного заклинания за другим)
+export function makeField(el, turns = 3, power = 1) {
+  return { el, turns, power };
+}
+
+// Сжигание стауса в конце раунда (применение DoT)
+export function tickStatuses(actor, dt = 1) {
+  if (!actor.statuses) return [];
+  const out = [];
+  for (const key of [...actor.statuses.keys()]) {
+    const st = STATUSES[key];
+    if (!st) continue;
+    if (st.tick) {
+      const dmg = Math.max(1, Math.round(actor.maxHp * st.dmg * actor.statusPower(key)));
+      actor.hp -= dmg;
+      out.push({ actor, dmg, el: st.el, kind: 'tick', name: st.name });
+    }
+    if (actor.hp <= 0) break;
+  }
+  return out;
+}
+
+// Применяем состояние к актору
+export function applyStatus(actor, key, power = 1, turns = 2) {
+  if (!STATUSES[key]) return;
+  if (actor.statuses.has(key)) {
+    const prev = actor.statuses.get(key);
+    actor.statuses.set(key, { turns: Math.max(prev.turns, turns), power: Math.max(prev.power, power) });
+  } else {
+    actor.statuses.set(key, { turns, power });
+  }
+}
+
+// ---- Расчёт урона с учётом брони и множителей ----------------
+// base: число, el: стихия (может быть null для физического)
+// target: actor или объект с armor / maxHp
+// mul: дополнительный множитель (от комбо, стекания и т.д.)
+export function computeDamage(base, el, target, mul = 1) {
+  let dmg = base * mul;
+  // Элементальность: некоторые существа уязвимы
+  const vuln = target.vulnerability?.[el] || 0;
+  const resist = target.resistance?.[el] || 0;
+  dmg *= (1 + vuln - resist);
+  // Броня снижает физический и немагический урон
+  const armor = target.armor || 0;
+  if (el === 'physical' || el === 'arcane') {
+    dmg = Math.max(1, dmg - armor * 0.6);
+  } else {
+    dmg = Math.max(1, dmg - armor * 0.25);
+  }
+  return Math.max(1, Math.round(dmg));
+}
+
+// ---- Запуск комбинации на клетке ---------------------------
+// ctx: { world, combat, origin:{x,y}, radius, dmgMul, power, log }
+// Клетка уже содержит поле `existing` (стихию, с которой взаимодействует заклинание)
+export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul = 1) {
+  const combo = getCombo(spellEl, existing);
+  if (!combo) return null;
+
+  const world = ctx.world;
+  const cx = tile.x, cy = tile.y;
+  const radius = combo.aoe ?? 0;
+
+  // Зона поражения комбо
+  const zone = world.tilesInRadius(cx, cy, radius);
+  const dmgBase = combo.dmg ? combo.dmg.mul * spellPower * 2 : 0;
+
+  // Применяем урон всем в зоне
+  const hits = [];
+  if (dmgBase > 0) {
+    for (const t of zone) {
+      for (const a of world.actorsAt(t.x, t.y)) {
+        if (a.isDead) continue;
+        const mul = combo.fireBoost && spellEl === 'fire' ? 1.5 : 1;
+        const dmg = computeDamage(dmgBase, combo.dmg.el, a, mul * extraMul);
+        a.takeDamage(dmg, { el: combo.dmg.el, source: 'combo', name: combo.name });
+        hits.push({ actor: a, dmg, el: combo.dmg.el });
+      }
+    }
+  }
+
+  // Специфичные эффекты комбо
+  if (combo.explode) {
+    // Взрыв ломает хрупкие предметы в зоне
+    for (const t of zone) {
+      if (t.tile?.destructible) world.damageTile(t.x, t.y, 2.5 * spellPower);
+    }
+  }
+  if (combo.chain && spellEl === 'electricity' && existing === 'water') {
+    // Цепная молния: бьём ближайших врагов от точки
+    hits.push(...chainLightning(ctx, cx, cy, combo.chain, spellPower));
+  }
+  if (combo.explode) {
+    // Отбрасывание при взрыве
+    for (const t of zone) {
+      for (const a of world.actorsAt(t.x, t.y)) {
+        if (!a.isDead) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
+      }
+    }
+  }
+  if (combo.push) {
+    for (const t of zone) {
+      for (const a of world.actorsAt(t.x, t.y)) {
+        if (!a.isDead) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
+      }
+    }
+  }
+  // Станы от комбо
+  if (combo.statuses) {
+    for (const t of zone) {
+      for (const a of world.actorsAt(t.x, t.y)) {
+        if (a.isDead) continue;
+        for (const s of combo.statuses) {
+          if (s === 'freeze' && Math.random() > (combo.freeze ?? 0.4)) continue;
+          applyStatus(a, s, 1, 2);
+        }
+      }
+    }
+  }
+  // Создание постоянного поля (например, лава/пар/грязь)
+  if (combo.field) {
+    for (const t of zone) world.setField(t, makeField(combo.field, 4, 1));
+  }
+
+  return { combo, hits, zone };
+}
+
+// Цепная молния — вспомогательная функция
+function chainLightning(ctx, x, y, count, power) {
+  const world = ctx.world;
+  const hits = [];
+  let from = { x, y };
+  let remaining = count;
+  const used = new Set();
+  while (remaining-- > 0) {
+    const target = world.nearestActor(from.x, from.y, (a) => !a.isDead && !used.has(a.id), 8);
+    if (!target) break;
+    used.add(target.id);
+    const dmg = computeDamage(power * 1.8, 'electricity', target, 1);
+    target.takeDamage(dmg, { el: 'electricity', source: 'chain', name: 'Цепная молния' });
+    hits.push({ actor: target, dmg, el: 'electricity', chain: true });
+    from = { x: target.x, y: target.y };
+  }
+  return hits;
+}
+
+function dxSign(v) { return v > 0 ? 1 : v < 0 ? -1 : 0; }
+function dySign(v) { return v > 0 ? 1 : v < 0 ? -1 : 0; }
+
+// ---- Наложение заклинания на клетку -------------------------
+// spell: объект из SPELLS, tile: клетка, field: существующее поле на клетке
+export function applySpellToTile(ctx, spell, tile, field, power) {
+  const world = ctx.world;
+  const el = spell.element;
+  const result = { combo: null, damage: [], statuses: [], field: null, pushed: [] };
+
+  // 1) Если на клетке уже есть поле другого элемента — ищем комбо
+  if (field && field.el && el && field.el !== el) {
+    const comboRes = resolveCombo(ctx, tile, field.el, el, power, 1);
+    if (comboRes) {
+      result.combo = comboRes.combo;
+      result.damage = comboRes.hits;
+      return result;
+    }
+  }
+
+  // 2) Обычное наложение: урон по клетке и создание/усиление поля
+  if (spell.power > 0) {
+    const baseDmg = spell.power * power;
+    for (const a of world.actorsAt(tile.x, tile.y)) {
+      if (a.isDead) continue;
+      const dmg = computeDamage(baseDmg, el, a, 1);
+      a.takeDamage(dmg, { el, source: spell.id, name: spell.name });
+      result.damage.push({ actor: a, dmg, el });
+      if (spell.statuses) {
+        for (const s of spell.statuses) {
+          if (s === 'freeze' && Math.random() > 0.45) continue;
+          applyStatus(a, s, 1, 2);
+          result.statuses.push({ actor: a, status: s });
+        }
+      }
+    }
+  }
+
+  // 2b) Заклинания разрушают хрупкие предметы (ящики, бочки, мосты)
+  if (spell.power > 0 && tile.tile?.destructible) {
+    const broken = world.damageTile(tile.x, tile.y, spell.power * power * 0.8);
+    if (broken) result.brokenTile = true;
+  }
+
+  // 3) Постоянное поле (вода, нефть, огонь, яд...)
+  if (spell.leavesField) {
+    const turns = spell.fieldTurns ?? 3;
+    if (field && field.el === spell.leavesField) {
+      // Усиление: увеличиваем срок и заряд
+      field.turns = Math.max(field.turns, turns);
+      field.power += 1;
+      result.field = { el: field.el, upgraded: true };
+    } else {
+      world.setField(tile, makeField(spell.leavesField, turns, 1));
+      result.field = { el: spell.leavesField, new: true };
+    }
+  }
+
+  // 4) Специфические эффекты заклинаний
+  if (spell.push) {
+    for (const a of world.actorsAt(tile.x, tile.y)) {
+      if (!a.isDead) a.knockback(dxSign(a.x - tile.x), dySign(a.y - tile.y), spell.pushForce ?? 1);
+      result.pushed.push(a);
+    }
+  }
+
+  return result;
+}
