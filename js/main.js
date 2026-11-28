@@ -5,7 +5,7 @@ import { World } from './world.js';
 import { Combat } from './combat.js';
 import { DM } from './dm.js';
 import { UI } from './ui.js';
-import { AudioEngine } from './audio.js';
+import { SoundEngine } from './sound.js';
 import { createHero, createCreature } from './actors.js';
 import { SPELLS, CLASSES, ELEMENTS, STARTER_MAP } from './config.js';
 
@@ -45,7 +45,7 @@ class Game {
     this.combat = new Combat(null, this.ui);
     this.dm = new DM(null, this.combat, this.ui);
 
-    this.audio = new AudioEngine();
+    this.audio = new SoundEngine();
     this.combat.audio = this.audio;
 
     this.ui.bind();
@@ -251,7 +251,7 @@ class Game {
     try {
       const res = await this.dm.runRound(this.hero, text);
       this.ui.addDMMessage(res.narration, res.source);
-      this.audio.voiceForNarration(res.narration);
+      this.audio.playMaster(res);
       this.syncUI();
     } catch (e) {
       this.ui.addDMMessage('Мастер не ответил: ' + e.message, 'script');
@@ -271,7 +271,7 @@ class Game {
     try {
       const res = await this.dm.runRound(this.hero);
       this.ui.addDMMessage(res.narration, res.source);
-      this.audio.voiceForNarration(res.narration);
+      this.audio.playMaster(res);
     } catch (e) {
       this.ui.addDMMessage('Мастер не ответил: ' + e.message, 'script');
     }

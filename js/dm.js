@@ -101,7 +101,8 @@ export class DM {
 - {"type":"heal","amount":20}
 
 Верни ОДНОЙ строкой строгий JSON без пояснений:
-{"narration":"...","actions":[...],"event":{...}}`;
+{"narration":"...","actions":[...],"event":{...},"voice":"round1|round2|round3|round4|combo|explosion|victory|defeat|talk1|talk2|talk3|talk4|talk5|talk6|intro"}
+Где voice — какую озвучку озвучить реплику (round* для начала раунда, combo — комбинация, explosion — взрыв, victory/defeat — конец, talk* — общая речь, intro — введение).`;
     const user = playerText
       ? `Героя интересует: "${playerText}". Ответь как Мастер и, если уместно, выдай JSON с narration/actions/event.`
       : `Гонаров раунд ${state.turn}. Героем только что были завершены свои действия. Опиши произошедшее и выдай JSON с narration/actions/event.`;
@@ -191,6 +192,7 @@ export class DM {
             source: 'llm',
             executed: executed.length,
             skipped: parsed.actions.length - executed.length,
+            voice: this._pickVoice(parsed),
           };
         }
       } catch (e) {
@@ -294,6 +296,13 @@ export class DM {
     return spots[Math.floor(Math.random() * Math.min(spots.length, 8))];
   }
 
+  // ---- Выбор клипа озвучки по явной подсказке ----------
+  _pickVoice(parsed) {
+    const allowed = ['intro', 'round1', 'round2', 'round3', 'round4', 'combo', 'explosion', 'victory', 'defeat', 'talk1', 'talk2', 'talk3', 'talk4', 'talk5', 'talk6'];
+    const v = parsed?.voice;
+    return allowed.includes(v) ? v : null;
+  }
+
   // ---- Встроенный сценарный мастер --------------------
   // Даёт осмысленную нарративную оболочку без LLM
   scriptedRound(hero, playerText) {
@@ -304,7 +313,7 @@ export class DM {
     if (playerText) {
       const reply = SCRIPT_REPLIES(playerText, hero, enemies, this.combat.turn);
       this.combat.addLog(`Мастер: ${reply}`, 'dm');
-      return { narration: reply, source: 'script', executed: 0, skipped: 0 };
+      return { narration: reply, source: 'script', executed: 0, skipped: 0, voice: 'talk' };
     }
 
     // Случайная нарративная атмосфера
@@ -316,7 +325,7 @@ export class DM {
     ];
     const narration = pool[this.combat.turn % pool.length];
     this.combat.addLog(`Мастер: ${narration}`, 'dm');
-    return { narration, source: 'script', executed: 0, skipped: 0 };
+    return { narration, source: 'script', executed: 0, skipped: 0, voice: 'round' + ((this.combat.turn % 4) + 1) };
   }
 }
 
