@@ -1,0 +1,213 @@
+// =============================================================
+// DivOS — актёры: герои и враги
+// Свойства, станы, урон, отбрасывание, опыт и уровень
+// =============================================================
+import { STATUSES, CLASSES, CREATURES, SPELLS, LEARN_AT_LEVEL, ELEMENTS } from './config.js';
+import { applyStatus, computeDamage, tickStatuses } from './physics.js';
+
+let _id = 0;
+
+export class Actor {
+  constructor(opts) {
+    this.id = ++_id;
+    this.name = opts.name;
+    this.x = opts.x;
+    this.y = opts.y;
+    this.isPlayer = !!opts.isPlayer;
+    this.template = opts.template;
+
+    this.maxHp = opts.maxHp ?? 20;
+    this.hp = this.maxHp;
+    this.maxMp = opts.maxMp ?? 0;
+    this.mp = this.maxMp;
+    this.str = opts.str ?? 2;
+    this.dex = opts.dex ?? 2;
+    this.int = opts.int ?? 2;
+    this.armor = opts.armor ?? 0;
+    this.attack = opts.attack ?? 4;   // базовый урон атаки
+    this.reach = opts.reach ?? 1;     // дальность атаки в клетках
+    this.moveSpeed = opts.moveSpeed ?? 3; // клетки за 1 ход (при 1 AP)
+    this.size = opts.size ?? 0.9;
+    this.color = opts.color ?? '#8a8a8a';
+    this.ai = opts.ai ?? 'melee';
+    this.xp = 0;
+    this.level = 1;
+    this.items = { ...(opts.items ?? {}) };
+    this.spells = [...(opts.spells ?? [])];
+    this.statuses = new Map();
+    this.isDead = false;
+    this.facing = opts.facing ?? 0; // 0=север (вверх по карте)
+    this.anim = { bob: Math.random() * Math.PI * 2, hurt: 0, act: 0 };
+    this.lastAction = '';
+  }
+
+  // ---- Скорость и модификаторы ---------------------------
+  get movePerAp() {
+    const slow = this.statuses.has('slow') ? 0.6 : 1;
+    const freeze = this.statuses.has('freeze') || this.statuses.has('stun');
+    if (freeze) return 0;
+    return Math.max(1, Math.round(this.moveSpeed * slow));
+  }
+
+  get vulnerable() {
+    // Легкие существа хуже переносят лед и землю
+    return {};
+  }
+
+  statusPower(key) {
+    const s = this.statuses.get(key);
+    return s ? s.power : 1;
+  }
+
+  // ---- Урон ---------------------------------------------
+  takeDamage(amount, meta = {}) {
+    if (this.isDead) return;
+    this.hp -= amount;
+    this.anim.hurt = 1;
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.die(meta);
+    }
+  }
+
+  heal(amount) {
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+  }
+
+  restoreMp(amount) {
+    this.mp = Math.min(this.maxMp, this.mp + amount);
+  }
+
+  die(meta = {}) {
+    if (this.isDead) return;
+    this.isDead = true;
+    this.justDied = true;
+    this.hp = 0;
+    if (this.onDeath) this.onDeath();
+  }
+
+  // ---- Уровень и опыт ------------------------------------
+  gainXp(n) {
+    this.xp += n;
+    let need = this.xpToNext();
+    let leveled = false;
+    while (this.xp >= need) {
+      this.xp -= need;
+      this.level += 1;
+      leveled = true;
+      this.onLevelUp();
+      need = this.xpToNext();
+    }
+    return leveled;
+  }
+
+  xpToNext() { return 20 + this.level * 18; }
+
+  onLevelUp() {
+    const before = this.spells.length;
+    this.maxHp += 6;
+    this.hp = this.maxHp;
+    this.maxMp += 4;
+    this.mp = this.maxMp;
+    this.str += 1;
+    this.dex += 1;
+    this.int += 1;
+    // Изучить новые заклинания класса
+    const learn = LEARN_AT_LEVEL[this.level];
+    if (learn && this.template) {
+      for (const sid of learn[this.template] || []) {
+        if (!this.spells.includes(sid)) this.spells.push(sid);
+      }
+    }
+    return this.spells.length > before;
+  }
+
+  knowsSpell(id) { return this.spells.includes(id); }
+
+  // ---- Станы -------------------------------------------
+  tickStatuses(dt = 1) {
+    return tickStatuses(this, dt);
+  }
+
+  endTurn() {
+    for (const [k, s] of this.statuses) {
+      if (s.turns === undefined) continue;
+      s.turns -= 1;
+      if (s.turns <= 0) this.statuses.delete(k);
+    }
+  }
+
+  // ---- Движение и отбрасывание --------------------------
+  moveTo(x, y, world) {
+    this.x = x;
+    this.y = y;
+    this.anim.act = 1;
+    this.facing = this.facingTo(x, y);
+  }
+
+  facingTo(x, y) {
+    const dx = x - this.x, dy = y - this.y;
+    if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 2 : 6;
+    return dy > 0 ? 4 : 0;
+  }
+
+  // Отбрасывание на `steps` клеток, пока не упёрся в препятствие
+  knockback(dx, dy, steps = 1) {
+    if (dx === 0 && dy === 0) return false;
+    let x = this.x, y = this.y;
+    const world = this.world;
+    let moved = false;
+    for (let i = 0; i < steps; i++) {
+      const nx = x + dx, ny = y + dy;
+      if (!world.canWalk(nx, ny) || world.actorAt(nx, ny)) break;
+      x = nx; y = ny; moved = true;
+    }
+    if (moved) {
+      this.x = x; this.y = y;
+      this.anim.act = 1;
+    }
+    return moved;
+  }
+
+  serialize() {
+    return {
+      name: this.name, id: this.id, x: this.x, y: this.y, hp: this.hp, maxHp: this.maxHp,
+      mp: this.mp, maxMp: this.maxMp, level: this.level, xp: this.xp, isPlayer: this.isPlayer,
+      spells: this.spells, armor: this.armor, statuses: [...this.statuses.keys()],
+    };
+  }
+}
+
+// Создание героя из класса
+export function createHero(clsId, x, y) {
+  const cls = CLASSES[clsId];
+  const hero = new Actor({
+    name: `Герой (${cls.name})`,
+    x, y, isPlayer: true, template: clsId,
+    maxHp: cls.hp, maxMp: cls.mp, str: cls.str, dex: cls.dex, int: cls.int,
+    attack: 4 + cls.str, reach: 1, moveSpeed: 4,
+    armor: cls.proficiency === 'warrior' ? 6 : 2,
+    color: '#d8d8e8', spells: cls.spells, items: cls.startItems,
+    size: 0.95,
+  });
+  return hero;
+}
+
+// Создание врага из Template
+export function createCreature(templateId, x, y) {
+  const t = CREATURES[templateId];
+  const a = new Actor({
+    name: t.name, x, y, template: templateId,
+    maxHp: t.hp, maxMp: t.mp, str: t.str, dex: t.dex, int: t.int,
+    attack: t.attack, reach: t.reach, moveSpeed: 3,
+    color: t.color, ai: t.ai, spells: t.spells, size: t.size,
+    onDeath: t.onDeath ? () => {} : undefined,
+  });
+  a.templateData = t;
+  a.vulnerability = {};
+  a.resistance = {};
+  if (templateId === 'slime') { a.vulnerability = { fire: 0.5, electricity: 0.3 }; a.resistance = { poison: 0.5 }; }
+  if (templateId === 'mage_foe') { a.resistance = { arcane: -0.3, physical: 0.1 }; }
+  if (templateId === 'brute') { a.resistance = { physical: 0.2, fire: 0.1 }; }
+  return a;
+}

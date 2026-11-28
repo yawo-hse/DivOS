@@ -1,0 +1,297 @@
+// =============================================================
+// DivOS — точка входа: настройка мира, очереди, привязка UI
+// =============================================================
+import { World } from './world.js';
+import { Combat } from './combat.js';
+import { DM } from './dm.js';
+import { UI } from './ui.js';
+import { createHero, createCreature } from './actors.js';
+import { SPELLS, CLASSES, ELEMENTS, STARTER_MAP } from './config.js';
+
+class Game {
+  constructor() {
+    this.els = {
+      toast: document.getElementById('toast'),
+      log: document.getElementById('log'),
+      hero: document.getElementById('hero'),
+      spells: document.getElementById('spells'),
+      dmChat: document.getElementById('dmChat'),
+      dmStatus: document.getElementById('dmStatus'),
+      canvas: document.getElementById('game'),
+    };
+    this.heroClass = null;
+    this.setupUI();
+  }
+
+  // ---- Инициализация ------------------------------------
+  setupUI() {
+    const canvas = this.els.canvas;
+    const self = this;
+
+    const cb = {
+      getPlayer: () => self.hero,
+      onClick: (x, y) => self.onClick(x, y),
+      onSpell: (id) => self.onSpell(id),
+      getLog: () => self.combat.log,
+      getClassName: () => CLASSES[self.heroClass]?.name || '',
+      getSpell: (id) => SPELLS[id],
+      getSelectedSpell: () => self.combat.selectedSpell,
+      elementColor: (el) => ELEMENTS[el]?.glow || '#fff',
+    };
+
+    this.ui = new UI(canvas, this.els, cb);
+    this.combat = new Combat(null, this.ui);
+    this.dm = new DM(null, this.combat, this.ui);
+
+    this.ui.bind();
+    this.ui.setDMStatus('idle');
+    this.bindPanel();
+    this.showClassSelect();
+  }
+
+  // ---- Выбор класса -----------------------------------
+  showClassSelect() {
+    const modal = document.getElementById('classModal');
+    modal.classList.add('show');
+    document.querySelectorAll('.class-card').forEach((c) => {
+      c.onclick = () => {
+        this.heroClass = c.dataset.class;
+        modal.classList.remove('show');
+        this.startGame();
+      };
+    });
+  }
+
+  // ---- Запуск игры -------------------------------------
+  startGame() {
+    this.world = new World(STARTER_MAP);
+    this.ui.setWorld(this.world);
+    this.combat.world = this.world;
+    this.dm.world = this.world;
+
+    // Герой
+    this.hero = createHero(this.heroClass, 10, 12);
+    this.hero.ap = 3;
+    this.world.addActor(this.hero);
+
+    // Враги
+    const spawns = [
+      ['goblin', 3, 3], ['goblin', 5, 3], ['archer', 16, 3],
+      ['slime', 7, 9], ['brute', 16, 10], ['mage_foe', 14, 6],
+    ];
+    for (const [tpl, x, y] of spawns) {
+      if (this.world.canWalk(x, y) && !this.world.actorAt(x, y)) {
+        const c = createCreature(tpl, x, y);
+        c.world = this.world;
+        this.world.addActor(c);
+      }
+    }
+    // Привязать world ко всем актёрам (для отбрасывания)
+    for (const a of this.world.actors) a.world = this.world;
+
+    this.combat.turn = 0;
+    this.combat.over = false;
+    this.ui.resize();
+    this.ui.start();
+    this.syncUI();
+
+    // Первичная проверка LLM
+    this.dm.ping().then((ok) => {
+      this.ui.setDMStatus(ok ? 'online' : 'offline');
+      if (ok) this.ui.addDMMessage('LLM-мастер подключён. Я описываю мир и управляю врагами.', 'llm');
+      else this.ui.addDMMessage('LLM не найден на настроенном адресе. Использую встроенного мастера — игра полностью играбельна.', 'script');
+    });
+
+    this.ui.addDMMessage('Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.', 'script');
+  }
+
+  // ---- Обновление DOM ---------------------------------
+  syncUI() {
+    this.ui.renderHero(this.hero);
+    this.ui.renderSpells(this.hero);
+    this.ui.renderLog();
+    this.ui.refresh();
+  }
+
+  // ---- Клик на карте ---------------------------------
+  onClick(x, y) {
+    this.combat.handleClick(x, y);
+    this.syncUI();
+    if (this.combat.selectedSpell) {
+      // прицеливались — оставляем заклинание активным для повторного каста
+    } else {
+      this.ui.highlightMove(this.hero);
+    }
+  }
+
+  onSpell(id) {
+    if (this.combat.selectedSpell === id) {
+      this.combat.cancelSpell();
+    } else {
+      this.combat.selectSpell(id);
+    }
+    this.syncUI();
+  }
+
+  // ---- Класс-селекшен уже выбран — запуск ----------
+
+  // ---- Панель управления ------------------------------
+  bindPanel() {
+    document.getElementById('btnRest').onclick = () => this.rest();
+    document.getElementById('btnPotion').onclick = () => this.usePotion();
+    document.getElementById('btnSettings').onclick = () => this.showSettings();
+    document.getElementById('btnRestart').onclick = () => location.reload();
+    document.getElementById('btnHelp').onclick = () => this.showHelp();
+
+    document.getElementById('dmInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const text = e.target.value.trim();
+        if (!text || this.combat.busy) return;
+        e.target.value = '';
+        this.askDM(text);
+      }
+    });
+
+    // Кнопка отправить вопрос-мастеру
+    document.getElementById('btnAsk').onclick = () => {
+      const inp = document.getElementById('dmInput');
+      const text = inp.value.trim();
+      if (text) { inp.value = ''; this.askDM(text); }
+    };
+
+    // Кнопка проверить LLM
+    document.getElementById('btnTestLLM').onclick = async () => {
+      const out = document.getElementById('llmTestOut');
+      out.textContent = 'Проверяю…';
+      const ok = await this.dm.ping();
+      out.textContent = ok ? 'LLM отвечает — всё в порядке.' : 'LLM недоступен на этом адресе.';
+      out.className = ok ? 'ok' : 'bad';
+    };
+    document.getElementById('btnSaveLLM').onclick = () => {
+      this.dm.setConfig({
+        enabled: document.getElementById('llmEnabled').checked,
+        provider: document.getElementById('llmProvider').value,
+        baseUrl: document.getElementById('llmBase').value,
+        model: document.getElementById('llmModel').value,
+      });
+      document.getElementById('settingsModal').classList.remove('show');
+      this.ui.toast('Настройки сохранены');
+    };
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') this.combat.cancelSpell();
+      if (e.key === ' ') { e.preventDefault(); this.rest(); }
+      const n = parseInt(e.key, 10);
+      if (n >= 1 && n <= 9) {
+        const id = this.hero?.spells[n - 1];
+        if (id) this.onSpell(id);
+      }
+    });
+  }
+
+  // ---- Действия героя -----------------------------------
+  rest() {
+    if (!this.hero || this.hero.isDead || this.combat.busy) return;
+    this.hero.restoreMp(this.hero.maxMp);
+    this.hero.heal(Math.round(this.hero.maxHp * 0.3));
+    this.combat.spendAp(this.hero, 1);
+    this.combat.addLog(`${this.hero.name} отдыхает`, 'move');
+    this.syncUI();
+    if (this.hero.ap <= 0) this.endPlayerTurn();
+  }
+
+  usePotion() {
+    if (!this.hero || this.hero.isDead || this.combat.busy) return;
+    if (!this.hero.items.potion) { this.ui.toast('Нет зелий'); return; }
+    this.hero.items.potion -= 1;
+    this.hero.heal(Math.round(this.hero.maxHp * 0.35));
+    this.combat.spendAp(this.hero, 1);
+    this.combat.addLog(`${this.hero.name} использует зелье`, 'heal');
+    this.syncUI();
+    if (this.hero.ap <= 0) this.endPlayerTurn();
+  }
+
+  // ---- Вопрос мастеру ----------------------------------
+  async askDM(text) {
+    if (this.combat.busy) { this.ui.toast('Подождите конца раунда'); return; }
+    this.combat.busy = true;
+    this.ui.setDMStatus('thinking');
+    try {
+      const res = await this.dm.runRound(this.hero, text);
+      this.ui.addDMMessage(res.narration, res.source);
+      this.syncUI();
+    } catch (e) {
+      this.ui.addDMMessage('Мастер не ответил: ' + e.message, 'script');
+    }
+    this.combat.busy = false;
+    this.ui.setDMStatus(this.dm.status);
+  }
+
+  // ---- Окончание хода героя --------------------------
+  async endPlayerTurn() {
+    if (this.combat.busy || this.combat.over) return;
+    this.combat.busy = true;
+    this.combat.turn += 1;
+    this.ui.setDMStatus('thinking');
+
+    // 1) Мастер описывает мир и может выдать действия врагов / события
+    try {
+      const res = await this.dm.runRound(this.hero);
+      this.ui.addDMMessage(res.narration, res.source);
+    } catch (e) {
+      this.ui.addDMMessage('Мастер не ответил: ' + e.message, 'script');
+    }
+    this.syncUI();
+    if (this.combat.over) { this.finish(); return; }
+
+    // 2) Враги, за которые мастер не взялся — стандартный ИИ
+    for (const e of [...this.world.allActors()]) {
+      if (e.isPlayer || e.isDead) continue;
+      if (e.dmActed) { e.dmActed = false; e.ap = 0; continue; }
+      if (this.combat.over) break;
+      await this.combat.enemyTurn(e);
+      this.syncUI();
+      await this.wait(200);
+    }
+
+    // 3) Спад полей
+    this.world.tickFields();
+
+    // 4) Новое тур героя
+    this.combat.startTurn(this.hero);
+    this.hero.ap = 3;
+    this.ui.refresh();
+    this.syncUI();
+    this.combat.busy = false;
+    this.ui.setDMStatus(this.dm.status);
+    if (this.combat.over) this.finish();
+  }
+
+  finish() {
+    const overlay = document.getElementById('overOverlay');
+    const hero = this.hero;
+    const win = !hero.isDead;
+    overlay.querySelector('.over-title').textContent = win ? 'Победа!' : 'Ты погиб.';
+    overlay.querySelector('.over-text').textContent = win
+      ? `Ты победил на поле боя на ${this.combat.turn}-м раунде.`
+      : `Ты пал на ${this.combat.turn}-м раунде. Враги торжествуют.`;
+    overlay.classList.add('show');
+    document.getElementById('btnRestart').onclick = () => location.reload();
+  }
+
+  wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+  // ---- Модуль настроек -------------------------------
+  showSettings() {
+    document.getElementById('settingsModal').classList.add('show');
+  }
+
+  showHelp() {
+    document.getElementById('helpModal').classList.add('show');
+  }
+}
+
+// Запуск
+window.addEventListener('DOMContentLoaded', () => {
+  window.game = new Game();
+});

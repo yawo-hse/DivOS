@@ -1,0 +1,334 @@
+// =============================================================
+// DivOS — конфигурация игровой системы
+// Элементы, комбинации стихий, заклинания, типы ходов, существа
+// =============================================================
+
+// ---- Размер карты и изометрия -------------------------------
+export const MAP_W = 20;
+export const MAP_H = 14;
+export const ISO_TILE_W = 64; // ширина ромба в пикселях
+export const ISO_TILE_H = 32; // высота ромба в пикселях
+
+// ---- Стихии ------------------------------------------------
+export const ELEMENTS = {
+  fire:       { id: 'fire',       name: 'Огонь',  color: '#ff6a2b', glow: '#ffb347' },
+  water:      { id: 'water',      name: 'Вода',   color: '#2f8fff', glow: '#8fd0ff' },
+  electricity:{ id: 'electricity',name: 'Эл.',    color: '#ffe45e', glow: '#fff7b0' },
+  earth:      { id: 'earth',      name: 'Земля',  color: '#c08a4a', glow: '#e0bd86' },
+  air:        { id: 'air',        name: 'Воздух', color: '#9fe8ff', glow: '#d9f7ff' },
+  poison:     { id: 'poison',     name: 'Яд',     color: '#7ee063', glow: '#c2ff9c' },
+  oil:        { id: 'oil',        name: 'Нефть', color: '#4a4a55', glow: '#7a7a88' },
+  ice:        { id: 'ice',        name: 'Лед',    color: '#a9e4ff', glow: '#e6f8ff' },
+  arcane:     { id: 'arcane',     name: 'Магия',  color: '#c46bff', glow: '#e8b3ff' },
+};
+
+// ---- Комбинации стихий (ядро «физики», как в DOS2) -----------
+// a + b -> результат. Порядок не важен (нормализуем).
+// eff: эффекты на клетках, dmg: урон по зоне, aoe: радиус
+//
+// Пояснения к полям:
+//   field      — стихия, которую оставляет на поверхность
+//   dmg        — {el, mul} базовый урон (mul относится к мощности заклинания)
+//   aoe        — радиус поражения в клетках (от точки влияния)
+//   chain      — число цепочек (для молнии)
+//   statuses   — применить состоянию врагам в зоне
+//   obscure    — перекрывает обзор (пар, туман)
+//   fireBoost  — огонь в этой зоне бьёт на +50%
+//   slow / freeze / dot / explode / push
+export const COMBOS = {
+  'fire+water': {
+    name: 'Пар',
+    color: '#cfe9ff',
+    field: 'water', obscure: true, fireBoost: true, aoe: 1,
+    dmg: { el: 'fire', mul: 0.3 },
+    desc: 'Горящая вода испаряется: в облаке пары огонь бьёт в два раза сильнее, но видимость падает.',
+  },
+  'fire+oil': {
+    name: 'Взрыв',
+    color: '#ffb347',
+    field: 'fire', aoe: 2, explode: true, push: true,
+    dmg: { el: 'fire', mul: 1.4 },
+    desc: 'Нефть вспыхивает: мощный взрыв с отбрасыванием и онемением.',
+  },
+  'electricity+water': {
+    name: 'Молния',
+    color: '#fff7b0',
+    chain: 3, aoe: 0,
+    dmg: { el: 'electricity', mul: 1.0 },
+    statuses: ['stun'],
+    desc: 'Ток разбегается по луже и цепью бьёт ближайших врагов, оглушая их.',
+  },
+  'fire+poison': {
+    name: 'Токсичное облако',
+    color: '#a8e86a',
+    field: 'poison', dot: 'poison', aoe: 1,
+    dmg: { el: 'poison', mul: 0.35 },
+    desc: 'Яд сгорает и превращается в смертельное облако, которое медленно губит тех, кто внутри.',
+  },
+  'earth+water': {
+    name: 'Грязь',
+    color: '#7a5a33',
+    field: 'earth', slow: true, aoe: 1,
+    dmg: { el: 'earth', mul: 0.25 },
+    desc: 'Грязное дно замедляет всех, кто по нему ступает.',
+  },
+  'earth+fire': {
+    name: 'Лава',
+    color: '#ff5a1f',
+    field: 'fire', dot: 'burn', aoe: 1,
+    dmg: { el: 'fire', mul: 0.6 },
+    statuses: ['burn'],
+    desc: 'Раскалённая земля горит годами: по ней йти — значит гореть.',
+  },
+  'ice+water': {
+    name: 'Ледяная корка',
+    color: '#d8f2ff',
+    field: 'ice', freeze: 0.5, aoe: 1,
+    dmg: { el: 'ice', mul: 0.4 },
+    statuses: ['freeze'],
+    desc: 'Вода замерзает: враги на льду могут оказаться в ледяном плену.',
+  },
+  'electricity+oil': {
+    name: 'Взрыв',
+    color: '#ffe45e',
+    field: 'fire', aoe: 2, explode: true, push: true,
+    dmg: { el: 'electricity', mul: 1.3 },
+    desc: 'Электричество по нефтяной луже — чистая физика: шаровая молния и взрыв.',
+  },
+  'air+water': {
+    name: 'Туман',
+    color: '#dfeaff',
+    field: 'water', obscure: true, aoe: 1,
+    dmg: { el: 'air', mul: 0.2 },
+    desc: 'Воздух с мокрым паром сгущается в туман, скрывающий всё внутри.',
+  },
+  'air+earth': {
+    name: 'Пыльный вихрь',
+    color: '#e8d3a8',
+    field: 'air', obscure: true, push: true, aoe: 1,
+    dmg: { el: 'earth', mul: 0.45 },
+    desc: 'Ветер поднимает пыль и бурю, отбрасывая врагов и перекрывая обзор.',
+  },
+  'fire+ice': {
+    name: 'Паровый лёд',
+    color: '#b8e8ff',
+    field: 'ice', aoe: 1, slow: true, fireBoost: true,
+    dmg: { el: 'fire', mul: 0.6 },
+    desc: 'Лед испаряется с дымом: зона замедлена, а огонь в ней бьёт сильнее.',
+  },
+};
+
+// Нормализуем ключи: "fire+water" === "water+fire"
+export function comboKey(a, b) {
+  const parts = [a, b].sort();
+  return parts[0] + '+' + parts[1];
+}
+
+export function getCombo(a, b) {
+  if (!a || !b) return null;
+  if (a === b) return null; // однородное наложение — без комбо
+  return COMBOS[comboKey(a, b)] || null;
+}
+
+// ---- Типы ходов -------------------------------------------
+export const TILES = {
+  FLOOR:  { id: 0, name: 'Земля',   color: '#5d6b47', height: 0,  solid: false },
+  STONE:  { id: 1, name: 'Камень',   color: '#6b6f78', height: 0,  solid: true  },
+  WATER:  { id: 2, name: 'Вода',     color: '#1c5fa8', height: 0,  solid: false, element: 'water' },
+  OIL:    { id: 3, name: 'Нефть',    color: '#33333c', height: 0,  solid: false, element: 'oil'   },
+  CRATE:  { id: 4, name: 'Ящик',     color: '#a9793f', height: 30, solid: true,  destructible: true, hp: 30, element: null },
+  BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', height: 34, solid: true,  destructible: true, hp: 20, element: 'oil', explodes: true },
+  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', height: 18, solid: false, element: null },
+  ICE:    { id: 7, name: 'Лед',      color: '#bfe8ff', height: 0,  solid: false, element: 'ice' },
+  BRIDGE: { id: 8, name: 'Мост',     color: '#8a6a3a', height: 6,  solid: true,  destructible: true, hp: 40, element: null },
+  CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', height: 40, solid: true,  element: 'arcane' },
+};
+
+// ---- Состояния (станы) -----------------------------------
+export const STATUSES = {
+  burn:   { name: 'Горение',   color: '#ff6a2b', tick: true,  dmg: 0.25, el: 'fire' },
+  poison: { name: 'Отравление', color: '#7ee063', tick: true,  dmg: 0.22, el: 'poison' },
+  stun:   { name: 'Оглушение', color: '#ffe45e', skip: true },
+  freeze: { name: 'Ледяной плен', color: '#a9e4ff', skip: true },
+  slow:   { name: 'Замедление', color: '#9fe8ff', mod: 'slow' },
+};
+
+// ---- Заклинания -------------------------------------------
+// shape: self | point | line | cone | zone
+// cost: { ap, mp }
+// power: масштабируемый урон (урон = power * comboMul)
+export const SPELLS = {
+  fireball: {
+    id: 'fireball', name: 'Огненный шар', element: 'fire', shape: 'zone',
+    ap: 1, mp: 8, range: 6, radius: 2, power: 2.2,
+    desc: 'Взрыв пламени на 2 клетки вокруг цели.',
+  },
+  flameWall: {
+    id: 'flameWall', name: 'Стена огня', element: 'fire', shape: 'line',
+    ap: 2, mp: 14, range: 5, length: 4, power: 1.4,
+    leavesField: 'fire', fieldTurns: 3,
+    desc: 'Строит стену огня на 4 клетки. Горит несколько раундов.',
+  },
+  iceSpear: {
+    id: 'iceSpear', name: 'Ледяная копья', element: 'ice', shape: 'line',
+    ap: 1, mp: 8, range: 6, length: 4, power: 2.0,
+    desc: 'Холодный луч по прямой, замедляет попавших.',
+    statuses: ['slow'],
+  },
+  frostNova: {
+    id: 'frostNova', name: 'Морозный шторм', element: 'ice', shape: 'zone',
+    ap: 2, mp: 16, range: 5, radius: 3, power: 1.8,
+    desc: 'Вымораживает всех в радиусе 3.',
+    statuses: ['freeze'],
+  },
+  lightning: {
+    id: 'lightning', name: 'Молния', element: 'electricity', shape: 'line',
+    ap: 1, mp: 9, range: 7, length: 5, power: 2.4,
+    desc: 'Цепной разряд по прямой.',
+  },
+  chainLightning: {
+    id: 'chainLightning', name: 'Цепная молния', element: 'electricity', shape: 'point',
+    ap: 2, mp: 18, range: 6, radius: 0, power: 1.9, chain: 3,
+    desc: 'Бьёт 3 самых близких врага, перескаки через воду увеличат урон.',
+    statuses: ['stun'],
+  },
+  createWater: {
+    id: 'createWater', name: 'Создать воду', element: 'water', shape: 'zone',
+    ap: 1, mp: 6, range: 6, radius: 2, power: 0,
+    leavesField: 'water', fieldTurns: 4,
+    desc: 'Вызывает лужу воды — основа для комбинаций.',
+  },
+  mud: {
+    id: 'mud', name: 'Земляной груз', element: 'earth', shape: 'zone',
+    ap: 1, mp: 8, range: 6, radius: 2, power: 1.0,
+    leavesField: 'earth', fieldTurns: 3, slow: true,
+    desc: 'Грязная луна замедляет врагов.',
+    statuses: ['slow'],
+  },
+  stoneSpike: {
+    id: 'stoneSpike', name: 'Каменный столб', element: 'earth', shape: 'zone',
+    ap: 2, mp: 14, range: 5, radius: 2, power: 2.3,
+    desc: 'Скатывающиеся камни ломают хрупкие ящики.',
+    statuses: [],
+  },
+  poisonCloud: {
+    id: 'poisonCloud', name: 'Ядовитое облако', element: 'poison', shape: 'zone',
+    ap: 1, mp: 10, range: 5, radius: 2, power: 0.5,
+    leavesField: 'poison', fieldTurns: 3, dot: 'poison',
+    desc: 'Облако яда медленно, но верно убивает.',
+  },
+  oilSlick: {
+    id: 'oilSlick', name: 'Нефтяная лужа', element: 'oil', shape: 'zone',
+    ap: 1, mp: 7, range: 6, radius: 2, power: 0,
+    leavesField: 'oil', fieldTurns: 4,
+    desc: 'Годная подставка под огненный шар.',
+  },
+  whirlwind: {
+    id: 'whirlwind', name: 'Вихрь', element: 'air', shape: 'zone',
+    ap: 2, mp: 12, range: 4, radius: 2, power: 1.2,
+    desc: 'Смещает врагов и вещи в центр зоны.',
+    push: true,
+  },
+  arcaneBolt: {
+    id: 'arcaneBolt', name: 'Магический снаряд', element: 'arcane', shape: 'line',
+    ap: 1, mp: 8, range: 7, length: 5, power: 2.1,
+    desc: 'Прямой удар чистой магией. Игнорирует укрытия.',
+  },
+  telekinesis: {
+    id: 'telekinesis', name: 'Телекинетика', element: null, shape: 'point',
+    ap: 1, mp: 6, range: 5, power: 0,
+    desc: 'Сдвигает врага, ящик или бочку на 2 клетки в сторону.',
+    push: true, pushForce: 2,
+  },
+  smokeScreen: {
+    id: 'smokeScreen', name: 'Завеса дыма', element: 'air', shape: 'zone',
+    ap: 1, mp: 8, range: 5, radius: 2, power: 0,
+    leavesField: 'water', fieldTurns: 3, obscure: true,
+    desc: 'Туман скрывает перемещения.',
+  },
+};
+
+// ---- Классы героев ------------------------------------------
+export const CLASSES = {
+  warrior: {
+    name: 'Воин',
+    hp: 46, mp: 8, str: 4, dex: 2, int: 1,
+    proficiency: 'physical',
+    spells: ['flameWall', 'telekinesis'],
+    startItems: { potion: 2 },
+    desc: 'Брона, меч и толстая броня. Низкая магия, но выживаемость.',
+  },
+  mage: {
+    name: 'Маг',
+    hp: 28, mp: 22, str: 1, dex: 2, int: 5,
+    proficiency: 'arcane',
+    spells: ['fireball', 'createWater', 'lightning', 'arcaneBolt'],
+    startItems: { potion: 1 },
+    desc: 'Полный спектр стихий. Слаб физически, но разрушителен.',
+  },
+  trickster: {
+    name: 'Трикстер',
+    hp: 34, mp: 15, str: 3, dex: 4, int: 3,
+    proficiency: 'mixed',
+    spells: ['oilSlick', 'whirlwind', 'poisonCloud', 'telekinesis'],
+    startItems: { potion: 2 },
+    desc: 'Контроль поля: нефть, ветер, облака. Задаёт условия для комбо.',
+  },
+};
+
+// Заклинания, доступные при уровне (добавляются к изначальным)
+export const LEARN_AT_LEVEL = {
+  2: { mage: ['iceSpear'], trickster: ['mud'], warrior: ['flameWall'] },
+  3: { mage: ['frostNova'], trickster: ['frostNova'], warrior: ['mud'] },
+  4: { mage: ['chainLightning'], trickster: ['fireball'], warrior: ['frostNova'] },
+  5: { mage: ['smokeScreen'], trickster: ['lightning'], warrior: ['arcaneBolt'] },
+};
+
+// ---- Существа ----------------------------------------------
+export const CREATURES = {
+  goblin: {
+    name: 'Гоблин', hp: 22, mp: 4, str: 3, dex: 3, int: 1,
+    ai: 'melee', xp: 12, attack: 5, reach: 1, color: '#7fae4a',
+    spells: [], size: 0.85,
+  },
+  archer: {
+    name: 'Стрелка', hp: 18, mp: 6, str: 2, dex: 4, int: 2,
+    ai: 'ranged', xp: 14, attack: 4, reach: 4, color: '#b07a3a',
+    spells: [], size: 0.85,
+  },
+  brute: {
+    name: 'Дикарь', hp: 40, mp: 0, str: 5, dex: 2, int: 1,
+    ai: 'melee', xp: 26, attack: 8, reach: 1, color: '#8a5a3a',
+    spells: [], size: 1.0,
+  },
+  mage_foe: {
+    name: 'Чернокнижник', hp: 26, mp: 18, str: 1, dex: 2, int: 4,
+    ai: 'caster', xp: 28, attack: 5, reach: 5, color: '#6a4a8a',
+    spells: ['fireball', 'lightning'], size: 0.9,
+  },
+  slime: {
+    name: 'Слизень', hp: 24, mp: 0, str: 2, dex: 1, int: 0,
+    ai: 'melee', xp: 10, attack: 3, reach: 1, color: '#6abf8a',
+    spells: [], size: 0.9, onDeath: { field: 'water', radius: 1 },
+    statuses: ['poison'],
+  },
+};
+
+// ---- Состав карты (для первой миссии) ----------------------
+// 0 floor, 1 stone, 2 water, 3 oil, 4 crate, 5 barrel, 6 bush, 7 ice, 8 bridge, 9 crystal
+export const STARTER_MAP = [
+  '11111111111111111111',
+  '1..................1',
+  '1..44..22..33......1',
+  '1..44....22.33.....1',
+  '1..................1',
+  '1.....5.....4......1',
+  '1..................1',
+  '1..6....5.....6....1',
+  '1..................1',
+  '1....22..33..22....1',
+  '1....22..33..22....1',
+  '1..................1',
+  '1..................1',
+  '11111111111111111111',
+];

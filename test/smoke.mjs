@@ -1,0 +1,90 @@
+// Smoke-тест ядра игры без браузера
+import { World } from '../js/world.js';
+import { Combat } from '../js/combat.js';
+import { DM } from '../js/dm.js';
+import { createHero, createCreature } from '../js/actors.js';
+import { SPELLS, STARTER_MAP, CLASSES } from '../js/config.js';
+
+// Проверка размеров карты
+let mapOk = true;
+STARTER_MAP.forEach((r, i) => { if (r.length !== 20) { mapOk = false; console.error(`Строка ${i} имеет длину ${r.length}`); } });
+console.log('Карта:', mapOk ? 'OK (20x14)' : 'ОШИБКА');
+
+// Зомби-UI: принимает все вызовы и ничего не делает
+const noop = new Proxy({}, { get: () => () => {} });
+const ui = {
+  toast: () => {}, addDMMessage: () => {}, setDMStatus: () => {},
+  flashActor: () => {}, floatDamage: () => {}, flashCombo: () => {},
+  flashStatus: () => {}, castEffect: () => {}, onActorDeath: () => {},
+  setTargeting: () => {}, refresh: () => {}, renderLog: () => {},
+  renderHero: () => {}, renderSpells: () => {}, highlightMove: () => {},
+  endPlayerTurn: () => {},
+  ...noop,
+};
+
+const world = new World(STARTER_MAP);
+const combat = new Combat(world, ui);
+const dm = new DM(world, combat, ui);
+dm.setConfig({ enabled: false }); // без сети
+
+const hero = createHero('mage', 10, 12);
+hero.ap = 3; hero.world = world;
+world.addActor(hero);
+
+// Спавн врагов
+const spawns = [['goblin', 3, 3], ['goblin', 5, 3], ['archer', 16, 3], ['slime', 7, 9], ['brute', 16, 10], ['mage_foe', 14, 6]];
+for (const [tpl, x, y] of spawns) {
+  if (world.canWalk(x, y) && !world.actorAt(x, y)) {
+    const c = createCreature(tpl, x, y); c.world = world; world.addActor(c);
+  }
+}
+console.log('Акторов:', world.actors.length);
+
+// 1) Комбо: нефть + огненный шар = взрыв
+hero.x = 4; hero.y = 4; hero.mp = hero.maxMp;
+const oilTile = world.get(3, 3);
+world.setField(oilTile, { el: 'oil', turns: 3, power: 1 });
+combat.castSpell(hero, SPELLS.fireball, 3, 3);
+console.log('Комбо нефть+огонь:', combat.log.slice(-2).map((l) => l.text).join(' | '));
+
+// 2) Комбо: вода + молния = цепная молния
+hero.x = 9; hero.y = 10; hero.mp = hero.maxMp;
+const waterTile = world.get(9, 9);
+world.setField(waterTile, { el: 'water', turns: 3, power: 1 });
+combat.castSpell(hero, SPELLS.lightning, 9, 9);
+console.log('Комбо вода+эл.:', combat.log.slice(-2).map((l) => l.text).join(' | '));
+
+// 3) Создание воды и комбо огонь+вода=пар
+hero.x = 5; hero.y = 6; hero.mp = hero.maxMp;
+combat.castSpell(hero, SPELLS.createWater, 5, 5);
+hero.mp = hero.maxMp;
+combat.castSpell(hero, SPELLS.fireball, 5, 5);
+console.log('Комбо вода+огонь:', combat.log.slice(-2).map((l) => l.text).join(' | '));
+
+// 4) Обычная атака по врагу
+const goblin = world.actors.find((a) => a.name === 'Гоблин');
+if (goblin) { hero.x = goblin.x; hero.y = goblin.y; combat.doAttack(hero, goblin); }
+console.log('Атака:', combat.log.slice(-1).map((l) => l.text).join(''));
+
+// 5) Ход врага
+const enemy = world.actors.find((a) => !a.isPlayer && !a.isDead);
+if (enemy) {
+  await combat.enemyTurn(enemy);
+  console.log('Ход врага: OK, враг на', enemy.x, enemy.y);
+}
+
+// 6) Сценарный мастер
+const round = dm.scriptedRound(hero);
+console.log('Сценарный мастер:', round.narration.slice(0, 40) + '...');
+
+// 7) runRound без сети (должен упасть в scriptedRound, не кидать ошибку)
+const res = await dm.runRound(hero);
+console.log('runRound без LLM:', res.source, '|', res.narration.slice(0, 40) + '...');
+
+// 8) Урон по хрупкому объекту (ящик)
+const crate = world.get(3, 2);
+console.log('Ящик до:', crate.hp, 'тип:', crate.tile.name);
+world.damageTile(3, 2, 50);
+console.log('Ящик после:', crate.hp, 'тип:', crate.tile.name);
+
+console.log('\nSMOKE-ТЕСТ ПРОЙДЕН ✔');

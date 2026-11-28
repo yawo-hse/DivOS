@@ -1,0 +1,692 @@
+// =============================================================
+// DivOS — рендерер и UI (изометрия, подсветка, эффекты)
+// =============================================================
+import { ISO_TILE_W, ISO_TILE_H, ELEMENTS, TILES } from './config.js';
+
+const TW = ISO_TILE_W;
+const TH = ISO_TILE_H;
+
+export class UI {
+  constructor(canvas, els, callbacks) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.els = els;
+    this.cb = callbacks;
+
+    this.ox = 0;
+    this.oy = 0;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.hover = null;
+    this.targeting = null;   // заклинание для прицеливания
+    this.moveTiles = [];
+    this.spellTiles = [];
+    this.effects = [];       // анимационные эффекты
+    this.floats = [];        // цифры урона
+    this.comboFlash = [];
+    this.time = 0;
+    this.lastMouse = { x: 0, y: 0 };
+    this.running = false;
+  }
+
+  // ---- Настройка размера  canvas -------------------------
+  resize() {
+    const w = this.canvas.clientWidth || 1088;
+    const h = this.canvas.clientHeight || 720;
+    this.canvas.width = Math.floor(w * this.dpr);
+    this.canvas.height = Math.floor(h * this.dpr);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.w = w; this.h = h;
+    this.computeOffset();
+  }
+
+  computeOffset() {
+    // Всё поле: (gx-gy) ∈ [-(H-1), W-1], (gx+gy) ∈ [0, W+H-2]
+    const mapWpx = (this.world.w + this.world.h) * (TW / 2);
+    const mapHpx = (this.world.w + this.world.h) * (TH / 2);
+    this.ox = (this.w - mapWpx) / 2 + (this.world.w - 1) * (TW / 2);
+    this.oy = (this.h - mapHpx) / 2 + this.world.h * (TH / 2);
+  }
+
+  setWorld(world) {
+    this.world = world;
+    this.computeOffset();
+  }
+
+  // ---- Преобразования координат ------------------------
+  gridToScreen(x, y, z = 0) {
+    return {
+      x: this.ox + (x - y) * (TW / 2),
+      y: this.oy + (x + y) * (TH / 2) - z,
+    };
+  }
+
+  screenToGrid(sx, sy) {
+    const u = (sx - this.ox) / (TW / 2); // = x - y
+    const v = (sy - this.oy) / (TH / 2); // = x + y
+    let x = (u + v) / 2;
+    let y = (v - u) / 2;
+    x = Math.round(x);
+    y = Math.round(y);
+    // Поправка: иногда точнее ближайшая из соседних клеток
+    if (this.world) {
+      let best = { x, y, d: Infinity };
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          const t = this.world.get(nx, ny);
+          if (!t) continue;
+          const p = this.gridToScreen(nx, ny, 0);
+          const d = (p.x - sx) ** 2 + (p.y - sy) ** 2;
+          if (d < best.d) best = { x: nx, y: ny, d };
+        }
+      }
+      return best;
+    }
+    return { x, y };
+  }
+
+  // ---- Цели: подсветка хода -----------------------------
+  highlightMove(actor) {
+    this.moveTiles = [];
+    this.spellTiles = [];
+    if (!actor) return;
+    const reach = actor.movePerAp;
+    // BFS по проходимым клеткам
+    const seen = new Set();
+    const queue = [{ x: actor.x, y: actor.y, d: 0 }];
+    seen.add(`${actor.x},${actor.y}`);
+    while (queue.length) {
+      const cur = queue.shift();
+      if (cur.d > 0) this.moveTiles.push(this.world.get(cur.x, cur.y));
+      if (cur.d >= reach) continue;
+      for (const n of this.world.walkableNeighbors(cur.x, cur.y)) {
+        const k = `${n.x},${n.y}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        queue.push({ x: n.x, y: n.y, d: cur.d + 1 });
+      }
+    }
+  }
+
+  // ---- Цели: подсветка заклинания ---------------------
+  setTargeting(spell) {
+    this.targeting = spell;
+    this.moveTiles = [];
+    this.spellTiles = [];
+    const actor = this.cb.getPlayer();
+    if (!spell || !actor) { this.refresh(); return; }
+    const range = spell.range ?? 4;
+    for (let y = 0; y < this.world.h; y++) {
+      for (let x = 0; x < this.world.w; x++) {
+        const t = this.world.get(x, y);
+        if (!t) continue;
+        const d = Math.max(Math.abs(x - actor.x), Math.abs(y - actor.y));
+        if (d === 0 && spell.shape !== 'self') continue;
+        if (d > range) continue;
+        // Форма: линия — любая клетка в пределах прямой; конус; зона — любая; self — только себя
+        if (spell.shape === 'self') { if (d === 0) this.spellTiles.push(t); continue; }
+        if (spell.shape === 'point' || spell.shape === 'zone') { this.spellTiles.push(t); continue; }
+        if (spell.shape === 'line') {
+          if (this.inLine(actor, t, spell.length ?? 99)) this.spellTiles.push(t);
+        } else if (spell.shape === 'cone') {
+          const ang = this.angleBetween(actor, t);
+          if (Math.abs(ang) <= (spell.angle ?? 90) / 2) this.spellTiles.push(t);
+        }
+      }
+    }
+    this.refresh();
+  }
+
+  inLine(a, t, maxLen) {
+    const tiles = this.world.lineTiles(a.x, a.y, t.x, t.y);
+    return tiles.length <= maxLen + 1 && tiles.some((x) => x.x === t.x && x.y === t.y);
+  }
+
+  angleBetween(a, t) {
+    const dx = t.x - a.x, dy = t.y - a.y;
+    // направление в системе 8-условий (0 = север = вверх по карте)
+    let deg = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360; // 0=север
+    if (deg > 180) deg -= 360;
+    return deg;
+  }
+
+  refresh() {
+    const actor = this.cb.getPlayer();
+    if (!this.targeting && actor) this.highlightMove(actor);
+    this.cb.renderSpells?.(actor);
+  }
+
+  clearTargeting() {
+    this.targeting = null;
+    this.spellTiles = [];
+    this.refresh();
+  }
+
+  // ---- Эффекты ------------------------------------------
+  floatDamage(actor, dmg, el) {
+    const p = this.gridToScreen(actor.x, actor.y, 44);
+    this.floats.push({ x: p.x, y: p.y, text: String(dmg), el: el || 'physical', life: 1 });
+  }
+
+  flashActor(actor, el) {
+    this.effects.push({ kind: 'flash', x: actor.x, y: actor.y, el: el || 'physical', life: 1 });
+  }
+
+  flashStatus(actor, status) {
+    this.effects.push({ kind: 'status', x: actor.x, y: actor.y, el: ELEMENTS[status]?.color || '#fff', life: 1 });
+  }
+
+  flashCombo(x, y, color) {
+    this.comboFlash.push({ x, y, color, life: 1 });
+    this.effects.push({ kind: 'boom', x, y, color, life: 1 });
+  }
+
+  castEffect(actor, spell, tx, ty, tiles) {
+    const el = spell.element;
+    const color = ELEMENTS[el]?.color || '#fff';
+    if (spell.shape === 'line') {
+      this.effects.push({ kind: 'beam', x: actor.x, y: actor.y, tx, ty, color, life: 1, el });
+    } else if (spell.shape === 'zone') {
+      this.effects.push({ kind: 'burst', x: tx, y: ty, color, life: 1, radius: spell.radius ?? 2, el });
+    } else {
+      this.effects.push({ kind: 'burst', x: tx, y: ty, color, life: 1, radius: 1, el });
+    }
+  }
+
+  onActorDeath(a) {
+    this.effects.push({ kind: 'death', x: a.x, y: a.y, color: a.color, life: 1 });
+  }
+
+  // ---- Отрисовка ----------------------------------------
+  start() {
+    if (this.running) return;
+    this.running = true;
+    const loop = () => {
+      if (!this.running) return;
+      this.update(1 / 60);
+      this.render();
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  update(dt) {
+    this.time += dt;
+    for (const e of this.effects) e.life -= dt * 2.2;
+    for (const f of this.floats) { f.life -= dt * 1.1; f.y -= dt * 40; }
+    for (const c of this.comboFlash) c.life -= dt * 1.8;
+    this.effects = this.effects.filter((e) => e.life > 0);
+    this.floats = this.floats.filter((f) => f.life > 0);
+    this.comboFlash = this.comboFlash.filter((c) => c.life > 0);
+  }
+
+  render() {
+    const ctx = this.ctx;
+    if (!this.world) return;
+    ctx.clearRect(0, 0, this.w, this.h);
+
+    // Фон
+    const bg = ctx.createLinearGradient(0, 0, 0, this.h);
+    bg.addColorStop(0, '#0e1220');
+    bg.addColorStop(1, '#161c2e');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, this.w, this.h);
+
+    // 1) Все основные ромбы (полупрозрачные, для теней)
+    for (let y = 0; y < this.world.h; y++) {
+      for (let x = 0; x < this.world.w; x++) {
+        const t = this.world.get(x, y);
+        this.drawGround(t);
+      }
+    }
+
+    // 2) Подсветка клеток (ход + заклинание)
+    for (const t of this.moveTiles) this.drawHighlight(t, '#66ff99', 0.16);
+    for (const t of this.spellTiles) this.drawHighlight(t, this.targetingColor(), 0.28, true);
+
+    // 3) Поля (вода, нефть, огонь...) — над землёй
+    this.drawFields();
+
+    // 4) Высоты (ящики, камни, кристаллы) и актёры — по порядку глубины
+    const items = [];
+    for (let y = 0; y < this.world.h; y++) {
+      for (let x = 0; x < this.world.w; x++) {
+        const t = this.world.get(x, y);
+        if ((t.tile?.height || 0) > 0 && !t.destroyed) items.push({ d: x + y, kind: 'tile', t });
+      }
+    }
+    for (const a of this.world.allActors()) {
+      items.push({ d: a.x + a.y + 0.5, kind: 'actor', a });
+    }
+    items.sort((a, b) => a.d - b.d);
+    for (const it of items) {
+      if (it.kind === 'tile') this.drawTile3D(it.t);
+      else this.drawActor(it.a);
+    }
+
+    // 5) Эффекты
+    for (const e of this.effects) this.drawEffect(e);
+    for (const c of this.comboFlash) this.drawComboFlash(c);
+    for (const f of this.floats) this.drawFloat(f);
+
+    // 6) Ховёр
+    if (this.hover) this.drawHover(this.hover);
+
+    // 7) Окна инфо (HP/AP) — в DOM отдельно
+  }
+
+  targetingColor() {
+    const el = this.targeting?.element;
+    return ELEMENTS[el]?.glow || '#ffffff';
+  }
+
+  drawGround(t) {
+    if (!t || t.destroyed) return;
+    const p = this.gridToScreen(t.x, t.y, 0);
+    const tile = t.tile;
+    ctx.beginPath();
+    this.diamondPath(p.x, p.y);
+    ctx.fillStyle = tile.color;
+    ctx.fill();
+    // Приглушённые соседние тени
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y + TH / 2);
+    ctx.lineTo(p.x + TW / 2, p.y + TH / 2);
+    ctx.lineTo(p.x + TW / 2, p.y + TH);
+    ctx.lineTo(p.x, p.y + TH);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  diamondPath(x, y) {
+    ctx.moveTo(x, y - TH / 2);
+    ctx.lineTo(x + TW / 2, y);
+    ctx.lineTo(x, y + TH / 2);
+    ctx.lineTo(x - TW / 2, y);
+    ctx.closePath();
+  }
+
+  drawHighlight(t, color, alpha, ring = false) {
+    const p = this.gridToScreen(t.x, t.y, 0);
+    ctx.globalAlpha = alpha;
+    if (ring) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      this.diamondPath(p.x, p.y);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = color;
+      this.diamondPath(p.x, p.y);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawFields() {
+    for (let y = 0; y < this.world.h; y++) {
+      for (let x = 0; x < this.world.w; x++) {
+        const t = this.world.get(x, y);
+        if (!t?.field) continue;
+        const p = this.gridToScreen(t.x, t.y, 0);
+        const el = ELEMENTS[t.field.el];
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 3 + x + y);
+        ctx.globalAlpha = t.field.el === 'fire' ? (0.35 + pulse * 0.25) : 0.45;
+        ctx.fillStyle = el?.color || '#888';
+        this.diamondPath(p.x, p.y);
+        ctx.fill();
+        // Искры над огнём
+        if (t.field.el === 'fire' && Math.random() < 0.3) {
+          ctx.globalAlpha = 0.6;
+          ctx.fillStyle = el.glow;
+          ctx.fillRect(p.x + (Math.random() - 0.5) * 20, p.y - 18 - Math.random() * 10, 2, 2);
+        }
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  drawTile3D(t) {
+    const tile = t.tile;
+    const h = tile.height || 0;
+    const p = this.gridToScreen(t.x, t.y, h);
+    const base = this.gridToScreen(t.x, t.y, 0);
+    // боковая грань
+    ctx.fillStyle = this.shade(tile.color, -0.35);
+    ctx.beginPath();
+    ctx.moveTo(base.x, base.y + TH / 2);
+    ctx.lineTo(base.x + TW / 2, base.y);
+    ctx.lineTo(p.x + TW / 2, p.y);
+    ctx.lineTo(p.x, p.y + TH / 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = this.shade(tile.color, -0.2);
+    ctx.beginPath();
+    ctx.moveTo(base.x, base.y + TH / 2);
+    ctx.lineTo(base.x - TW / 2, base.y);
+    ctx.lineTo(p.x - TW / 2, p.y);
+    ctx.lineTo(p.x, p.y + TH / 2);
+    ctx.closePath();
+    ctx.fill();
+    // верхняя грань
+    ctx.fillStyle = tile.color;
+    ctx.beginPath();
+    this.diamondPath(p.x, p.y);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // хрупкое: показываем трещины/урон
+    if (tile.destructible && t.hp !== undefined && t.hp < (tile.hp || 1)) {
+      ctx.strokeStyle = 'rgba(255,80,40,0.7)';
+      ctx.beginPath();
+      ctx.moveTo(p.x - 10, p.y - 6);
+      ctx.lineTo(p.x + 4, p.y + 2);
+      ctx.lineTo(p.x - 6, p.y + 10);
+      ctx.stroke();
+    }
+  }
+
+  drawActor(a) {
+    const p = this.gridToScreen(a.x, a.y, 0);
+    const bob = Math.sin(this.time * 2 + a.anim.bob) * 1.5;
+    const hurt = a.anim.hurt;
+    if (hurt > 0) a.anim.hurt = Math.max(0, hurt - 0.05);
+
+    // тень
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + TH / 4, 16 * a.size, 7 * a.size, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const bx = p.x;
+    const by = p.y - 20 - bob;
+    const s = 14 * a.size;
+
+    // тело (закруглённый прямоугольник)
+    ctx.fillStyle = hurt > 0 ? '#ff6b6b' : a.color;
+    this.roundRect(bx - s * 0.8, by - s, s * 1.6, s * 2.2, 6);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // голова
+    ctx.fillStyle = this.shade(a.color, 0.25);
+    ctx.beginPath();
+    ctx.arc(bx, by - s - 4, s * 0.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // игрок — подсветка ореолом
+    if (a.isPlayer) {
+      ctx.strokeStyle = 'rgba(255,255,180,0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(bx, by - s - 4, s * 0.85, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // полоса HP
+    const barW = 30, barX = bx - barW / 2, barY = by - s * 2.6;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(barX - 1, barY - 1, barW + 2, 5);
+    ctx.fillStyle = '#3a0d0d';
+    ctx.fillRect(barX, barY, barW, 3);
+    ctx.fillStyle = a.hp / a.maxHp > 0.4 ? '#5fd35f' : '#e05a3a';
+    ctx.fillRect(barX, barY, barW * (a.hp / a.maxHp), 3);
+
+    // уровни/станы
+    if (a.statuses.size) {
+      let ix = barX;
+      for (const k of a.statuses.keys()) {
+        const col = ELEMENTS[k]?.color || '#fff';
+        ctx.fillStyle = col;
+        ctx.fillRect(ix, barY - 6, 5, 4);
+        ix += 6;
+      }
+    }
+
+    // имя и уровень (только для игрока / при наведении)
+    if (a.isPlayer || this.hover?.x === a.x && this.hover?.y === a.y) {
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.font = '10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${a.name} Lv${a.level}`, bx, barY - 10);
+    }
+
+    // очки действий
+    if (a.isPlayer && a.ap !== undefined) {
+      ctx.fillStyle = 'rgba(255,255,255,0.25)';
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.arc(bx - 16 + i * 10, by + 2, 3, 0, Math.PI * 2);
+        ctx.fillStyle = i < a.ap ? '#ffd24a' : 'rgba(255,255,255,0.15)';
+        ctx.fill();
+      }
+    }
+  }
+
+  roundRect(x, y, w, h, r) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  shade(hex, amt) {
+    const c = hex.replace('#', '');
+    const num = parseInt(c.length === 3 ? c.split('').map((x) => x + x).join('') : c, 16);
+    let r = (num >> 16) & 255, g = (num >> 8) & 255, b = num & 255;
+    if (amt > 0) { r += (255 - r) * amt; g += (255 - g) * amt; b += (255 - b) * amt; }
+    else { r *= (1 + amt); g *= (1 + amt); b *= (1 + amt); }
+    return `rgb(${r | 0},${g | 0},${b | 0})`;
+  }
+
+  drawEffect(e) {
+    const p = this.gridToScreen(e.x, e.y, 0);
+    const ctx = this.ctx;
+    ctx.globalAlpha = Math.max(0, e.life);
+    if (e.kind === 'flash') {
+      ctx.fillStyle = ELEMENTS[e.el]?.glow || '#ff6b6b';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 14, 22 * (1.2 - e.life * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (e.kind === 'status') {
+      ctx.strokeStyle = e.el;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 18, 16, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (e.kind === 'burst') {
+      const r = (e.radius || 1) * (TW / 2) * (1.2 - e.life);
+      ctx.fillStyle = e.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 10, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 10, r * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (e.kind === 'beam') {
+      const a = this.gridToScreen(e.x, e.y, 0);
+      const b = this.gridToScreen(e.tx, e.ty, 0);
+      ctx.strokeStyle = e.color;
+      ctx.lineWidth = 6 * e.life;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y - 14);
+      // зазубренная линия молнии/огня
+      let cx = a.x, cy = a.y - 14;
+      ctx.lineTo(cx, cy);
+      const steps = 8;
+      for (let i = 1; i <= steps; i++) {
+        cx = a.x + (b.x - a.x) * (i / steps) + (Math.random() - 0.5) * 18;
+        cy = a.y + (b.y - a.y) * (i / steps) - 14 + (Math.random() - 0.5) * 10;
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    } else if (e.kind === 'death') {
+      ctx.fillStyle = e.color;
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const rr = (1 - e.life) * 26;
+        ctx.beginPath();
+        ctx.arc(p.x + Math.cos(ang) * rr, p.y - 14 + Math.sin(ang) * rr * 0.4, 3 * e.life, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawComboFlash(c) {
+    const p = this.gridToScreen(c.x, c.y, 0);
+    const ctx = this.ctx;
+    ctx.globalAlpha = Math.max(0, c.life) * 0.9;
+    ctx.strokeStyle = c.color;
+    ctx.lineWidth = 4 * c.life;
+    this.diamondPath(p.x, p.y);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  drawFloat(f) {
+    const ctx = this.ctx;
+    ctx.globalAlpha = Math.max(0, Math.min(1, f.life * 1.5));
+    ctx.fillStyle = ELEMENTS[f.el]?.color || '#fff';
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.lineWidth = 3;
+    ctx.strokeText(f.text, f.x, f.y);
+    ctx.fillText(f.text, f.x, f.y);
+    ctx.globalAlpha = 1;
+  }
+
+  drawHover(t) {
+    if (!t) return;
+    const p = this.gridToScreen(t.x, t.y, 0);
+    const ctx = this.ctx;
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = 2;
+    this.diamondPath(p.x, p.y);
+    ctx.stroke();
+    // инфо о клетке
+    const label = this.cellLabel(t);
+    if (label) {
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      const w = ctx.measureText(label).width;
+      this.roundRect(p.x - 40, p.y - TH / 2 - 26, 80, 18, 4);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, p.x, p.y - TH / 2 - 13);
+    }
+  }
+
+  cellLabel(t) {
+    const parts = [];
+    if (t.tile?.name) parts.push(t.tile.name);
+    if (t.field) parts.push(ELEMENTS[t.field.el]?.name || t.field.el);
+    return parts.join(' · ');
+  }
+
+  // ---- Ввод --------------------------------------------
+  bind() {
+    this.canvas.addEventListener('mousemove', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      this.lastMouse = { x: sx, y: sy };
+      this.hover = this.screenToGrid(sx, sy);
+    });
+    this.canvas.addEventListener('mouseleave', () => { this.hover = null; });
+    this.canvas.addEventListener('click', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const g = this.screenToGrid(e.clientX - rect.left, e.clientY - rect.top);
+      if (g) this.cb.onClick(g.x, g.y);
+    });
+    window.addEventListener('resize', () => { this.resize(); });
+  }
+
+  // ---- DOM-панели ---------------------------------------
+  toast(msg) {
+    const el = this.els.toast;
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+  }
+
+  renderLog() {
+    const el = this.els.log;
+    if (!el) return;
+    const items = this.cb.getLog().slice(-40).reverse();
+    el.innerHTML = items.map((l) => `<div class="log-line log-${l.kind}">${this.esc(l.text)}</div>`).join('');
+  }
+
+  renderHero(hero) {
+    const el = this.els.hero;
+    if (!el || !hero) return;
+    const cls = this.cb.getClassName();
+    el.innerHTML = `
+      <div class="hero-name">${this.esc(hero.name)} <span class="lv">Lv ${hero.level}</span></div>
+      <div class="bar"><div class="bar-fill hp" style="width:${(hero.hp / hero.maxHp) * 100}%">${hero.hp}/${hero.maxHp}</div></div>
+      <div class="bar"><div class="bar-fill mp" style="width:${hero.maxMp ? (hero.mp / hero.maxMp) * 100 : 0}%">${hero.mp}/${hero.maxMp}</div></div>
+      <div class="bar"><div class="bar-fill xp" style="width:${(hero.xp / hero.xpToNext()) * 100}%">Опыт ${hero.xp}/${hero.xpToNext()}</div></div>
+      <div class="stats">
+        <span>Сила ${hero.str}</span><span>Ловк ${hero.dex}</span><span>Инт ${hero.int}</span>
+        <span>Броня ${hero.armor}</span>
+      </div>
+      <div class="ap">Действия: ${hero.ap}/3</div>
+      <div class="class-tag">${this.esc(cls)}</div>
+    `;
+  }
+
+  renderSpells(hero) {
+    const el = this.els.spells;
+    if (!el || !hero) return;
+    const items = hero.spells.map((id) => {
+      const s = this.cb.getSpell(id);
+      const active = this.cb.getSelectedSpell() === id;
+      const dis = hero.mp < s.mp;
+      return `<button class="spell ${active ? 'active' : ''} ${dis ? 'dis' : ''}" data-spell="${id}" title="${this.esc(s.desc)}">
+        <span class="spell-dot" style="background:${this.cb.elementColor(s.element)}"></span>
+        <span class="spell-name">${this.esc(s.name)}</span>
+        <span class="spell-cost">${s.ap}АП/${s.mp}М</span>
+      </button>`;
+    }).join('');
+    el.innerHTML = items || '<div class="empty">Нет заклинаний</div>';
+    el.querySelectorAll('button[data-spell]').forEach((b) => {
+      b.addEventListener('click', () => this.cb.onSpell(b.dataset.spell));
+    });
+  }
+
+  setDMStatus(status) {
+    const el = this.els.dmStatus;
+    if (!el) return;
+    const map = {
+      idle: 'ожидание', thinking: 'думает…', online: 'LLM', offline: 'сценарный', scripted: 'сценарный',
+    };
+    el.textContent = `Мастер: ${map[status] || status}`;
+    el.className = `dm-status ${status}`;
+  }
+
+  addDMMessage(text, source) {
+    const el = this.els.dmChat;
+    if (!el) return;
+    const div = document.createElement('div');
+    div.className = `dm-msg dm-${source}`;
+    div.textContent = text;
+    el.appendChild(div);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  esc(s) {
+    return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  }
+}
