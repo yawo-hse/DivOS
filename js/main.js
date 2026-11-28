@@ -5,6 +5,7 @@ import { World } from './world.js';
 import { Combat } from './combat.js';
 import { DM } from './dm.js';
 import { UI } from './ui.js';
+import { AudioEngine } from './audio.js';
 import { createHero, createCreature } from './actors.js';
 import { SPELLS, CLASSES, ELEMENTS, STARTER_MAP } from './config.js';
 
@@ -44,7 +45,14 @@ class Game {
     this.combat = new Combat(null, this.ui);
     this.dm = new DM(null, this.combat, this.ui);
 
+    this.audio = new AudioEngine();
+    this.combat.audio = this.audio;
+
     this.ui.bind();
+    // Звук требует жест пользователя — разблокируем при первом взаимодействии
+    const unlock = () => this.audio.unlock();
+    document.addEventListener('pointerdown', unlock, { once: true });
+    document.addEventListener('keydown', unlock, { once: true });
     this.ui.setDMStatus('idle');
     this.bindPanel();
     this.showClassSelect();
@@ -110,6 +118,7 @@ class Game {
     }
 
     this.ui.addDMMessage('Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.', 'script');
+    this.audio.voice('intro');
   }
 
   // ---- Обновление DOM ---------------------------------
@@ -149,6 +158,7 @@ class Game {
     document.getElementById('btnSettings').onclick = () => this.showSettings();
     document.getElementById('btnRestart').onclick = () => location.reload();
     document.getElementById('btnHelp').onclick = () => this.showHelp();
+    document.getElementById('btnMute').onclick = () => this.toggleMute();
 
     document.getElementById('dmInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -225,6 +235,14 @@ class Game {
     if (this.hero.ap <= 0) this.endPlayerTurn();
   }
 
+  // ---- Звук: переключение громкости -------------------
+  toggleMute() {
+    this.audio.muted = !this.audio.muted;
+    this.audio.setMuted(this.audio.muted);
+    const b = document.getElementById('btnMute');
+    if (b) b.textContent = this.audio.muted ? '🔇' : '🔊';
+  }
+
   // ---- Вопрос мастеру ----------------------------------
   async askDM(text) {
     if (this.combat.busy) { this.ui.toast('Подождите конца раунда'); return; }
@@ -233,6 +251,7 @@ class Game {
     try {
       const res = await this.dm.runRound(this.hero, text);
       this.ui.addDMMessage(res.narration, res.source);
+      this.audio.voiceForNarration(res.narration);
       this.syncUI();
     } catch (e) {
       this.ui.addDMMessage('Мастер не ответил: ' + e.message, 'script');
@@ -252,6 +271,7 @@ class Game {
     try {
       const res = await this.dm.runRound(this.hero);
       this.ui.addDMMessage(res.narration, res.source);
+      this.audio.voiceForNarration(res.narration);
     } catch (e) {
       this.ui.addDMMessage('Мастер не ответил: ' + e.message, 'script');
     }
@@ -285,6 +305,7 @@ class Game {
     const overlay = document.getElementById('overOverlay');
     const hero = this.hero;
     const win = !hero.isDead;
+    this.audio.voice(win ? 'victory' : 'defeat');
     overlay.querySelector('.over-title').textContent = win ? 'Победа!' : 'Ты погиб.';
     overlay.querySelector('.over-text').textContent = win
       ? `Ты победил на поле боя на ${this.combat.turn}-м раунде.`

@@ -13,6 +13,7 @@ export class Combat {
     this.busy = false; // блокируем ввод, пока идёт анимация/ход ИИ
     this.log = [];
     this.over = false;
+    this.audio = null; // звуковой engine (AudioEngine)
   }
 
   addLog(text, kind = '') {
@@ -23,6 +24,7 @@ export class Combat {
 
   // ---- Начало раунда -----------------------------------
   startTurn(actor) {
+    if (actor.isPlayer) this.audio?.sfx('turn');
     actor.mp = actor.maxMp;
     const dmg = actor.tickStatuses(1);
     for (const d of dmg) {
@@ -90,6 +92,7 @@ export class Combat {
   doAttack(actor, target) {
     const dmg = computeDamage(actor.attack + actor.str, 'physical', target, 1);
     target.takeDamage(dmg, { el: 'physical', source: 'attack', name: actor.name });
+    this.audio?.sfx('hit');
     actor.facing = actor.facingTo(target.x, target.y);
     actor.anim.act = 1;
     this.ui?.flashActor(target, 'physical');
@@ -117,6 +120,7 @@ export class Combat {
     actor.mp -= spell.mp;
     actor.facing = actor.facingTo(tx, ty);
     actor.anim.act = 1;
+    this.audio?.spellSfx(spell);
     this.selectedSpell = null;
     this.ui?.setTargeting(null);
     this.busy = true;
@@ -140,6 +144,8 @@ export class Combat {
         comboFired = res.combo;
         this.addLog(`Комбинация: ${comboFired.name}`, 'combo');
         this.ui?.flashCombo(t.x, t.y, comboFired.color);
+        this.audio?.sfx(comboFired.explode ? 'explosion' : 'combo');
+        this.audio?.voice(comboFired.explode ? 'explosion' : 'combo');
       }
       totalDmg += res.damage.reduce((s, x) => s + x.dmg, 0);
       for (const d of res.damage) this.ui?.floatDamage(d.actor, d.dmg, d.el);
@@ -199,9 +205,11 @@ export class Combat {
         // враг убил врага — опыт не даётся
       } else if (killer) {
         const xp = a.templateData?.xp ?? 10;
-        killer.gainXp(xp);
+        const leveled = killer.gainXp(xp);
+        if (leveled) this.audio?.sfx('levelup');
         this.addLog(`${killer.name} получает ${xp} опыта за ${a.name}`, 'xp');
       }
+      this.audio?.sfx('death');
       this.onEnemyDeath(a);
       this.ui?.onActorDeath?.(a);
       this.world.removeActor(a);
