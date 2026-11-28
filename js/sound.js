@@ -7,7 +7,7 @@
 // =============================================================
 
 // ---- Клипы мастера ---------------------------------------
-const VOICE_FILES = {
+export const VOICE_FILES = {
   intro: 'audio/master/intro.mp3',
   round1: 'audio/master/round1.mp3',
   round2: 'audio/master/round2.mp3',
@@ -25,7 +25,7 @@ const VOICE_FILES = {
   talk6: 'audio/master/talk6.mp3',
 };
 
-const TALK_KEYS = ['talk1', 'talk2', 'talk3', 'talk4', 'talk5', 'talk6'];
+export const TALK_KEYS = ['talk1', 'talk2', 'talk3', 'talk4', 'talk5', 'talk6'];
 
 export class SoundEngine {
   constructor() {
@@ -35,7 +35,7 @@ export class SoundEngine {
     this.muted = false;
     this.voiceReady = false;
     this._voice = null;       // HTMLAudioElement для озвучки мастера
-    this._talkIndex = 0;      // счётчик для цикла talk-клипов
+    this._talkIndex = -1;     // счётчик для цикла talk-клипов (0..5)
   }
 
   // ---- Инициализация (по первому жестy пользователя) -----
@@ -141,8 +141,8 @@ export class SoundEngine {
       return;
     }
     // Нет явной подсказки — берём общий talk-клип, циклично меняя его
-    this._talkIndex += 1;
-    this.voice(TALK_KEYS[this._talkIndex % TALK_KEYS.length]);
+    this._talkIndex = (this._talkIndex + 1) % TALK_KEYS.length;
+    this.voice(TALK_KEYS[this._talkIndex]);
   }
 
   // ---- Синтезаторы SFX ----------------------------------

@@ -2,6 +2,7 @@
 // DivOS — Мастер (DnD-master)
 // 1) LLM-мастер: локальный Ollama / LM Studio / llama.cpp / vLLM
 //    (OpenAI-совместимый эндпоинт). Запрет на вызов через internet.
+import { TALK_KEYS } from './sound.js';
 // 2) Встроенный сценарный мастер — работает без LLM.
 //
 // LLM получает состояние мира и должен вернуть JSON:
@@ -313,7 +314,7 @@ export class DM {
     if (playerText) {
       const reply = SCRIPT_REPLIES(playerText, hero, enemies, this.combat.turn);
       this.combat.addLog(`Мастер: ${reply}`, 'dm');
-      return { narration: reply, source: 'script', executed: 0, skipped: 0, voice: 'talk' };
+      return { narration: reply, source: 'script', executed: 0, skipped: 0, voice: 'talk' + ((this.combat.turn % TALK_KEYS.length) + 1) };
     }
 
     // Случайная нарративная атмосфера
