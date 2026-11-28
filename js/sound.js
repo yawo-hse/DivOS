@@ -1,9 +1,12 @@
 // =============================================================
-// DivOS — звук: звуковые эффекты (Web Audio API) и озвучка мастера
-// Никаких бинарных ассетов для SFX: всё синтезируется в браузере.
-// Головные фразы мастера — предпрогенерированные клипы из audio/master/.
+// DivOS — звук (обновлено с нуля)
+// 1) SFX заклинаний и событий — синтез через Web Audio API (без ассетов)
+// 2) Озвучка мастера — предпрогенерированные клипы из audio/master/.
+//    Выбор клипа идёт по ЯВНОЙ подсказке master.voice (не по ключевым словам),
+//    а для общих реплик мастер циклически перебирает разные talk-клипы.
 // =============================================================
 
+// ---- Клипы мастера ---------------------------------------
 const VOICE_FILES = {
   intro: 'audio/master/intro.mp3',
   round1: 'audio/master/round1.mp3',
@@ -14,19 +17,28 @@ const VOICE_FILES = {
   explosion: 'audio/master/explosion.mp3',
   victory: 'audio/master/victory.mp3',
   defeat: 'audio/master/defeat.mp3',
+  talk1: 'audio/master/talk1.mp3',
+  talk2: 'audio/master/talk2.mp3',
+  talk3: 'audio/master/talk3.mp3',
+  talk4: 'audio/master/talk4.mp3',
+  talk5: 'audio/master/talk5.mp3',
+  talk6: 'audio/master/talk6.mp3',
 };
 
-export class AudioEngine {
+const TALK_KEYS = ['talk1', 'talk2', 'talk3', 'talk4', 'talk5', 'talk6'];
+
+export class SoundEngine {
   constructor() {
     this.ctx = null;
     this.master = null;
     this.noiseBuf = null;
     this.muted = false;
     this.voiceReady = false;
-    this._voice = null; // HTMLAudioElement для озвучки мастера
+    this._voice = null;       // HTMLAudioElement для озвучки мастера
+    this._talkIndex = 0;      // счётчик для цикла talk-клипов
   }
 
-  // ---- Инициализация (по первому жесте пользователя) ----
+  // ---- Инициализация (по первому жестy пользователя) -----
   unlock() {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
@@ -40,12 +52,11 @@ export class AudioEngine {
       this.master.gain.value = 0.55;
       this.master.connect(this.ctx.destination);
       this.noiseBuf = this._makeNoise(2);
-      // Голосовой элемент
       this._voice = new Audio();
       this._voice.preload = 'auto';
       this._voice.volume = 0.9;
       this.voiceReady = true;
-    } catch { /* не поддерживает Web Audio */ }
+    } catch { /* Web Audio не поддерживается */ }
   }
 
   _makeNoise(seconds) {
@@ -62,7 +73,7 @@ export class AudioEngine {
     if (this._voice) this._voice.volume = m ? 0 : 0.9;
   }
 
-  // ---- Звуковые эффекты -----------------------------------
+  // ---- SFX -----------------------------------------------
   sfx(name) {
     if (this.muted || !this.ctx) return;
     const t0 = this.ctx.currentTime;
@@ -71,7 +82,7 @@ export class AudioEngine {
       water: () => this._water(t0),
       lightning: () => this._lightning(t0),
       earth: () => this._earth(t0),
-      air: () => this._air(t0),
+      air: () => this._whoosh(t0, 400, 3000, 0.5),
       poison: () => this._poison(t0),
       oil: () => this._oil(t0),
       ice: () => this._ice(t0),
@@ -90,7 +101,6 @@ export class AudioEngine {
     if (fn) fn();
   }
 
-  // Свойство: звук для заклинания по id/элементу
   spellSfx(spell) {
     const byId = {
       fireball: 'fire', flameWall: 'fire',
@@ -112,7 +122,7 @@ export class AudioEngine {
     this.sfx(name);
   }
 
-  // ---- Голосовые фразы мастера --------------------------
+  // ---- Озвучка мастера ----------------------------------
   voice(key) {
     if (this.muted || !this.voiceReady || !this._voice) return;
     const file = VOICE_FILES[key];
@@ -121,19 +131,18 @@ export class AudioEngine {
     this._voice.play().catch(() => {});
   }
 
-  // Подбор клипа по тексту реплики мастера
-  voiceForNarration(text) {
-    if (!text) return;
-    const t = text.toLowerCase();
-    if (/взрыв|разорвалось|вспых/.test(t)) return this.voice('explosion');
-    if (/комбинация|стихий/.test(t)) return this.voice('combo');
-    if (/победа|одолел|победил|торжеств/.test(t)) return this.voice('victory');
-    if (/пал|погиб|поражение|мёртв/.test(t)) return this.voice('defeat');
-    if (/раунд/.test(t)) {
-      const r = (text.length + Math.floor(Math.random() * 4)) % 4;
-      return this.voice('round' + (r + 1));
+  // Главный вход: проиграть реплику мастера по ЯВной подсказке.
+  // res: { voice?: 'round2' | 'talk' | 'combo' | ..., narration: string }
+  playMaster(res) {
+    if (this.muted || !this.voiceReady || !this._voice || !res) return;
+    const key = res.voice;
+    if (key && VOICE_FILES[key]) {
+      this.voice(key);
+      return;
     }
-    return this.voice('intro');
+    // Нет явной подсказки — берём общий talk-клип, циклично меняя его
+    this._talkIndex += 1;
+    this.voice(TALK_KEYS[this._talkIndex % TALK_KEYS.length]);
   }
 
   // ---- Синтезаторы SFX ----------------------------------
@@ -147,7 +156,6 @@ export class AudioEngine {
   }
 
   _fire(t0) {
-    // Рвущее пламя: шум через линейный фильтр + низкий «붐»
     const dur = 0.5;
     const src = this._noiseSource(t0, dur);
     const f = this.ctx.createBiquadFilter();
@@ -159,7 +167,6 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(0.6, t0 + 0.05);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     src.connect(f).connect(g).connect(this.master);
-    // низкий тон
     const o = this.ctx.createOscillator();
     o.type = 'sine';
     o.frequency.setValueAtTime(120, t0);
@@ -173,12 +180,10 @@ export class AudioEngine {
   }
 
   _water(t0) {
-    // Раздавливающаяся лужа: шум через BandPass с плавным sweep
     const dur = 0.55;
     const src = this._noiseSource(t0, dur);
     const f = this.ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.Q.value = 0.8;
+    f.type = 'bandpass'; f.Q.value = 0.8;
     f.frequency.setValueAtTime(300, t0);
     f.frequency.exponentialRampToValueAtTime(1600, t0 + dur * 0.5);
     f.frequency.exponentialRampToValueAtTime(500, t0 + dur);
@@ -190,7 +195,6 @@ export class AudioEngine {
   }
 
   _lightning(t0) {
-    // Резкий разряд: высокий sawtooth + треск шума
     const dur = 0.3;
     const o = this.ctx.createOscillator();
     o.type = 'sawtooth';
@@ -202,11 +206,9 @@ export class AudioEngine {
     og.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     o.connect(og).connect(this.master);
     o.start(t0); o.stop(t0 + dur);
-    // треск
     const src = this._noiseSource(t0, dur);
     const f = this.ctx.createBiquadFilter();
-    f.type = 'highpass';
-    f.frequency.value = 2000;
+    f.type = 'highpass'; f.frequency.value = 2000;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.25, t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
@@ -214,7 +216,6 @@ export class AudioEngine {
   }
 
   _earth(t0) {
-    // Толстый глухой удар
     const dur = 0.45;
     const o = this.ctx.createOscillator();
     o.type = 'sine';
@@ -235,16 +236,10 @@ export class AudioEngine {
     src.connect(f).connect(ng).connect(this.master);
   }
 
-  _air(t0) {
-    // Ветер/вихрь
-    this._whoosh(t0, 400, 3000, 0.5);
-  }
-
   _whoosh(t0, f0, f1, dur) {
     const src = this._noiseSource(t0, dur);
     const f = this.ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.Q.value = 1.2;
+    f.type = 'bandpass'; f.Q.value = 1.2;
     f.frequency.setValueAtTime(f0, t0);
     f.frequency.exponentialRampToValueAtTime(f1, t0 + dur * 0.6);
     f.frequency.exponentialRampToValueAtTime(f0, t0 + dur);
@@ -256,7 +251,6 @@ export class AudioEngine {
   }
 
   _poison(t0) {
-    // Булькающий яд
     const dur = 0.6;
     const src = this._noiseSource(t0, dur);
     const f = this.ctx.createBiquadFilter();
@@ -271,7 +265,6 @@ export class AudioEngine {
   }
 
   _oil(t0) {
-    // Сquelch нефти
     const dur = 0.3;
     const src = this._noiseSource(t0, dur);
     const f = this.ctx.createBiquadFilter();
@@ -284,7 +277,6 @@ export class AudioEngine {
   }
 
   _ice(t0) {
-    // Ледяной звон
     const dur = 0.4;
     for (let i = 0; i < 3; i++) {
       const o = this.ctx.createOscillator();
@@ -301,7 +293,6 @@ export class AudioEngine {
   }
 
   _arcane(t0) {
-    // Магический звон — синус с гармониками
     const dur = 0.7;
     const o = this.ctx.createOscillator();
     o.type = 'sine';
@@ -344,7 +335,6 @@ export class AudioEngine {
   }
 
   _combo(t0) {
-    // Восходящий плеск + звон
     const o = this.ctx.createOscillator();
     o.type = 'triangle';
     o.frequency.setValueAtTime(440, t0);
@@ -365,7 +355,6 @@ export class AudioEngine {
   }
 
   _explosion(t0) {
-    // Большой взрыв: шум-всплеск + низкий катящийся гул
     const dur = 0.8;
     const src = this._noiseSource(t0, dur);
     const f = this.ctx.createBiquadFilter();
@@ -389,19 +378,15 @@ export class AudioEngine {
   }
 
   _turn(t0) {
-    // Мягкий перезвон начале хода
     this._blip(t0, 587, 0.12);
     this._blip(t0 + 0.12, 880, 0.16);
   }
 
   _levelup(t0) {
-    // Возрастающая арпедия
-    const notes = [523, 659, 784, 1046];
-    notes.forEach((f, i) => this._blip(t0 + i * 0.1, f, 0.18));
+    [523, 659, 784, 1046].forEach((f, i) => this._blip(t0 + i * 0.1, f, 0.18));
   }
 
   _death(t0) {
-    // Спадающий тон
     const dur = 0.6;
     const o = this.ctx.createOscillator();
     o.type = 'sawtooth';
