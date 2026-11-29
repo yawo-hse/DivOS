@@ -111,9 +111,14 @@ export class UI {
   }
 
   rotateBy(dir) {
+    // Отключаем follow до поворота, чтобы anchor-клетка точно держалась,
+    // затем снова включаем follow (с небольшой паузой на «осетривание»).
+    this.view._follow = false;
     this.syncCamera();
     this.view.rotateSteps(dir < 0 ? -1 : 1);
     this._pullCamera();
+    clearTimeout(this._followTimer);
+    this._followTimer = setTimeout(() => { if (this.view) this.view._follow = true; }, 350);
     this.refresh();
   }
 
@@ -276,6 +281,8 @@ export class UI {
   update(dt) {
     this.time += dt;
     if (this._keys.size && this.world) {
+      // Ручной поворот — follow временно отключён.
+      this.view._follow = false;
       let dx = 0, dy = 0;
       for (const k of this._keys) {
         const [kx, ky] = {
@@ -287,6 +294,8 @@ export class UI {
         dx += kx; dy += ky;
       }
       if (dx || dy) this.panBy(dx * this._panSpeed * dt, dy * this._panSpeed * dt);
+    } else {
+      this.view._follow = true;
     }
     for (const e of this.effects) e.life -= dt * 2.2;
     for (const f of this.floats) { f.life -= dt * 1.1; f.rise += dt * 0.55; }
@@ -376,6 +385,8 @@ export class UI {
       this.dragging = true;
       this.dragMode = (e.button === 1 || e.shiftKey) ? 'pan' : 'orbit';
       this._panStart = { x: sx, y: sy };
+      // Ручное перетаскивание — follow временно отключён.
+      this.view._follow = false;
       this.canvas.style.cursor = 'grabbing';
     });
     window.addEventListener('mouseup', (e) => {
@@ -383,6 +394,8 @@ export class UI {
       this.dragging = false;
       this._panStart = null;
       this.dragMode = null;
+      // Отпустили — камера снова следует за героем.
+      this.view._follow = true;
       if (this.canvas) this.canvas.style.cursor = '';
     });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
