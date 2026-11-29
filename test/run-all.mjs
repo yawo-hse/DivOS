@@ -8,6 +8,7 @@ import { execFileSync } from 'child_process';
 const tests = [
   'test/smoke.mjs',
   'test/audio_master.test.mjs',
+  'test/mechanics.test.mjs',
 ];
 
 let failed = 0;
