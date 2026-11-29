@@ -252,19 +252,13 @@ export class World {
     return null;
   }
 
-  // Сброс полей и разрушаемых клеток между раундами
+  // Сброс полей и разрушаемых клеток между раундами.
+  // ВАЖНО: урон для актёров, стоящих на опасных полях, наносится ДО спада
+  // полей — иначе короткие поля (turns=1) удаляются раньше урона и актёр
+  // получает урон только при входе, а не во время пребывания в зоне.
   tickFields() {
     const decayed = [];
-    for (const row of this.tiles) {
-      for (const t of row) {
-        if (t.field) {
-          t.field.turns -= 1;
-          if (t.field.turns <= 0) { t.field = null; decayed.push(t); }
-        }
-        if (t.flash > 0) t.flash -= 0.05;
-      }
-    }
-    // Поле действует сам по себе: урон/DoT для актёров, стоящих на огне/яде
+    // 1) Поле действует сам по себе: урон/DoT для актёров, стоящих на огне/яде
     for (const a of this.actors) {
       if (a.isDead) continue;
       const t = this.get(a.x, a.y);
@@ -276,6 +270,16 @@ export class World {
         if (!a.isDead) applyStatus?.(a, 'burn', 1, 1);
       } else if (f.el === 'poison') {
         applyStatus?.(a, 'poison', 1, 1);
+      }
+    }
+    // 2) Спад полей и разрушаемых клеток
+    for (const row of this.tiles) {
+      for (const t of row) {
+        if (t.field) {
+          t.field.turns -= 1;
+          if (t.field.turns <= 0) { t.field = null; decayed.push(t); }
+        }
+        if (t.flash > 0) t.flash -= 0.05;
       }
     }
     return decayed;

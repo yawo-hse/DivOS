@@ -21,6 +21,8 @@ class Game {
       canvas: document.getElementById('game'),
     };
     this.heroClass = null;
+    this.godMode = false;      // Бог-режим: герой не получает урон
+    this.fullscreen = false;   // Полный экран: только поле игры
     this.setupUI();
   }
 
@@ -88,6 +90,7 @@ class Game {
     // Герой
     this.hero = createHero(this.heroClass, 10, 12);
     this.hero.ap = 3;
+    this.hero.godMode = this.godMode; // сохранить бог-режим после перезапуска
     this.world.addActor(this.hero);
 
     // Враги
@@ -166,6 +169,9 @@ class Game {
     document.getElementById('btnRestart').onclick = () => location.reload();
     document.getElementById('btnHelp').onclick = () => this.showHelp();
     document.getElementById('btnMute').onclick = () => this.toggleMute();
+    document.getElementById('btnGod').onclick = () => this.toggleGodMode();
+    document.getElementById('btnFull').onclick = () => this.toggleFullscreen();
+    document.getElementById('btnFullExit').onclick = () => this.toggleFullscreen();
 
     document.getElementById('dmInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -217,6 +223,8 @@ class Game {
       // Пробел и цифры — игровые хоткеи. В поле мастера они должны печататься.
       if (typing) return;
       if (e.key === ' ') { e.preventDefault(); this.rest(); }
+      if (e.code === 'KeyG' && !e.repeat) { e.preventDefault(); this.toggleGodMode(); return; }
+      if (e.code === 'KeyF' && !e.repeat) { e.preventDefault(); this.toggleFullscreen(); return; }
       const n = parseInt(e.key, 10);
       if (n >= 1 && n <= 9) {
         const id = this.hero?.spells[n - 1];
@@ -253,6 +261,29 @@ class Game {
     this.audio.setMuted(this.audio.muted);
     const b = document.getElementById('btnMute');
     if (b) b.textContent = this.audio.muted ? '🔇' : '🔊';
+  }
+
+  // ---- Бог-режим (для спокойного тестирования) ----------
+  toggleGodMode() {
+    this.godMode = !this.godMode;
+    if (this.hero) this.hero.godMode = this.godMode;
+    if (this.godMode && this.hero) this.hero.hp = this.hero.maxHp;
+    const b = document.getElementById('btnGod');
+    if (b) {
+      b.classList.toggle('active', this.godMode);
+      b.textContent = this.godMode ? 'Бог ⚚' : 'Бог';
+    }
+    this.ui.toast(this.godMode ? 'Бог-режим: включён' : 'Бог-режим: выключен');
+    this.syncUI();
+  }
+
+  // ---- Полный экран: только игровое поле ----------------
+  toggleFullscreen() {
+    this.fullscreen = !this.fullscreen;
+    document.getElementById('app').classList.toggle('fullscreen', this.fullscreen);
+    const b = document.getElementById('btnFull');
+    if (b) b.textContent = this.fullscreen ? '⛶ Полный экран: выход' : '⛶ Полный экран';
+    this.ui.resize();
   }
 
   // ---- Вопрос мастеру ----------------------------------
