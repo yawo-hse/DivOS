@@ -180,6 +180,19 @@ if (freeTarget) {
   console.log('Комбо power:', 'flameWall(1.4) →', dmgA, '| fireball(2.2) →', dmgB, dmgB > dmgA ? 'сильный заклин → больше урона ✔' : 'НЕ ТАК');
 }
 
+// 15) Комбо не запускается заново на каждой клетке формы
+{
+  const w6 = new World(STARTER_MAP);
+  const c6 = new Combat(w6, ui);
+  const h6 = createHero('mage', 10, 12); h6.ap = 3; h6.world = w6; h6.mp = 200;
+  w6.addActor(h6);
+  h6.x = 5; h6.y = 11; // подเส้นией вверх
+  for (let y = 5; y <= 7; y++) w6.setField(w6.get(5, y), { el: 'water', turns: 3, power: 1 });
+  c6.castSpell(h6, SPELLS.lightning, 5, 5); // линия по мокрым клеткам
+  const comboCount = c6.log.filter((l) => l.text.includes('Комбинация')).length;
+  console.log('Комбо на форме:', '«Комбинация» в логе:', comboCount, comboCount === 1 ? '— запущено один раз ✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {
