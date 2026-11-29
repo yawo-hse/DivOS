@@ -185,5 +185,64 @@ console.log('8) makeField');
   check('makeField переносит flags', f2.obscure === true && f2.fireBoost === true);
 }
 
+// ---- 9) Камера: pan, zoom, round-trip, clamp, reset ----
+console.log('9) Камера');
+{
+  const { UI } = await import('../js/ui.js');
+  // Карта 14×20 (1088×544 px) — больше тестового экрана в обе стороны,
+  // чтобы pan/zoom/anchor не сбрасывались клампом-центрированием.
+  const w = new World(STARTER_MAP);
+
+  const canvas = {
+    clientWidth: 500, clientHeight: 400,
+    style: {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 500, height: 400 }),
+    getContext: () => ({ setTransform: () => {} }),
+  };
+  const u = new UI(canvas, {}, { getPlayer: () => null });
+  u.setWorld(w);
+  u.resize();
+
+  // По умолчанию камера на центре и масштаб 1 — совпадает со старым положением.
+  check('по умолчанию zoom = 1', u.zoom === 1);
+  check('по умолчанию camX/camY = 0', u.camX === 0 && u.camY === 0);
+  const p0 = u.gridToScreen(5, 5, 0);
+  check('gridToScreen совпадает с базовым при кам.положении', p0.x === u.baseGridToScreen(5, 5, 0).x);
+
+  // Round-trip: экран → клетка → экран садится на место.
+  const before = u.gridToScreen(7, 3, 0);
+  const back = u.screenToGrid(before.x, before.y);
+  const after = u.gridToScreen(back.x, back.y, 0);
+  check('round-trip screenToGrid→gridToScreen садится на место', Math.abs(after.x - before.x) < 1 && Math.abs(after.y - before.y) < 1);
+
+  // Сдвиг камеры: клетка перемещается на экране.
+  u.panBy(40, -20);
+  const pShift = u.gridToScreen(5, 5, 0);
+  check('panBy сдвигает клетку на экране', Math.abs(pShift.x - (p0.x + 40)) < 1 && Math.abs(pShift.y - (p0.y - 20)) < 1);
+
+  // Зум: при zoom>1 клетка великает.
+  u.resetCamera();
+  const pZoom1 = u.gridToScreen(5, 5, 0);
+  u.zoomBy(2, 400, 300);
+  const pZoom2 = u.gridToScreen(5, 5, 0);
+  check('zoomBy увеличивает клетку (размах)', Math.abs(pZoom2.x - pZoom1.x) > 5);
+  // Точка под курсором при зуме удерживается.
+  const anchor = u.gridToScreen(5, 5, 0);
+  u.zoomBy(0.5, anchor.x, anchor.y);
+  const anchorBack = u.gridToScreen(5, 5, 0);
+  check('зум закрепляет точку под курсором', Math.abs(anchorBack.x - anchor.x) < 1.5 && Math.abs(anchorBack.y - anchor.y) < 1.5);
+
+  // Кламп не уводит карту за экран с большим запасом.
+  u.resetCamera();
+  u.camX = 99999; u.camY = -99999;
+  u.clampCamera();
+  check('clampCamera удерживает camX в пределах', u.camX < 5000 && u.camX > -5000);
+  check('clampCamera удерживает camY в пределах', u.camY < 5000 && u.camY > -5000);
+
+  // Сброс возвращает к исходному положению.
+  u.resetCamera();
+  check('resetCamera возвращает zoom=1 и камеру 0', u.zoom === 1 && u.camX === 0 && u.camY === 0);
+}
+
 console.log(failed === 0 ? '\nТЕСТЫ МЕХАНИК ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);
