@@ -122,5 +122,73 @@ for (const [k, p] of Object.entries(VOICE_FILES)) {
   check(`файл ${k}: ${p}`, existsSync(p));
 }
 
+// 10) SFX заклинаний: Web Audio-синтез и состояние контекста
+console.log('10) Звуки заклинаний (SFX)');
+{
+  const { SoundEngine } = await import('../js/sound.js');
+  const { SPELLS } = await import('../js/config.js');
+
+  function mockParam() {
+    return { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {} };
+  }
+  const chain = () => ({ connect: chain });
+  function makeCtx(state = 'running') {
+    return {
+      state,
+      currentTime: 0.5,
+      sampleRate: 44100,
+      destination: {},
+      resume() { this.state = 'running'; return Promise.resolve(); },
+      createGain: () => ({ gain: mockParam(), connect: chain }),
+      createOscillator: () => ({ type: '', frequency: mockParam(), connect: chain, start() {}, stop() {} }),
+      createBiquadFilter: () => ({ type: '', frequency: mockParam(), Q: { value: 0 }, connect: chain }),
+      createBuffer: (ch, len) => ({ getChannelData: () => new Float32Array(len) }),
+      createBufferSource: () => ({ buffer: null, loop: false, start() {}, stop() {}, connect: chain }),
+    };
+  }
+
+  // Каждый заклин должен маппиться в корректное имя SFX и вызывать sfx без ошибки
+  const eng = new SoundEngine();
+  eng.ctx = makeCtx('running');
+  eng.master = eng.ctx.createGain();
+  eng.noiseBuf = eng.ctx.createBuffer(1, 100, 44100);
+  let lastName = null;
+  eng.sfx = (name) => { lastName = name; };
+  for (const id of Object.keys(SPELLS)) {
+    lastName = null;
+    try { eng.spellSfx(SPELLS[id]); }
+    catch (e) { check(`spellSfx ${id} не бросает`, false); continue; }
+    check(`spellSfx ${id} → имя звука`, typeof lastName === 'string' && lastName.length > 0);
+  }
+
+  // unlock запускает suspended-контекст
+  const e2 = new SoundEngine();
+  const ctx2 = makeCtx('suspended');
+  // переопределяем создание, чтобы вернуть suspended-контекст
+  e2.ctx = null;
+  const origAC = globalThis.AudioContext;
+  const origAudio = globalThis.Audio;
+  const origWindow = globalThis.window;
+  globalThis.window = { AudioContext: function () { return ctx2; } };
+  globalThis.Audio = class { constructor() { this.preload = ''; this.volume = 1; } };
+  try {
+    e2.unlock();
+    check('unlock resume suspended-контекст', ctx2.state === 'running');
+  } finally {
+    globalThis.AudioContext = origAC;
+    globalThis.Audio = origAudio;
+    globalThis.window = origWindow;
+  }
+
+  // sfx сам восстанавливает suspended-контекст
+  const e3 = new SoundEngine();
+  const ctx3 = makeCtx('suspended');
+  e3.ctx = ctx3;
+  e3.master = ctx3.createGain();
+  e3.noiseBuf = ctx3.createBuffer(1, 100, 44100);
+  e3.sfx('fire');
+  check('sfx resume suspended-контекст', ctx3.state === 'running');
+}
+
 console.log(failed === 0 ? '\nТЕСТЫ АУДИО МАСТЕРА ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);

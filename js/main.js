@@ -58,10 +58,12 @@ class Game {
     this.combat.audio = this.audio;
 
     this.ui.bind();
-    // Звук требует жест пользователя — разблокируем при первом взаимодействии
+    // Звук требует жест пользователя. Unlock на каждом жесте — если
+    // AudioContext за suspendился (смена вкладки, autoplay), он восстанавливается,
+    // и звуки заклинаний снова играют.
     const unlock = () => this.audio.unlock();
-    document.addEventListener('pointerdown', unlock, { once: true });
-    document.addEventListener('keydown', unlock, { once: true });
+    document.addEventListener('pointerdown', unlock);
+    document.addEventListener('keydown', unlock);
     this.ui.setDMStatus('idle');
     this.bindPanel();
     this.showClassSelect();

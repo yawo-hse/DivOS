@@ -56,6 +56,10 @@ export class SoundEngine {
       this._voice.preload = 'auto';
       this._voice.volume = 0.9;
       this.voiceReady = true;
+      // Чётко запускаем контекст. В ряде браузеров AudioContext остаётся
+      // suspended (политика autoplay), и синтез SFX (звуки заклинаний)
+      // тогда не играет — звуки «пропадают».
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
     } catch { /* Web Audio не поддерживается */ }
   }
 
@@ -76,6 +80,9 @@ export class SoundEngine {
   // ---- SFX -----------------------------------------------
   sfx(name) {
     if (this.muted || !this.ctx) return;
+    // Если контекст за suspendился (autoplay/смена вкладки), попытаемся
+    // его запустить — иначе звук не прозвучит.
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
     const t0 = this.ctx.currentTime;
     const map = {
       fire: () => this._fire(t0),
