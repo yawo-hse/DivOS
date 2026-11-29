@@ -141,6 +141,11 @@ export class Combat {
         spell, t, t.field, spell.power
       );
       if (res.combo) {
+        if (comboFired) {
+          // Комбо уже запущено на форме — не запускаем заново (не дублируем цепь/лог)
+          t.flash = 1;
+          continue;
+        }
         comboFired = res.combo;
         this.addLog(`Комбинация: ${comboFired.name}`, 'combo');
         this.ui?.flashCombo(t.x, t.y, comboFired.color);
