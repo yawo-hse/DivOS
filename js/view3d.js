@@ -1232,12 +1232,39 @@ export class BoardView {
         this._actors.set(key, group);
       }
       const pos = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
-      const bob = Math.sin(time * 2 + (a.anim?.bob || 0)) * 0.04;
+      const phase = a.anim?.bob || 0;
+      const walking = !!(a._movePath && a._movePath.length >= 2);
+      const act = a.anim?.act || 0;
+      const hurtAmt = a.anim?.hurt || 0;
+      const bob = Math.sin(time * (walking ? 8 : 2) + phase) * (walking ? 0.06 : 0.035);
       const p = this.cellPos(pos.x, pos.y, pos.z || 0);
+
+      // Лицо актёра: mesh смотрит в +Z (юг), facing 0 = север (−Z).
+      const faceYaw = Math.PI - this._facingAngle(a.facing ?? 0);
+      group.rotation.y = faceYaw;
+
+      // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
+      const lunge = act * 0.28;
+      const recoil = hurtAmt * 0.12;
       group.position.set(p.x, p.y + bob, p.z);
+      group.translateZ(lunge - recoil);
+
+      // Конечности: idle / walk / attack.
+      const [legL, legR] = group.userData.legs;
+      const [armL, armR] = group.userData.arms;
+      const swing = walking ? Math.sin(time * 10 + phase) * 0.55 : Math.sin(time * 1.6 + phase) * 0.08;
+      const armAct = act * 1.1;
+      legL.rotation.x = swing;
+      legR.rotation.x = -swing;
+      armL.rotation.x = -swing * 0.85 - armAct * 0.35;
+      armR.rotation.x = swing * 0.85 - armAct * 0.9; // правая рука бьёт вперёд
+      if (group.userData.head) {
+        group.userData.head.position.y = 1.18 + Math.sin(time * 1.8 + phase) * 0.015;
+      }
+
       group.userData.cell = { x: a.x, y: a.y };
       group.userData.key = key;
-      const hurt = flashes.some((f) => f.actor === a);
+      const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
       group.userData.body.material.color.set(hurt ? '#ff6b6b' : (a.color || '#dddddd'));
       group.userData.body.material.emissive?.set(hurt ? '#ff3300' : '#000000');
       const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
@@ -1322,6 +1349,7 @@ export class BoardView {
     group.add(ring);
 
     group.userData.body = body;
+    group.userData.head = head;
     group.userData.legs = [legL, legR];
     group.userData.arms = [armL, armR];
     group.userData.hp = hp;
