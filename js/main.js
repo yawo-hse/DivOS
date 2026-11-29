@@ -49,6 +49,7 @@ class Game {
     this.ui = new UI(canvas, this.els, cb);
     this.ui.endPlayerTurn = () => this.endPlayerTurn();
     this.combat = new Combat(null, this.ui);
+    this.combat.onOutcome = (result) => this.finish(result);
     this.dm = new DM(null, this.combat, this.ui);
 
     this.audio = new SoundEngine();
@@ -293,29 +294,36 @@ class Game {
     for (const e of [...this.world.allActors()]) {
       if (e.isPlayer || e.isDead) continue;
       if (e.dmActed) { e.dmActed = false; e.ap = 0; continue; }
-      if (this.combat.over) break;
       await this.combat.enemyTurn(e);
       this.syncUI();
+      if (this.combat.over) break;
       await this.wait(200);
     }
+    if (this.combat.over) { this.finish(); return; }
 
     // 3) Спад полей
     this.world.tickFields();
+    this.combat.resolveDeaths(this.hero);
+    if (this.combat.over) { this.finish(); return; }
 
     // 4) Новое тур героя
     this.combat.startTurn(this.hero);
+    if (this.combat.over) { this.finish(); return; }
     this.hero.ap = 3;
     this.ui.refresh();
     this.syncUI();
     this.combat.busy = false;
     this.ui.setDMStatus(this.dm.status);
-    if (this.combat.over) this.finish();
   }
 
-  finish() {
+  finish(result) {
+    if (this._finished) return;
+    this._finished = true;
+    this.combat.over = true;
+    this.combat.busy = false;
     const overlay = document.getElementById('overOverlay');
     const hero = this.hero;
-    const win = !hero.isDead;
+    const win = result ? result === 'victory' : !hero.isDead;
     this.audio.voice(win ? 'victory' : 'defeat');
     overlay.querySelector('.over-title').textContent = win ? 'Победа!' : 'Ты погиб.';
     overlay.querySelector('.over-text').textContent = win

@@ -324,5 +324,58 @@ console.log('10) Поля и масштаб отрисовки');
   check('кадр с актерами не падает', u.view.world === u.world);
 }
 
+// ---- 11) Победа, когда не осталось врагов; поражение, когда пал герой ----
+console.log('11) Победа и поражение');
+{
+  function duel() {
+    const w = new World(STARTER_MAP);
+    const c = new Combat(w, ui);
+    const hero = createHero('warrior', 10, 10);
+    const foe = createCreature('goblin', 11, 10);
+    hero.world = w;
+    foe.world = w;
+    w.addActor(hero);
+    w.addActor(foe);
+    return { w, c, hero, foe };
+  }
+  {
+    const { c, hero, foe } = duel();
+    foe.takeDamage(9999);
+    c.resolveDeaths(hero);
+    check('последний враг — победа', c.over && c.outcome === 'victory');
+    check('труп врага убран с поля', !c.world.actors.includes(foe));
+  }
+  {
+    const { c, hero } = duel();
+    hero.takeDamage(9999);
+    c.resolveDeaths(null);
+    check('смерть героя — поражение', c.over && c.outcome === 'defeat');
+  }
+  {
+    const { c, hero, foe } = duel();
+    hero.takeDamage(9999);
+    foe.takeDamage(9999);
+    c.resolveDeaths(hero);
+    check('гибель вместе с последним врагом — поражение', c.outcome === 'defeat');
+  }
+  {
+    const { c, hero, foe } = duel();
+    foe.hp = 1;
+    hero.ap = 2;
+    c.doAttack(hero, foe);
+    check('удар вплотную объявляет победу', c.outcome === 'victory' && foe.isDead);
+  }
+  {
+    const w = new World(STARTER_MAP);
+    const c = new Combat(w, ui);
+    const hero = createHero('mage', 10, 10);
+    hero.world = w;
+    w.addActor(hero);
+    hero.mp = hero.maxMp;
+    c.castSpell(hero, SPELLS.createWater, 10, 9);
+    check('пустая карта без смертей не заканчивает бой', c.over === false);
+  }
+}
+
 console.log(failed === 0 ? '\nТЕСТЫ МЕХАНИК ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);
