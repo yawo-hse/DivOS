@@ -289,25 +289,40 @@ console.log('9) Камера');
   u.rotateBy(1);
   check('четыре поворота возвращают rot=0', u.rot === 0);
 
-  // Исправление: в тактике цель камеры следует за героем — после хода
-  // она не остаётся на дефолтном центре (0,0,0).
-  u.view.follow = {
-    x: 10, y: 8, facing: 0, isPlayer: true,
-    renderPos() { return { x: this.x, y: this.y }; },
-  };
-  u.view._follow = true;
-  u.view.target.set(0, 0, 0); // дефолтный центр
-  u.view.syncCamera();
-  for (let i = 0; i < 20; i++) u.view.syncCamera();
-  const heroCell = u.view.cellPos(10, 8, 0);
-  const distToHero = Math.hypot(u.view.target.x - heroCell.x, u.view.target.z - heroCell.z);
-  check('тактическая камера следует за героем (target ушёл от центра)', distToHero < 0.5);
+  // 稳定方向: через действие (ход/заклинание) камера не меняет направление.
+  // Ловим положение фиксированной клетки на экране — оно не должно меняться.
+  {
+    const hero = makeHero();
+    hero.ap = 3;
+    w.addActor(hero);
+    u.view.follow = hero;
+    u.camMode = 'tactical';
+    u.view.mode = 'tactical';
+    u.rot = 1; u.zoom = 1.5;
+    u.view.target.set(0, 0, 0);
+    u.view.yawDrag = 0.4;
+    u.view.syncCamera();
+    const ref = [5, 5];
+    const before = u.gridToScreen(ref[0], ref[1], 0);
+    // действие: ход героя + синхронизация (как в игре)
+    const ui2 = { toast(){}, refresh(){}, highlightMove(){}, flashActor(){}, floatDamage(){}, flashCombo(){}, flashStatus(){}, castEffect(){}, onActorDeath(){}, endPlayerTurn(){}, renderHero(){}, renderSpells(){}, renderLog(){}, setTargeting(){} };
+    const c = new Combat(w, ui2);
+    c.handleClick(hero.x + 1, hero.y);
+    u.refresh(); u.render();
+    const after = u.gridToScreen(ref[0], ref[1], 0);
+    check('ход: направление камеры не меняется', Math.abs(after.x - before.x) < 0.5 && Math.abs(after.y - before.y) < 0.5);
+    check('ход: поворот/зум сохраняются', u.rot === 1 && Math.abs(u.zoom - 1.5) < 0.01);
 
-  // Ручной перенос отключает follow, чтобы пользователь мог осмотреть карту.
-  u.view._follow = false;
-  const beforePan = { x: u.view.target.x, z: u.view.target.z };
-  u.panBy(0, 5);
-  check('при перетаскивании follow отключён, цель сдвигается', Math.abs(u.view.target.z - beforePan.z) > 0.1);
+    // заклинание тоже не должно менять направление
+    const before2 = u.gridToScreen(ref[0], ref[1], 0);
+    c.selectedSpell = 'fireball';
+    c.handleClick(hero.x, hero.y + 2);
+    u.refresh(); u.render();
+    const after2 = u.gridToScreen(ref[0], ref[1], 0);
+    check('заклинание: направление камеры не меняется', Math.abs(after2.x - before2.x) < 0.5 && Math.abs(after2.y - before2.y) < 0.5);
+    // чистка
+    hero.isDead = true; w.removeActor(hero);
+  }
 }
 
 // ---- 10) Поля стихий своим цветом, зум меняет размер на экране ----
