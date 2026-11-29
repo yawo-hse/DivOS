@@ -82,7 +82,12 @@ export class Combat {
         return;
       }
       if (this.dist(actor, { x, y }) <= actor.movePerAp && this.world.canWalk(x, y) && !this.world.actorAt(x, y)) {
-        this.doMove(actor, x, y);
+        // Путь проверяется — нельзя перескочить препятствие (ящик, стена)
+        if (this.world.findPath(actor.x, actor.y, x, y)) {
+          this.doMove(actor, x, y);
+        } else {
+          this.ui?.toast('Дорога blocked');
+        }
       }
       return;
     }
