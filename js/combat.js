@@ -138,7 +138,7 @@ export class Combat {
       }
       const res = applySpellToTile(
         { world: this.world, combat: this, log: (m) => this.addLog(m, 'spell'), origin: { x: actor.x, y: actor.y } },
-        spell, t, t.field, 1
+        spell, t, t.field, spell.power
       );
       if (res.combo) {
         comboFired = res.combo;
@@ -257,7 +257,7 @@ export class Combat {
           for (const t of tiles) {
             const res = applySpellToTile(
               { world: this.world, combat: this, log: () => {}, origin: { x: actor.x, y: actor.y } },
-              spell, t, t.field, 1
+              spell, t, t.field, spell.power
             );
             if (res.combo) {
               this.addLog(`${actor.name} вызывает комбинацию: ${res.combo.name}`, 'combo');
