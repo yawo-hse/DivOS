@@ -115,4 +115,18 @@ if (freeTarget) {
   console.log('Два «Гоблина»: свободная цель не найдена — проверка пропущена');
 }
 
+// 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
+// Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
+{
+  const w2 = new World(STARTER_MAP);
+  const c2 = new Combat(w2, ui);
+  const h2 = createHero('mage', 10, 12); h2.ap = 3; h2.world = w2; h2.mp = h2.maxMp;
+  w2.addActor(h2);
+  const kbEnemy = createCreature('goblin', 6, 5); kbEnemy.hp = 9999; kbEnemy.maxHp = 9999; kbEnemy.world = w2; w2.addActor(kbEnemy);
+  h2.x = 5; h2.y = 6;
+  w2.setField(w2.get(5, 5), { el: 'oil', turns: 3, power: 1 });
+  c2.castSpell(h2, SPELLS.fireball, 5, 5); // огонь по нефти = Взрыв с aoe
+  console.log('Взрыв knockback:', 'враг на', `(${kbEnemy.x},${kbEnemy.y})`, (kbEnemy.x === 7 && kbEnemy.y === 5) ? 'отлетел на 1 клетку ✔' : `НЕ ТАК (ожидалось 7,5)`);
+}
+
 console.log('\nSMOKE-ТЕСТ ПРОЙДЕН ✔');

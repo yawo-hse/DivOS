@@ -101,20 +101,21 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
     // Цепная молния: бьём ближайших врагов от точки
     hits.push(...chainLightning(ctx, cx, cy, combo.chain, spellPower));
   }
-  if (combo.explode) {
-    // Отбрасывание при взрыве
-    for (const t of zone) {
-      for (const a of world.actorsAt(t.x, t.y)) {
-        if (!a.isDead && !isOrigin(a)) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
-      }
+  // Актёров в зоне собираем один раз — иначе после первого knockback
+  // враг может оказаться на другой клетке зоны и получить отбрасывание вторично
+  const zoneActors = [];
+  for (const t of zone) {
+    for (const a of world.actorsAt(t.x, t.y)) {
+      if (!a.isDead && !isOrigin(a) && !zoneActors.includes(a)) zoneActors.push(a);
     }
   }
-  if (combo.push) {
-    for (const t of zone) {
-      for (const a of world.actorsAt(t.x, t.y)) {
-        if (!a.isDead && !isOrigin(a)) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
-      }
-    }
+  if (combo.explode) {
+    // Отбрасывание при взрыве
+    for (const a of zoneActors) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
+  }
+  // Отбрасывание: взрыв уже отбросил в своём блоке — не дублируем
+  if (combo.push && !combo.explode) {
+    for (const a of zoneActors) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
   }
   // Станы от комбо
   if (combo.statuses) {
