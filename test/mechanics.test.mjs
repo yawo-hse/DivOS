@@ -414,6 +414,49 @@ console.log('9) Камера');
       check('конус не меняет actor.facing', hero.facing === 0);
       hero.isDead = true; w.removeActor(hero);
     }
+
+    // Ходьба: в 1-м/3-м лице камера должна плавно поворачиваться к направлению
+    // хода (ease), а не резко рываться (было: facing ставился мгновенно, yaw
+    // брался напрямую → рывок ~1.36 в первом кадре). Drag пользователя должен
+    // откликаться синхронно (не запаздывать со сглаживанием).
+    {
+      const lookDir = () => {
+        const v = u.view.camera.position.constructor;
+        const f = u.view.camera.getWorldDirection(new v());
+        return { x: f.x, z: f.z };
+      };
+
+      for (const mode of ['first', 'third']) {
+        const hero = makeHero();
+        w.addActor(hero);
+        u.view.follow = hero;
+        u.setCamMode(mode);
+        u.view.syncCamera();
+
+        // ход на восток — полный поворот камеры к востоку ~1.36
+        hero.moveTo(15, 12, w, [{ x: 10, y: 12 }, { x: 15, y: 12 }]);
+        const dir0 = lookDir();
+        u.render();
+        const dir1 = lookDir();
+        const firstShift = Math.hypot(dir1.x - dir0.x, dir1.z - dir0.z);
+        check(`${mode}: ход не рывается в первом кадре (плавно)`, firstShift < 0.6);
+
+        // сойдётся к направлению хода через несколько кадров
+        for (let i = 0; i < 20; i++) u.render();
+        const dirEnd = lookDir();
+        const totalShift = Math.hypot(dirEnd.x - dir0.x, dirEnd.z - dir0.z);
+        check(`${mode}: ход плавно сходится к направлению хода`, totalShift > 1.2);
+
+        // drag откликается синхронно (не запаздывающий ease)
+        const d0 = lookDir();
+        u.view.orbitBy(30, 0);
+        u.render();
+        const d1 = lookDir();
+        check(`${mode}: drag откликается в том же кадре`, Math.hypot(d1.x - d0.x, d1.z - d0.z) > 0.1);
+
+        hero.isDead = true; w.removeActor(hero);
+      }
+    }
   }
 }
 
