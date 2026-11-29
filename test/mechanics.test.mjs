@@ -233,8 +233,10 @@ console.log('9) Камера');
 
   const cells = [[0, 0], [5, 3], [19, 13], [10, 7], [2, 8]];
   for (const rot of [0, 1, 2, 3]) {
-    u.rot = rot;
-    u.zoom = 1;
+    // view — источник истины: напрямую задаём ориентацию (эквивалент нажатия
+    // поворота, но без привязки к центру, чтобы target оставался на (0,0)).
+    u.view.rot = rot;
+    u.view.zoom = 1;
     u.view.yawDrag = 0;
     u.view.target.set(0, 0, 0);
     for (const [x, y] of cells) {
@@ -243,9 +245,9 @@ console.log('9) Камера');
       check(`поворот ${rot * 90}°: (${x},${y}) кликается обратно`, hit.x === x && hit.y === y);
     }
   }
-  u.rot = 0;
+  u.view.rot = 0;
   const corner0 = u.gridToScreen(0, 0, 0);
-  u.rot = 2;
+  u.view.rot = 2;
   const corner180 = u.gridToScreen(0, 0, 0);
   check('180° уводит угол (0,0)', Math.hypot(corner0.x - corner180.x, corner0.y - corner180.y) > 40);
 
@@ -298,7 +300,7 @@ console.log('9) Камера');
     u.view.follow = hero;
     u.camMode = 'tactical';
     u.view.mode = 'tactical';
-    u.rot = 1; u.zoom = 1.5;
+    u.view.rot = 1; u.view.zoom = 1.5;
     u.view.target.set(0, 0, 0);
     u.view.yawDrag = 0.4;
     u.view.syncCamera();
@@ -311,7 +313,7 @@ console.log('9) Камера');
     u.refresh(); u.render();
     const after = u.gridToScreen(ref[0], ref[1], 0);
     check('ход: направление камеры не меняется', Math.abs(after.x - before.x) < 0.5 && Math.abs(after.y - before.y) < 0.5);
-    check('ход: поворот/зум сохраняются', u.rot === 1 && Math.abs(u.zoom - 1.5) < 0.01);
+    check('ход: поворот/зум сохраняются', u.view.rot === 1 && Math.abs(u.view.zoom - 1.5) < 0.01);
 
     // заклинание тоже не должно менять направление
     const before2 = u.gridToScreen(ref[0], ref[1], 0);
@@ -322,6 +324,31 @@ console.log('9) Камера');
     check('заклинание: направление камеры не меняется', Math.abs(after2.x - before2.x) < 0.5 && Math.abs(after2.y - before2.y) < 0.5);
     // чистка
     hero.isDead = true; w.removeActor(hero);
+  }
+
+  // Регрессионные тесты для стабильности ориентации (жалоба: камера «резко
+  // поворачивается после заклинания»). view — источник истины; syncCamera
+  // не должен писать view.rot/view.zoom из зеркального ui.rot/ui.zoom.
+  {
+    u.view.rot = 2;
+    u.view.zoom = 1.2;
+    u.view.yawDrag = 0.3;
+    u.view.target.set(0, 0, 0);
+    u.view.syncCamera();
+    // зеркало устарело (например, не обновилось после входного события)
+    u.rot = 0;
+    u.zoom = 1;
+    u.syncCamera();
+    check('syncCamera не сбрасывает rot из устаревшего ui', u.view.rot === 2);
+    check('syncCamera не сбрасывает zoom из устаревшего ui', Math.abs(u.view.zoom - 1.2) < 0.01);
+    check('syncCamera не сбрасывает yawDrag', Math.abs(u.view.yawDrag - 0.3) < 0.01);
+
+    // поворот не должен обнулять пользовательский угол наклона
+    u.view.rot = 0;
+    u.view.yawDrag = 0.5;
+    u.rotateBy(1);
+    check('поворот не обнуляет угол наклона', Math.abs(u.view.yawDrag - 0.5) < 0.01);
+    check('поворот всё ещё меняет rot', u.view.rot === 1);
   }
 }
 
@@ -353,7 +380,7 @@ console.log('10) Поля и масштаб отрисовки');
   check('у каждой лужи свой маркер', u.view._markers.size === 3);
 
   const near = Math.hypot(u.gridToScreen(0, 0, 0).x - u.gridToScreen(1, 0, 0).x, u.gridToScreen(0, 0, 0).y - u.gridToScreen(1, 0, 0).y);
-  u.zoom = 2;
+  u.view.zoom = 2;
   const far = Math.hypot(u.gridToScreen(0, 0, 0).x - u.gridToScreen(1, 0, 0).x, u.gridToScreen(0, 0, 0).y - u.gridToScreen(1, 0, 0).y);
   check('zoom увеличивает клетки на экране', far > near * 1.5);
   u.render();
