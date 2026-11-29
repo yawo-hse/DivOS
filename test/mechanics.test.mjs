@@ -258,7 +258,7 @@ console.log('9) Камера');
   check('соседние ящики сливаются', crate === u.view.tileMesh(4, 2) && crate === u.view.tileMesh(3, 3));
 
   u.view.follow = {
-    x: 10, y: 8, facing: 0, isPlayer: true,
+    x: 10, y: 8, facing: 0, isPlayer: true, heightM: 1.75,
     renderPos() { return { x: this.x, y: this.y }; },
   };
   u.setCamMode('third');
@@ -267,7 +267,8 @@ console.log('9) Камера');
   const fromShoulder = u.screenToGrid(u.w / 2, u.h / 2);
   check('из третьего лица клик попадает в клетку', !!u.world.get(fromShoulder.x, fromShoulder.y));
   u.setCamMode('first');
-  const eye = u.view.cellPos(10, 8, 1.15);
+  const { eyeHeightM } = await import('../js/scale.js');
+  const eye = u.view.cellPos(10, 8, eyeHeightM(u.view.follow));
   check('первое лицо у глаз героя', u.view.camera.position.distanceTo(eye) < 0.25);
   const ahead = u.screenToGrid(u.w / 2, u.h / 2);
   check('из первого лица взгляд смотрит вперёд по карте', ahead.y < 8 && !!u.world.get(ahead.x, ahead.y));

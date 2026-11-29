@@ -6,9 +6,10 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
-import { STONE_TOP, meshTop } from './world.js';
+import { actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, TILE_TOPS } from './scale.js';
+import { meshTop } from './world.js';
 
-const TILE = 1;
+const TILE = CELL_M;
 
 function tileHeight(t) {
   return meshTop(t);
@@ -676,7 +677,7 @@ export class BoardView {
   }
 
   _syncFirst(who) {
-    const eye = this.cellPos(who.x, who.y, 1.15 + (who.renderPos?.().z || 0));
+    const eye = this.cellPos(who.x, who.y, eyeHeightM(who) + (who.renderPos?.().z || 0));
     const yaw = this._camYaw(who.facing);
     const pitch = Math.max(-0.15, Math.min(0.9, 0.28 + this.pitchDrag));
     const dir = new THREE.Vector3(
@@ -761,9 +762,19 @@ export class BoardView {
     this.syncCamera();
     this.board.updateMatrixWorld(true);
     this._setRay(sx, sy);
+    // В тактике приоритет у плоскости земли — иначе боковины/верхи высоких стен ломают углы карты.
+    if (this.mode === 'tactical') {
+      const groundHit = this.raycaster.ray.intersectPlane(this._ground, this._hit);
+      if (groundHit) return this.worldToCell(groundHit.x, groundHit.z);
+    }
     const solids = [...this._slabs, ...this._actors.values()];
     const hits = this.raycaster.intersectObjects(solids, true);
     for (const hit of hits) {
+      // Боковины высоких стен (2.8 м) иначе дают неверную клетку на углах карты.
+      if (hit.face?.normal) {
+        const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+        if (n.y < 0.55) continue;
+      }
       let o = hit.object;
       while (o && !o.userData.cell && !o.userData.slab && o.parent) o = o.parent;
       if (o?.userData.cell) return { ...o.userData.cell };
@@ -986,16 +997,17 @@ export class BoardView {
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         if (!isStone(x, y)) continue;
-        const p = this.cellPos(x, y, STONE_TOP);
+        const wallTop = TILE_TOPS.STONE;
+        const p = this.cellPos(x, y, wallTop);
         if (corners.has(`${x},${y}`)) {
           const tower = new THREE.Mesh(towerGeo, wallMat);
-          addDeco(tower, p.x, STONE_TOP + 0.2, p.z);
+          addDeco(tower, p.x, wallTop + 0.35, p.z);
           const roof = new THREE.Mesh(roofGeo, roofMat);
-          addDeco(roof, p.x, STONE_TOP + 1.35, p.z);
+          addDeco(roof, p.x, wallTop + 2.0, p.z);
           const torch = new THREE.Mesh(torchGeo, torchMat);
           const inwardX = x === 0 ? 0.55 : -0.55;
           const inwardZ = y === 0 ? 0.55 : -0.55;
-          addDeco(torch, p.x + inwardX, STONE_TOP + 0.55, p.z + inwardZ);
+          addDeco(torch, p.x + inwardX, wallTop + 1.1, p.z + inwardZ);
           continue;
         }
         // Зубцы по внешнему краю: щель между ними читается как бойница
@@ -1259,7 +1271,8 @@ export class BoardView {
       armL.rotation.x = -swing * 0.85 - armAct * 0.35;
       armR.rotation.x = swing * 0.85 - armAct * 0.9; // правая рука бьёт вперёд
       if (group.userData.head) {
-        group.userData.head.position.y = 1.18 + Math.sin(time * 1.8 + phase) * 0.015;
+        const rest = group.userData.headRestY ?? ACTOR_RIG_REF_M * 0.9;
+        group.userData.head.position.y = rest + Math.sin(time * 1.8 + phase) * 0.015;
       }
 
       group.userData.cell = { x: a.x, y: a.y };
@@ -1284,58 +1297,65 @@ export class BoardView {
 
   _makeActor(a) {
     const group = new THREE.Group();
-    const size = a.size || 0.9;
-    group.scale.setScalar(size);
+    const H = actorHeightM(a);
+    const ref = ACTOR_RIG_REF_M;
+    const s = H / ref;
+    group.scale.setScalar(s);
 
-    // Ноги: два цилиндра, чуть уже туловища
-    const legGeo = new THREE.CylinderGeometry(0.08, 0.09, 0.55, 6);
+    const legLen = ref * 0.48;
+    const legSpread = ref * 0.09;
+    const bodyRadius = ref * 0.08;
+    const bodyCyl = ref * 0.22;
+    const torsoY = legLen + bodyRadius + bodyCyl / 2;
+    const shoulderY = legLen + bodyRadius * 2 + bodyCyl * 0.85;
+    const armLen = ref * 0.28;
+    const armSpread = ref * 0.19;
+    const headY = ref * 0.9;
+    const headR = ref * 0.07;
+    const barY = headY + headR + ref * 0.06;
+
+    const legGeo = new THREE.CylinderGeometry(ref * 0.045, ref * 0.05, legLen, 6);
     const legMat = new THREE.MeshLambertMaterial({ color: 0x2a2a3a });
     const legL = new THREE.Mesh(legGeo, legMat);
-    legL.position.set(-0.16, 0.275, 0.05);
+    legL.position.set(-legSpread, legLen / 2, ref * 0.03);
     const legR = new THREE.Mesh(legGeo, legMat);
-    legR.position.set(0.16, 0.275, 0.05);
+    legR.position.set(legSpread, legLen / 2, ref * 0.03);
     group.add(legL, legR);
 
-    // Туловище
     const body = new THREE.Mesh(
-      this._geos.body,
+      new THREE.CapsuleGeometry(bodyRadius, bodyCyl, 4, 8),
       new THREE.MeshLambertMaterial({ color: hexColor(a.color || '#dddddd'), emissive: 0x000000 }),
     );
-    body.position.y = 0.64;
+    body.position.y = torsoY;
     group.add(body);
 
-    // Руки: тонкие цилиндры по бокам туловища (плечи у капсулы ~ y=0.84).
-    // Цилиндр стоит вертикально (по Y). Чтобы руки висели вниз, ротация не нужна.
-    const armGeo = new THREE.CylinderGeometry(0.05, 0.055, 0.5, 6);
+    const armGeo = new THREE.CylinderGeometry(ref * 0.028, ref * 0.031, armLen, 6);
     const armMat = new THREE.MeshLambertMaterial({ color: hexColor(a.color || '#dddddd') });
     const armL = new THREE.Mesh(armGeo, armMat);
-    armL.position.set(-0.33, 0.84 - 0.25, 0.05); // центр руки на уровне плеча минус половина длины
+    armL.position.set(-armSpread, shoulderY - armLen / 2, ref * 0.03);
     const armR = new THREE.Mesh(armGeo, armMat);
-    armR.position.set(0.33, 0.84 - 0.25, 0.05);
+    armR.position.set(armSpread, shoulderY - armLen / 2, ref * 0.03);
     group.add(armL, armR);
 
-    // Голова
     const head = new THREE.Mesh(
-      this._geos.head,
+      new THREE.SphereGeometry(headR, 12, 10),
       new THREE.MeshLambertMaterial({ color: hexColor(a.color || '#dddddd') }),
     );
-    head.position.y = 1.18;
+    head.position.y = headY;
     group.add(head);
 
-    // Полоска спины / брони
     const back = new THREE.Mesh(
-      this._geos.bar,
+      new THREE.BoxGeometry(ref * 0.26, ref * 0.035, ref * 0.045),
       new THREE.MeshLambertMaterial({ color: 0x2a1010 }),
     );
-    back.position.y = 1.48;
+    back.position.y = barY;
     group.add(back);
 
-    // HP-бар
     const hp = new THREE.Mesh(
-      this._geos.bar,
+      new THREE.BoxGeometry(ref * 0.26, ref * 0.035, ref * 0.045),
       new THREE.MeshLambertMaterial({ color: 0x5fd35f }),
     );
-    hp.position.y = 1.48;
+    hp.position.y = barY;
     group.add(hp);
 
     // Кольцо под ногами
@@ -1350,6 +1370,7 @@ export class BoardView {
 
     group.userData.body = body;
     group.userData.head = head;
+    group.userData.headRestY = headY;
     group.userData.legs = [legL, legR];
     group.userData.arms = [armL, armR];
     group.userData.hp = hp;

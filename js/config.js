@@ -2,6 +2,7 @@
 // DivOS — конфигурация игровой системы
 // Элементы, комбинации стихий, заклинания, типы ходов, существа
 // =============================================================
+import { ACTOR_HEIGHT, TILE_STAND, TILE_TOPS } from './scale.js';
 
 // ---- Размер карты и изометрия -------------------------------
 export const MAP_W = 20;
@@ -150,16 +151,16 @@ export function getCombo(a, b) {
 
 // ---- Типы ходов -------------------------------------------
 export const TILES = {
-  FLOOR:  { id: 0, name: 'Земля',   color: '#5d6b47', height: 0,  solid: false },
-  STONE:  { id: 1, name: 'Камень',   color: '#6b6f78', height: 0,  solid: true  },
-  WATER:  { id: 2, name: 'Вода',     color: '#1c5fa8', height: 0,  solid: false, element: 'water' },
-  OIL:    { id: 3, name: 'Нефть',    color: '#33333c', height: 0,  solid: false, element: 'oil'   },
-  CRATE:  { id: 4, name: 'Ящик',     color: '#a9793f', height: 30, solid: true,  destructible: true, hp: 30, flammable: true, element: null },
-  BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', height: 34, solid: true,  destructible: true, hp: 20, flammable: true, element: 'oil', explodes: true },
-  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', height: 18, solid: false, destructible: true, hp: 12, flammable: true, element: null },
-  ICE:    { id: 7, name: 'Лед',      color: '#bfe8ff', height: 0,  solid: false, meltable: true, element: 'ice' },
-  BRIDGE: { id: 8, name: 'Мост',     color: '#8a6a3a', height: 6,  solid: false, destructible: true, hp: 40, element: null },
-  CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', height: 40, solid: true,  element: 'arcane' },
+  FLOOR:  { id: 0, name: 'Земля',    color: '#5d6b47', topM: TILE_TOPS.FLOOR,  solid: false },
+  STONE:  { id: 1, name: 'Камень',   color: '#6b6f78', topM: TILE_TOPS.STONE,   solid: true  },
+  WATER:  { id: 2, name: 'Вода',     color: '#1c5fa8', topM: TILE_TOPS.WATER,   solid: false, element: 'water' },
+  OIL:    { id: 3, name: 'Нефть',    color: '#33333c', topM: TILE_TOPS.OIL,     solid: false, element: 'oil'   },
+  CRATE:  { id: 4, name: 'Ящик',     color: '#a9793f', topM: TILE_TOPS.CRATE,  standM: TILE_STAND.CRATE,  solid: true, jumpable: true, destructible: true, hp: 30, flammable: true, element: null },
+  BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', topM: TILE_TOPS.BARREL, standM: TILE_STAND.BARREL, solid: true, jumpable: true, destructible: true, hp: 20, flammable: true, element: 'oil', explodes: true },
+  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', topM: TILE_TOPS.BUSH,   solid: false, destructible: true, hp: 12, flammable: true, element: null },
+  ICE:    { id: 7, name: 'Лед',      color: '#bfe8ff', topM: TILE_TOPS.ICE,     solid: false, meltable: true, element: 'ice' },
+  BRIDGE: { id: 8, name: 'Мост',     color: '#8a6a3a', topM: TILE_TOPS.BRIDGE, standM: TILE_STAND.BRIDGE, solid: false, destructible: true, hp: 40, element: null },
+  CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', topM: TILE_TOPS.CRYSTAL, standM: TILE_STAND.CRYSTAL, solid: true, jumpable: true, element: 'arcane' },
 };
 
 // ---- Состояния (станы) -----------------------------------
@@ -330,47 +331,47 @@ export const CREATURES = {
   goblin: {
     name: 'Гоблин', hp: 22, mp: 4, str: 3, dex: 3, int: 1,
     ai: 'melee', xp: 12, attack: 5, reach: 1, color: '#7fae4a',
-    spells: [], size: 0.85,
+    spells: [], heightM: ACTOR_HEIGHT.GOBLIN,
   },
   archer: {
     name: 'Стрелка', hp: 18, mp: 6, str: 2, dex: 4, int: 2,
     ai: 'ranged', xp: 14, attack: 4, reach: 4, color: '#b07a3a',
-    spells: [], size: 0.85,
+    spells: [], heightM: ACTOR_HEIGHT.HUMAN,
   },
   brute: {
     name: 'Дикарь', hp: 40, mp: 0, str: 5, dex: 2, int: 1,
     ai: 'melee', xp: 26, attack: 8, reach: 1, color: '#8a5a3a',
-    spells: [], size: 1.0,
+    spells: [], heightM: ACTOR_HEIGHT.BRUTE,
   },
   mage_foe: {
     name: 'Чернокнижник', hp: 26, mp: 18, str: 1, dex: 2, int: 4,
     ai: 'caster', xp: 28, attack: 5, reach: 5, color: '#6a4a8a',
-    spells: ['fireball', 'lightning'], size: 0.9,
+    spells: ['fireball', 'lightning'], heightM: ACTOR_HEIGHT.HUMAN,
   },
   slime: {
     name: 'Слизень', hp: 24, mp: 0, str: 2, dex: 1, int: 0,
     ai: 'melee', xp: 10, attack: 3, reach: 1, color: '#6abf8a',
-    spells: [], size: 0.9, onDeath: { field: 'water', radius: 1 },
+    spells: [], heightM: ACTOR_HEIGHT.SLIME, onDeath: { field: 'water', radius: 1 },
     statuses: ['poison'],
   },
   fire_elemental: {
     name: 'Огненный элементаль', hp: 22, mp: 0, str: 3, dex: 3, int: 3,
     ai: 'melee', xp: 0, attack: 5, reach: 1, color: '#ff6a2b',
-    spells: [], size: 0.88, isSummon: true,
+    spells: [], heightM: ACTOR_HEIGHT.ELEMENTAL, isSummon: true,
     onHitField: { el: 'fire', turns: 2, radius: 0 },
     onDeath: { field: 'fire', radius: 1 },
   },
   water_elemental: {
     name: 'Водяной элементаль', hp: 26, mp: 0, str: 2, dex: 3, int: 3,
     ai: 'melee', xp: 0, attack: 4, reach: 1, color: '#2f8fff',
-    spells: [], size: 0.88, isSummon: true,
+    spells: [], heightM: ACTOR_HEIGHT.ELEMENTAL, isSummon: true,
     onHitField: { el: 'water', turns: 3, radius: 1 },
     onDeath: { field: 'water', radius: 1 },
   },
   poison_elemental: {
     name: 'Ядовитый элементаль', hp: 22, mp: 0, str: 2, dex: 4, int: 3,
     ai: 'melee', xp: 0, attack: 4, reach: 1, color: '#7ee063',
-    spells: [], size: 0.88, isSummon: true,
+    spells: [], heightM: ACTOR_HEIGHT.ELEMENTAL, isSummon: true,
     onHitField: { el: 'poison', turns: 3, radius: 0 },
     onDeath: { field: 'poison', radius: 1 },
   },

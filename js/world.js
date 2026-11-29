@@ -3,26 +3,28 @@
 // =============================================================
 import { MAP_W, MAP_H, TILES, WEATHER, WIND_DIRS } from './config.js';
 import { applyStatus, makeField } from './physics.js';
+import { FLOOR_TOP_M, STONE_TOP_M } from './scale.js';
 
-// Верх клетки в тех же единицах, что BoardView.cellPos (аргумент lift).
-// Картинка берёт meshTop, ноги актёра — footLift. Третью копию формулы не заводи.
-export const STONE_TOP = 1.22;
+// Верх клетки в метрах (BoardView.cellPos lift). meshTop / footLift — единственное место формулы.
+export { STONE_TOP_M as STONE_TOP };
 
 export function meshTop(t) {
-  if (!t || t.destroyed) return 0.16;
+  if (!t || t.destroyed) return FLOOR_TOP_M;
   const tile = t.tile;
-  if (!tile) return 0.16;
-  if (tile === TILES.STONE) return STONE_TOP;
-  if ((tile.height || 0) > 0) return 0.22 + tile.height / 48;
-  if (tile.solid) return 0.42;
-  return 0.16;
+  if (!tile) return FLOOR_TOP_M;
+  if (tile.topM != null) return tile.topM;
+  if (tile.solid) return STONE_TOP_M;
+  return FLOOR_TOP_M;
 }
 
 // Куда ставить ноги. Пол, вода, куст — 0. Ящик, бочка, стена — верх меша.
 export const JUMP_REACH = 2;
 
 export function footLift(t) {
-  if (!t || t.destroyed || !t.tile?.solid) return 0;
+  if (!t || t.destroyed) return 0;
+  const tile = t.tile;
+  if (!tile?.solid) return 0;
+  if (tile.standM != null) return tile.standM;
   return meshTop(t);
 }
 
@@ -97,7 +99,7 @@ export class World {
       const t = this.get(x, y);
       if (!t || t.destroyed || this.actorAt(x, y)) return false;
       if (t.tile === TILES.STONE) return false;
-      return !!t.tile?.solid && (t.tile.height || 0) > 0;
+      return !!t.tile?.jumpable;
     }
     return false;
   }

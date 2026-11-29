@@ -4,6 +4,7 @@
 // =============================================================
 import { STATUSES, CLASSES, CREATURES, SPELLS, LEARN_AT_LEVEL, ELEMENTS } from './config.js';
 import { applyStatus, computeDamage, tickStatuses } from './physics.js';
+import { ACTOR_HEIGHT } from './scale.js';
 import { footLift } from './world.js';
 
 let _id = 0;
@@ -43,7 +44,8 @@ export class Actor {
     this.statuses = new Map();
     this.isDead = false;
     this.facing = opts.facing ?? 0; // 0=север (вверх по карте)
-    this.z = 0; // высота ног, те же единицы, что footLift / cellPos lift
+    this.z = 0; // высота ног (м), как footLift / cellPos lift
+    this.heightM = opts.heightM;
     this.anim = { bob: Math.random() * Math.PI * 2, hurt: 0, act: 0 };
     this.lastAction = '';
     // God-mode: актёр не получает урон и не умирает (для спокойного тестирования).
@@ -245,7 +247,7 @@ export function createHero(clsId, x, y) {
     attack: 4 + cls.str, reach: 1, moveSpeed: 4,
     armor: cls.proficiency === 'physical' ? 6 : 2,
     color: '#d8d8e8', spells: cls.spells, items: cls.startItems,
-    size: 0.95,
+    heightM: ACTOR_HEIGHT.HERO,
   });
   return hero;
 }
@@ -263,7 +265,7 @@ export function createCreature(templateId, x, y, opts = {}) {
     onHitField: t.onHitField ?? null,
     maxHp: t.hp, maxMp: t.mp, str: t.str, dex: t.dex, int: t.int,
     attack: t.attack, reach: t.reach, moveSpeed: 3,
-    color: t.color, ai: t.ai, spells: t.spells, size: t.size,
+    color: t.color, ai: t.ai, spells: t.spells, heightM: t.heightM,
     onDeath: t.onDeath ? () => {} : undefined,
   });
   a.templateData = t;
