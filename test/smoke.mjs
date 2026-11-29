@@ -222,6 +222,23 @@ if (freeTarget) {
   console.log('Вход в грязь:', `slow: ${h7.statuses.has('slow')}`, h7.statuses.has('slow') ? '✔' : 'НЕ ТАК');
 }
 
+// 17) Мана восстанавливается раз в раунд, не каждый ход
+{
+  const w8 = new World(STARTER_MAP);
+  const c8 = new Combat(w8, ui);
+  const h8 = createHero('mage', 10, 12); h8.world = w8; w8.addActor(h8);
+  const e8 = createCreature('mage_foe', 4, 4); e8.world = w8; w8.addActor(e8);
+  h8.mp = 0; e8.mp = 0;
+  c8.startTurn(h8);           // героя —恢复 маны
+  const heroOk = h8.mp === h8.maxMp;
+  c8.startTurn(e8);           // врага — не恢复
+  const enemyNo = e8.mp === 0;
+  h8.mp = 0;
+  c8.startTurn(h8);           // следующий ход героя — снова恢复
+  const heroOk2 = h8.mp === h8.maxMp;
+  console.log('мана:', 'герой恢复:', heroOk, '| враг нет:', enemyNo, '| следующий ход героя恢复:', heroOk2, (heroOk && enemyNo && heroOk2) ? '✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {
