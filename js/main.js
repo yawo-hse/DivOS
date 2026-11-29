@@ -67,7 +67,39 @@ class Game {
     document.addEventListener('keydown', unlock);
     this.ui.setDMStatus('idle');
     this.bindPanel();
+    this.wireStartScreen();
+  }
+
+  // ---- Начальный экран ---------------------------------
+  wireStartScreen() {
+    // Кнопки начального экрана
+    document.getElementById('btnNewGame').onclick = () => this.newGame();
+    document.getElementById('btnContinue').onclick = () => this.continueGame();
+    document.getElementById('btnStartSettings').onclick = () => this.showSettings();
+    document.getElementById('btnQuit').onclick = () => location.reload();
+    // «Продолжить» недоступно без сохранения
+    const cont = document.getElementById('btnContinue');
+    if (cont) cont.disabled = !this.hasSave();
+  }
+
+  // Новая игра — с выбором класса
+  newGame() {
+    this.audio.unlock();
+    document.getElementById('startScreen').classList.remove('show');
+    this.audio.clearVoice();
     this.showClassSelect();
+  }
+
+  // Продолжить — загрузить последнее сохранение
+  continueGame() {
+    this.audio.unlock();
+    if (!this.loadGame()) {
+      this.ui.toast('Сохранений нет — начните новую игру.');
+      return;
+    }
+    document.getElementById('startScreen').classList.remove('show');
+    this.audio.clearVoice();
+    this.startGameFromSave();
   }
 
   // ---- Выбор класса -----------------------------------
@@ -113,6 +145,17 @@ class Game {
 
     this.combat.turn = 0;
     this.combat.over = false;
+    this._beginGame(false);
+  }
+
+  // Продолжить: мир/героя/врагов уже востановил loadGame().
+  startGameFromSave() {
+    this.combat.over = false;
+    this._beginGame(true);
+  }
+
+  // Общая часть запуска: UI, LLM-проверка, вводная реплика.
+  _beginGame(fromSave) {
     this.ui.resize();
     this.ui.start();
     this.syncUI();
@@ -130,8 +173,112 @@ class Game {
       });
     }
 
-    this.ui.addDMMessage('Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.', 'script');
-    this.audio.voice('intro');
+    if (!fromSave) {
+      this.ui.addDMMessage('Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.', 'script');
+      this.audio.voice('intro');
+    } else {
+      this.ui.addDMMessage('Сохранение загружено — ты на поле боя.', 'script');
+    }
+  }
+
+  // ---- Сохранение/загрузка (локально, в браузере) -----
+  saveGame() {
+    if (!this.hero || !this.world) return false;
+    const actors = this.world.allActors()
+      .filter((a) => !a.isPlayer)
+      .map((a) => ({
+        template: a.template, x: a.x, y: a.y, hp: a.hp, maxHp: a.maxHp,
+        mp: a.mp, maxMp: a.maxMp, level: a.level, xp: a.xp, facing: a.facing,
+        isAlly: a.isAlly, isSummon: a.isSummon, ownerId: a.ownerId,
+        statuses: [...a.statuses.entries()],
+      }));
+    const fields = [];
+    for (const row of this.world.tiles) {
+      for (const t of row) {
+        if (t.field) fields.push({ x: t.x, y: t.y, el: t.field.el, turns: t.field.turns, power: t.field.power });
+      }
+    }
+    const h = this.hero;
+    const data = {
+      hero: {
+        class: this.heroClass, x: h.x, y: h.y, hp: h.hp, maxHp: h.maxHp,
+        mp: h.mp, maxMp: h.maxMp, ap: h.ap, level: h.level, xp: h.xp,
+        str: h.str, dex: h.dex, int: h.int, armor: h.armor, attack: h.attack,
+        spells: h.spells, items: h.items, facing: h.facing, godMode: h.godMode,
+        color: h.color,
+      },
+      turn: this.combat.turn,
+      weather: this.world.weather,
+      nextWeather: this.world.nextWeather,
+      wind: this.world.wind,
+      fields,
+      actors,
+    };
+    try {
+      localStorage.setItem('divos_save', JSON.stringify(data));
+      return true;
+    } catch { return false; }
+  }
+
+  hasSave() {
+    try { return !!localStorage.getItem('divos_save'); } catch { return false; }
+  }
+
+  loadGame() {
+    let raw;
+    try { raw = localStorage.getItem('divos_save'); } catch { return false; }
+    if (!raw) return false;
+    let data;
+    try { data = JSON.parse(raw); } catch { return false; }
+    if (!data || !data.hero) return false;
+
+    try {
+      this.world = new World(STARTER_MAP);
+      this.ui.setWorld(this.world);
+      this.combat.world = this.world;
+      this.dm.world = this.world;
+
+      // Поля стихий
+      for (const f of data.fields || []) {
+        const t = this.world.get(f.x, f.y);
+        if (t) this.world.setField(t, { el: f.el, turns: f.turns, power: f.power });
+      }
+
+      // Герой
+      const h = data.hero;
+      this.heroClass = h.class || h.template || 'warrior';
+      this.hero = createHero(this.heroClass, h.x, h.y);
+      const H = this.hero;
+      H.hp = h.hp; H.maxHp = h.maxHp; H.mp = h.mp; H.maxMp = h.maxMp;
+      H.ap = h.ap ?? 3; H.level = h.level; H.xp = h.xp;
+      H.str = h.str; H.dex = h.dex; H.int = h.int;
+      H.armor = h.armor; H.attack = h.attack;
+      if (Array.isArray(h.spells)) H.spells = h.spells;
+      if (h.items) H.items = { ...h.items };
+      H.facing = h.facing ?? 0; H.godMode = !!h.godMode; H.color = h.color;
+      this.world.addActor(H);
+
+      // Враги и союзники
+      for (const sa of data.actors || []) {
+        if (!sa || !sa.template) continue;
+        const c = createCreature(sa.template, sa.x, sa.y, {
+          isAlly: sa.isAlly, isSummon: sa.isSummon, ownerId: sa.ownerId,
+        });
+        c.hp = sa.hp; c.maxHp = sa.maxHp; c.mp = sa.mp; c.maxMp = sa.maxMp;
+        c.level = sa.level; c.xp = sa.xp; c.facing = sa.facing ?? 0;
+        for (const [k, v] of sa.statuses || []) c.statuses.set(k, v);
+        this.world.addActor(c);
+      }
+      for (const a of this.world.actors) a.world = this.world;
+
+      this.combat.turn = data.turn || 0;
+      this.world.weather = data.weather || 'clear';
+      this.world.nextWeather = data.nextWeather || 'rain';
+      this.world.wind = data.wind || { ...this.world.wind };
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // ---- Обновление DOM ---------------------------------
@@ -172,7 +319,7 @@ class Game {
     document.getElementById('btnSettings').onclick = () => this.showSettings();
     document.getElementById('btnRestart').onclick = () => location.reload();
     document.getElementById('btnHelp').onclick = () => this.showHelp();
-    document.getElementById('btnMute').onclick = () => this.toggleMute();
+    document.getElementById('btnAudio').onclick = () => this.showAudioSettings();
     document.getElementById('btnGod').onclick = () => this.toggleGodMode();
     document.getElementById('btnModel').onclick = () => this.showModelSelect();
     document.getElementById('btnFull').onclick = () => this.toggleFullscreen();
@@ -213,6 +360,29 @@ class Game {
       this.ui.toast('Настройки сохранены');
     };
 
+    // ---- Настройки звука ------------------------------
+    const sfx = document.getElementById('sfxVolume');
+    const vol = document.getElementById('voiceVolume');
+    const mute = document.getElementById('audioMuted');
+    // Текущие значения — в слайдерах.
+    sfx.value = Math.round(this.audio.sfxVolume * 100);
+    vol.value = Math.round(this.audio.voiceVolume * 100);
+    mute.checked = this.audio.muted;
+    sfx.addEventListener('input', () => this.audio.setSfxVolume(sfx.value / 100));
+    vol.addEventListener('input', () => this.audio.setVoiceVolume(vol.value / 100));
+    mute.addEventListener('change', () => this.audio.setMuted(mute.checked));
+    document.getElementById('btnAudioClose').onclick = () => {
+      document.getElementById('audioModal').classList.remove('show');
+    };
+    document.getElementById('btnTestSound').onclick = () => {
+      this.audio.unlock();
+      this.audio.sfx('combo');
+      this.audio.voice('talk1');
+    };
+    document.getElementById('audioModal').addEventListener('click', (e) => {
+      if (e.target.id === 'audioModal') document.getElementById('audioModal').classList.remove('show');
+    });
+
     // Клик по фону modal — закрыть (отмена без сохранения)
     document.getElementById('settingsModal').addEventListener('click', (e) => {
       if (e.target.id === 'settingsModal') document.getElementById('settingsModal').classList.remove('show');
@@ -228,7 +398,7 @@ class Game {
       const tag = e.target?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
       if (e.key === 'Escape') {
-        const openModal = document.querySelector('#settingsModal.show, #helpModal.show, #modelModal.show');
+        const openModal = document.querySelector('#settingsModal.show, #helpModal.show, #modelModal.show, #audioModal.show');
         if (openModal) {
           openModal.classList.remove('show');
           return;
@@ -272,12 +442,17 @@ class Game {
     if (this.hero.ap <= 0) this.endPlayerTurn();
   }
 
-  // ---- Звук: переключение громкости -------------------
-  toggleMute() {
-    this.audio.muted = !this.audio.muted;
-    this.audio.setMuted(this.audio.muted);
-    const b = document.getElementById('btnMute');
-    if (b) b.textContent = this.audio.muted ? '🔇' : '🔊';
+  // ---- Звук: модалка настроек --------------------------
+  showAudioSettings() {
+    this.audio.unlock();
+    // Обновить слайдеры под текущими значениями.
+    const sfx = document.getElementById('sfxVolume');
+    const vol = document.getElementById('voiceVolume');
+    const mute = document.getElementById('audioMuted');
+    sfx.value = Math.round(this.audio.sfxVolume * 100);
+    vol.value = Math.round(this.audio.voiceVolume * 100);
+    mute.checked = this.audio.muted;
+    document.getElementById('audioModal').classList.add('show');
   }
 
   // ---- Бог-режим (для спокойного тестирования) ----------
@@ -383,6 +558,7 @@ class Game {
     this.syncUI();
     this.combat.busy = false;
     this.ui.setDMStatus(this.dm.status);
+    this.saveGame(); // авто-сохранение по окончании хода
   }
 
   finish(result) {
@@ -400,6 +576,7 @@ class Game {
       : `Ты пал на ${this.combat.turn}-м раунде. Враги торжествуют.`;
     overlay.classList.add('show');
     document.getElementById('btnRestart').onclick = () => location.reload();
+    if (win) this.saveGame(); // сохранён финальный state только при победе
   }
 
   wait(ms) { return new Promise((r) => setTimeout(r, ms)); }

@@ -36,6 +36,12 @@ export class SoundEngine {
     this.voiceReady = false;
     this._voice = null;       // HTMLAudioElement для озвучки мастера
     this._talkIndex = -1;     // счётчик для цикла talk-клипов (0..5)
+    // Звук: не прерываем одну фразу другой — клипы мастера идут в очередь.
+    this._voiceQueue = [];    // ожидающие клипы озвучки
+    this._voicePlaying = false;
+    // Раздельные громкости: SFX и озвучка мастера.
+    this.sfxVolume = 0.55;
+    this.voiceVolume = 0.9;
   }
 
   // ---- Инициализация (по первому жестy пользователя) -----
@@ -55,6 +61,8 @@ export class SoundEngine {
       this._voice = new Audio();
       this._voice.preload = 'auto';
       this._voice.volume = 0.9;
+      // По окончании клипа — перейти к следующему в очереди (не прерываем фразу).
+      this._voice.onended = () => this._drainVoice();
       this.voiceReady = true;
       // Чётко запускаем контекст. В ряде браузеров AudioContext остаётся
       // suspended (политика autoplay), и синтез SFX (звуки заклинаний)
@@ -73,8 +81,19 @@ export class SoundEngine {
 
   setMuted(m) {
     this.muted = m;
-    if (this.master) this.master.gain.value = m ? 0 : 0.55;
-    if (this._voice) this._voice.volume = m ? 0 : 0.9;
+    if (this.master) this.master.gain.value = m ? 0 : this.sfxVolume;
+    if (this._voice) this._voice.volume = m ? 0 : this.voiceVolume;
+  }
+
+  // Раздельная громкость: SFX (заклинания/события) и озвучка мастера.
+  setSfxVolume(v) {
+    this.sfxVolume = v;
+    if (this.master) this.master.gain.value = this.muted ? 0 : v;
+  }
+
+  setVoiceVolume(v) {
+    this.voiceVolume = v;
+    if (this._voice) this._voice.volume = this.muted ? 0 : v;
   }
 
   // ---- SFX -----------------------------------------------
@@ -134,8 +153,37 @@ export class SoundEngine {
     if (this.muted || !this.voiceReady || !this._voice) return;
     const file = VOICE_FILES[key];
     if (!file) return;
+    // Не прерываем играющую фразу: ставим клип в очередь.
+    // Мастер договаривает старую реплику, затем идёт новая.
+    if (this._voicePlaying) {
+      this._voiceQueue.push(file);
+      return;
+    }
+    this._playVoice(file);
+  }
+
+  _playVoice(file) {
+    this._voicePlaying = true;
     this._voice.src = file;
     this._voice.play().catch(() => {});
+  }
+
+  // Следующий клип из очереди — вызывается по окончании текущего.
+  _drainVoice() {
+    this._voicePlaying = false;
+    const next = this._voiceQueue.shift();
+    if (next) this._playVoice(next);
+  }
+
+  // Очистить очередь озвучки (на перезапуск/новую игру).
+  // Навеску onended не снимаем — она нужна для упорядоченного дренажа
+  // новых клипов после перезапуска.
+  clearVoice() {
+    this._voiceQueue.length = 0;
+    if (this._voice) {
+      try { this._voice.pause(); } catch { /* нет */ }
+    }
+    this._voicePlaying = false;
   }
 
   // Главный вход: проиграть реплику мастера по ЯВной подсказке.

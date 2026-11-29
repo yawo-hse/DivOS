@@ -22,7 +22,7 @@
         <button id="btnGod" class="btn" title="Бог-режим: герой не получает урон (G)">Бог</button>
         <button id="btnModel" class="btn" title="Модель героя (M)">🗡 Модель</button>
         <button id="btnFull" class="btn" title="Только поле игры (F)">⛶ Полный экран</button>
-        <button id="btnMute" class="btn">🔊</button>
+        <button id="btnAudio" class="btn" title="Звук и озвучка">🔊 Звук</button>
         <button id="btnSettings" class="btn">LLM</button>
         <button id="btnHelp" class="btn">Как играть</button>
         <button id="btnRestart" class="btn ghost">Заново</button>
@@ -75,8 +75,22 @@
     </section>
   </div>
 
+  <!-- Начальный экран игры -->
+  <div id="startScreen" class="overlay show">
+    <div class="over-card start-card">
+      <div class="over-title">DivOS</div>
+      <div class="over-text">Тактическая РПГ с элементальной физикой и LLM-мастером. Выберите, как войти в мир.</div>
+      <div class="start-actions">
+        <button id="btnNewGame" class="btn">Новая игра</button>
+        <button id="btnContinue" class="btn">Продолжить</button>
+        <button id="btnStartSettings" class="btn ghost">Настройки</button>
+        <button id="btnQuit" class="btn ghost">Выход</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Модалка выбора класса -->
-  <div id="classModal" class="modal show">
+  <div id="classModal" class="modal">
     <div class="modal-card">
       <h2>Выберите героя</h2>
       <p class="muted">Класс влияет на стартовые очки, броню и доступные стихии.</p>
@@ -140,6 +154,30 @@
       <p class="muted">Выберите внешность персонажа. Можно менять в любой момент.</p>
       <div class="class-grid" id="modelGrid"></div>
       <p class="muted small">Модели — свободные (CC0 / CC-BY), список в AUTHORS.txt.</p>
+    </div>
+  </div>
+
+  <!-- Модалка настроек звука -->
+  <div id="audioModal" class="modal">
+    <div class="modal-card">
+      <h2>Звук</h2>
+      <p class="muted">Синтез звуков заклинаний и озвучка мастера.</p>
+      <label class="field">
+        <span>Громкость звуков (SFX)</span>
+        <input id="sfxVolume" type="range" min="0" max="100" value="55" />
+      </label>
+      <label class="field">
+        <span>Озвучка мастера</span>
+        <input id="voiceVolume" type="range" min="0" max="100" value="90" />
+      </label>
+      <label class="field">
+        <span>Подавить звук</span>
+        <input id="audioMuted" type="checkbox" />
+      </label>
+      <div class="modal-actions">
+        <button id="btnTestSound" class="btn ghost">Проверить звук</button>
+        <button id="btnAudioClose" class="btn">Готово</button>
+      </div>
     </div>
   </div>
 
