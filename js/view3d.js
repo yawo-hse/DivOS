@@ -11,7 +11,8 @@ import {
 } from './scale.js';
 import { meshTop } from './world.js';
 import {
-  cloneHeroScene, findAnimation, HERO_GLB_HEIGHT_M, loadHeroGltf,
+  cloneHeroScene, findAnimation, HERO_ANIM_NAMES, HERO_GLB_HEIGHT_M,
+  HERO_MODEL_YAW, loadHeroGltf,
 } from './heroModel.js';
 
 const TILE = CELL_M;
@@ -126,7 +127,10 @@ export class BoardView {
     this.scene.add(this._hover);
 
     this._heroGltf = null;
-    loadHeroGltf().then((t) => { this._heroGltf = t; });
+    loadHeroGltf().then((t) => {
+      this._heroGltf = t;
+      if (t) this._rebuildHeroGltfActors();
+    });
 
     this._tryRenderer();
     this.syncCamera();
@@ -1338,7 +1342,7 @@ export class BoardView {
         group.userData.core.rotation.y = time * (group.userData.spin || 1.2);
       }
       if (group.userData.modelKind === 'heroGltf') {
-        this._updateHeroGltfAnim(group, walking, dt);
+        this._updateHeroGltfAnim(group, walking, act, dt);
       }
 
       group.userData.cell = { x: a.x, y: a.y };
@@ -1357,6 +1361,15 @@ export class BoardView {
         this.board.remove(group);
         this._actors.delete(key);
       }
+    }
+  }
+
+  _rebuildHeroGltfActors() {
+    for (const [key, group] of this._actors) {
+      if (group.userData.modelKind !== 'humanoid' || !group.userData.isPlayer) continue;
+      this.board.remove(group);
+      group.userData.mixer?.stopAllAction?.();
+      this._actors.delete(key);
     }
   }
 
@@ -1381,14 +1394,18 @@ export class BoardView {
     const model = cloneHeroScene(this._heroGltf);
     const height = actorHeightM(a);
     model.scale.setScalar(height / HERO_GLB_HEIGHT_M);
+    model.rotation.y = HERO_MODEL_YAW;
     group.add(model);
+    model.updateMatrixWorld(true);
+    const footBox = new THREE.Box3().setFromObject(model);
+    model.position.y = -footBox.min.y;
 
     const mixer = new THREE.AnimationMixer(model);
     const anims = this._heroGltf.animations;
     const clips = {
-      idle: findAnimation(anims, 'idle'),
-      walk: findAnimation(anims, 'walk'),
-      punch: findAnimation(anims, 'punch'),
+      idle: findAnimation(anims, HERO_ANIM_NAMES.idle),
+      walk: findAnimation(anims, HERO_ANIM_NAMES.walk),
+      attack: findAnimation(anims, HERO_ANIM_NAMES.attack),
     };
     const actions = {};
     for (const [key, clip] of Object.entries(clips)) {
@@ -1414,6 +1431,7 @@ export class BoardView {
     group.add(ring);
 
     group.userData.modelKind = 'heroGltf';
+    group.userData.isPlayer = true;
     group.userData.model = model;
     group.userData.mixer = mixer;
     group.userData.animActions = actions;
@@ -1428,19 +1446,29 @@ export class BoardView {
     return group;
   }
 
-  _updateHeroGltfAnim(group, walking, dt) {
+  _updateHeroGltfAnim(group, walking, act, dt) {
     const { mixer, animActions } = group.userData;
     if (!mixer) return;
     mixer.update(Math.max(0, dt || 0.016));
-    const next = walking ? 'walk' : 'idle';
+    const now = Date.now();
+    if (group.userData.attackUntil && now < group.userData.attackUntil) return;
+    if (group.userData.attackUntil && now >= group.userData.attackUntil) {
+      group.userData.attackUntil = 0;
+    }
+    let next = walking ? 'walk' : 'idle';
+    if (act > 0.4 && animActions.attack) next = 'attack';
     if (!animActions[next]) return;
     const { animState } = group.userData;
     if (next === animState) return;
     const to = animActions[next];
     const from = animState ? animActions[animState] : null;
-    to.reset().fadeIn(0.12).play();
-    if (from && from !== to) from.fadeOut(0.12);
+    const speed = next === 'attack' ? 1.35 : 1;
+    to.reset().setEffectiveTimeScale(speed).fadeIn(0.1).play();
+    if (from && from !== to) from.fadeOut(0.1);
     group.userData.animState = next;
+    if (next === 'attack') {
+      group.userData.attackUntil = now + (to.getClip().duration / speed) * 1000;
+    }
   }
 
   _setActorHurtTint(group, hurt, baseHex) {
@@ -1481,6 +1509,7 @@ export class BoardView {
     group.userData.ring = ring;
     group.userData.cell = { x: a.x, y: a.y };
     group.userData.key = a.id ?? `${a.x},${a.y},${a.name}`;
+    group.userData.isPlayer = !!a.isPlayer;
     if (headY != null) group.userData.headRestY = headY;
     return group;
   }

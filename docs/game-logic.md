@@ -139,7 +139,7 @@
 
 ## Картинка
 
-**Герой (glTF):** Vuena CC0 `assets/characters/vuena/blocky_01_hero.glb`. Загрузка в `js/heroModel.js` (`GLTFLoader`), клон `SkeletonUtils`, анимации `idle` / `walk` через `AnimationMixer` в `view3d.js`. Добавить другого персонажа — положить `.glb`, кэш и `Mixer` по тому же шаблону. Враги и слизень пока на примитивах.
+**Герой (glTF):** по умолчанию примитив (`HERO_GLB_PATH = null` в `js/heroModel.js`). Библиотека: `assets/characters/kaykit/`, `assets/characters/vuena/`. Подключение — путь в `HERO_GLB_PATH`, клипы в `HERO_ANIM_NAMES`, `AnimationMixer` в `view3d.js`.
 
 `UI.render` раз в кадр отдаёт в `view.sync` актёров, подсветку (`moveTiles`, `spellTiles`, `aoeTiles`), эффекты, погоду. В `sync` передаётся `dt` для миксера. Подсветка шага рисуется на `meshTop` клетки, поэтому зелёный маркер на ящике ляжет на крышку, как только клетка попадёт в `moveTiles`.
 
