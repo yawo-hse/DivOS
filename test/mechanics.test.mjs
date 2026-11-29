@@ -185,96 +185,78 @@ console.log('8) makeField');
   check('makeField переносит flags', f2.obscure === true && f2.fireBoost === true);
 }
 
-// ---- 9) Камера: pan, zoom, round-trip, clamp, reset ----
+// ---- 9) Камера 3D: pan, zoom, round-trip, clamp, reset ----
 console.log('9) Камера');
 {
   const { UI } = await import('../js/ui.js');
-  // Карта 14×20 (1088×544 px) — больше тестового экрана в обе стороны,
-  // чтобы pan/zoom/anchor не сбрасывались клампом-центрированием.
   const w = new World(STARTER_MAP);
-
   const canvas = {
     clientWidth: 500, clientHeight: 400,
     style: {},
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 500, height: 400 }),
-    getContext: () => ({ setTransform: () => {} }),
+    getContext: () => ({ setTransform() {} }),
   };
   const u = new UI(canvas, {}, { getPlayer: () => null });
   u.setWorld(w);
   u.resize();
 
-  // По умолчанию камера на центре и масштаб 1 — совпадает со старым положением.
   check('по умолчанию zoom = 1', u.zoom === 1);
-  check('по умолчанию camX/camY = 0', u.camX === 0 && u.camY === 0);
+  check('по умолчанию поворот 0', u.rot === 0);
   const p0 = u.gridToScreen(5, 5, 0);
   check('gridToScreen совпадает с базовым при кам.положении', p0.x === u.baseGridToScreen(5, 5, 0).x);
 
-  // Round-trip: экран → клетка → экран садится на место.
   const before = u.gridToScreen(7, 3, 0);
   const back = u.screenToGrid(before.x, before.y);
   const after = u.gridToScreen(back.x, back.y, 0);
-  check('round-trip screenToGrid→gridToScreen садится на место', Math.abs(after.x - before.x) < 1 && Math.abs(after.y - before.y) < 1);
+  check('round-trip screenToGrid→gridToScreen садится на место', back.x === 7 && back.y === 3 && Math.abs(after.x - before.x) < 1.5);
 
-  // Сдвиг камеры: клетка перемещается на экране.
   u.panBy(40, -20);
   const pShift = u.gridToScreen(5, 5, 0);
-  check('panBy сдвигает клетку на экране', Math.abs(pShift.x - (p0.x + 40)) < 1 && Math.abs(pShift.y - (p0.y - 20)) < 1);
+  check('panBy сдвигает клетку на экране', Math.abs(pShift.x - (p0.x + 40)) < 8 && Math.abs(pShift.y - (p0.y - 20)) < 8);
 
-  // Зум: при zoom>1 клетка великает.
   u.resetCamera();
-  const pZoom1 = u.gridToScreen(5, 5, 0);
-  u.zoomBy(2, 400, 300);
-  const pZoom2 = u.gridToScreen(5, 5, 0);
-  check('zoomBy увеличивает клетку (размах)', Math.abs(pZoom2.x - pZoom1.x) > 5);
-  // Точка под курсором при зуме удерживается.
+  const span1 = Math.hypot(u.gridToScreen(6, 5, 0).x - u.gridToScreen(5, 5, 0).x, u.gridToScreen(6, 5, 0).y - u.gridToScreen(5, 5, 0).y);
   const anchor = u.gridToScreen(5, 5, 0);
-  u.zoomBy(0.5, anchor.x, anchor.y);
+  u.zoomBy(2, anchor.x, anchor.y);
+  const span2 = Math.hypot(u.gridToScreen(6, 5, 0).x - u.gridToScreen(5, 5, 0).x, u.gridToScreen(6, 5, 0).y - u.gridToScreen(5, 5, 0).y);
+  check('zoomBy увеличивает клетку на экране', span2 > span1 * 1.4);
   const anchorBack = u.gridToScreen(5, 5, 0);
-  check('зум закрепляет точку под курсором', Math.abs(anchorBack.x - anchor.x) < 1.5 && Math.abs(anchorBack.y - anchor.y) < 1.5);
+  check('зум закрепляет точку под курсором', Math.abs(anchorBack.x - anchor.x) < 2 && Math.abs(anchorBack.y - anchor.y) < 2);
 
-  // Кламп не уводит карту за экран с большим запасом.
   u.resetCamera();
-  u.camX = 99999; u.camY = -99999;
+  u.view.target.set(99999, 0, -99999);
   u.clampCamera();
-  check('clampCamera удерживает camX в пределах', u.camX < 5000 && u.camX > -5000);
-  check('clampCamera удерживает camY в пределах', u.camY < 5000 && u.camY > -5000);
+  check('clampCamera удерживает цель над полем', Math.abs(u.view.target.x) < u.world.w && Math.abs(u.view.target.z) < u.world.h);
 
-  // Сброс возвращает к исходному положению.
   u.resetCamera();
-  check('resetCamera возвращает zoom=1 и камеру 0', u.zoom === 1 && u.camX === 0 && u.camY === 0);
+  check('resetCamera возвращает zoom=1 и поворот 0', u.zoom === 1 && u.rot === 0 && u.view.yawDrag === 0);
 
-  // Поворот на 90°: клетка под курсором экрана остаётся, клик попадает в ту же клетку.
   const cells = [[0, 0], [5, 3], [19, 13], [10, 7], [2, 8]];
   for (const rot of [0, 1, 2, 3]) {
     u.rot = rot;
-    u.camX = 0;
-    u.camY = 0;
     u.zoom = 1;
-    u.computeOffset();
+    u.view.yawDrag = 0;
+    u.view.target.set(0, 0, 0);
     for (const [x, y] of cells) {
       const p = u.gridToScreen(x, y, 0);
-      const back = u.screenToGrid(p.x, p.y);
-      check(`поворот ${rot * 90}°: (${x},${y}) кликается обратно`, back.x === x && back.y === y);
+      const hit = u.screenToGrid(p.x, p.y);
+      check(`поворот ${rot * 90}°: (${x},${y}) кликается обратно`, hit.x === x && hit.y === y);
     }
   }
   u.rot = 0;
-  u.computeOffset();
-  const corner0 = u.baseGridToScreen(0, 0, 0);
+  const corner0 = u.gridToScreen(0, 0, 0);
   u.rot = 2;
-  u.computeOffset();
-  const corner180 = u.baseGridToScreen(0, 0, 0);
-  check('180° уводит угол (0,0)', Math.hypot(corner0.x - corner180.x, corner0.y - corner180.y) > 100);
-  u.rot = 0;
-  const depthBefore = u.viewDepth(0, 0) < u.viewDepth(u.world.w - 1, 0);
-  u.rot = 1;
-  const depthAfter = u.viewDepth(0, 0) < u.viewDepth(u.world.w - 1, 0);
-  check('глубина ящиков меняется вместе с поворотом', depthBefore !== depthAfter);
+  const corner180 = u.gridToScreen(0, 0, 0);
+  check('180° уводит угол (0,0)', Math.hypot(corner0.x - corner180.x, corner0.y - corner180.y) > 40);
+
+  const floor = u.view.tileMesh(2, 1);
+  const crate = u.view.tileMesh(3, 2);
+  check('ящик выше пола', crate && floor && crate.scale.y > floor.scale.y + 0.2);
 
   u.resetCamera();
-  const base = u.baseGridToScreen(10, 7, 0);
-  u.camX = -(base.x - u.w / 2);
-  u.camY = -(base.y - u.h / 2);
-  u.clampCamera();
+  const pCell = u.view.cellPos(10, 7, 0);
+  u.view.target.set(pCell.x, 0, pCell.z);
+  u.view.syncCamera();
   const held = u.gridToScreen(10, 7, 0);
   u.rotateBy(1);
   const heldAfter = u.gridToScreen(10, 7, 0);
@@ -288,92 +270,39 @@ console.log('9) Камера');
   check('четыре поворота возвращают rot=0', u.rot === 0);
 }
 
-// ---- 10) Поля стихий рисуются своим цветом, зум масштабирует холст ----
+// ---- 10) Поля стихий своим цветом, зум меняет размер на экране ----
 console.log('10) Поля и масштаб отрисовки');
 {
   const { UI } = await import('../js/ui.js');
-  const fills = [];
-  let subpaths = 0;
-  const ctx = {
-    fillStyle: '',
-    strokeStyle: '',
-    globalAlpha: 1,
-    lineWidth: 1,
-    beginPath() { subpaths = 0; },
-    moveTo() { subpaths += 1; },
-    lineTo() {},
-    closePath() {},
-    quadraticCurveTo() {},
-    fill() { fills.push({ style: this.fillStyle, subpaths }); },
-    stroke() {},
-    fillRect() {},
-    save() {},
-    restore() {},
-    arc() {},
-  };
   const canvas = {
     clientWidth: 500, clientHeight: 400, style: {},
     getContext: () => ({ setTransform() {} }),
   };
   const u = new UI(canvas, {}, { getPlayer: () => null });
-  u.ctx = ctx;
-  u.time = 0;
-  u.ox = 200;
-  u.oy = 160;
+  u.resize();
   const els = ['water', 'oil', 'fire'];
   u.world = {
     w: 3,
     h: 1,
     get(x, y) {
       if (y !== 0 || x < 0 || x > 2) return null;
-      return { x, y, field: { el: els[x] } };
+      return { x, y, field: { el: els[x] }, tile: TILES.FLOOR, destroyed: false, hp: 0 };
     },
-  };
-  u.drawFields();
-  const diamondFills = fills.filter((f) => [ELEMENTS.water.color, ELEMENTS.oil.color, ELEMENTS.fire.color].includes(f.style));
-  check('вода, нефть и огонь заливаются своим цветом',
-    diamondFills.some((f) => f.style === ELEMENTS.water.color)
-    && diamondFills.some((f) => f.style === ELEMENTS.oil.color)
-    && diamondFills.some((f) => f.style === ELEMENTS.fire.color));
-  check('каждая лужа — отдельный ромб', diamondFills.every((f) => f.subpaths === 1));
-
-  const scales = [];
-  const rctx = new Proxy({
-    fillStyle: '', strokeStyle: '', globalAlpha: 1, lineWidth: 1, font: '', textAlign: '',
-  }, {
-    get(target, prop) {
-      if (prop in target) return target[prop];
-      if (prop === 'createLinearGradient') return () => ({ addColorStop() {} });
-      if (prop === 'measureText') return () => ({ width: 20 });
-      if (prop === 'scale') return (x, y) => { scales.push([x, y]); };
-      return () => {};
-    },
-    set(target, prop, value) { target[prop] = value; return true; },
-  });
-  u.ctx = rctx;
-  u.w = 500;
-  u.h = 400;
-  u.zoom = 2;
-  u.camX = 0;
-  u.camY = 0;
-  u._inWorld = false;
-  u.moveTiles = [];
-  u.spellTiles = [];
-  u.aoeTiles = [];
-  u.effects = [];
-  u.floats = [];
-  u.comboFlash = [];
-  u.hover = null;
-  u.targeting = null;
-  u.world = {
-    w: 1,
-    h: 1,
-    get: () => ({ x: 0, y: 0, tile: TILES.FLOOR, field: null, destroyed: false, hp: 0 }),
     allActors: () => [],
   };
+  u.drawFields();
+  check('вода, нефть и огонь заливаются своим цветом',
+    u.view.fieldColor(0, 0) === ELEMENTS.water.color
+    && u.view.fieldColor(1, 0) === ELEMENTS.oil.color
+    && u.view.fieldColor(2, 0) === ELEMENTS.fire.color);
+  check('у каждой лужи свой маркер', u.view._markers.size === 3);
+
+  const near = Math.hypot(u.gridToScreen(0, 0, 0).x - u.gridToScreen(1, 0, 0).x, u.gridToScreen(0, 0, 0).y - u.gridToScreen(1, 0, 0).y);
+  u.zoom = 2;
+  const far = Math.hypot(u.gridToScreen(0, 0, 0).x - u.gridToScreen(1, 0, 0).x, u.gridToScreen(0, 0, 0).y - u.gridToScreen(1, 0, 0).y);
+  check('zoom увеличивает клетки на экране', far > near * 1.5);
   u.render();
-  check('zoom масштабирует холст вместе с тайлами', scales.some(([x, y]) => x === 2 && y === 2));
-  check('после кадра режим мира сброшен', u._inWorld === false);
+  check('кадр с актерами не падает', u.view.world === u.world);
 }
 
 console.log(failed === 0 ? '\nТЕСТЫ МЕХАНИК ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);
