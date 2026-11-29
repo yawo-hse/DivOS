@@ -1,17 +1,20 @@
 // =============================================================
 // DivOS — мир: карта, клетки, поля, геометрия, поиск пути
 // =============================================================
-import { MAP_W, MAP_H, TILES } from './config.js';
-import { applyStatus } from './physics.js';
+import { MAP_W, MAP_H, TILES, WEATHER, WIND_DIRS } from './config.js';
+import { applyStatus, makeField } from './physics.js';
 
 export class World {
   constructor(map) {
     this.w = MAP_W;
     this.h = MAP_H;
-    this.tiles = []; // [y][x] -> { id, x, y, field, hp, destroyed }
+    this.tiles = []; // [y][x] -> { id, x, y, field, hp, destroyed, elevation }
     this.actors = [];
-    this.effects = []; // визгуальные эффекты (взрывы, удары)
+    this.effects = []; // визуальные эффекты (взрывы, удары)
     this._pathCache = null;
+    this.wind = { ...WIND_DIRS[0] };
+    this.weather = 'clear';
+    this.nextWeather = 'rain';
     this.load(map);
   }
 
@@ -22,14 +25,23 @@ export class World {
       for (let x = 0; x < this.w; x++) {
         const ch = src[x] || '1';
         const id = CHAR_TILE[ch] ?? 0;
+        const tileKey = Object.keys(TILES).find((k) => TILES[k].id === id);
+        const tile = TILES[tileKey];
+        // Простая карта высот: края/северная терраса чуть выше, водоёмы и центр — ниже.
+        let elevation = 0;
+        if (tile?.solid && !tile?.destructible) elevation = 2;
+        else if (tile !== TILES.WATER && tile !== TILES.OIL && tile !== TILES.ICE && tile !== TILES.BRIDGE) {
+          elevation = (y <= 4 || x <= 2 || x >= this.w - 3) ? 1 : 0;
+        }
         row.push({
           x, y,
           id,
-          tile: TILES[Object.keys(TILES).find((k) => TILES[k].id === id)],
+          tile,
           field: null,
-          hp: TILES[Object.keys(TILES).find((k) => TILES[k].id === id)]?.hp ?? 0,
+          hp: tile?.hp ?? 0,
           destroyed: false,
           flash: 0,
+          elevation,
         });
       }
       this.tiles.push(row);
@@ -252,6 +264,187 @@ export class World {
     return null;
   }
 
+  setWind(dx, dy) {
+    const sx = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+    const sy = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+    if (sx === 0 && sy === 0) return this.wind;
+    const match = WIND_DIRS.find((w) => w.dx === sx && w.dy === sy);
+    if (match) {
+      this.wind = { ...match };
+    } else {
+      const arrow = sx > 0 ? (sy > 0 ? '↘' : '↗') : (sy > 0 ? '↙' : '↖');
+      this.wind = { dx: sx, dy: sy, name: 'Порыв', arrow };
+    }
+    return this.wind;
+  }
+
+  setWindFromCast(ax, ay, tx, ty) {
+    const dx = tx - ax;
+    const dy = ty - ay;
+    if (dx === 0 && dy === 0) return this.wind;
+    if (Math.abs(dx) >= Math.abs(dy)) return this.setWind(dx > 0 ? 1 : -1, 0);
+    return this.setWind(0, dy > 0 ? 1 : -1);
+  }
+
+  setTileType(t, tileDef) {
+    if (!t || !tileDef) return;
+    t.id = tileDef.id;
+    t.tile = tileDef;
+    t.hp = tileDef.hp ?? 0;
+  }
+
+  orthogonalNeighbors(x, y) {
+    const out = [];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const t = this.get(x + dx, y + dy);
+      if (t) out.push(t);
+    }
+    return out;
+  }
+
+  // Живая среда: распространение огня, лавы, воды, льда и движение яда по ветру.
+  propagateFields() {
+    const events = [];
+    const snapshot = [];
+    for (let y = 0; y < this.h; y++) {
+      for (let x = 0; x < this.w; x++) {
+        const t = this.tiles[y][x];
+        if (t.field) snapshot.push({ t, f: { ...t.field } });
+      }
+    }
+
+    const spawned = new Set(); // клетки, уже затронутые распространением в этом тике
+    const keyOf = (t) => `${t.x},${t.y}`;
+    const poisonMoves = [];
+
+    for (const { t, f } of snapshot) {
+      if (t.field !== null && t.field.el !== f.el) continue; // уже изменено другим правилом
+      const isLava = f.el === 'lava' || !!f.lava;
+
+      // 1) Огонь (обычный)
+      if (f.el === 'fire' && !isLava) {
+        if (t.tile === TILES.ICE) {
+          this.setTileType(t, TILES.WATER);
+          this.setField(t, makeField('water', 2, 1, { obscure: true, fireBoost: true }));
+          events.push({ kind: 'melt', text: `Огонь растопил лёд на (${t.x},${t.y}) в пар`, x: t.x, y: t.y });
+          continue;
+        }
+        if (t.tile === TILES.WATER) {
+          this.setField(t, makeField('water', 2, 1, { obscure: true, fireBoost: true }));
+          continue;
+        }
+        for (const n of this.orthogonalNeighbors(t.x, t.y)) {
+          if (spawned.has(keyOf(n))) continue;
+          if (n.tile === TILES.OIL || n.field?.el === 'oil') {
+            this.setField(n, makeField('fire', 3, 1, { dot: 'burn' }));
+            spawned.add(keyOf(n));
+            events.push({ kind: 'ignite', text: `Пламя перекинулось на нефть (${n.x},${n.y})`, x: n.x, y: n.y });
+          } else if (n.tile?.flammable) {
+            const wasFlammable = n.tile.name;
+            this.damageTile(n.x, n.y, 12);
+            if (n.tile === TILES.FLOOR) {
+              this.setField(n, makeField('fire', 3, 1, { dot: 'burn' }));
+              spawned.add(keyOf(n));
+              events.push({ kind: 'burn_obj', text: `${wasFlammable} сгорел, оставив огонь`, x: n.x, y: n.y });
+            }
+          }
+        }
+        continue;
+      }
+
+      // 2) Лава (расползается, плавит лёд, выпаривает воду)
+      if (isLava) {
+        if (t.tile === TILES.ICE) this.setTileType(t, TILES.WATER);
+        let spreadDone = false;
+        for (const n of this.orthogonalNeighbors(t.x, t.y)) {
+          if (n.tile === TILES.ICE || n.field?.el === 'ice') {
+            if (n.tile === TILES.ICE) this.setTileType(n, TILES.WATER);
+            this.setField(n, makeField('water', 2, 1));
+            spawned.add(keyOf(n));
+            events.push({ kind: 'melt', text: `Лава расплавила лёд (${n.x},${n.y})`, x: n.x, y: n.y });
+          } else if (n.tile === TILES.WATER || (n.field?.el === 'water' && !n.field.obscure)) {
+            this.setField(n, makeField('water', 3, 1, { obscure: true, fireBoost: true }));
+            spawned.add(keyOf(n));
+            events.push({ kind: 'steam', text: `Лава выпарила воду в пар (${n.x},${n.y})`, x: n.x, y: n.y });
+          } else if (!spreadDone && !spawned.has(keyOf(n)) && !n.field && this.canWalk(n.x, n.y) && n.tile === TILES.FLOOR && f.turns > 1) {
+            this.setField(n, makeField('fire', Math.max(1, f.turns - 1), 1, { dot: 'burn', lava: true }));
+            spawned.add(keyOf(n));
+            spreadDone = true;
+          }
+        }
+        continue;
+      }
+
+      // 3) Вода (не пар/туман): тушит слабый огонь, подмывает лёд и стекает по рельефу
+      if (f.el === 'water' && !f.obscure) {
+        for (const n of this.orthogonalNeighbors(t.x, t.y)) {
+          if (n.field?.el === 'fire' && !n.field.lava) {
+            n.field = null;
+            spawned.add(keyOf(n));
+          } else if (n.field?.el === 'ice' && n.field.turns <= 1) {
+            this.setField(n, makeField('water', 2, 1));
+            spawned.add(keyOf(n));
+          }
+        }
+        // Стекание вниз по рельефу (или разовый разлив, если установлен spread > 0)
+        const downhill = this.orthogonalNeighbors(t.x, t.y).filter(
+          (n) => !spawned.has(keyOf(n)) && !n.field && this.canWalk(n.x, n.y) && n.elevation < t.elevation
+        );
+        if (downhill.length) {
+          const dest = downhill[0];
+          this.setField(dest, makeField('water', Math.max(2, f.turns), 1));
+          spawned.add(keyOf(dest));
+        } else if (f.spread > 0) {
+          const flat = this.orthogonalNeighbors(t.x, t.y).filter(
+            (n) => !spawned.has(keyOf(n)) && !n.field && this.canWalk(n.x, n.y) && n.elevation <= t.elevation
+          );
+          if (flat.length) {
+            const dest = flat[0];
+            this.setField(dest, makeField('water', Math.max(2, f.turns), 1));
+            spawned.add(keyOf(dest));
+          }
+        }
+        continue;
+      }
+
+      // 4) Лёд: тает от соседнего огня/лавы
+      if (f.el === 'ice') {
+        const hotNear = this.orthogonalNeighbors(t.x, t.y).some((n) => n.field?.el === 'fire' || n.field?.el === 'lava' || n.field?.lava);
+        if (hotNear) {
+          this.setField(t, makeField('water', 2, 1));
+          spawned.add(keyOf(t));
+        }
+        continue;
+      }
+
+      // 5) Ядовитое облако движется по ветру
+      if (f.el === 'poison') {
+        const nx = t.x + this.wind.dx;
+        const ny = t.y + this.wind.dy;
+        const dest = this.get(nx, ny);
+        if (dest && this.canWalk(nx, ny)) {
+          poisonMoves.push({ from: t, to: dest, field: f });
+        }
+      }
+    }
+
+    // Применяем сдвиг ядовитых облаков по ветру одним шагом
+    for (const m of poisonMoves) {
+      if (m.from.field?.el === 'poison') m.from.field = null;
+    }
+    for (const m of poisonMoves) {
+      if (m.to.field?.el === 'fire') {
+        // Яд надуло на огонь — вспыхивает токсичное облако
+        this.setField(m.to, makeField('poison', Math.max(2, m.field.turns), 1, { dot: 'poison' }));
+        events.push({ kind: 'poison_wind', text: `Ветер сдул ядовитое облако в пламя (${m.to.x},${m.to.y})`, x: m.to.x, y: m.to.y });
+      } else {
+        this.setField(m.to, makeField('poison', m.field.turns, m.field.power, { dot: m.field.dot || 'poison' }));
+      }
+    }
+
+    return events;
+  }
+
   // Сброс полей и разрушаемых клеток между раундами.
   // ВАЖНО: урон для актёров, стоящих на опасных полях, наносится ДО спада
   // полей — иначе короткие поля (turns=1) удаляются раньше урона и актёр
@@ -264,15 +457,17 @@ export class World {
       const t = this.get(a.x, a.y);
       const f = t?.field;
       if (!f) continue;
-      if (f.el === 'fire' || f.el === 'lava') {
+      if (f.el === 'fire' || f.el === 'lava' || f.lava) {
         const dmg = Math.max(1, Math.round(2 * (a.armor ? 0.5 : 1)));
-        a.takeDamage(dmg, { el: 'fire', source: 'field', name: 'Горящее поле' });
+        a.takeDamage(dmg, { el: 'fire', source: 'field', name: f.lava ? 'Лава' : 'Горящее поле' });
         if (!a.isDead) applyStatus?.(a, 'burn', 1, 1);
       } else if (f.el === 'poison') {
         applyStatus?.(a, 'poison', 1, 1);
       }
     }
-    // 2) Спад полей и разрушаемых клеток
+    // 2) Живая среда: распространение стихий перед затуханием
+    this.lastEnvEvents = this.propagateFields();
+    // 3) Спад полей и разрушаемых клеток
     for (const row of this.tiles) {
       for (const t of row) {
         if (t.field) {
@@ -283,6 +478,96 @@ export class World {
       }
     }
     return decayed;
+  }
+
+  // Динамическая погода: сменяет текущую погоду на прогнозную и применяет событие
+  tickWeather(forcedWeather = null) {
+    const current = forcedWeather || this.nextWeather || 'clear';
+    this.weather = current;
+    const keys = Object.keys(WEATHER);
+    const others = keys.filter((k) => k !== current);
+    this.nextWeather = others[Math.floor(Math.random() * others.length)] || 'clear';
+
+    const walkable = [];
+    for (let y = 1; y < this.h - 1; y++) {
+      for (let x = 1; x < this.w - 1; x++) {
+        const t = this.get(x, y);
+        if (t && this.canWalk(x, y)) walkable.push(t);
+      }
+    }
+    const pickRandom = (arr, count) => {
+      const pool = [...arr];
+      const res = [];
+      while (pool.length && res.length < count) {
+        const idx = Math.floor(Math.random() * pool.length);
+        res.push(pool.splice(idx, 1)[0]);
+      }
+      return res;
+    };
+
+    const events = [];
+    if (current === 'rain') {
+      const dry = walkable.filter((t) => !t.field && t.tile === TILES.FLOOR);
+      for (const t of pickRandom(dry, 3)) {
+        this.setField(t, makeField('water', 3, 1));
+        events.push({ kind: 'weather_water', x: t.x, y: t.y });
+      }
+      const fires = walkable.filter((t) => t.field?.el === 'fire' && !t.field.lava);
+      for (const t of pickRandom(fires, 2)) t.field = null;
+      events.push({ kind: 'weather', text: 'Дождь поливает поле и образует лужи воды.' });
+    } else if (current === 'storm') {
+      const wet = walkable.filter((t) => t.tile === TILES.WATER || (t.field?.el === 'water' && !t.field.obscure));
+      const occupied = wet.filter((t) => this.actorsAt(t.x, t.y).length > 0);
+      const targets = occupied.length ? pickRandom(occupied, 2) : pickRandom(wet, 2);
+      for (const t of targets) {
+        t.flash = 1;
+        for (const a of this.actorsAt(t.x, t.y)) {
+          if (a.isDead) continue;
+          const dmg = Math.max(1, Math.round(4 * (a.armor ? 0.6 : 1)));
+          a.takeDamage(dmg, { el: 'electricity', source: 'weather', name: 'Грозовая молния' });
+          if (!a.isDead) applyStatus(a, 'stun', 1, 1);
+          events.push({ kind: 'weather_hit', actor: a, dmg, x: t.x, y: t.y });
+        }
+      }
+      events.push({ kind: 'weather', text: wet.length ? 'Гроза бьёт молниями по водным лужам!' : 'Грозовые тучи гремят над полем боя.' });
+    } else if (current === 'drought') {
+      const fuels = walkable.filter((t) => t.field?.el === 'oil' || t.tile === TILES.OIL || t.tile === TILES.BUSH);
+      const ignited = pickRandom(fuels, 1);
+      for (const t of ignited) {
+        if (t.tile === TILES.BUSH) this.damageTile(t.x, t.y, 99);
+        this.setField(t, makeField('fire', 3, 1, { dot: 'burn' }));
+        events.push({ kind: 'weather_fire', x: t.x, y: t.y });
+      }
+      for (const t of walkable) {
+        if (t.field?.el === 'fire') t.field.turns = Math.min(5, t.field.turns + 1);
+      }
+      events.push({ kind: 'weather', text: ignited.length ? 'Палящая жара воспламенила сухие участки поля!' : 'Жара усиливает и продлевает огонь на поле.' });
+    } else if (current === 'fog') {
+      const candidates = walkable.filter((t) => !t.field);
+      const center = pickRandom(candidates, 1)[0];
+      if (center) {
+        for (const t of this.tilesInRadius(center.x, center.y, 1)) {
+          if (this.canWalk(t.x, t.y) && !t.field) {
+            this.setField(t, makeField('water', 3, 1, { obscure: true }));
+          }
+        }
+        events.push({ kind: 'weather_fog', x: center.x, y: center.y });
+      }
+      events.push({ kind: 'weather', text: 'Густой туман опустился на часть поля, скрывая обзор.' });
+    } else if (current === 'snow') {
+      const wet = walkable.filter((t) => t.tile === TILES.WATER || (t.field?.el === 'water' && !t.field.obscure));
+      const frozen = pickRandom(wet.length ? wet : walkable.filter((t) => !t.field), 2);
+      for (const t of frozen) {
+        this.setField(t, makeField('ice', 3, 1));
+        for (const a of this.actorsAt(t.x, t.y)) {
+          if (!a.isDead) applyStatus(a, 'slow', 1, 2);
+        }
+        events.push({ kind: 'weather_ice', x: t.x, y: t.y });
+      }
+      events.push({ kind: 'weather', text: 'Снег и мороз сковывают клетки ледяной коркой.' });
+    }
+
+    return { weather: this.weather, nextWeather: this.nextWeather, wind: this.wind, events };
   }
 }
 

@@ -18,6 +18,7 @@ function comboFlags(combo) {
   if (combo.fireBoost) f.fireBoost = true;
   if (combo.slow) f.slow = true;
   if (combo.dot) f.dot = combo.dot;
+  if (combo.lava) f.lava = true;
   return f;
 }
 

@@ -2,7 +2,7 @@
 // DivOS — интерфейс. Картинку рисует view3d.js, здесь ввод,
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
-import { ELEMENTS } from './config.js';
+import { ELEMENTS, WEATHER } from './config.js';
 import { BoardView } from './view3d.js';
 
 export class UI {
@@ -304,6 +304,7 @@ export class UI {
     const hoverTile = this.hover && this.world.get(this.hover.x, this.hover.y);
     this.view.sync({
       time: this.time,
+      weather: this.world.weather || 'clear',
       moveTiles: this.moveTiles,
       spellTiles: this.spellTiles,
       aoeTiles: this.aoeTiles,
@@ -336,8 +337,26 @@ export class UI {
   cellLabel(t) {
     const parts = [];
     if (t.tile?.name) parts.push(t.tile.name);
-    if (t.field) parts.push(ELEMENTS[t.field.el]?.name || t.field.el);
+    if (t.field) {
+      const f = t.field;
+      if (f.lava || f.el === 'lava') parts.push('Лава');
+      else if (f.obscure && f.fireBoost) parts.push('Пар');
+      else if (f.obscure && f.el === 'water') parts.push('Туман');
+      else if (f.slow && f.el === 'earth') parts.push('Грязь');
+      else parts.push(ELEMENTS[f.el]?.name || f.el);
+    }
     return parts.join(' · ');
+  }
+
+  renderWeather(world) {
+    if (typeof document === 'undefined' || !world) return;
+    const el = document.getElementById('weatherBadge');
+    if (!el) return;
+    const cur = WEATHER[world.weather] || WEATHER.clear;
+    const next = WEATHER[world.nextWeather] || WEATHER.clear;
+    const wind = world.wind ? `${world.wind.arrow}` : '→';
+    el.textContent = `${cur.icon} ${cur.name} · ветер ${wind} · след: ${next.icon}`;
+    el.title = `${cur.desc} Ветер: ${world.wind?.name || 'Восток'}. Далее: ${next.name}.`;
   }
 
   updateAim() {

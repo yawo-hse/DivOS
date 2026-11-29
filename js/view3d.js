@@ -13,6 +13,7 @@ function tileHeight(t) {
   if (!t || t.destroyed) return 0.16;
   const tile = t.tile;
   if (!tile) return 0.16;
+  if (tile === TILES.STONE) return 0.78;
   if ((tile.height || 0) > 0) return 0.22 + tile.height / 48;
   if (tile.solid) return 0.42;
   return 0.16;
@@ -50,7 +51,7 @@ export class BoardView {
 
     this.target = new THREE.Vector3();
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#121624');
+    this.scene.background = new THREE.Color('#27476e');
     this.camera = new THREE.PerspectiveCamera(42, this.w / this.h, 0.05, 200);
     this.raycaster = new THREE.Raycaster();
     this._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -68,6 +69,10 @@ export class BoardView {
     this._markers = new Map();
     this._floats = new Map();
     this._label = null;
+    this._textures = {};
+    this._cliff = null;
+    this._skyMat = null;
+    this._waterPlane = null;
 
     this._geos = {
       field: new THREE.BoxGeometry(0.86, 0.07, 0.86),
@@ -87,10 +92,15 @@ export class BoardView {
     fill.position.set(-6, 8, -4);
     this.scene.add(hemi, sun, fill);
 
+    this.env = new THREE.Group();
+    this.scene.add(this.env);
     this.board = new THREE.Group();
     this.scene.add(this.board);
+    this._wallDecor = new THREE.Group();
+    this.board.add(this._wallDecor);
     this.fx = new THREE.Group();
     this.scene.add(this.fx);
+    this._buildEnvironment();
 
     this._moveInst = this._makeInstances(0x5dff9a, 0.55);
     this._spellInst = this._makeInstances(0xffffff, 0.28);
@@ -155,6 +165,9 @@ export class BoardView {
     this.world = world;
     this._clearBoard();
     if (!world) return;
+    if (this._cliff) {
+      this._cliff.scale.set(world.w + 0.7, 1, world.h + 0.7);
+    }
     this.baseDistance = Math.max(12, Math.hypot(world.w, world.h) * 0.92);
     this.target.set(0, 0, 0);
     this._slabKey = '';
@@ -168,17 +181,318 @@ export class BoardView {
   _clearBoard() {
     for (const mesh of this._slabs) {
       this.board.remove(mesh);
+      mesh.geometry?.dispose?.();
       mesh.material?.dispose?.();
     }
     this._slabs = [];
     this._tileOf.clear();
     this._slabKey = '';
+    this._clearWallDecor();
     for (const group of this._actors.values()) this.board.remove(group);
     for (const mesh of this._markers.values()) this.board.remove(mesh);
     this._actors.clear();
     this._markers.clear();
     this._fieldColors.clear();
     this._disposeFloats();
+  }
+
+  _clearWallDecor() {
+    if (!this._wallDecor) return;
+    while (this._wallDecor.children.length) {
+      const child = this._wallDecor.children.pop();
+      child.geometry?.dispose?.();
+      child.material?.dispose?.();
+    }
+  }
+
+  _buildEnvironment() {
+    // Скальный утёс под ареной, чтобы замок возвышался над водой
+    this._cliff = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 1.9, 1),
+      new THREE.MeshLambertMaterial({ color: 0x3b424d }),
+    );
+    this._cliff.position.set(0, -0.95, 0);
+    this._cliff.scale.set(20.7, 1, 14.7);
+    this._cliff.raycast = () => {};
+    this.env.add(this._cliff);
+
+    if (typeof document === 'undefined') return;
+
+    const skyTex = this._makePanoramaTexture();
+    const waterTex = this._makeWaterTexture();
+
+    // Панорамный спрайт-цилиндр/сфера неба, гор, облаков и водных массивов
+    this._skyMat = new THREE.MeshBasicMaterial({
+      map: skyTex,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(96, 36, 22), this._skyMat);
+    skyDome.position.set(0, 4, 0);
+    skyDome.raycast = () => {};
+    this.env.add(skyDome);
+
+    // Водный массив (озеро/море) вокруг замкового утёса
+    this._waterPlane = new THREE.Mesh(
+      new THREE.CircleGeometry(94, 48),
+      new THREE.MeshLambertMaterial({ map: waterTex, color: 0x6ea8d8 }),
+    );
+    this._waterPlane.rotation.x = -Math.PI / 2;
+    this._waterPlane.position.y = -1.75;
+    this._waterPlane.raycast = () => {};
+    this.env.add(this._waterPlane);
+
+    // Кольцо горных хребтов и спрайтов на горизонте (видно и сверху, и от 1-го/3-го лица)
+    const ridgeTex = this._makeMountainSpriteTexture();
+    const cloudTex = this._makeCloudSpriteTexture();
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
+      const dist = 26 + (i % 3) * 6;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: ridgeTex,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      }));
+      const scaleW = 18 + (i % 3) * 5;
+      const scaleH = 8 + (i % 2) * 3;
+      sp.scale.set(scaleW, scaleH, 1);
+      sp.position.set(Math.cos(ang) * dist, 1.2 + (i % 2) * 0.6, Math.sin(ang) * dist);
+      sp.raycast = () => {};
+      this.env.add(sp);
+    }
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2 + 0.2;
+      const dist = 28 + (i % 2) * 9;
+      const cl = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: cloudTex,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      }));
+      cl.scale.set(14 + (i % 3) * 4, 5, 1);
+      cl.position.set(Math.cos(ang) * dist, 7.5 + (i % 3) * 1.8, Math.sin(ang) * dist);
+      cl.raycast = () => {};
+      this.env.add(cl);
+    }
+  }
+
+  _makePanoramaTexture() {
+    if (this._textures.sky) return this._textures.sky;
+    const c = document.createElement('canvas');
+    c.width = 1024;
+    c.height = 512;
+    const ctx = c.getContext('2d');
+
+    // Небо: от глубокого сапфирового зенита к тёплому золотистому горизонту и водной глади
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, 512);
+    skyGrad.addColorStop(0.0, '#132442');
+    skyGrad.addColorStop(0.28, '#2b548a');
+    skyGrad.addColorStop(0.47, '#6fa3d2');
+    skyGrad.addColorStop(0.54, '#e6b88a');
+    skyGrad.addColorStop(0.60, '#5a8ab0');
+    skyGrad.addColorStop(0.75, '#27527a');
+    skyGrad.addColorStop(1.0, '#16324d');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, 1024, 512);
+
+    // Солнце / закатный диск
+    const sunGrad = ctx.createRadialGradient(260, 232, 6, 260, 232, 90);
+    sunGrad.addColorStop(0, 'rgba(255, 244, 210, 0.95)');
+    sunGrad.addColorStop(0.3, 'rgba(255, 198, 130, 0.45)');
+    sunGrad.addColorStop(1, 'rgba(255, 198, 130, 0)');
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(150, 130, 220, 220);
+
+    // Облака в верхнем небе
+    for (let i = 0; i < 24; i++) {
+      const cx = (i * 97) % 1024;
+      const cy = 95 + ((i * 53) % 120);
+      const rx = 50 + (i % 4) * 28;
+      const ry = 12 + (i % 3) * 6;
+      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, rx);
+      cg.addColorStop(0, 'rgba(255, 246, 238, 0.45)');
+      cg.addColorStop(1, 'rgba(255, 246, 238, 0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Дальние горные хребты
+    const drawRange = (baseY, amp, step, fill, snow) => {
+      ctx.beginPath();
+      ctx.moveTo(0, baseY + 80);
+      for (let x = 0; x <= 1024; x += step) {
+        const y = baseY - Math.abs(Math.sin(x * 0.015 + baseY) * amp + Math.cos(x * 0.037) * amp * 0.45);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(1024, baseY + 80);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (snow) {
+        ctx.fillStyle = 'rgba(235, 244, 255, 0.55)';
+        for (let x = step; x < 1024; x += step * 2) {
+          const py = baseY - Math.abs(Math.sin(x * 0.015 + baseY) * amp + Math.cos(x * 0.037) * amp * 0.45);
+          ctx.beginPath();
+          ctx.moveTo(x, py);
+          ctx.lineTo(x - 14, py + 18);
+          ctx.lineTo(x + 14, py + 18);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    };
+    drawRange(272, 52, 24, '#415b7c', true);
+    drawRange(284, 34, 18, '#2b425e', false);
+
+    // Блики воды и водные массивы ниже горизонта
+    for (let i = 0; i < 90; i++) {
+      const wx = (i * 131) % 1024;
+      const wy = 305 + ((i * 29) % 160);
+      ctx.fillStyle = 'rgba(195, 226, 255, 0.16)';
+      ctx.fillRect(wx, wy, 28 + (i % 5) * 14, 2);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.sky = tex;
+    return tex;
+  }
+
+  _makeWaterTexture() {
+    if (this._textures.water) return this._textures.water;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#255e8f';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 70; i++) {
+      const x = (i * 37) % 256;
+      const y = (i * 73) % 256;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(130, 198, 245, 0.25)' : 'rgba(18, 48, 80, 0.28)';
+      ctx.fillRect(x, y, 24 + (i % 3) * 12, 3);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(16, 16);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.water = tex;
+    return tex;
+  }
+
+  _makeMountainSpriteTexture() {
+    if (this._textures.ridge) return this._textures.ridge;
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    // Задний горный силуэт
+    ctx.beginPath();
+    ctx.moveTo(0, 210);
+    ctx.lineTo(75, 110);
+    ctx.lineTo(145, 165);
+    ctx.lineTo(245, 52);
+    ctx.lineTo(340, 145);
+    ctx.lineTo(425, 86);
+    ctx.lineTo(512, 210);
+    ctx.closePath();
+    const g1 = ctx.createLinearGradient(0, 50, 0, 210);
+    g1.addColorStop(0, '#5a789d');
+    g1.addColorStop(1, '#294462');
+    ctx.fillStyle = g1;
+    ctx.fill();
+
+    // Снежная вершина
+    ctx.fillStyle = 'rgba(236, 245, 255, 0.85)';
+    ctx.beginPath();
+    ctx.moveTo(245, 52);
+    ctx.lineTo(212, 95);
+    ctx.lineTo(242, 88);
+    ctx.lineTo(278, 96);
+    ctx.closePath();
+    ctx.fill();
+
+    // Водное отражение/береговая дымка у подножия гор
+    const waterG = ctx.createLinearGradient(0, 198, 0, 256);
+    waterG.addColorStop(0, 'rgba(65, 125, 175, 0.85)');
+    waterG.addColorStop(1, 'rgba(40, 95, 140, 0)');
+    ctx.fillStyle = waterG;
+    ctx.fillRect(0, 198, 512, 58);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.ridge = tex;
+    return tex;
+  }
+
+  _makeCloudSpriteTexture() {
+    if (this._textures.cloud) return this._textures.cloud;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    const blobs = [[85, 68, 48], [130, 52, 56], [176, 68, 44], [125, 76, 62]];
+    for (const [bx, by, br] of blobs) {
+      const g = ctx.createRadialGradient(bx, by, 6, bx, by, br);
+      g.addColorStop(0, 'rgba(244, 249, 255, 0.72)');
+      g.addColorStop(1, 'rgba(244, 249, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.cloud = tex;
+    return tex;
+  }
+
+  _makeStoneTexture() {
+    if (this._textures.stone) return this._textures.stone;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#757b87';
+    ctx.fillRect(0, 0, 128, 128);
+    // Каменная кладка замка
+    const rows = 4;
+    const rh = 128 / rows;
+    for (let r = 0; r < rows; r++) {
+      const offset = (r % 2) * 32;
+      for (let col = -1; col < 3; col++) {
+        const bx = col * 64 + offset;
+        const by = r * rh;
+        const shade = ((r * 7 + col * 13) & 3) * 8;
+        ctx.fillStyle = `rgb(${110 + shade}, ${116 + shade}, ${126 + shade})`;
+        ctx.fillRect(bx + 2, by + 2, 60, rh - 4);
+        // Лёгкий мох/фактура на некоторых камнях
+        if ((r + col) % 3 === 0) {
+          ctx.fillStyle = 'rgba(72, 102, 68, 0.22)';
+          ctx.fillRect(bx + 6, by + rh - 9, 20, 5);
+        }
+      }
+    }
+    ctx.strokeStyle = '#404550';
+    ctx.lineWidth = 3;
+    for (let r = 0; r <= rows; r++) {
+      ctx.beginPath();
+      ctx.moveTo(0, r * rh);
+      ctx.lineTo(128, r * rh);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.stone = tex;
+    return tex;
   }
 
   cellPos(x, y, lift = 0) {
@@ -494,10 +808,11 @@ export class BoardView {
       if (x < 0 || y < 0 || x >= w || y >= h) return 0;
       return this._cellSig(x, y).h;
     };
-    const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz) => {
+    const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, uScale = 1, vScale = 1) => {
       const base = g.pos.length / 3;
       g.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
       g.nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      g.uv.push(0, 0, uScale, 0, uScale, vScale, 0, vScale);
       g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     };
     for (let y = 0; y < h; y++) {
@@ -505,7 +820,7 @@ export class BoardView {
         const sig = this._cellSig(x, y);
         let g = groups.get(sig.color);
         if (!g) {
-          g = { pos: [], nrm: [], idx: [] };
+          g = { pos: [], nrm: [], uv: [], idx: [] };
           groups.set(sig.color, g);
         }
         const c = this.cellPos(x, y, 0);
@@ -521,23 +836,92 @@ export class BoardView {
         for (const [dx, dy, ax, az, bx, bz, nx, nz] of sides) {
           const nh = heightAt(x + dx, y + dy);
           if (nh >= y1 - 0.001) continue;
-          push(g, ax, nh, az, bx, nh, bz, bx, y1, bz, ax, y1, az, nx, 0, nz);
+          push(g, ax, nh, az, bx, nh, bz, bx, y1, bz, ax, y1, az, nx, 0, nz, 1, Math.max(0.3, y1 - nh));
         }
       }
     }
+    const stoneTex = this._makeStoneTexture();
     for (const [color, g] of groups) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.nrm, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
       geo.setIndex(g.idx);
       geo.computeBoundingSphere();
-      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: hexColor(color) }));
+      const matOpts = { color: hexColor(color) };
+      if (color === TILES.STONE.color && stoneTex) {
+        matOpts.map = stoneTex;
+        matOpts.color = new THREE.Color('#cfd5e0');
+      }
+      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial(matOpts));
       mesh.userData.slab = true;
       this.board.add(mesh);
       this._slabs.push(mesh);
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           if (this._cellSig(x, y).color === color) this._tileOf.set(`${x},${y}`, mesh);
+        }
+      }
+    }
+    this._rebuildCastleWalls();
+  }
+
+  // Декор замка на каменных стенах: зубцы (мерлоны) и угловые башни с факелами
+  _rebuildCastleWalls() {
+    this._clearWallDecor();
+    if (!this.world || !this._wallDecor) return;
+    const w = this.world.w;
+    const h = this.world.h;
+    const stoneTex = this._makeStoneTexture();
+    const wallMat = new THREE.MeshLambertMaterial(
+      stoneTex ? { color: 0xc2c8d4, map: stoneTex } : { color: 0x6b6f78 }
+    );
+    const roofMat = new THREE.MeshLambertMaterial({ color: 0x3f4c68 });
+    const torchMat = new THREE.MeshLambertMaterial({ color: 0xffb347, emissive: 0xff6a2b, emissiveIntensity: 0.7 });
+    const merlonGeo = new THREE.BoxGeometry(0.34, 0.24, 0.2);
+    const towerGeo = new THREE.CylinderGeometry(0.56, 0.64, 1.35, 8);
+    const roofGeo = new THREE.ConeGeometry(0.72, 0.75, 8);
+    const torchGeo = new THREE.SphereGeometry(0.11, 8, 6);
+
+    const isStone = (x, y) => {
+      const t = this.world.get(x, y);
+      return t && !t.destroyed && t.tile === TILES.STONE;
+    };
+    const corners = new Set([`0,0`, `${w - 1},0`, `0,${h - 1}`, `${w - 1},${h - 1}`]);
+    const addDeco = (mesh, x, y, z) => {
+      mesh.position.set(x, y, z);
+      mesh.raycast = () => {};
+      this._wallDecor.add(mesh);
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!isStone(x, y)) continue;
+        const p = this.cellPos(x, y, 0.78);
+        if (corners.has(`${x},${y}`)) {
+          const tower = new THREE.Mesh(towerGeo, wallMat);
+          addDeco(tower, p.x, 0.68, p.z);
+          const roof = new THREE.Mesh(roofGeo, roofMat);
+          addDeco(roof, p.x, 1.72, p.z);
+          const torch = new THREE.Mesh(torchGeo, torchMat);
+          const inwardX = x === 0 ? 0.52 : -0.52;
+          const inwardZ = y === 0 ? 0.52 : -0.52;
+          addDeco(torch, p.x + inwardX, 1.05, p.z + inwardZ);
+          continue;
+        }
+        // Зубцы замковой стены по внешним/внутренним открытым краям
+        if (y === 0 || y === h - 1) {
+          const zEdge = y === 0 ? -0.36 : 0.36;
+          addDeco(new THREE.Mesh(merlonGeo, wallMat), p.x - 0.24, p.y + 0.12, p.z + zEdge);
+          addDeco(new THREE.Mesh(merlonGeo, wallMat), p.x + 0.24, p.y + 0.12, p.z + zEdge);
+        } else if (x === 0 || x === w - 1) {
+          const xEdge = x === 0 ? -0.36 : 0.36;
+          const m1 = new THREE.Mesh(merlonGeo, wallMat);
+          m1.rotation.y = Math.PI / 2;
+          addDeco(m1, p.x + xEdge, p.y + 0.12, p.z - 0.24);
+          const m2 = new THREE.Mesh(merlonGeo, wallMat);
+          m2.rotation.y = Math.PI / 2;
+          addDeco(m2, p.x + xEdge, p.y + 0.12, p.z + 0.24);
         }
       }
     }
@@ -551,7 +935,8 @@ export class BoardView {
 
   _syncField(x, y, t, top) {
     const key = `${x},${y}`;
-    const el = t?.field?.el;
+    const f = t?.field;
+    const el = f?.el;
     if (!el || !ELEMENTS[el]) {
       this._fieldColors.delete(key);
       const old = this._markers.get(key);
@@ -559,12 +944,16 @@ export class BoardView {
       return;
     }
     const spec = ELEMENTS[el];
+    const kind = f.lava || el === 'lava'
+      ? 'lava'
+      : (f.obscure ? `cloud:${el}:${f.fireBoost ? 'steam' : 'fog'}` : (f.slow && el === 'earth' ? 'mud' : el));
     this._fieldColors.set(key, spec.color);
     let marker = this._markers.get(key);
-    if (!marker || marker.userData.el !== el) {
+    if (!marker || marker.userData.kind !== kind) {
       if (marker) this.board.remove(marker);
-      marker = this._fieldMarker(el, spec);
+      marker = this._fieldMarker(el, spec, f);
       marker.userData.el = el;
+      marker.userData.kind = kind;
       marker.userData.cell = { x, y };
       this.board.add(marker);
       this._markers.set(key, marker);
@@ -573,18 +962,68 @@ export class BoardView {
     marker.position.copy(p);
   }
 
-  _fieldMarker(el, spec) {
+  _fieldMarker(el, spec, f = null) {
     const group = new THREE.Group();
+
+    // Облака пара, тумана и вихря — подняты высоко над землёй, чтобы не сливались с водой
+    if (f?.obscure) {
+      const isSteam = !!f.fireBoost;
+      const isDust = el === 'earth' || el === 'air';
+      if (el === 'water' && isSteam) {
+        const wet = new THREE.Mesh(
+          this._geos.field,
+          new THREE.MeshLambertMaterial({ color: hexColor(spec.color), transparent: true, opacity: 0.35 }),
+        );
+        group.add(wet);
+      }
+      const cloudColor = isSteam ? 0xeaf6ff : (isDust ? 0xe8d3a8 : 0xd4e2f4);
+      const puffs = [
+        [0, 0.64, 0, 1.55],
+        [-0.22, 0.56, 0.16, 1.15],
+        [0.24, 0.6, -0.14, 1.2],
+        [0.05, 0.78, 0.06, 1.05],
+      ];
+      for (const [px, py, pz, s] of puffs) {
+        const puff = new THREE.Mesh(
+          this._geos.sphere,
+          new THREE.MeshLambertMaterial({
+            color: cloudColor,
+            emissive: isSteam ? 0x6ba2d8 : 0x263448,
+            emissiveIntensity: 0.22,
+            transparent: true,
+            opacity: isSteam ? 0.74 : 0.62,
+          }),
+        );
+        puff.position.set(px, py, pz);
+        puff.scale.set(s * 1.1, s * 0.72, s * 1.1);
+        group.add(puff);
+      }
+      group.userData.floating = true;
+      return group;
+    }
+
+    const isLava = !!(f?.lava || el === 'lava');
     const puddle = new THREE.Mesh(
       this._geos.field,
       new THREE.MeshLambertMaterial({
-        color: hexColor(spec.color),
+        color: hexColor(isLava ? '#ff4518' : (f?.slow && el === 'earth' ? '#6b4c28' : spec.color)),
+        emissive: isLava ? hexColor('#ff3300') : 0x000000,
+        emissiveIntensity: isLava ? 0.5 : 0,
         transparent: true,
-        opacity: el === 'oil' ? 0.92 : 0.78,
+        opacity: el === 'oil' || isLava ? 0.92 : 0.78,
       }),
     );
     group.add(puddle);
-    if (el === 'fire') {
+
+    if (isLava) {
+      const bubble = new THREE.Mesh(
+        this._geos.sphere,
+        new THREE.MeshLambertMaterial({ color: 0xffb347, emissive: 0xff5a1f, emissiveIntensity: 0.7 }),
+      );
+      bubble.position.y = 0.08;
+      bubble.scale.set(0.9, 0.4, 0.9);
+      group.add(bubble);
+    } else if (el === 'fire') {
       const flame = new THREE.Mesh(
         this._geos.cone,
         new THREE.MeshLambertMaterial({ color: hexColor(spec.glow), emissive: hexColor(spec.color), emissiveIntensity: 0.4 }),
@@ -608,6 +1047,14 @@ export class BoardView {
       sheen.scale.setScalar(0.65);
       sheen.position.y = 0.07;
       group.add(sheen);
+    } else if (el === 'poison') {
+      const fume = new THREE.Mesh(
+        this._geos.sphere,
+        new THREE.MeshLambertMaterial({ color: 0x9cff7a, transparent: true, opacity: 0.5 }),
+      );
+      fume.position.y = 0.3;
+      fume.scale.set(1.1, 0.65, 1.1);
+      group.add(fume);
     }
     return group;
   }
@@ -644,6 +1091,28 @@ export class BoardView {
     this._rebuildSlabs();
     for (let y = 0; y < this.world.h; y++) {
       for (let x = 0; x < this.world.w; x++) this._ensureTile(x, y, false);
+    }
+    for (const marker of this._markers.values()) {
+      if (marker.userData.floating && marker.userData.cell) {
+        const { x, y } = marker.userData.cell;
+        const top = tileHeight(this.world.get(x, y));
+        marker.position.y = top + 0.06 + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
+      }
+    }
+    if (this._textures.water) {
+      this._textures.water.offset.x = (time * 0.015) % 1;
+      this._textures.water.offset.y = (time * 0.008) % 1;
+    }
+    if (this._skyMat && state.weather) {
+      const tint = {
+        clear: '#ffffff',
+        rain: '#9cb8d6',
+        storm: '#6d7fa3',
+        drought: '#ffd6ad',
+        fog: '#cfdbe6',
+        snow: '#e3f0ff',
+      }[state.weather] || '#ffffff';
+      this._skyMat.color.set(tint);
     }
     this._paintInstances(this._moveInst, state.moveTiles || [], 0.05, '#5dff9a');
     this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
@@ -685,7 +1154,8 @@ export class BoardView {
       const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
       group.userData.hp.scale.x = Math.max(0.05, ratio);
       group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
-      group.userData.ring.visible = !!a.isPlayer && this.mode !== 'first';
+      group.userData.ring.visible = (!!a.isPlayer || !!a.isAlly) && !(this.mode === 'first' && a.isPlayer);
+      group.userData.ring.material.color.set(a.isPlayer ? '#ffe28a' : '#5dff9a');
       group.visible = !(this.mode === 'first' && a.isPlayer);
     }
     for (const [key, group] of this._actors) {
@@ -722,11 +1192,11 @@ export class BoardView {
     hp.position.y = 1.48;
     const ring = new THREE.Mesh(
       this._geos.ring,
-      new THREE.MeshLambertMaterial({ color: 0xffe28a }),
+      new THREE.MeshLambertMaterial({ color: a.isPlayer ? 0xffe28a : 0x5dff9a }),
     );
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.03;
-    ring.visible = !!a.isPlayer;
+    ring.visible = !!a.isPlayer || !!a.isAlly;
     group.add(body, head, back, hp, ring);
     group.userData.body = body;
     group.userData.hp = hp;

@@ -12,7 +12,7 @@ import { TALK_KEYS } from './sound.js';
 // Любое действие, которое не валидируется, отбрасывается —
 // и за него запускается стандартный ИИ из combat.js.
 // =============================================================
-import { CREATURES, ELEMENTS, SPELLS } from './config.js';
+import { CREATURES, ELEMENTS, SPELLS, WEATHER } from './config.js';
 import { createCreature } from './actors.js';
 
 export class DM {
@@ -58,7 +58,9 @@ export class DM {
 
   // ---- Описание мира для промпта ---------------------
   stateSummary(hero) {
-    const enemies = this.world.allActors().filter((a) => !a.isPlayer);
+    const all = this.world.allActors();
+    const enemies = all.filter((a) => !a.isPlayer && !a.isAlly);
+    const allies = all.filter((a) => a.isAlly);
     const fields = [];
     for (const row of this.world.tiles) {
       for (const t of row) {
@@ -68,7 +70,11 @@ export class DM {
     return {
       turn: this.combat.turn,
       hero: hero ? hero.serialize() : null,
+      allies: allies.map((a) => a.serialize()),
       enemies: enemies.map((a) => a.serialize()),
+      weather: WEATHER[this.world.weather]?.name || this.world.weather || 'Ясно',
+      nextWeather: WEATHER[this.world.nextWeather]?.name || this.world.nextWeather || 'Ясно',
+      wind: this.world.wind ? `${this.world.wind.name} ${this.world.wind.arrow}` : 'Восток →',
       fields: fields.slice(0, 40),
       log: this.combat.log.slice(-12).map((l) => l.text),
     };
@@ -78,12 +84,14 @@ export class DM {
     const state = this.stateSummary(hero);
     const sys = `Ты — Мастер в тактической РПГ, напоминающей Divinity: Original Sin 2 и Baldur's Gate 3.
 Твои задачи:
-1. Говори от лица мира: опиши окружение, последствия действий героя, поведение врагов.
+1. Говори от лица мира: опиши окружение, погоду, ветер, распространение стихий, действия союзников и врагов.
 2. Управляй врагами через "actions" — твои действия заменяют/добавляются к ИИ.
 3. Иногда иницируй события ("event"): появление врагов, награды, подсказки.
 
 Состояние мира:
+- Погода: ${state.weather} (прогноз: ${state.nextWeather}), ветер: ${state.wind}
 - Актор героя: ${JSON.stringify(state.hero)}
+- Союзники (элементали): ${JSON.stringify(state.allies)}
 - Враги: ${JSON.stringify(state.enemies)}
 - Поля стихий на карте: ${state.fields.join(', ') || 'нет'}
 - Недавние события: ${state.log.join('; ') || 'ничего'}
@@ -211,7 +219,7 @@ export class DM {
   async applyActions(actions, hero) {
     // Ключ уникальный: сначала по id (LLM получает id), иначе по имени —
     // при совпадении имён (два гоблина) берём ближайшего к цели
-    const all = this.world.allActors().filter((a) => !a.isPlayer);
+    const all = this.world.allActors().filter((a) => !a.isPlayer && !a.isAlly);
     const byId = new Map(all.map((a) => [a.id, a]));
     let executed = 0;
     for (const act of actions) {
@@ -327,22 +335,26 @@ export class DM {
   // ---- Встроенный сценарный мастер --------------------
   // Даёт осмысленную нарративную оболочку без LLM
   scriptedRound(hero, playerText) {
-    const enemies = this.world.allActors().filter((a) => !a.isPlayer);
+    const enemies = this.world.allActors().filter((a) => !a.isPlayer && !a.isAlly);
     this.status = 'offline';
     this.ui?.setDMStatus('scripted');
 
     if (playerText) {
-      const reply = SCRIPT_REPLIES(playerText, hero, enemies, this.combat.turn);
+      const reply = SCRIPT_REPLIES(playerText, hero, enemies, this.combat.turn, this.world);
       this.combat.addLog(`Мастер: ${reply}`, 'dm');
       return { narration: reply, source: 'script', executed: 0, skipped: 0, voice: 'talk' + ((this.combat.turn % TALK_KEYS.length) + 1) };
     }
 
-    // Случайная нарративная атмосфера
+    const wCur = WEATHER[this.world?.weather]?.name || 'Ясно';
+    const wNext = WEATHER[this.world?.nextWeather]?.name || 'Ясно';
+    const windStr = this.world?.wind ? `${this.world.wind.name} ${this.world.wind.arrow}` : 'Восток →';
+
+    // Случайная нарративная атмосфера с учётом погоды и живой среды
     const pool = [
-      `Раунд ${this.combat.turn}. Воздух гудит от остатков магии. ${enemies.length} враг${enemies.length ? 'ов' : 'а'} всё ещё на ногах.`,
-      `Грани реальности дрожат. Ты чувствуешь, как мир реагирует на твои заклинания. Враги перегруппировываются.`,
-      `Тишина нависает над полем. Но это тишина перед боем — враги уже двигаются в сторону уязвимых точек.`,
-      `Каждый ход меняет поле битвы. ${enemies.length} противник${enemies.length ? 'а' : ''} готовы нанести ответный удар.`,
+      `Раунд ${this.combat.turn}. Погода: ${wCur} (ожидается: ${wNext}), ветер: ${windStr}. ${enemies.length} враг${enemies.length ? 'ов' : 'а'} на поле.`,
+      `Грани реальности дрожат, а ветер (${windStr}) несёт запахи гари и яда. Враги перегруппировываются.`,
+      `Над замком сгущается небо — дальше придёт «${wNext}». Используй стихии и рельеф до смены погоды.`,
+      `Живое поле дышит: огонь жжёт кусты, лава плавит лёд. ${enemies.length} противник${enemies.length ? 'а' : ''} готовятся к удару.`,
     ];
     const narration = pool[this.combat.turn % pool.length];
     this.combat.addLog(`Мастер: ${narration}`, 'dm');
@@ -351,14 +363,21 @@ export class DM {
 }
 
 // Ответы встроенного мастера на свободные вопросы
-function SCRIPT_REPLIES(text, hero, enemies, turn) {
+function SCRIPT_REPLIES(text, hero, enemies, turn, world) {
   const t = text.toLowerCase();
   if (/(привет|hi|hey)/.test(t)) return 'Привет, путник. Мир вокруг тебя динамичен: используй комбинации стихий — огонь на воде, молнии в лужах, взрывы на нефти. Они решат бой.';
-  if (/(как|что|чем|помощ|подсказ)/.test(t)) return 'Советую: (1) наноси один элемент, потом второй — получишь комбинацию; (2) катите нефть и поджигайте её; (3) заливая воду перед молнией, получите цепную молнию; (4) огонь по воде даёт пар, в котором огонь бьёт вдвое сильнее.';
+  if (/(погод|ветер|дожд|гроз|туман|снег|жар)/.test(t)) {
+    const cur = WEATHER[world?.weather]?.name || 'Ясно';
+    const next = WEATHER[world?.nextWeather]?.name || 'Ясно';
+    const wind = world?.wind ? `${world.wind.name} ${world.wind.arrow}` : 'Восток →';
+    return `Сейчас на арене: ${cur}, ветер дует на ${wind}, а в следующем раунде ожидается «${next}». Заклинания воздуха меняют направление ветра и сдувают ядовитые облака.`;
+  }
+  if (/(призыв|элемент|союзн)/.test(t)) return 'Призванный элементаль сражается на твоей стороне, при ударе и смерти оставляя на клетке свою стихию — идеально для запуска комбо!';
+  if (/(как|что|чем|помощ|подсказ)/.test(t)) return 'Советую: (1) наноси один элемент, потом второй — получишь комбинацию; (2) поджигай кусты и бочки; (3) заливая воду перед грозой или молнией, получишь разряд; (4) призывай элементалей для контроля поля.';
   if (/(код|что ты|кто ты)/.test(t)) return 'Я — Мастер этой игры. Моя роль: описывать мир, вести сюжет и управлять врагами. Запусти локальный LLM, и моя роль станет намного живее.';
   if (/(лерн|level|уровень|xp|опыт)/.test(t)) return `Ты уровень ${hero.level}, опыт ${hero.xp}/${hero.xpToNext()}. Убивая врагов, ты будешь становиться сильнее и изучать новые заклинания.`;
   if (/(враг|объект|цель|куда)/.test(t)) return enemies.length
     ? `Сейчас на поле ${enemies.length} врагов: ${enemies.map((e) => e.name).join(', ')}. Но будь осторожен — я могу позвать подкрепление.`
     : 'Поле временно чисто. Но тишина бывает обманчива — держи заклинания наготове.';
-  return 'Каждое твоё действие порождает последствия. Смотри на поле битвы: поля стихий можно использовать как оружие, а не только как декор.';
+  return 'Каждое твоё действие порождает последствия. Смотри на поле битвы: погода, ветер и стихии работают как оружие, а не просто декор.';
 }

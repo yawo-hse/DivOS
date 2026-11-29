@@ -14,6 +14,11 @@ export class Actor {
     this.x = opts.x;
     this.y = opts.y;
     this.isPlayer = !!opts.isPlayer;
+    this.team = opts.team || (this.isPlayer ? 'player' : 'enemy');
+    this.isAlly = !!opts.isAlly || (this.team === 'player' && !this.isPlayer);
+    this.isSummon = !!opts.isSummon;
+    this.ownerId = opts.ownerId ?? null;
+    this.onHitField = opts.onHitField ?? null;
     this.template = opts.template;
 
     this.maxHp = opts.maxHp ?? 20;
@@ -41,6 +46,10 @@ export class Actor {
     this.lastAction = '';
     // God-mode: актёр не получает урон и не умирает (для спокойного тестирования).
     this.godMode = false;
+  }
+
+  isFriendlyTo(other) {
+    return !!other && this.team === other.team;
   }
 
   // ---- Скорость и модификаторы ---------------------------
@@ -207,6 +216,7 @@ export class Actor {
     return {
       name: this.name, id: this.id, x: this.x, y: this.y, hp: this.hp, maxHp: this.maxHp,
       mp: this.mp, maxMp: this.maxMp, level: this.level, xp: this.xp, isPlayer: this.isPlayer,
+      team: this.team, isAlly: this.isAlly, isSummon: this.isSummon,
       spells: this.spells, armor: this.armor, statuses: [...this.statuses.keys()],
     };
   }
@@ -217,7 +227,7 @@ export function createHero(clsId, x, y) {
   const cls = CLASSES[clsId];
   const hero = new Actor({
     name: `Герой (${cls.name})`,
-    x, y, isPlayer: true, template: clsId,
+    x, y, isPlayer: true, team: 'player', template: clsId,
     maxHp: cls.hp, maxMp: cls.mp, str: cls.str, dex: cls.dex, int: cls.int,
     attack: 4 + cls.str, reach: 1, moveSpeed: 4,
     armor: cls.proficiency === 'physical' ? 6 : 2,
@@ -227,11 +237,17 @@ export function createHero(clsId, x, y) {
   return hero;
 }
 
-// Создание врага из Template
-export function createCreature(templateId, x, y) {
+// Создание существа (врага или призывного союзника) из шаблона
+export function createCreature(templateId, x, y, opts = {}) {
   const t = CREATURES[templateId];
+  const team = opts.team || (t.isSummon ? 'player' : 'enemy');
   const a = new Actor({
     name: t.name, x, y, template: templateId,
+    team,
+    isAlly: opts.isAlly ?? (team === 'player'),
+    isSummon: !!t.isSummon,
+    ownerId: opts.ownerId ?? null,
+    onHitField: t.onHitField ?? null,
     maxHp: t.hp, maxMp: t.mp, str: t.str, dex: t.dex, int: t.int,
     attack: t.attack, reach: t.reach, moveSpeed: 3,
     color: t.color, ai: t.ai, spells: t.spells, size: t.size,
@@ -243,5 +259,8 @@ export function createCreature(templateId, x, y) {
   if (templateId === 'slime') { a.vulnerability = { fire: 0.5, electricity: 0.3 }; a.resistance = { poison: 0.5 }; }
   if (templateId === 'mage_foe') { a.resistance = { arcane: -0.3, physical: 0.1 }; }
   if (templateId === 'brute') { a.resistance = { physical: 0.2, fire: 0.1 }; }
+  if (templateId === 'fire_elemental') { a.resistance = { fire: 0.8 }; a.vulnerability = { water: 0.5, ice: 0.5 }; }
+  if (templateId === 'water_elemental') { a.resistance = { water: 0.8, ice: 0.5 }; a.vulnerability = { electricity: 0.5 }; }
+  if (templateId === 'poison_elemental') { a.resistance = { poison: 0.8 }; a.vulnerability = { fire: 0.4 }; }
   return a;
 }

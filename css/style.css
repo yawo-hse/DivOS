@@ -50,7 +50,7 @@ html, body {
 .title { font-weight: 700; font-size: 18px; letter-spacing: 1px; }
 .subtitle { color: var(--muted); font-size: 12px; }
 .top-actions { display: flex; gap: 8px; flex: 1; }
-.dm-status {
+.dm-status, .weather-badge {
   padding: 5px 12px;
   border-radius: 20px;
   font-size: 12px;
@@ -58,6 +58,7 @@ html, body {
   background: var(--panel);
   white-space: nowrap;
 }
+.weather-badge { color: #b7d7ff; border-color: #324a72; }
 .dm-status.online { border-color: var(--green); color: var(--green); }
 .dm-status.offline, .dm-status.scripted { border-color: var(--muted); color: var(--muted); }
 .dm-status.thinking { border-color: var(--accent); color: var(--accent); }

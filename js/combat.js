@@ -2,6 +2,7 @@
 // DivOS — боевая система: очки действий, очередь, цель, ИИ
 // =============================================================
 import { SPELLS, STATUSES } from './config.js';
+import { createCreature } from './actors.js';
 import { applySpellToTile, applyStatus, computeDamage, makeField } from './physics.js';
 
 export class Combat {
@@ -77,9 +78,9 @@ export class Combat {
     if (!tile) return;
 
     if (!this.selectedSpell) {
-      // Без заклинания — обычная атака или перемещение
+      // Без заклинания — обычная атака по врагу или перемещение
       const target = this.world.actorAt(x, y);
-      if (target && !target.isPlayer && this.dist(actor, target) <= actor.reach) {
+      if (target && !actor.isFriendlyTo(target) && this.dist(actor, target) <= actor.reach) {
         this.doAttack(actor, target);
         return;
       }
@@ -106,10 +107,30 @@ export class Combat {
     // после удара — тот же рывок, что и после заклинания).
     actor.anim.act = 1;
     this.ui?.flashActor(target, 'physical');
+    this.ui?.floatDamage(target, dmg, 'physical');
     this.addLog(`${actor.name} бьёт ${target.name} — ${dmg}`, target.isDead ? 'kill' : 'hit');
+    this._applyOnHitField(actor, target);
     this.spendAp(actor, 1);
     this.resolveDeaths(actor);
     this.afterAction(actor);
+  }
+
+  _applyOnHitField(actor, target) {
+    const hitField = actor.onHitField || actor.templateData?.onHitField;
+    if (!hitField) return;
+    const { el, turns = 2, radius = 0 } = hitField;
+    const tiles = radius > 0
+      ? this.world.tilesInRadius(target.x, target.y, radius)
+      : [this.world.get(target.x, target.y)];
+    const hitSpell = {
+      id: 'elemental_hit',
+      name: actor.name,
+      element: el,
+      power: 0.6,
+      leavesField: el,
+      fieldTurns: turns,
+    };
+    this.applyShape(actor, hitSpell, tiles, { who: actor.isAlly ? 'player' : 'enemy' });
   }
 
   // ---- Перемещение --------------------------------------
@@ -158,6 +179,17 @@ export class Combat {
       this.ui?.toast(`Вне дальности (${spell.range})`);
       return;
     }
+    if (spell.summon) {
+      if (!this.world.canWalk(tx, ty) || this.world.actorAt(tx, ty)) {
+        this.ui?.toast('Клетка занята или недоступна');
+        return;
+      }
+      const activeSummons = this.world.allActors().filter((a) => a.isSummon && a.ownerId === actor.id);
+      if (activeSummons.length >= 2) {
+        this.ui?.toast('Максимум 2 призванных элементаля');
+        return;
+      }
+    }
     actor.mp -= spell.mp;
     // Не меняем actor.facing: в режимах 1-го/3-го лица камера yaw
     // задаётся через _facingYaw(who.facing), и резкий поворот заклинания
@@ -168,6 +200,26 @@ export class Combat {
     this.selectedSpell = null;
     this.ui?.setTargeting(null);
     this.busy = true;
+
+    if (spell.summon) {
+      const summon = createCreature(spell.summon, tx, ty, {
+        team: actor.team,
+        isAlly: actor.isPlayer || actor.isAlly,
+        ownerId: actor.id,
+      });
+      summon.world = this.world;
+      this.world.addActor(summon);
+      this.ui?.castEffect(actor, spell, tx, ty, [this.world.get(tx, ty)]);
+      this.addLog(`${actor.name} призывает: ${summon.name}`, 'spell');
+      this.spendAp(actor, spell.ap);
+      setTimeout(() => { this.busy = false; this.afterAction(actor); }, 260);
+      return;
+    }
+
+    if (spell.element === 'air' && this.world.setWindFromCast) {
+      const wind = this.world.setWindFromCast(actor.x, actor.y, tx, ty);
+      this.addLog(`Ветер сменился: ${wind.name} ${wind.arrow}`, 'effect');
+    }
 
     // Собираем клетки по форме заклинания
     const tiles = this.shapeTiles(actor, spell, tx, ty);
@@ -222,15 +274,19 @@ export class Combat {
   resolveDeaths(killer) {
     if (!this.world) return;
     let enemyDied = false;
+    const player = this.world.actors.find((x) => x.isPlayer && !x.isDead);
     for (const a of this.world.actors.filter((x) => x.justDied)) {
       a.justDied = false;
+      if (a.team === 'enemy') enemyDied = true;
       if (!a.isPlayer) {
-        enemyDied = true;
-        if (killer && killer.isPlayer && !killer.isDead) {
+        const xpHolder = killer && killer.isPlayer ? killer : (killer?.isAlly ? player : null);
+        if (a.team === 'enemy' && xpHolder && !xpHolder.isDead) {
           const xp = a.templateData?.xp ?? 10;
-          const leveled = killer.gainXp(xp);
-          if (leveled) this.audio?.sfx('levelup');
-          this.addLog(`${killer.name} получает ${xp} опыта за ${a.name}`, 'xp');
+          if (xp > 0) {
+            const leveled = xpHolder.gainXp(xp);
+            if (leveled) this.audio?.sfx('levelup');
+            this.addLog(`${xpHolder.name} получает ${xp} опыта за ${a.name}`, 'xp');
+          }
         }
         this.audio?.sfx('death');
         this.onEnemyDeath(a);
@@ -247,7 +303,7 @@ export class Combat {
     if (!player) {
       this.over = true;
       this.outcome = 'defeat';
-    } else if (enemyDied && !this.world.actors.some((a) => !a.isPlayer && !a.isDead)) {
+    } else if (enemyDied && !this.world.actors.some((a) => a.team === 'enemy' && !a.isDead)) {
       this.over = true;
       this.outcome = 'victory';
     }
@@ -258,10 +314,41 @@ export class Combat {
     if (a.templateData?.onDeath?.field) {
       const { field, radius = 1 } = a.templateData.onDeath;
       for (const t of this.world.tilesInRadius(a.x, a.y, radius)) {
-        this.world.setField(t, makeField(field, 3, 1));
+        if (!this.world.isSolid(t.x, t.y)) this.world.setField(t, makeField(field, 3, 1));
       }
-      this.addLog(`${a.name} разрывается, оставляя лужу`, 'effect');
+      this.addLog(`${a.name} разрывается, оставляя стихию`, 'effect');
     }
+  }
+
+  // ---- Ход союзника (призванного элементаля) ------------
+  async allyTurn(actor) {
+    if (actor.isDead || actor.skipTurn) { actor.skipTurn = false; actor.ap = 2; return; }
+    actor.ap = 2;
+    const target = this.world.nearestActor(actor.x, actor.y, (a) => a.team === 'enemy' && !a.isDead, 99);
+    if (!target) { actor.ap = 0; return; }
+    const d = this.dist(actor, target);
+    if (d <= actor.reach) {
+      this.suppressTurnEnd = true;
+      this.doAttack(actor, target);
+      this.suppressTurnEnd = false;
+      await this.wait(220);
+    } else {
+      const step = this.stepTowards(actor, target);
+      if (step) {
+        const path = this.world.findPath(actor.x, actor.y, step.x, step.y);
+        actor.moveTo(step.x, step.y, this.world, path);
+        this.addLog(`${actor.name} движется к врагу`, 'move');
+        await this.wait(actor._moveMs || 160);
+        actor.ap -= 1;
+        if (this.dist(actor, target) <= actor.reach && actor.ap > 0) {
+          this.suppressTurnEnd = true;
+          this.doAttack(actor, target);
+          this.suppressTurnEnd = false;
+          await this.wait(220);
+        }
+      }
+    }
+    actor.ap = 0;
   }
 
   // ---- Ход ИИ одного врага -----------------------------
@@ -270,22 +357,23 @@ export class Combat {
     actor.ap = 3;
     const player = this.world.actors.find((a) => a.isPlayer);
     if (!player || player.isDead) { this.over = true; return Promise.resolve(); }
-    return this.aiAct(actor, player).then(() => {
+    const target = this.world.nearestActor(actor.x, actor.y, (a) => a.team === 'player' && !a.isDead, 99) || player;
+    return this.aiAct(actor, target).then(() => {
       actor.ap = 0;
     });
   }
 
-  async aiAct(actor, player) {
-    const d = this.dist(actor, player);
+  async aiAct(actor, target) {
+    const d = this.dist(actor, target);
 
     // 1) Если могу кинуть заклинание и в лёгкую достаю — кидаю
     for (const sid of actor.spells || []) {
       const spell = SPELLS[sid];
       if (!spell || actor.mp < spell.mp) continue;
       if (d <= spell.range && spell.shape !== 'self') {
-        const target = this.pickSpellTarget(actor, player, spell);
-        if (target) {
-          const { x, y } = target;
+        const aim = this.pickSpellTarget(actor, target, spell);
+        if (aim) {
+          const { x, y } = aim;
           actor.mp -= spell.mp;
           actor.facing = actor.facingTo(x, y);
           this.suppressTurnEnd = true; // враг не должен завершить ход игрока
@@ -303,22 +391,22 @@ export class Combat {
     }
 
     // 2) Атака, если в пределах досягаемости и остались AP
-    if (d <= actor.reach && actor.ap > 0) {
-      const dmg = computeDamage(actor.attack + actor.str, 'physical', player, 1);
-      player.takeDamage(dmg, { el: 'physical', source: 'attack', name: actor.name });
-      actor.facing = actor.facingTo(player.x, player.y);
-      this.ui?.flashActor(player, 'physical');
-      this.ui?.floatDamage(player, dmg, 'physical');
-      this.addLog(`${actor.name} бьёт ${player.name} — ${dmg}`, player.isDead ? 'kill' : 'hit');
+    if (d <= actor.reach && actor.ap > 0 && !target.isDead) {
+      const dmg = computeDamage(actor.attack + actor.str, 'physical', target, 1);
+      target.takeDamage(dmg, { el: 'physical', source: 'attack', name: actor.name });
+      actor.facing = actor.facingTo(target.x, target.y);
+      this.ui?.flashActor(target, 'physical');
+      this.ui?.floatDamage(target, dmg, 'physical');
+      this.addLog(`${actor.name} бьёт ${target.name} — ${dmg}`, target.isDead ? 'kill' : 'hit');
       actor.ap -= 1;
       await this.wait(260);
       this.resolveDeaths(actor);
-      if (player.isDead) { this.over = true; return; }
+      if (target.isPlayer && target.isDead) { this.over = true; return; }
     }
 
-    // 3) Движение к игроку
+    // 3) Движение к цели
     if (actor.ap > 0) {
-      const step = this.stepTowards(actor, player);
+      const step = this.stepTowards(actor, target);
       if (step) {
         const path = this.world.findPath(actor.x, actor.y, step.x, step.y);
         actor.moveTo(step.x, step.y, this.world, path);

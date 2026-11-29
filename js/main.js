@@ -138,6 +138,7 @@ class Game {
     this.ui.renderHero(this.hero);
     this.ui.renderSpells(this.hero);
     this.ui.renderLog();
+    this.ui.renderWeather?.(this.world);
     this.ui.refresh();
   }
 
@@ -320,6 +321,16 @@ class Game {
     this.combat.turn += 1;
     this.ui.setDMStatus('thinking');
 
+    // 0) Ход призванных союзников (элементалей)
+    for (const ally of [...this.world.allActors()]) {
+      if (!ally.isAlly || ally.isDead) continue;
+      await this.combat.allyTurn(ally);
+      this.syncUI();
+      if (this.combat.over) break;
+      await this.wait(150);
+    }
+    if (this.combat.over) { this.finish(); return; }
+
     // 1) Мастер описывает мир и может выдать действия врагов / события
     try {
       const res = await this.dm.runRound(this.hero);
@@ -333,7 +344,7 @@ class Game {
 
     // 2) Враги, за которые мастер не взялся — стандартный ИИ
     for (const e of [...this.world.allActors()]) {
-      if (e.isPlayer || e.isDead) continue;
+      if (e.isPlayer || e.isAlly || e.isDead) continue;
       if (e.dmActed) { e.dmActed = false; e.ap = 0; continue; }
       await this.combat.enemyTurn(e);
       this.syncUI();
@@ -342,8 +353,19 @@ class Game {
     }
     if (this.combat.over) { this.finish(); return; }
 
-    // 3) Спад полей
+    // 3) Живая среда + динамическая погода + спад полей
     this.world.tickFields();
+    for (const ev of (this.world.lastEnvEvents || []).slice(0, 3)) {
+      this.combat.addLog(ev.text, 'effect');
+    }
+    const wRes = this.world.tickWeather();
+    for (const ev of wRes.events) {
+      if (ev.kind === 'weather' && ev.text) this.combat.addLog(ev.text, 'effect');
+      if (ev.kind === 'weather_hit' && ev.actor) {
+        this.ui.flashActor(ev.actor, 'electricity');
+        this.ui.floatDamage(ev.actor, ev.dmg, 'electricity');
+      }
+    }
     this.combat.resolveDeaths(this.hero);
     if (this.combat.over) { this.finish(); return; }
 

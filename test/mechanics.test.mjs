@@ -662,5 +662,146 @@ console.log('13) Регрессионные проверки');
   }
 }
 
+// ---- 14) Живая среда, погода, призыв элементалей, замок и пар ----
+console.log('14) Живая среда, погода, призыв и 3D-визуал');
+{
+  // 14a) Огонь поджигает нефть и кусты
+  {
+    const w = new World(STARTER_MAP);
+    w.setTileType(w.get(8, 5), TILES.BUSH);
+    w.setField(w.get(7, 5), makeField('fire', 3, 1));
+    w.setField(w.get(7, 4), makeField('oil', 3, 1));
+    w.tickFields();
+    check('огонь перекидывается на соседнюю нефть', w.get(7, 4).field?.el === 'fire');
+    check('огонь поджигает соседний куст (сгорает в огонь)', w.get(8, 5).tile === TILES.FLOOR && w.get(8, 5).field?.el === 'fire');
+  }
+
+  // 14b) Лава расползается, плавит лёд и выпаривает воду в пар
+  {
+    const w = new World(STARTER_MAP);
+    w.setTileType(w.get(5, 8), TILES.ICE);
+    w.setField(w.get(6, 8), makeField('fire', 4, 1, { dot: 'burn', lava: true }));
+    w.setField(w.get(7, 8), makeField('water', 3, 1));
+    w.tickFields();
+    check('лава плавит лёд в воду', w.get(5, 8).tile === TILES.WATER);
+    check('лава выпаривает воду в пар (obscure + fireBoost)', w.get(7, 8).field?.obscure === true && w.get(7, 8).field?.fireBoost === true);
+    check('лава расползается на свободную клетку', w.get(6, 7).field?.lava === true || w.get(6, 9).field?.lava === true);
+  }
+
+  // 14c) Вода стекает вниз по рельефу и тушит обычный огонь
+  {
+    const w = new World(STARTER_MAP);
+    w.get(10, 4).elevation = 1;
+    w.get(10, 5).elevation = 0;
+    w.setField(w.get(10, 4), makeField('water', 3, 1));
+    w.setField(w.get(9, 4), makeField('fire', 3, 1));
+    w.tickFields();
+    check('вода стекает с elevation=1 на elevation=0', w.get(10, 5).field?.el === 'water');
+    check('вода тушит соседний обычный огонь', w.get(9, 4).field === null);
+  }
+
+  // 14d) Ядовитое облако движется по ветру, заклинание воздуха меняет ветер
+  {
+    const w = new World(STARTER_MAP);
+    const c = new Combat(w, ui);
+    const hero = createHero('trickster', 10, 12);
+    hero.world = w; hero.mp = 50; hero.ap = 3;
+    w.addActor(hero);
+    c.castSpell(hero, SPELLS.whirlwind, 10, 8); // направление вверх → Север (0, -1)
+    check('заклинание воздуха меняет направление ветра', w.wind.dx === 0 && w.wind.dy === -1);
+    w.setField(w.get(10, 8), makeField('poison', 3, 1, { dot: 'poison' }));
+    w.tickFields();
+    check('ядовитое облако сдвигается по ветру', w.get(10, 7).field?.el === 'poison' && w.get(10, 8).field === null);
+  }
+
+  // 14e) Динамическая погода: rain, storm, fog, snow, drought + DM.stateSummary
+  {
+    const w = new World(STARTER_MAP);
+    const foe = createCreature('goblin', 8, 8);
+    foe.world = w; w.addActor(foe);
+    w.setField(w.get(8, 8), makeField('water', 3, 1));
+    const resStorm = w.tickWeather('storm');
+    check('гроза бьёт по водной клетке с врагом', foe.hp < foe.maxHp && resStorm.weather === 'storm');
+    const resRain = w.tickWeather('rain');
+    check('дождь создаёт водные лужи', resRain.events.some((e) => e.kind === 'weather_water'));
+    const resFog = w.tickWeather('fog');
+    check('туман создаёт obscure-область', resFog.events.some((e) => e.kind === 'weather_fog'));
+    const resSnow = w.tickWeather('snow');
+    check('снег создаёт ледяные клетки', resSnow.events.some((e) => e.kind === 'weather_ice'));
+
+    const c = new Combat(w, ui);
+    const dm = new DM(w, c, ui);
+    const summary = dm.stateSummary(null);
+    check('DM.stateSummary передаёт weather, nextWeather и wind', !!summary.weather && !!summary.nextWeather && !!summary.wind);
+  }
+
+  // 14f) Призыв элементалей-союзников: ИИ, удар со стихией, смерть и победа
+  {
+    const w = new World(STARTER_MAP);
+    const c = new Combat(w, ui);
+    const hero = createHero('mage', 10, 12);
+    const foe = createCreature('goblin', 10, 9);
+    hero.world = w; foe.world = w;
+    hero.ap = 3; hero.mp = 50;
+    w.addActor(hero); w.addActor(foe);
+
+    c.castSpell(hero, SPELLS.summonFire, 10, 10);
+    const elem = w.actorAt(10, 10);
+    check('summonFire призывает огненного элементаля-союзника', !!elem && elem.isAlly === true && elem.team === 'player');
+
+    // Герой не бьёт союзника кликом
+    const elemHp = elem.hp;
+    c.handleClick(10, 10);
+    check('герой не атакует своего элементаля кликом', elem.hp === elemHp);
+
+    // Вода под врагом + удар огненного элементаля → урон и огненное взаимодействие (Пар!)
+    w.setField(w.get(10, 9), makeField('water', 3, 1));
+    await c.allyTurn(elem);
+    check('элементаль атакует врага в allyTurn и наносит урон', foe.hp < foe.maxHp);
+    check('огненный удар элементаля по воде запускает комбо (Пар)', w.get(10, 9).field?.fireBoost === true);
+
+    // Смерть элементаля оставляет стихию и не приводит к поражению
+    elem.takeDamage(999);
+    c.resolveDeaths(foe);
+    check('смерть элементаля оставляет стихию на поле', w.get(10, 10).field?.el === 'fire');
+    check('смерть элементаля не завершает игру поражением', c.over === false);
+
+    // Смерть последнего врага при живом новом союзнике даёт победу
+    hero.mp = 50; hero.ap = 3;
+    c.castSpell(hero, SPELLS.summonWater, 11, 11);
+    foe.takeDamage(999);
+    c.resolveDeaths(hero);
+    check('победа наступает при живом союзнике, когда все враги мертвы', c.over === true && c.outcome === 'victory');
+  }
+
+  // 14g) 3D-визуал: стены замка, окружение, пар над землёй
+  {
+    const { UI } = await import('../js/ui.js');
+    const canvas = {
+      clientWidth: 500, clientHeight: 400, style: {},
+      getContext: () => ({ setTransform() {} }),
+    };
+    const u = new UI(canvas, {}, { getPlayer: () => null });
+    const w = new World(STARTER_MAP);
+    u.setWorld(w);
+
+    check('стены замка выше пола', u.view._cellSig(0, 0).h > u.view._cellSig(2, 1).h + 0.5);
+    check('у стен замка есть декор (зубцы и башни)', u.view._wallDecor.children.length > 10);
+    check('фон сцены не чёрный и есть окружение', u.view.scene.background.getHex() !== 0x121624 && u.view.env.children.length > 0);
+
+    // Пар создаёт приподнятый над землёй маркер, отличный от воды
+    w.setField(w.get(5, 5), makeField('water', 3, 1));
+    w.setField(w.get(6, 6), makeField('water', 3, 1, { obscure: true, fireBoost: true }));
+    u.render();
+    const waterMarker = u.view._markers.get('5,5');
+    const steamMarker = u.view._markers.get('6,6');
+    const steamMaxY = Math.max(...steamMarker.children.map((m) => m.position.y));
+    check('пар отличается от воды (floating=true и облако поднято над землёй)',
+      waterMarker.userData.kind === 'water'
+      && steamMarker.userData.floating === true
+      && steamMaxY >= 0.5);
+  }
+}
+
 console.log(failed === 0 ? '\nТЕСТЫ МЕХАНИК ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);

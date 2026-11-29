@@ -20,7 +20,25 @@ export const ELEMENTS = {
   oil:        { id: 'oil',        name: 'Нефть', color: '#4a4a55', glow: '#7a7a88' },
   ice:        { id: 'ice',        name: 'Лед',    color: '#a9e4ff', glow: '#e6f8ff' },
   arcane:     { id: 'arcane',     name: 'Магия',  color: '#c46bff', glow: '#e8b3ff' },
+  lava:       { id: 'lava',       name: 'Лава',   color: '#ff4518', glow: '#ff944d' },
 };
+
+// ---- Погода и ветер (экологическая физика) -------------------
+export const WEATHER = {
+  clear:   { id: 'clear',   name: 'Ясно',   icon: '☀️', desc: 'Спокойный воздух — стихии действуют стандартно.' },
+  rain:    { id: 'rain',    name: 'Дождь',  icon: '🌧', desc: 'Наполняет клетки водой и тушит слабый огонь.' },
+  storm:   { id: 'storm',   name: 'Гроза',  icon: '⛈', desc: 'Бьёт молнией по мокрым клеткам и лужам.' },
+  drought: { id: 'drought', name: 'Жара',   icon: '🔥', desc: 'Поджигает сухие кусты и нефть, усиливает пламя.' },
+  fog:     { id: 'fog',     name: 'Туман',  icon: '🌫', desc: 'Окутывает часть поля туманом, перекрывая обзор.' },
+  snow:    { id: 'snow',    name: 'Снег',   icon: '❄️', desc: 'Превращает лужи в лёд и охлаждает поле.' },
+};
+
+export const WIND_DIRS = [
+  { dx: 1,  dy: 0,  name: 'Восток', arrow: '→' },
+  { dx: 0,  dy: 1,  name: 'Юг',     arrow: '↓' },
+  { dx: -1, dy: 0,  name: 'Запад',  arrow: '←' },
+  { dx: 0,  dy: -1, name: 'Север',  arrow: '↑' },
+];
 
 // ---- Комбинации стихий (ядро «физики», как в DOS2) -----------
 // a + b -> результат. Порядок не важен (нормализуем).
@@ -75,10 +93,10 @@ export const COMBOS = {
   'earth+fire': {
     name: 'Лава',
     color: '#ff5a1f',
-    field: 'fire', dot: 'burn', aoe: 1,
+    field: 'fire', dot: 'burn', lava: true, aoe: 1,
     dmg: { el: 'fire', mul: 0.6 },
     statuses: ['burn'],
-    desc: 'Раскалённая земля горит годами: по ней йти — значит гореть.',
+    desc: 'Раскалённая земля горит годами: по ней идти — значит гореть.',
   },
   'ice+water': {
     name: 'Ледяная корка',
@@ -136,10 +154,10 @@ export const TILES = {
   STONE:  { id: 1, name: 'Камень',   color: '#6b6f78', height: 0,  solid: true  },
   WATER:  { id: 2, name: 'Вода',     color: '#1c5fa8', height: 0,  solid: false, element: 'water' },
   OIL:    { id: 3, name: 'Нефть',    color: '#33333c', height: 0,  solid: false, element: 'oil'   },
-  CRATE:  { id: 4, name: 'Ящик',     color: '#a9793f', height: 30, solid: true,  destructible: true, hp: 30, element: null },
-  BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', height: 34, solid: true,  destructible: true, hp: 20, element: 'oil', explodes: true },
-  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', height: 18, solid: false, element: null },
-  ICE:    { id: 7, name: 'Лед',      color: '#bfe8ff', height: 0,  solid: false, element: 'ice' },
+  CRATE:  { id: 4, name: 'Ящик',     color: '#a9793f', height: 30, solid: true,  destructible: true, hp: 30, flammable: true, element: null },
+  BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', height: 34, solid: true,  destructible: true, hp: 20, flammable: true, element: 'oil', explodes: true },
+  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', height: 18, solid: false, destructible: true, hp: 12, flammable: true, element: null },
+  ICE:    { id: 7, name: 'Лед',      color: '#bfe8ff', height: 0,  solid: false, meltable: true, element: 'ice' },
   BRIDGE: { id: 8, name: 'Мост',     color: '#8a6a3a', height: 6,  solid: false, destructible: true, hp: 40, element: null },
   CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', height: 40, solid: true,  element: 'arcane' },
 };
@@ -246,6 +264,21 @@ export const SPELLS = {
     leavesField: 'water', fieldTurns: 3, obscure: true,
     desc: 'Туман скрывает перемещения.',
   },
+  summonFire: {
+    id: 'summonFire', name: 'Призыв: Огненный', element: 'fire', shape: 'point',
+    ap: 1, mp: 10, range: 4, power: 0, summon: 'fire_elemental',
+    desc: 'Призывает огненного элементаля-союзника. При ударе и смерти поджигает клетки.',
+  },
+  summonWater: {
+    id: 'summonWater', name: 'Призыв: Водяной', element: 'water', shape: 'point',
+    ap: 1, mp: 10, range: 4, power: 0, summon: 'water_elemental',
+    desc: 'Призывает водяного элементаля-союзника. Оставляет лужи воды при ударе и смерти.',
+  },
+  summonPoison: {
+    id: 'summonPoison', name: 'Призыв: Ядовитый', element: 'poison', shape: 'point',
+    ap: 1, mp: 10, range: 4, power: 0, summon: 'poison_elemental',
+    desc: 'Призывает ядовитого элементаля-союзника. Создаёт ядовитое облако при ударе и смерти.',
+  },
 };
 
 // ---- Классы героев ------------------------------------------
@@ -254,7 +287,7 @@ export const CLASSES = {
     name: 'Воин',
     hp: 46, mp: 8, str: 4, dex: 2, int: 1,
     proficiency: 'physical',
-    spells: ['flameWall', 'telekinesis'],
+    spells: ['flameWall', 'telekinesis', 'summonWater'],
     startItems: { potion: 2 },
     desc: 'Брона, меч и толстая броня. Низкая магия, но выживаемость.',
   },
@@ -262,7 +295,7 @@ export const CLASSES = {
     name: 'Маг',
     hp: 28, mp: 22, str: 1, dex: 2, int: 5,
     proficiency: 'arcane',
-    spells: ['fireball', 'createWater', 'lightning', 'arcaneBolt'],
+    spells: ['fireball', 'createWater', 'lightning', 'arcaneBolt', 'summonFire'],
     startItems: { potion: 1 },
     desc: 'Полный спектр стихий. Слаб физически, но разрушителен.',
   },
@@ -270,7 +303,7 @@ export const CLASSES = {
     name: 'Трикстер',
     hp: 34, mp: 15, str: 3, dex: 4, int: 3,
     proficiency: 'mixed',
-    spells: ['oilSlick', 'whirlwind', 'poisonCloud', 'telekinesis'],
+    spells: ['oilSlick', 'whirlwind', 'poisonCloud', 'telekinesis', 'summonPoison'],
     startItems: { potion: 2 },
     desc: 'Контроль поля: нефть, ветер, облака. Задаёт условия для комбо.',
   },
@@ -279,7 +312,7 @@ export const CLASSES = {
 // Заклинания, доступные при уровне (добавляются к изначальным)
 export const LEARN_AT_LEVEL = {
   2: { mage: ['iceSpear'], trickster: ['mud'], warrior: ['flameWall'] },
-  3: { mage: ['frostNova'], trickster: ['frostNova'], warrior: ['mud'] },
+  3: { mage: ['frostNova', 'summonWater'], trickster: ['frostNova', 'summonFire'], warrior: ['mud'] },
   4: { mage: ['chainLightning'], trickster: ['fireball'], warrior: ['frostNova'] },
   5: { mage: ['smokeScreen'], trickster: ['lightning'], warrior: ['arcaneBolt'] },
 };
@@ -311,6 +344,27 @@ export const CREATURES = {
     ai: 'melee', xp: 10, attack: 3, reach: 1, color: '#6abf8a',
     spells: [], size: 0.9, onDeath: { field: 'water', radius: 1 },
     statuses: ['poison'],
+  },
+  fire_elemental: {
+    name: 'Огненный элементаль', hp: 22, mp: 0, str: 3, dex: 3, int: 3,
+    ai: 'melee', xp: 0, attack: 5, reach: 1, color: '#ff6a2b',
+    spells: [], size: 0.88, isSummon: true,
+    onHitField: { el: 'fire', turns: 2, radius: 0 },
+    onDeath: { field: 'fire', radius: 1 },
+  },
+  water_elemental: {
+    name: 'Водяной элементаль', hp: 26, mp: 0, str: 2, dex: 3, int: 3,
+    ai: 'melee', xp: 0, attack: 4, reach: 1, color: '#2f8fff',
+    spells: [], size: 0.88, isSummon: true,
+    onHitField: { el: 'water', turns: 3, radius: 1 },
+    onDeath: { field: 'water', radius: 1 },
+  },
+  poison_elemental: {
+    name: 'Ядовитый элементаль', hp: 22, mp: 0, str: 2, dex: 4, int: 3,
+    ai: 'melee', xp: 0, attack: 4, reach: 1, color: '#7ee063',
+    spells: [], size: 0.88, isSummon: true,
+    onHitField: { el: 'poison', turns: 3, radius: 0 },
+    onDeath: { field: 'poison', radius: 1 },
   },
 };
 
