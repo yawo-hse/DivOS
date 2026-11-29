@@ -1,0 +1,38 @@
+// Запуск всех тестов DivOS.
+// Использование: node test/run-all.mjs
+// Все тесты прогоняются до сборки. Падение любого теста — признак,
+// что нужно проверить: сам тест или реализацию кода.
+import { existsSync } from 'fs';
+import { execFileSync } from 'child_process';
+
+const tests = [
+  'test/smoke.mjs',
+  'test/audio_master.test.mjs',
+];
+
+let failed = 0;
+for (const t of tests) {
+  if (!existsSync(t)) {
+    console.log(`  НЕТ: ${t}`);
+    failed++;
+    continue;
+  }
+  console.log(`▶ ${t}`);
+  try {
+    const out = execFileSync('node', [t], { stdio: 'pipe', encoding: 'utf8' });
+    process.stdout.write(out);
+  } catch (e) {
+    failed++;
+    const out = (e.stdout || '') + (e.stderr || '');
+    process.stdout.write(out);
+    console.error(`✖ ${t} ПАЛ`);
+  }
+}
+
+if (failed === 0) {
+  console.log('\nВСЕ ТЕСТЫ ПРОЙДЕНЫ ✔');
+  process.exit(0);
+} else {
+  console.error(`\nОШИБКА: ${failed} тест(ов) не прошли — проверьте тест или реализацию кода.`);
+  process.exit(1);
+}
