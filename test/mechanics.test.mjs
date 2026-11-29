@@ -244,5 +244,93 @@ console.log('9) Камера');
   check('resetCamera возвращает zoom=1 и камеру 0', u.zoom === 1 && u.camX === 0 && u.camY === 0);
 }
 
+// ---- 10) Поля стихий рисуются своим цветом, зум масштабирует холст ----
+console.log('10) Поля и масштаб отрисовки');
+{
+  const { UI } = await import('../js/ui.js');
+  const fills = [];
+  let subpaths = 0;
+  const ctx = {
+    fillStyle: '',
+    strokeStyle: '',
+    globalAlpha: 1,
+    lineWidth: 1,
+    beginPath() { subpaths = 0; },
+    moveTo() { subpaths += 1; },
+    lineTo() {},
+    closePath() {},
+    quadraticCurveTo() {},
+    fill() { fills.push({ style: this.fillStyle, subpaths }); },
+    stroke() {},
+    fillRect() {},
+    save() {},
+    restore() {},
+    arc() {},
+  };
+  const canvas = {
+    clientWidth: 500, clientHeight: 400, style: {},
+    getContext: () => ({ setTransform() {} }),
+  };
+  const u = new UI(canvas, {}, { getPlayer: () => null });
+  u.ctx = ctx;
+  u.time = 0;
+  u.ox = 200;
+  u.oy = 160;
+  const els = ['water', 'oil', 'fire'];
+  u.world = {
+    w: 3,
+    h: 1,
+    get(x, y) {
+      if (y !== 0 || x < 0 || x > 2) return null;
+      return { x, y, field: { el: els[x] } };
+    },
+  };
+  u.drawFields();
+  const diamondFills = fills.filter((f) => [ELEMENTS.water.color, ELEMENTS.oil.color, ELEMENTS.fire.color].includes(f.style));
+  check('вода, нефть и огонь заливаются своим цветом',
+    diamondFills.some((f) => f.style === ELEMENTS.water.color)
+    && diamondFills.some((f) => f.style === ELEMENTS.oil.color)
+    && diamondFills.some((f) => f.style === ELEMENTS.fire.color));
+  check('каждая лужа — отдельный ромб', diamondFills.every((f) => f.subpaths === 1));
+
+  const scales = [];
+  const rctx = new Proxy({
+    fillStyle: '', strokeStyle: '', globalAlpha: 1, lineWidth: 1, font: '', textAlign: '',
+  }, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      if (prop === 'createLinearGradient') return () => ({ addColorStop() {} });
+      if (prop === 'measureText') return () => ({ width: 20 });
+      if (prop === 'scale') return (x, y) => { scales.push([x, y]); };
+      return () => {};
+    },
+    set(target, prop, value) { target[prop] = value; return true; },
+  });
+  u.ctx = rctx;
+  u.w = 500;
+  u.h = 400;
+  u.zoom = 2;
+  u.camX = 0;
+  u.camY = 0;
+  u._inWorld = false;
+  u.moveTiles = [];
+  u.spellTiles = [];
+  u.aoeTiles = [];
+  u.effects = [];
+  u.floats = [];
+  u.comboFlash = [];
+  u.hover = null;
+  u.targeting = null;
+  u.world = {
+    w: 1,
+    h: 1,
+    get: () => ({ x: 0, y: 0, tile: TILES.FLOOR, field: null, destroyed: false, hp: 0 }),
+    allActors: () => [],
+  };
+  u.render();
+  check('zoom масштабирует холст вместе с тайлами', scales.some(([x, y]) => x === 2 && y === 2));
+  check('после кадра режим мира сброшен', u._inWorld === false);
+}
+
 console.log(failed === 0 ? '\nТЕСТЫ МЕХАНИК ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);
