@@ -69,6 +69,9 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
   const cx = tile.x, cy = tile.y;
   const radius = combo.aoe ?? 0;
 
+  // Источник заклинания (кто кастил) — его не бьём в своей зоне
+  const isOrigin = (a) => ctx.origin && a.x === ctx.origin.x && a.y === ctx.origin.y;
+
   // Зона поражения комбо
   const zone = world.tilesInRadius(cx, cy, radius);
   const dmgBase = combo.dmg ? combo.dmg.mul * spellPower * 2 : 0;
@@ -78,7 +81,7 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
   if (dmgBase > 0) {
     for (const t of zone) {
       for (const a of world.actorsAt(t.x, t.y)) {
-        if (a.isDead) continue;
+        if (a.isDead || isOrigin(a)) continue;
         const mul = combo.fireBoost && spellEl === 'fire' ? 1.5 : 1;
         const dmg = computeDamage(dmgBase, combo.dmg.el, a, mul * extraMul);
         a.takeDamage(dmg, { el: combo.dmg.el, source: 'combo', name: combo.name });
@@ -102,14 +105,14 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
     // Отбрасывание при взрыве
     for (const t of zone) {
       for (const a of world.actorsAt(t.x, t.y)) {
-        if (!a.isDead) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
+        if (!a.isDead && !isOrigin(a)) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
       }
     }
   }
   if (combo.push) {
     for (const t of zone) {
       for (const a of world.actorsAt(t.x, t.y)) {
-        if (!a.isDead) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
+        if (!a.isDead && !isOrigin(a)) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
       }
     }
   }
@@ -117,7 +120,7 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
   if (combo.statuses) {
     for (const t of zone) {
       for (const a of world.actorsAt(t.x, t.y)) {
-        if (a.isDead) continue;
+        if (a.isDead || isOrigin(a)) continue;
         for (const s of combo.statuses) {
           if (s === 'freeze' && Math.random() > (combo.freeze ?? 0.4)) continue;
           applyStatus(a, s, 1, 2);
@@ -175,8 +178,9 @@ export function applySpellToTile(ctx, spell, tile, field, power) {
   // 2) Обычное наложение: урон по клетке и создание/усиление поля
   if (spell.power > 0) {
     const baseDmg = spell.power * power;
+    const isOrigin = (a) => ctx.origin && a.x === ctx.origin.x && a.y === ctx.origin.y;
     for (const a of world.actorsAt(tile.x, tile.y)) {
-      if (a.isDead) continue;
+      if (a.isDead || isOrigin(a)) continue;
       const dmg = computeDamage(baseDmg, el, a, 1);
       a.takeDamage(dmg, { el, source: spell.id, name: spell.name });
       result.damage.push({ actor: a, dmg, el });
@@ -212,8 +216,9 @@ export function applySpellToTile(ctx, spell, tile, field, power) {
 
   // 4) Специфические эффекты заклинаний
   if (spell.push) {
+    const isOrigin = (a) => ctx.origin && a.x === ctx.origin.x && a.y === ctx.origin.y;
     for (const a of world.actorsAt(tile.x, tile.y)) {
-      if (!a.isDead) a.knockback(dxSign(a.x - tile.x), dySign(a.y - tile.y), spell.pushForce ?? 1);
+      if (!a.isDead && !isOrigin(a)) a.knockback(dxSign(a.x - tile.x), dySign(a.y - tile.y), spell.pushForce ?? 1);
       result.pushed.push(a);
     }
   }
