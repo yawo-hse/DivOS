@@ -10,6 +10,9 @@ import {
   actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, FLOOR_TOP_M, TILE_TOPS,
 } from './scale.js';
 import { meshTop } from './world.js';
+import {
+  cloneHeroScene, findAnimation, HERO_GLB_HEIGHT_M, loadHeroGltf,
+} from './heroModel.js';
 
 const TILE = CELL_M;
 
@@ -121,6 +124,9 @@ export class BoardView {
     );
     this._hover.visible = false;
     this.scene.add(this._hover);
+
+    this._heroGltf = null;
+    loadHeroGltf().then((t) => { this._heroGltf = t; });
 
     this._tryRenderer();
     this.syncCamera();
@@ -1242,18 +1248,25 @@ export class BoardView {
       this._hover.position.copy(this.cellPos(hover.x, hover.y, top + 0.1));
     }
 
-    this._syncActors(state.actors || [], time, state.flashes || []);
+    this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
     this._syncFx(state, time);
     this._syncLabel(state.label, hover);
     if (this.renderer) this.renderer.render(this.scene, this.camera);
   }
 
-  _syncActors(actors, time, flashes) {
+  _syncActors(actors, time, flashes, dt = 0.016) {
     const alive = new Set();
     for (const a of actors) {
       const key = a.id != null ? `id:${a.id}` : `p:${a.x},${a.y},${a.name}`;
       alive.add(key);
+      const wantKind = this._actorModelKind(a);
       let group = this._actors.get(key);
+      if (group && wantKind !== group.userData.modelKind) {
+        this.board.remove(group);
+        group.userData.mixer?.stopAllAction?.();
+        this._actors.delete(key);
+        group = null;
+      }
       if (!group) {
         group = this._makeActor(a);
         this.board.add(group);
@@ -1324,12 +1337,14 @@ export class BoardView {
       if (group.userData.core) {
         group.userData.core.rotation.y = time * (group.userData.spin || 1.2);
       }
+      if (group.userData.modelKind === 'heroGltf') {
+        this._updateHeroGltfAnim(group, walking, dt);
+      }
 
       group.userData.cell = { x: a.x, y: a.y };
       group.userData.key = key;
       const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
-      group.userData.body.material.color.set(hurt ? '#ff6b6b' : (a.color || '#dddddd'));
-      group.userData.body.material.emissive?.set(hurt ? '#ff3300' : '#000000');
+      this._setActorHurtTint(group, hurt, a.color || '#dddddd');
       const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
       group.userData.hp.scale.x = Math.max(0.05, ratio);
       group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
@@ -1349,14 +1364,101 @@ export class BoardView {
     const t = a.template || '';
     if (t === 'slime') return 'slime';
     if (t.includes('elemental')) return 'elemental';
+    if (a.isPlayer && this._heroGltf) return 'heroGltf';
     return 'humanoid';
   }
 
   _makeActor(a) {
     const kind = this._actorModelKind(a);
+    if (kind === 'heroGltf') return this._makeHeroGltfActor(a);
     if (kind === 'slime') return this._makeSlimeActor(a);
     if (kind === 'elemental') return this._makeElementalActor(a);
     return this._makeHumanoidActor(a);
+  }
+
+  _makeHeroGltfActor(a) {
+    const group = new THREE.Group();
+    const model = cloneHeroScene(this._heroGltf);
+    const height = actorHeightM(a);
+    model.scale.setScalar(height / HERO_GLB_HEIGHT_M);
+    group.add(model);
+
+    const mixer = new THREE.AnimationMixer(model);
+    const anims = this._heroGltf.animations;
+    const clips = {
+      idle: findAnimation(anims, 'idle'),
+      walk: findAnimation(anims, 'walk'),
+      punch: findAnimation(anims, 'punch'),
+    };
+    const actions = {};
+    for (const [key, clip] of Object.entries(clips)) {
+      if (clip) actions[key] = mixer.clipAction(clip);
+    }
+    if (actions.idle) actions.idle.play();
+
+    const box = new THREE.Box3().setFromObject(model);
+    const barY = box.max.y + height * 0.04;
+
+    const hp = new THREE.Mesh(
+      new THREE.BoxGeometry(ACTOR_RIG_REF_M * 0.26, ACTOR_RIG_REF_M * 0.035, ACTOR_RIG_REF_M * 0.045),
+      new THREE.MeshLambertMaterial({ color: 0x5fd35f }),
+    );
+    hp.position.y = barY;
+    group.add(hp);
+    const ring = new THREE.Mesh(
+      this._geos.ring,
+      new THREE.MeshLambertMaterial({ color: 0xffe28a }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.03;
+    group.add(ring);
+
+    group.userData.modelKind = 'heroGltf';
+    group.userData.model = model;
+    group.userData.mixer = mixer;
+    group.userData.animActions = actions;
+    group.userData.animState = actions.idle ? 'idle' : null;
+    group.userData.body = model;
+    group.userData.hp = hp;
+    group.userData.ring = ring;
+    group.userData.cell = { x: a.x, y: a.y };
+    group.userData.key = a.id ?? `${a.x},${a.y},${a.name}`;
+    group.userData.meshes = [];
+    model.traverse((o) => { if (o.isMesh) group.userData.meshes.push(o); });
+    return group;
+  }
+
+  _updateHeroGltfAnim(group, walking, dt) {
+    const { mixer, animActions } = group.userData;
+    if (!mixer) return;
+    mixer.update(Math.max(0, dt || 0.016));
+    const next = walking ? 'walk' : 'idle';
+    if (!animActions[next]) return;
+    const { animState } = group.userData;
+    if (next === animState) return;
+    const to = animActions[next];
+    const from = animState ? animActions[animState] : null;
+    to.reset().fadeIn(0.12).play();
+    if (from && from !== to) from.fadeOut(0.12);
+    group.userData.animState = next;
+  }
+
+  _setActorHurtTint(group, hurt, baseHex) {
+    if (group.userData.modelKind === 'heroGltf') {
+      for (const m of group.userData.meshes || []) {
+        if (!m.material) continue;
+        if (hurt) {
+          m.material.emissive?.set('#ff3300');
+          if (m.material.emissiveIntensity != null) m.material.emissiveIntensity = 0.45;
+        } else {
+          m.material.emissive?.set('#000000');
+          if (m.material.emissiveIntensity != null) m.material.emissiveIntensity = 0;
+        }
+      }
+      return;
+    }
+    group.userData.body?.material?.color?.set(hurt ? '#ff6b6b' : (baseHex || '#dddddd'));
+    group.userData.body?.material?.emissive?.set(hurt ? '#ff3300' : '#000000');
   }
 
   _attachActorBasics(group, a, body, headY, barY) {
@@ -1500,6 +1602,7 @@ export class BoardView {
     group.userData.hipY = hipY;
     group.userData.pelvis = pelvis;
     group.userData.pelvisRestY = pelvisRestY;
+    group.userData.modelKind = 'humanoid';
     return group;
   }
 
@@ -1520,6 +1623,7 @@ export class BoardView {
     this._attachActorBasics(group, a, blob, null, barY);
     group.userData.blob = blob;
     group.userData.blobRestY = blobRestY;
+    group.userData.modelKind = 'slime';
     return group;
   }
 
@@ -1584,6 +1688,7 @@ export class BoardView {
     this._attachActorBasics(group, a, core.children[0], null, barY);
     group.userData.core = core;
     group.userData.coreRestY = coreRestY;
+    group.userData.modelKind = 'elemental';
     return group;
   }
 

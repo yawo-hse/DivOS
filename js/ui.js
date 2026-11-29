@@ -293,6 +293,7 @@ export class UI {
   }
 
   update(dt) {
+    this._frameDt = dt;
     this.time += dt;
     if (this._keys.size && this.world) {
       let dx = 0, dy = 0;
@@ -327,6 +328,7 @@ export class UI {
     const hoverTile = this.hover && this.world.get(this.hover.x, this.hover.y);
     this.view.sync({
       time: this.time,
+      dt: this._frameDt || 0.016,
       weather: this.world.weather || 'clear',
       moveTiles: this.moveTiles,
       spellTiles: this.spellTiles,
