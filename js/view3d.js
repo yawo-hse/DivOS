@@ -41,6 +41,12 @@ export class BoardView {
     this.follow = null;
     this.followDist = 4.2;
     this.fpFov = 68;
+    // Сглаженный угол поворота камеры по направлению героя (facing). В 1-м/3-м
+    // лице камера следует за ходом героя, но плавно (ease), а не мгновенным
+    // рывком, как было, когда yaw брался напрямую из who.facing. yawDrag
+    // (drag пользователя) по-прежнему применяется синхронно.
+    this._smoothFacingYaw = 0;
+    this._smoothFacingStale = true;
 
     this.target = new THREE.Vector3();
     this.scene = new THREE.Scene();
@@ -198,6 +204,13 @@ export class BoardView {
     this.mode = mode === 'first' || mode === 'third' ? mode : 'tactical';
     this.yawDrag = 0;
     this.pitchDrag = 0;
+    // При входе в 1-е/3-е лицо подставим текущее направление героя, чтобы
+    // не было рывка из старого угла — сглаживание начинается с правильного
+    // значения и плавно следует за последующим изменением facing (ходьба).
+    if (this.mode === 'first' || this.mode === 'third') {
+      this._smoothFacingYaw = this._facingAngle(this.follow?.facing ?? 0);
+      this._smoothFacingStale = false;
+    }
     this.syncCamera();
   }
 
@@ -208,9 +221,31 @@ export class BoardView {
     return { x: p.x, y: p.y, facing: a.facing ?? 0 };
   }
 
-  _facingYaw(facing) {
+  _facingAngle(facing) {
     const table = { 0: 0, 2: Math.PI / 2, 4: Math.PI, 6: -Math.PI / 2 };
-    return (table[facing] ?? 0) + this.yawDrag;
+    return table[facing] ?? 0;
+  }
+
+  _facingYaw(facing) {
+    return this._facingAngle(facing) + this.yawDrag;
+  }
+
+  // Плавное приближение угла по кратчайшей дуге (без переворота через ±PI).
+  _easeAngle(current, target, factor) {
+    let d = target - current;
+    d = ((d + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+    return current + d * factor;
+  }
+
+  // Угол камеры в 1-м/3-м лице: сглаженный facing + мгновенный yawDrag.
+  _camYaw(facing) {
+    if (this._smoothFacingStale) {
+      this._smoothFacingYaw = this._facingAngle(facing);
+      this._smoothFacingStale = false;
+    }
+    this._smoothFacingYaw = this._easeAngle(
+      this._smoothFacingYaw, this._facingAngle(facing), 0.25);
+    return this._smoothFacingYaw + this.yawDrag;
   }
 
   _applyLens(fov) {
@@ -242,7 +277,7 @@ export class BoardView {
 
   _syncFirst(who) {
     const eye = this.cellPos(who.x, who.y, 1.15);
-    const yaw = this._facingYaw(who.facing);
+    const yaw = this._camYaw(who.facing);
     const pitch = Math.max(-0.15, Math.min(0.9, 0.28 + this.pitchDrag));
     const dir = new THREE.Vector3(
       Math.sin(yaw) * Math.cos(pitch),
@@ -256,7 +291,7 @@ export class BoardView {
 
   _syncThird(who) {
     const focus = this.cellPos(who.x, who.y, 0.95);
-    const yaw = this._facingYaw(who.facing);
+    const yaw = this._camYaw(who.facing);
     const pitch = Math.max(0.18, Math.min(1.15, 0.48 + this.pitchDrag));
     const dist = Math.max(1.8, Math.min(8, this.followDist));
     const horiz = Math.cos(pitch) * dist;
