@@ -193,6 +193,35 @@ if (freeTarget) {
   console.log('Комбо на форме:', '«Комбинация» в логе:', comboCount, comboCount === 1 ? '— запущено один раз ✔' : 'НЕ ТАК');
 }
 
+// 16) Поле действует сам по себе при входе
+{
+  const w7 = new World(STARTER_MAP);
+  const c7 = new Combat(w7, ui);
+  const h7 = createHero('warrior', 10, 12); h7.ap = 3; h7.world = w7; h7.mp = 0;
+  w7.addActor(h7);
+
+  // Огонь: вход → урон + горение
+  w7.setField(w7.get(5, 5), { el: 'fire', turns: 3, power: 1 });
+  const hp0 = h7.hp;
+  h7.x = 5; h7.y = 4;
+  c7.doMove(h7, 5, 5);
+  console.log('Вход в огонь:', `HP ${hp0} → ${h7.hp}`, `, burn: ${h7.statuses.has('burn')}`, (h7.hp < hp0 && h7.statuses.has('burn')) ? '✔' : 'НЕ ТАК');
+
+  // Яд: вход → яд
+  h7.hp = h7.maxHp; h7.statuses.clear();
+  w7.setField(w7.get(7, 7), { el: 'poison', turns: 3, power: 1 });
+  h7.x = 7; h7.y = 6;
+  c7.doMove(h7, 7, 7);
+  console.log('Вход в яд:', `poison: ${h7.statuses.has('poison')}`, h7.statuses.has('poison') ? '✔' : 'НЕ ТАК');
+
+  // Грязь: вход → замедление
+  h7.statuses.clear();
+  w7.setField(w7.get(9, 9), { el: 'earth', turns: 3, power: 1 });
+  h7.x = 9; h7.y = 8;
+  c7.doMove(h7, 9, 9);
+  console.log('Вход в грязь:', `slow: ${h7.statuses.has('slow')}`, h7.statuses.has('slow') ? '✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {

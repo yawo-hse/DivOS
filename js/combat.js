@@ -107,7 +107,25 @@ export class Combat {
     actor.facing = actor.facingTo(x, y);
     this.spendAp(actor, 1);
     this.addLog(`${actor.name} перемещается`, 'move');
+    this._applyFieldEffect(actor, this.world.get(x, y));
     this.afterAction(actor);
+  }
+
+  // Поле действует сам по себе при входе: огонь/лава — урон+горение,
+  // яд — яд, земля/грязь — замедление
+  _applyFieldEffect(actor, tile) {
+    const f = tile?.field;
+    if (!f || actor.isDead) return;
+    if (f.el === 'fire' || f.el === 'lava') {
+      const dmg = Math.max(1, Math.round(4 * (actor.armor ? 0.5 : 1)));
+      actor.takeDamage(dmg, { el: 'fire', source: 'field', name: 'Горящее поле' });
+      this.ui?.floatDamage(actor, dmg, 'fire');
+      if (!actor.isDead) applyStatus(actor, 'burn', 1, 2);
+    } else if (f.el === 'poison') {
+      applyStatus(actor, 'poison', 1, 2);
+    } else if (f.el === 'earth') {
+      applyStatus(actor, 'slow', 1, 2);
+    }
   }
 
   // ---- Заклинание --------------------------------------
