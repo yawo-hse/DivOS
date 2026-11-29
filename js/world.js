@@ -101,6 +101,10 @@ export class World {
     if (!t || !t.tile?.destructible || t.hp <= 0) return false;
     t.hp -= amount;
     if (t.hp <= 0) {
+      // Бочка с explodes — взрыв: урон по области + разлив нефти
+      if (t.tile?.explodes) {
+        this._explode(x, y);
+      }
       // Превращаем в обычную землю
       t.id = 0;
       t.tile = TILES.FLOOR;
@@ -109,6 +113,20 @@ export class World {
       return true;
     }
     return true;
+  }
+
+  // Взрыв при разрушении бочки (explodes): урон по актёрам в радиусе 1 + нефть на соседи
+  _explode(x, y) {
+    const blast = this.tilesInRadius(x, y, 1);
+    for (const t of blast) {
+      for (const a of this.actorsAt(t.x, t.y)) {
+        if (a.isDead) continue;
+        const dmg = Math.max(1, Math.round(8 * (a.armor ? 0.5 : 1)));
+        a.takeDamage(dmg, { el: 'fire', source: 'barrel', name: 'Взрыв бочки' });
+      }
+      if (t.x === x && t.y === y) continue; // сама бочка не разливается
+      if (this.canWalk(t.x, t.y)) this.setField(t, { el: 'oil', turns: 4, power: 1 });
+    }
   }
 
   // Клетки в радиусе (диаманты Chebyshev/Manhattan — берём квадрат по косым)
