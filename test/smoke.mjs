@@ -162,6 +162,24 @@ if (freeTarget) {
   console.log('Паровой лёд → slow:', e3.statuses.has('slow') ? '✔' : 'НЕ ТАК');
 }
 
+// 14) Комбо учитывает spell.power: сильный заклинание даёт больше урона по комбо
+{
+  const w5 = new World(STARTER_MAP);
+  const c5 = new Combat(w5, ui);
+  const h5 = createHero('mage', 10, 12); h5.ap = 3; h5.world = w5; h5.mp = 200;
+  w5.addActor(h5);
+  const eA = createCreature('goblin', 5, 5); eA.hp = 9999; eA.maxHp = 9999; eA.world = w5; w5.addActor(eA);
+  const eB = createCreature('goblin', 9, 9); eB.hp = 9999; eB.maxHp = 9999; eB.world = w5; w5.addActor(eB);
+  h5.x = 5; h5.y = 6;
+  w5.setField(w5.get(5, 5), { el: 'oil', turns: 3, power: 1 });
+  w5.setField(w5.get(9, 9), { el: 'oil', turns: 3, power: 1 });
+  c5.castSpell(h5, SPELLS.flameWall, 5, 5); // fire, power 1.4
+  h5.x = 9; h5.y = 10;
+  c5.castSpell(h5, SPELLS.fireball, 9, 9); // fire, power 2.2
+  const dmgA = 9999 - eA.hp, dmgB = 9999 - eB.hp;
+  console.log('Комбо power:', 'flameWall(1.4) →', dmgA, '| fireball(2.2) →', dmgB, dmgB > dmgA ? 'сильный заклин → больше урона ✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {
