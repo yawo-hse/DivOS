@@ -242,6 +242,50 @@ console.log('9) Камера');
   // Сброс возвращает к исходному положению.
   u.resetCamera();
   check('resetCamera возвращает zoom=1 и камеру 0', u.zoom === 1 && u.camX === 0 && u.camY === 0);
+
+  // Поворот на 90°: клетка под курсором экрана остаётся, клик попадает в ту же клетку.
+  const cells = [[0, 0], [5, 3], [19, 13], [10, 7], [2, 8]];
+  for (const rot of [0, 1, 2, 3]) {
+    u.rot = rot;
+    u.camX = 0;
+    u.camY = 0;
+    u.zoom = 1;
+    u.computeOffset();
+    for (const [x, y] of cells) {
+      const p = u.gridToScreen(x, y, 0);
+      const back = u.screenToGrid(p.x, p.y);
+      check(`поворот ${rot * 90}°: (${x},${y}) кликается обратно`, back.x === x && back.y === y);
+    }
+  }
+  u.rot = 0;
+  u.computeOffset();
+  const corner0 = u.baseGridToScreen(0, 0, 0);
+  u.rot = 2;
+  u.computeOffset();
+  const corner180 = u.baseGridToScreen(0, 0, 0);
+  check('180° уводит угол (0,0)', Math.hypot(corner0.x - corner180.x, corner0.y - corner180.y) > 100);
+  u.rot = 0;
+  const depthBefore = u.viewDepth(0, 0) < u.viewDepth(u.world.w - 1, 0);
+  u.rot = 1;
+  const depthAfter = u.viewDepth(0, 0) < u.viewDepth(u.world.w - 1, 0);
+  check('глубина ящиков меняется вместе с поворотом', depthBefore !== depthAfter);
+
+  u.resetCamera();
+  const base = u.baseGridToScreen(10, 7, 0);
+  u.camX = -(base.x - u.w / 2);
+  u.camY = -(base.y - u.h / 2);
+  u.clampCamera();
+  const held = u.gridToScreen(10, 7, 0);
+  u.rotateBy(1);
+  const heldAfter = u.gridToScreen(10, 7, 0);
+  const picked = u.screenToGrid(heldAfter.x, heldAfter.y);
+  check('rotateBy ставит rot=1', u.rot === 1);
+  check('клетка в центре остаётся на месте', Math.abs(heldAfter.x - held.x) < 3 && Math.abs(heldAfter.y - held.y) < 3);
+  check('после поворота клик попадает в ту же клетку', picked.x === 10 && picked.y === 7);
+  u.rotateBy(1);
+  u.rotateBy(1);
+  u.rotateBy(1);
+  check('четыре поворота возвращают rot=0', u.rot === 0);
 }
 
 // ---- 10) Поля стихий рисуются своим цветом, зум масштабирует холст ----

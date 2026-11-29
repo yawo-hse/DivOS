@@ -19,6 +19,7 @@ export class UI {
     this.camX = 0;
     this.camY = 0;
     this.zoom = 1;
+    this.rot = 0; // 0..3, шаг 90° по часовой
     this.panning = false;
     this._panStart = null;
     this._keys = new Set();
@@ -48,11 +49,44 @@ export class UI {
   }
 
   computeOffset() {
-    // Всё поле: (gx-gy) ∈ [-(H-1), W-1], (gx+gy) ∈ [0, W+H-2]
-    const mapWpx = (this.world.w + this.world.h) * (TW / 2);
-    const mapHpx = (this.world.w + this.world.h) * (TH / 2);
-    this.ox = (this.w - mapWpx) / 2 + (this.world.w - 1) * (TW / 2);
-    this.oy = (this.h - mapHpx) / 2 + this.world.h * (TH / 2);
+    // Размер поля в пикселях не зависит от поворота (W+H то же),
+    // но сдвиг ox/oy берёт ширину и высоту уже повёрнутой сетки.
+    const { w, h } = this.viewSize();
+    const mapWpx = (w + h) * (TW / 2);
+    const mapHpx = (w + h) * (TH / 2);
+    this.ox = (this.w - mapWpx) / 2 + (w - 1) * (TW / 2);
+    this.oy = (this.h - mapHpx) / 2 + h * (TH / 2);
+  }
+
+  viewSize() {
+    const W = this.world.w, H = this.world.h;
+    return (this.rot & 1) ? { w: H, h: W } : { w: W, h: H };
+  }
+
+  // Клетка карты → клетка на экране при текущем повороте. 90° по часовой.
+  toView(x, y) {
+    if (!this.world || !this.rot) return { x, y };
+    const W = this.world.w, H = this.world.h;
+    switch (this.rot & 3) {
+      case 1: return { x: y, y: W - 1 - x };
+      case 2: return { x: W - 1 - x, y: H - 1 - y };
+      default: return { x: H - 1 - y, y: x };
+    }
+  }
+
+  fromView(vx, vy) {
+    if (!this.world || !this.rot) return { x: vx, y: vy };
+    const W = this.world.w, H = this.world.h;
+    switch (this.rot & 3) {
+      case 1: return { x: W - 1 - vy, y: vx };
+      case 2: return { x: W - 1 - vx, y: H - 1 - vy };
+      default: return { x: vy, y: H - 1 - vx };
+    }
+  }
+
+  viewDepth(x, y) {
+    const v = this.toView(x, y);
+    return v.x + v.y;
   }
 
   setWorld(world) {
@@ -87,6 +121,21 @@ export class UI {
     this.camX = 0;
     this.camY = 0;
     this.zoom = 1;
+    this.rot = 0;
+    if (this.world) this.computeOffset();
+    this.refresh();
+  }
+
+  // Поворот на 90°. Клетка в центре экрана остаётся на месте.
+  rotateBy(dir) {
+    if (!this.world) return;
+    const anchor = this.screenToGrid(this.w / 2, this.h / 2);
+    this.rot = ((this.rot || 0) + (dir < 0 ? -1 : 1) + 4) % 4;
+    this.computeOffset();
+    const base = this.baseGridToScreen(anchor.x, anchor.y, 0);
+    this.camX = -((base.x - this.w / 2) * this.zoom);
+    this.camY = -((base.y - this.h / 2) * this.zoom);
+    this.clampCamera();
     this.refresh();
   }
 
@@ -134,9 +183,10 @@ export class UI {
   // ---- Преобразования координат ------------------------
   // Базовое положение клетки без камеры/зума (как раньше).
   baseGridToScreen(x, y, z = 0) {
+    const v = this.toView(x, y);
     return {
-      x: this.ox + (x - y) * (TW / 2),
-      y: this.oy + (x + y) * (TH / 2) - z,
+      x: this.ox + (v.x - v.y) * (TW / 2),
+      y: this.oy + (v.x + v.y) * (TH / 2) - z,
     };
   }
 
@@ -171,12 +221,11 @@ export class UI {
     // Обратный ход: от экрана к базовым координатам через камеру и зум.
     const u = ((sx - this.camX - this.w / 2) / this.zoom) + this.w / 2; // = ox + (x-y)*(TW/2)
     const v = ((sy - this.camY - this.h / 2) / this.zoom) + this.h / 2; // = oy + (x+y)*(TH/2)
-    const ux = (u - this.ox) / (TW / 2); // x - y
-    const vx = (v - this.oy) / (TH / 2); // x + y
-    let x = (ux + vx) / 2;
-    let y = (vx - ux) / 2;
-    x = Math.round(x);
-    y = Math.round(y);
+    const diff = (u - this.ox) / (TW / 2); // viewX - viewY
+    const sum = (v - this.oy) / (TH / 2); // viewX + viewY
+    const grid = this.fromView(Math.round((diff + sum) / 2), Math.round((sum - diff) / 2));
+    let x = grid.x;
+    let y = grid.y;
     // Поправка: иногда точнее ближайшая из соседних клеток
     if (this.world) {
       let best = { x, y, d: Infinity };
@@ -311,7 +360,7 @@ export class UI {
 
   update(dt) {
     this.time += dt;
-    // Поворот камеры удерживаными клавишами (стрелки / WASD).
+    // Сдвиг камеры удерживаемыми клавишами (стрелки / WASD).
     if (this._keys.size && this.world) {
       let dx = 0, dy = 0;
       for (const k of this._keys) {
@@ -379,12 +428,12 @@ export class UI {
       for (let y = 0; y < this.world.h; y++) {
         for (let x = 0; x < this.world.w; x++) {
           const t = this.world.get(x, y);
-          if ((t.tile?.height || 0) > 0 && !t.destroyed) items.push({ d: x + y, kind: 'tile', t });
+          if ((t.tile?.height || 0) > 0 && !t.destroyed) items.push({ d: this.viewDepth(x, y), kind: 'tile', t });
         }
       }
       for (const a of this.world.allActors()) {
         const pos = a.renderPos?.() || { x: a.x, y: a.y };
-        items.push({ d: pos.x + pos.y + 0.5, kind: 'actor', a });
+        items.push({ d: this.viewDepth(pos.x, pos.y) + 0.5, kind: 'actor', a });
       }
       items.sort((a, b) => a.d - b.d);
       for (const it of items) {
@@ -837,7 +886,7 @@ export class UI {
       const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
       this.zoomBy(factor, sx, sy);
     }, { passive: false });
-    // Клавиши: стрелки + WASD — поворот камеры (кроме ввода в чат).
+    // Клавиши: стрелки + WASD — сдвиг, Q/E — поворот на 90° (кроме ввода в чат).
     const isText = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
     const PAN_KEYS = {
       ArrowUp: [0, -1], w: [0, -1], W: [0, -1],
@@ -851,10 +900,15 @@ export class UI {
       if (PAN_KEYS[e.key]) {
         e.preventDefault();
         this._keys.add(e.key);
-      } else if (e.key === 'r' || e.key === 'R') {
+      } else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) {
+        e.preventDefault();
+        this.rotateBy(e.code === 'KeyE' ? 1 : -1);
+      } else if (e.key === 'r' || e.key === 'R' || e.code === 'KeyR') {
         this.resetCamera();
       }
     });
+    document.getElementById('btnRotL')?.addEventListener('click', () => this.rotateBy(-1));
+    document.getElementById('btnRotR')?.addEventListener('click', () => this.rotateBy(1));
     window.addEventListener('keyup', (e) => {
       this._keys.delete(e.key);
     });
