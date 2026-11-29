@@ -180,7 +180,8 @@ export class Actor {
   playMove(path) {
     this._movePath = path.map((p) => ({ x: p.x, y: p.y, z: p.z || 0 }));
     this._moveStart = Date.now();
-    this._moveMs = Math.max(120, (path.length - 1) * 130);
+    // ~1.7× медленнее шага, чем раньше (130 ms/клетку → 220).
+    this._moveMs = Math.max(200, (path.length - 1) * 220);
   }
 
   // Дробные координаты для отрисовки, пока идёт шаг. z — высота ног.

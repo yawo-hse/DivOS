@@ -618,8 +618,8 @@ export class BoardView {
   _followPoint() {
     const a = this.follow;
     if (!a) return null;
-    const p = a.renderPos?.() || { x: a.x, y: a.y };
-    return { x: p.x, y: p.y, facing: a.facing ?? 0 };
+    const p = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
+    return { x: p.x, y: p.y, z: p.z || 0, facing: a.facing ?? 0, actor: a };
   }
 
   _facingAngle(facing) {
@@ -677,7 +677,9 @@ export class BoardView {
   }
 
   _syncFirst(who) {
-    const eye = this.cellPos(who.x, who.y, eyeHeightM(who) + (who.renderPos?.().z || 0));
+    const actor = who.actor || this.follow;
+    const footZ = who.z || 0;
+    const eye = this.cellPos(who.x, who.y, eyeHeightM(actor) + footZ);
     const yaw = this._camYaw(who.facing);
     const pitch = Math.max(-0.15, Math.min(0.9, 0.28 + this.pitchDrag));
     const dir = new THREE.Vector3(
@@ -691,7 +693,9 @@ export class BoardView {
   }
 
   _syncThird(who) {
-    const focus = this.cellPos(who.x, who.y, 0.95 + (who.renderPos?.().z || 0));
+    const actor = who.actor || this.follow;
+    const footZ = who.z || 0;
+    const focus = this.cellPos(who.x, who.y, (actorHeightM(actor) * 0.55) + footZ);
     const yaw = this._camYaw(who.facing);
     const pitch = Math.max(0.18, Math.min(1.15, 0.48 + this.pitchDrag));
     const dist = Math.max(1.8, Math.min(8, this.followDist));
@@ -1251,9 +1255,23 @@ export class BoardView {
       const bob = Math.sin(time * (walking ? 8 : 2) + phase) * (walking ? 0.06 : 0.035);
       const p = this.cellPos(pos.x, pos.y, pos.z || 0);
 
-      // Лицо актёра: mesh смотрит в +Z (юг), facing 0 = север (−Z).
-      const faceYaw = Math.PI - this._facingAngle(a.facing ?? 0);
-      group.rotation.y = faceYaw;
+      // Плавный поворот: при ходьбе — по направлению сегмента пути, иначе к facing.
+      let targetYaw = Math.PI - this._facingAngle(a.facing ?? 0);
+      const path = a._movePath;
+      if (walking && path?.length >= 2) {
+        const u = Math.min(1, (Date.now() - (a._moveStart || 0)) / (a._moveMs || 200));
+        const n = path.length - 1;
+        const t = u * n;
+        const i = Math.min(n - 1, Math.floor(t));
+        const seg = path[i + 1];
+        const from = path[i];
+        const dx = seg.x - from.x;
+        const dy = seg.y - from.y;
+        if (dx || dy) targetYaw = Math.PI - Math.atan2(dx, -dy);
+      }
+      if (group.userData.visualYaw == null) group.userData.visualYaw = targetYaw;
+      group.userData.visualYaw = this._easeAngle(group.userData.visualYaw, targetYaw, 0.22);
+      group.rotation.y = group.userData.visualYaw;
 
       // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
       const lunge = act * 0.28;
@@ -1261,18 +1279,27 @@ export class BoardView {
       group.position.set(p.x, p.y + bob, p.z);
       group.translateZ(lunge - recoil);
 
-      // Конечности: idle / walk / attack.
-      const [legL, legR] = group.userData.legs;
-      const [armL, armR] = group.userData.arms;
-      const swing = walking ? Math.sin(time * 10 + phase) * 0.55 : Math.sin(time * 1.6 + phase) * 0.08;
-      const armAct = act * 1.1;
-      legL.rotation.x = swing;
-      legR.rotation.x = -swing;
-      armL.rotation.x = -swing * 0.85 - armAct * 0.35;
-      armR.rotation.x = swing * 0.85 - armAct * 0.9; // правая рука бьёт вперёд
+      // Конечности: idle / walk / attack (только у гуманоидов).
+      if (group.userData.legs?.length) {
+        const [hipL, hipR] = group.userData.legs;
+        const [shL, shR] = group.userData.arms;
+        const swing = walking ? Math.sin(time * 10 + phase) * 0.55 : Math.sin(time * 1.6 + phase) * 0.08;
+        const armAct = act * 1.1;
+        hipL.rotation.x = swing;
+        hipR.rotation.x = -swing;
+        shL.rotation.x = -swing * 0.85 - armAct * 0.35;
+        shR.rotation.x = swing * 0.85 - armAct * 0.9;
+      }
       if (group.userData.head) {
-        const rest = group.userData.headRestY ?? ACTOR_RIG_REF_M * 0.9;
+        const rest = group.userData.headRestLocalY ?? (group.userData.headRestY ?? ACTOR_RIG_REF_M * 0.9);
         group.userData.head.position.y = rest + Math.sin(time * 1.8 + phase) * 0.015;
+      }
+      if (group.userData.blob) {
+        const squash = 1 + Math.sin(time * 3 + phase) * (walking ? 0.12 : 0.06);
+        group.userData.blob.scale.set(1, squash, 1);
+      }
+      if (group.userData.core) {
+        group.userData.core.rotation.y = time * (group.userData.spin || 1.2);
       }
 
       group.userData.cell = { x: a.x, y: a.y };
@@ -1295,70 +1322,27 @@ export class BoardView {
     }
   }
 
+  _actorModelKind(a) {
+    const t = a.template || '';
+    if (t === 'slime') return 'slime';
+    if (t.includes('elemental')) return 'elemental';
+    return 'humanoid';
+  }
+
   _makeActor(a) {
-    const group = new THREE.Group();
-    const H = actorHeightM(a);
-    const ref = ACTOR_RIG_REF_M;
-    const s = H / ref;
-    group.scale.setScalar(s);
+    const kind = this._actorModelKind(a);
+    if (kind === 'slime') return this._makeSlimeActor(a);
+    if (kind === 'elemental') return this._makeElementalActor(a);
+    return this._makeHumanoidActor(a);
+  }
 
-    const legLen = ref * 0.48;
-    const legSpread = ref * 0.09;
-    const bodyRadius = ref * 0.08;
-    const bodyCyl = ref * 0.22;
-    const torsoY = legLen + bodyRadius + bodyCyl / 2;
-    const shoulderY = legLen + bodyRadius * 2 + bodyCyl * 0.85;
-    const armLen = ref * 0.28;
-    const armSpread = ref * 0.19;
-    const headY = ref * 0.9;
-    const headR = ref * 0.07;
-    const barY = headY + headR + ref * 0.06;
-
-    const legGeo = new THREE.CylinderGeometry(ref * 0.045, ref * 0.05, legLen, 6);
-    const legMat = new THREE.MeshLambertMaterial({ color: 0x2a2a3a });
-    const legL = new THREE.Mesh(legGeo, legMat);
-    legL.position.set(-legSpread, legLen / 2, ref * 0.03);
-    const legR = new THREE.Mesh(legGeo, legMat);
-    legR.position.set(legSpread, legLen / 2, ref * 0.03);
-    group.add(legL, legR);
-
-    const body = new THREE.Mesh(
-      new THREE.CapsuleGeometry(bodyRadius, bodyCyl, 4, 8),
-      new THREE.MeshLambertMaterial({ color: hexColor(a.color || '#dddddd'), emissive: 0x000000 }),
-    );
-    body.position.y = torsoY;
-    group.add(body);
-
-    const armGeo = new THREE.CylinderGeometry(ref * 0.028, ref * 0.031, armLen, 6);
-    const armMat = new THREE.MeshLambertMaterial({ color: hexColor(a.color || '#dddddd') });
-    const armL = new THREE.Mesh(armGeo, armMat);
-    armL.position.set(-armSpread, shoulderY - armLen / 2, ref * 0.03);
-    const armR = new THREE.Mesh(armGeo, armMat);
-    armR.position.set(armSpread, shoulderY - armLen / 2, ref * 0.03);
-    group.add(armL, armR);
-
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(headR, 12, 10),
-      new THREE.MeshLambertMaterial({ color: hexColor(a.color || '#dddddd') }),
-    );
-    head.position.y = headY;
-    group.add(head);
-
-    const back = new THREE.Mesh(
-      new THREE.BoxGeometry(ref * 0.26, ref * 0.035, ref * 0.045),
-      new THREE.MeshLambertMaterial({ color: 0x2a1010 }),
-    );
-    back.position.y = barY;
-    group.add(back);
-
+  _attachActorBasics(group, a, body, headY, barY) {
     const hp = new THREE.Mesh(
-      new THREE.BoxGeometry(ref * 0.26, ref * 0.035, ref * 0.045),
+      new THREE.BoxGeometry(ACTOR_RIG_REF_M * 0.26, ACTOR_RIG_REF_M * 0.035, ACTOR_RIG_REF_M * 0.045),
       new THREE.MeshLambertMaterial({ color: 0x5fd35f }),
     );
     hp.position.y = barY;
     group.add(hp);
-
-    // Кольцо под ногами
     const ring = new THREE.Mesh(
       this._geos.ring,
       new THREE.MeshLambertMaterial({ color: a.isPlayer ? 0xffe28a : 0x5dff9a }),
@@ -1367,16 +1351,169 @@ export class BoardView {
     ring.position.y = 0.03;
     ring.visible = !!a.isPlayer || !!a.isAlly;
     group.add(ring);
-
     group.userData.body = body;
-    group.userData.head = head;
-    group.userData.headRestY = headY;
-    group.userData.legs = [legL, legR];
-    group.userData.arms = [armL, armR];
     group.userData.hp = hp;
     group.userData.ring = ring;
     group.userData.cell = { x: a.x, y: a.y };
     group.userData.key = a.id ?? `${a.x},${a.y},${a.name}`;
+    if (headY != null) group.userData.headRestY = headY;
+    return group;
+  }
+
+  _makeHumanoidActor(a) {
+    const group = new THREE.Group();
+    const H = actorHeightM(a);
+    const ref = ACTOR_RIG_REF_M;
+    group.scale.setScalar(H / ref);
+
+    const legLen = ref * 0.48;
+    const legSpread = ref * 0.09;
+    const bodyRadius = ref * 0.08;
+    const bodyCyl = ref * 0.22;
+    const torsoH = bodyRadius * 2 + bodyCyl;
+    const hipY = legLen;
+    const shoulderY = hipY + torsoH - bodyRadius * 0.55;
+    const armLen = ref * 0.26;
+    const armSpread = ref * 0.17;
+    const headY = hipY + torsoH + bodyRadius * 0.65;
+    const headR = ref * 0.075;
+    const barY = headY + headR + ref * 0.05;
+    const col = hexColor(a.color || '#dddddd');
+
+    const legGeo = new THREE.CylinderGeometry(ref * 0.045, ref * 0.05, legLen, 6);
+    const legMat = new THREE.MeshLambertMaterial({ color: 0x2a2a3a });
+
+    const hipL = new THREE.Group();
+    hipL.position.set(-legSpread, hipY, ref * 0.02);
+    const legL = new THREE.Mesh(legGeo, legMat);
+    legL.position.y = -legLen / 2;
+    hipL.add(legL);
+
+    const hipR = new THREE.Group();
+    hipR.position.set(legSpread, hipY, ref * 0.02);
+    const legR = new THREE.Mesh(legGeo, legMat);
+    legR.position.y = -legLen / 2;
+    hipR.add(legR);
+    group.add(hipL, hipR);
+
+    const torso = new THREE.Group();
+    torso.position.y = hipY;
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(bodyRadius, bodyCyl, 4, 8),
+      new THREE.MeshLambertMaterial({ color: col, emissive: 0x000000 }),
+    );
+    body.position.y = torsoH / 2;
+    torso.add(body);
+
+    const armGeo = new THREE.CylinderGeometry(ref * 0.026, ref * 0.029, armLen, 6);
+    const armMat = new THREE.MeshLambertMaterial({ color: col });
+    const shL = new THREE.Group();
+    shL.position.set(-armSpread, shoulderY - hipY, ref * 0.02);
+    const armL = new THREE.Mesh(armGeo, armMat);
+    armL.position.y = -armLen / 2;
+    shL.add(armL);
+    const shR = new THREE.Group();
+    shR.position.set(armSpread, shoulderY - hipY, ref * 0.02);
+    const armR = new THREE.Mesh(armGeo, armMat);
+    armR.position.y = -armLen / 2;
+    shR.add(armR);
+    torso.add(shL, shR);
+
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(headR, 12, 10),
+      new THREE.MeshLambertMaterial({ color: col }),
+    );
+    const headLocalY = shoulderY - hipY + bodyRadius * 0.85;
+    head.position.y = headLocalY;
+    torso.add(head);
+    group.add(torso);
+
+    this._attachActorBasics(group, a, body, headY, barY);
+    group.userData.head = head;
+    group.userData.headRestLocalY = headLocalY;
+    group.userData.legs = [hipL, hipR];
+    group.userData.arms = [shL, shR];
+    group.userData.torso = torso;
+    return group;
+  }
+
+  _makeSlimeActor(a) {
+    const group = new THREE.Group();
+    const H = actorHeightM(a);
+    const r = H * 0.45;
+    const col = hexColor(a.color || '#6abf8a');
+    const blob = new THREE.Mesh(
+      new THREE.SphereGeometry(r, 14, 12),
+      new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.08 }),
+    );
+    blob.position.y = r * 0.82;
+    blob.scale.set(1.15, 0.75, 1.15);
+    group.add(blob);
+    const barY = H * 0.95;
+    this._attachActorBasics(group, a, blob, null, barY);
+    group.userData.blob = blob;
+    return group;
+  }
+
+  _makeElementalActor(a) {
+    const group = new THREE.Group();
+    const H = actorHeightM(a);
+    const ref = ACTOR_RIG_REF_M;
+    group.scale.setScalar(H / ref);
+    const t = a.template || 'fire_elemental';
+    const col = hexColor(a.color || '#ff6a2b');
+    const core = new THREE.Group();
+    core.position.y = ref * 0.42;
+
+    if (t.includes('fire')) {
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(ref * 0.12, 10, 8),
+        new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.65 }),
+      );
+      core.add(orb);
+      for (let i = 0; i < 4; i++) {
+        const flame = new THREE.Mesh(
+          new THREE.ConeGeometry(ref * 0.09, ref * 0.38, 5),
+          new THREE.MeshLambertMaterial({ color: col, emissive: '#ffb347', emissiveIntensity: 0.4 }),
+        );
+        const ang = (i / 4) * Math.PI * 2;
+        flame.position.set(Math.cos(ang) * ref * 0.16, ref * 0.22, Math.sin(ang) * ref * 0.16);
+        core.add(flame);
+      }
+      group.userData.spin = 1.6;
+    } else if (t.includes('water')) {
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(ref * 0.2, 12, 10),
+        new THREE.MeshLambertMaterial({ color: col, emissive: '#8fd0ff', emissiveIntensity: 0.25, transparent: true, opacity: 0.88 }),
+      );
+      core.add(orb);
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(ref * 0.26, ref * 0.04, 6, 16),
+        new THREE.MeshLambertMaterial({ color: '#8fd0ff' }),
+      );
+      ring.rotation.x = Math.PI / 2;
+      core.add(ring);
+      group.userData.spin = 0.7;
+    } else {
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(ref * 0.16, 10, 8),
+        new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.35, transparent: true, opacity: 0.75 }),
+      );
+      core.add(orb);
+      for (let i = 0; i < 3; i++) {
+        const puff = new THREE.Mesh(
+          new THREE.SphereGeometry(ref * 0.1, 8, 6),
+          new THREE.MeshLambertMaterial({ color: col, transparent: true, opacity: 0.5 }),
+        );
+        puff.position.set((i - 1) * ref * 0.18, ref * 0.2, 0);
+        core.add(puff);
+      }
+      group.userData.spin = 1.1;
+    }
+    group.add(core);
+    const barY = ref * 0.98;
+    this._attachActorBasics(group, a, core.children[0], null, barY);
+    group.userData.core = core;
     return group;
   }
 
