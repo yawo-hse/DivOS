@@ -6,13 +6,25 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
-import { actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, TILE_TOPS } from './scale.js';
+import {
+  actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, FLOOR_TOP_M, TILE_TOPS,
+} from './scale.js';
 import { meshTop } from './world.js';
 
 const TILE = CELL_M;
 
 function tileHeight(t) {
   return meshTop(t);
+}
+
+/** Y стоп (м): логический z или верх пола/настила, чтобы ноги не уходили в слой. */
+function actorFootY(world, actor, pos) {
+  const z = pos.z || 0;
+  if (z > 0) return z;
+  const t = world?.get(actor.x, actor.y);
+  if (!t || t.destroyed) return FLOOR_TOP_M;
+  if (t.tile?.solid && t.tile.standM != null) return t.tile.standM;
+  return FLOOR_TOP_M;
 }
 
 function hexColor(hex) {
@@ -1252,8 +1264,9 @@ export class BoardView {
       const walking = !!(a._movePath && a._movePath.length >= 2);
       const act = a.anim?.act || 0;
       const hurtAmt = a.anim?.hurt || 0;
-      const bob = Math.sin(time * (walking ? 8 : 2) + phase) * (walking ? 0.06 : 0.035);
-      const p = this.cellPos(pos.x, pos.y, pos.z || 0);
+      const bob = Math.sin(time * (walking ? 8 : 2) + phase) * (walking ? 0.05 : 0.012);
+      const footY = actorFootY(this.world, a, pos);
+      const p = this.cellPos(pos.x, pos.y, footY);
 
       // Плавный поворот: при ходьбе — по направлению сегмента пути, иначе к facing.
       let targetYaw = Math.PI - this._facingAngle(a.facing ?? 0);
@@ -1276,8 +1289,18 @@ export class BoardView {
       // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
       const lunge = act * 0.28;
       const recoil = hurtAmt * 0.12;
-      group.position.set(p.x, p.y + bob, p.z);
+      group.position.set(p.x, p.y, p.z);
       group.translateZ(lunge - recoil);
+      if (group.userData.torso) {
+        group.userData.torso.position.y = (group.userData.hipY ?? 0) + bob;
+        if (group.userData.pelvis) {
+          group.userData.pelvis.position.y = (group.userData.pelvisRestY ?? 0) + bob;
+        }
+      } else if (group.userData.blob) {
+        group.userData.blob.position.y = (group.userData.blobRestY ?? 0) + bob;
+      } else if (group.userData.core) {
+        group.userData.core.position.y = (group.userData.coreRestY ?? 0) + bob;
+      }
 
       // Конечности: idle / walk / attack (только у гуманоидов).
       if (group.userData.legs?.length) {
@@ -1380,7 +1403,8 @@ export class BoardView {
     const bodyRadius = ref * (isGoblin ? 0.085 : 0.08);
     const bodyCyl = ref * (isGoblin ? 0.2 : 0.22);
     const torsoH = bodyRadius * 2 + bodyCyl;
-    const hipY = legLen;
+    const jointR = ref * 0.058;
+    const hipY = legLen + jointR;
     const shoulderY = hipY + torsoH - bodyRadius * 0.55;
     const armLen = ref * 0.26;
     // Плечи у поверхности капсулы, не в воздухе по бокам.
@@ -1390,7 +1414,6 @@ export class BoardView {
     const headR = ref * (isGoblin ? 0.09 : 0.075);
     const barY = headY + headR + ref * 0.05;
     const col = hexColor(a.color || '#dddddd');
-    const jointR = ref * 0.058;
     const jointCol = isGoblin ? col : new THREE.Color(col).multiplyScalar(0.82);
 
     const legGeo = new THREE.CylinderGeometry(ref * 0.045, ref * 0.05, legLen, 6);
@@ -1415,7 +1438,8 @@ export class BoardView {
       new THREE.BoxGeometry(legSpread * 2.35, ref * 0.09, ref * 0.13),
       new THREE.MeshLambertMaterial({ color: isGoblin ? col : 0x3a3a48 }),
     );
-    pelvis.position.set(0, hipY - ref * 0.02, ref * 0.02);
+    const pelvisRestY = hipY - ref * 0.02;
+    pelvis.position.set(0, pelvisRestY, ref * 0.02);
     group.add(pelvis);
 
     const torso = new THREE.Group();
@@ -1473,6 +1497,9 @@ export class BoardView {
     group.userData.legs = [hipL, hipR];
     group.userData.arms = [shL, shR];
     group.userData.torso = torso;
+    group.userData.hipY = hipY;
+    group.userData.pelvis = pelvis;
+    group.userData.pelvisRestY = pelvisRestY;
     return group;
   }
 
@@ -1485,12 +1512,14 @@ export class BoardView {
       new THREE.SphereGeometry(r, 14, 12),
       new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.08 }),
     );
-    blob.position.y = r * 0.82;
+    const blobRestY = r * 0.82;
+    blob.position.y = blobRestY;
     blob.scale.set(1.15, 0.75, 1.15);
     group.add(blob);
     const barY = H * 0.95;
     this._attachActorBasics(group, a, blob, null, barY);
     group.userData.blob = blob;
+    group.userData.blobRestY = blobRestY;
     return group;
   }
 
@@ -1502,7 +1531,8 @@ export class BoardView {
     const t = a.template || 'fire_elemental';
     const col = hexColor(a.color || '#ff6a2b');
     const core = new THREE.Group();
-    core.position.y = ref * 0.42;
+    const coreRestY = ref * 0.42;
+    core.position.y = coreRestY;
 
     if (t.includes('fire')) {
       const orb = new THREE.Mesh(
@@ -1553,6 +1583,7 @@ export class BoardView {
     const barY = ref * 0.98;
     this._attachActorBasics(group, a, core.children[0], null, barY);
     group.userData.core = core;
+    group.userData.coreRestY = coreRestY;
     return group;
   }
 
