@@ -304,9 +304,11 @@ export class Combat {
     const effects = this.ui?.effects;
     if (hit && Array.isArray(effects) && end >= 0) {
       const color = ELEMENTS[spell.element]?.color || '#e8e8e8';
+      const targetTile = path[end];
       const fx = {
         kind: 'shot', x: actor.x, y: actor.y,
         z: 0.55 + (actor.z || 0), color, life: 1, hold: true,
+        tx: targetTile.x, ty: targetTile.y,
       };
       effects.push(fx);
       let i = 0;

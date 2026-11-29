@@ -1326,17 +1326,38 @@ export class BoardView {
         mesh.userData.disposeGeo = true;
         this.fx.add(mesh);
       } else if (e.kind === 'shot') {
-        const mesh = new THREE.Mesh(
-          this._geos.sphere,
+        // Нож: тонкий прямоугольный лезвие + рукоять. Лёгкий эмиссив.
+        const group = new THREE.Group();
+        const bladeLen = 0.45, bladeW = 0.06, bladeT = 0.015;
+        const handleLen = 0.18, handleR = 0.035;
+
+        const blade = new THREE.Mesh(
+          new THREE.BoxGeometry(bladeW, bladeT, bladeLen),
           new THREE.MeshLambertMaterial({
-            color: hexColor(e.color || '#fff'),
+            color: hexColor(e.color || '#e8e8e8'),
             emissive: hexColor(e.color || '#fff'),
-            emissiveIntensity: 0.45,
+            emissiveIntensity: 0.3,
           }),
         );
-        mesh.position.copy(this.cellPos(e.x, e.y, e.z ?? 0.55));
-        mesh.scale.setScalar(0.18);
-        this.fx.add(mesh);
+        blade.position.set(0, 0, -bladeLen / 2);
+        group.add(blade);
+
+        const handle = new THREE.Mesh(
+          new THREE.CylinderGeometry(handleR, handleR, handleLen, 6),
+          new THREE.MeshLambertMaterial({ color: '#3a2a1a' }),
+        );
+        handle.position.set(0, 0, handleLen / 2);
+        group.add(handle);
+
+        group.position.copy(this.cellPos(e.x, e.y, e.z ?? 0.55));
+        // Ориентируем к цели: Z лезвия по направлению полёта, если задан e.tx/e.ty.
+        if (e.tx !== undefined && e.ty !== undefined) {
+          const from = this.cellPos(e.x, e.y, e.z ?? 0.55);
+          const to = this.cellPos(e.tx, e.ty, e.z ?? 0.55);
+          const dir = to.clone().sub(from).normalize();
+          group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
+        }
+        this.fx.add(group);
       } else if (e.kind === 'death') {
         for (let i = 0; i < 5; i++) {
           const bit = new THREE.Mesh(
