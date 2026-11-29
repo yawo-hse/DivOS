@@ -253,6 +253,30 @@ if (freeTarget) {
   console.log('findPath к клетке с актёром:', !!path2 ? '✔' : 'НЕ ТАК');
 }
 
+// 19) Клик перемещает героя только по проверенному пути
+{
+  const w10 = new World(STARTER_MAP);
+  const c10 = new Combat(w10, ui);
+  const h10 = createHero('warrior', 10, 12); h10.ap = 3; h10.world = w10; w10.addActor(h10);
+  h10.x = 5; h10.y = 5;
+  // Ящик на (5,6) + стены вокруг цели (5,7) — никакого пути нет
+  const boxTile = w10.get(5, 6);
+  boxTile.tile = { id: 4, name: 'Ящик', solid: true, destructible: true, hp: 20, element: 'earth' };
+  boxTile.id = 4; boxTile.hp = 20;
+  for (const [wx, wy] of [[4, 7], [6, 7], [5, 8]]) {
+    const wt = w10.get(wx, wy);
+    wt.tile = { id: 1, name: 'Стена', solid: true, destructible: false, hp: 0, element: 'earth' };
+    wt.id = 1;
+  }
+  c10.handleClick(5, 7); // цель свободна, но путь полностью блокирован
+  console.log('Клик через ящик:', h10.x === 5 && h10.y === 5 ? 'не переместился ✔' : `НЕ ТАК (${h10.x},${h10.y})`);
+
+  // Путём без препятствий — клик работает
+  h10.x = 5; h10.y = 8;
+  c10.handleClick(5, 9);
+  console.log('Клик по свободной клетке:', h10.x === 5 && h10.y === 9 ? 'переместился ✔' : `НЕ ТАК (${h10.x},${h10.y})`);
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {
