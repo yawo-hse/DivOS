@@ -1467,21 +1467,23 @@ export class BoardView {
   }
 
   _textSprite(text, color) {
+    // Шире холст, чтобы длинные строки типа "Земля · Огонь" не обрезались.
     const canvas = document.createElement('canvas');
-    canvas.width = 128;
-    canvas.height = 64;
+    canvas.width = 256;
+    canvas.height = 84;
     const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, 128, 64);
+    ctx.clearRect(0, 0, 256, 84);
     ctx.font = 'bold 36px sans-serif';
     ctx.textAlign = 'center';
     ctx.lineWidth = 6;
     ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-    ctx.strokeText(text, 64, 42);
+    ctx.strokeText(text, 128, 42);
     ctx.fillStyle = color;
-    ctx.fillText(text, 64, 42);
+    ctx.fillText(text, 128, 42);
     const tex = new THREE.CanvasTexture(canvas);
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
     const sprite = new THREE.Sprite(mat);
+    // Масштаб пополам по ширине, чтобы на экране оставался прежний размер, но текст влез.
     sprite.scale.set(0.9, 0.45, 1);
     return sprite;
   }
