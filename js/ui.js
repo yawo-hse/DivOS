@@ -15,7 +15,14 @@ export class UI {
 
     this.ox = 0;
     this.oy = 0;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // ---- Камера: положение (screen-px) и масштаб ----------
+    this.camX = 0;
+    this.camY = 0;
+    this.zoom = 1;
+    this.panning = false;
+    this._panStart = null;
+    this._keys = new Set();
+    this.dpr = Math.min((globalThis.window && window.devicePixelRatio) || 1, 2);
     this.hover = null;
     this.targeting = null;   // заклинание для прицеливания
     this.moveTiles = [];
@@ -53,19 +60,96 @@ export class UI {
     this.computeOffset();
   }
 
+  // ---- Управление камерой -------------------------------
+  panBy(dx, dy) {
+    this.camX += dx;
+    this.camY += dy;
+    this.clampCamera();
+    this.refresh();
+  }
+
+  // Зум с закреплением точки под курсором: клетка под ним не уходит.
+  zoomBy(factor, sx, sy) {
+    const z0 = this.zoom;
+    const z1 = Math.max(0.4, Math.min(3, z0 * factor));
+    if (z1 === z0) return;
+    // Сохраняем положение точки под курсором, чтобы оно не сдвинулось.
+    const ux = (sx - this.camX - this.w / 2) / z0 + this.w / 2; // базовые координаты у
+    const uy = (sy - this.camY - this.h / 2) / z0 + this.h / 2;
+    this.zoom = z1;
+    this.camX = sx - this.w / 2 - (ux - this.w / 2) * z1;
+    this.camY = sy - this.h / 2 - (uy - this.h / 2) * z1;
+    this.clampCamera();
+    this.refresh();
+  }
+
+  resetCamera() {
+    this.camX = 0;
+    this.camY = 0;
+    this.zoom = 1;
+    this.refresh();
+  }
+
+  // Не даём увести карту так, чтобы она исчезла полностью.
+  clampCamera() {
+    if (!this.world) return;
+    // Базовое положение углов (без камеры).
+    const corners = [
+      this.baseGridToScreen(0, 0, 0),
+      this.baseGridToScreen(this.world.w - 1, 0, 0),
+      this.baseGridToScreen(0, this.world.h - 1, 0),
+      this.baseGridToScreen(this.world.w - 1, this.world.h - 1, 0),
+    ];
+    const xs = corners.map((c) => c.x);
+    const ys = corners.map((c) => c.y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const margin = 60;
+    // Сцена на экране: [sceneMin + cam, sceneMax + cam] должна перекрывать экран.
+    const clampAxis = (sceneMin, sceneMax, axisSize, cam) => {
+      const span = sceneMax - sceneMin;
+      if (span <= axisSize) {
+        // Карта уже не больше экрана — держим центрированной, свободный поворот не нужен.
+        return (axisSize - (sceneMin + sceneMax)) / 2;
+      }
+      // Карта больше экрана — не даём увести её за пределы экрана.
+      // Правая граница карты не уходит за левый край экрана: cam >= -sceneMax + margin
+      // Левая граница карты не уходит за правый край: cam <= axisSize - sceneMin - margin
+      const lo = -sceneMax + margin;
+      const hi = axisSize - sceneMin - margin;
+      return Math.max(lo, Math.min(hi, cam));
+    };
+    this.camX = clampAxis(minX, maxX, this.w, this.camX);
+    this.camY = clampAxis(minY, maxY, this.h, this.camY);
+  }
+
   // ---- Преобразования координат ------------------------
-  gridToScreen(x, y, z = 0) {
+  // Базовое положение клетки без камеры/зума (как раньше).
+  baseGridToScreen(x, y, z = 0) {
     return {
       x: this.ox + (x - y) * (TW / 2),
       y: this.oy + (x + y) * (TH / 2) - z,
     };
   }
 
+  // Все координаты масштабируются вокруг центра экрана, камера сдвигает сцену
+  // в пикселях. При zoom=1 и camX=camY=0 поведение совпадает со старым.
+  gridToScreen(x, y, z = 0) {
+    const base = this.baseGridToScreen(x, y, z);
+    return {
+      x: this.w / 2 + (base.x - this.w / 2) * this.zoom + this.camX,
+      y: this.h / 2 + (base.y - this.h / 2) * this.zoom + this.camY,
+    };
+  }
+
   screenToGrid(sx, sy) {
-    const u = (sx - this.ox) / (TW / 2); // = x - y
-    const v = (sy - this.oy) / (TH / 2); // = x + y
-    let x = (u + v) / 2;
-    let y = (v - u) / 2;
+    // Обратный ход: от экрана к базовым координатам через камеру и зум.
+    const u = ((sx - this.camX - this.w / 2) / this.zoom) + this.w / 2; // = ox + (x-y)*(TW/2)
+    const v = ((sy - this.camY - this.h / 2) / this.zoom) + this.h / 2; // = oy + (x+y)*(TH/2)
+    const ux = (u - this.ox) / (TW / 2); // x - y
+    const vx = (v - this.oy) / (TH / 2); // x + y
+    let x = (ux + vx) / 2;
+    let y = (vx - ux) / 2;
     x = Math.round(x);
     y = Math.round(y);
     // Поправка: иногда точнее ближайшая из соседних клеток
@@ -202,6 +286,22 @@ export class UI {
 
   update(dt) {
     this.time += dt;
+    // Поворот камеры удерживаными клавишами (стрелки / WASD).
+    if (this._keys.size && this.world) {
+      let dx = 0, dy = 0;
+      for (const k of this._keys) {
+        const [kx, ky] = {
+          ArrowUp: [0, -1], w: [0, -1], W: [0, -1],
+          ArrowDown: [0, 1], s: [0, 1], S: [0, 1],
+          ArrowLeft: [-1, 0], a: [-1, 0], A: [-1, 0],
+          ArrowRight: [1, 0], d: [1, 0], D: [1, 0],
+        }[k] || [0, 0];
+        dx += kx; dy += ky;
+      }
+      this.camX += dx * this._panSpeed * dt;
+      this.camY += dy * this._panSpeed * dt;
+      this.clampCamera();
+    }
     for (const e of this.effects) e.life -= dt * 2.2;
     for (const f of this.floats) { f.life -= dt * 1.1; f.y -= dt * 40; }
     for (const c of this.comboFlash) c.life -= dt * 1.8;
@@ -616,19 +716,73 @@ export class UI {
 
   // ---- Ввод --------------------------------------------
   bind() {
+    const rectOf = (e) => {
+      const r = this.canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
     this.canvas.addEventListener('mousemove', (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
+      const { x: sx, y: sy } = rectOf(e);
       this.lastMouse = { x: sx, y: sy };
+      if (this.panning && this._panStart) {
+        // Перетаскивание правой кнопкой — сдвигаем камеру на delta.
+        this.panBy(sx - this._panStart.x, sy - this._panStart.y);
+        this._panStart = { x: sx, y: sy };
+        return;
+      }
       this.hover = this.screenToGrid(sx, sy);
     });
     this.canvas.addEventListener('mouseleave', () => { this.hover = null; });
+    // Перетаскивание: правая кнопка (лево — выбор/ход, средняя — не используется).
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (e.button !== 2) return;
+      const { x: sx, y: sy } = rectOf(e);
+      this.panning = true;
+      this._panStart = { x: sx, y: sy };
+      this.canvas.style.cursor = 'grabbing';
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button !== 2) return;
+      this.panning = false;
+      this._panStart = null;
+      this.canvas.style.cursor = '';
+    });
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     this.canvas.addEventListener('click', (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const g = this.screenToGrid(e.clientX - rect.left, e.clientY - rect.top);
+      if (e.button !== 0) return;
+      const { x, y } = rectOf(e);
+      const g = this.screenToGrid(x, y);
       if (g) this.cb.onClick(g.x, g.y);
     });
+    // Колесо: зум с закреплением под курсором.
+    this.canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const { x: sx, y: sy } = rectOf(e);
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      this.zoomBy(factor, sx, sy);
+    }, { passive: false });
+    // Клавиши: стрелки + WASD — поворот камеры (кроме ввода в чат).
+    const isText = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+    const PAN_KEYS = {
+      ArrowUp: [0, -1], w: [0, -1], W: [0, -1],
+      ArrowDown: [0, 1], s: [0, 1], S: [0, 1],
+      ArrowLeft: [-1, 0], a: [-1, 0], A: [-1, 0],
+      ArrowRight: [1, 0], d: [1, 0], D: [1, 0],
+    };
+    const panSpeed = 160; // px/сек
+    window.addEventListener('keydown', (e) => {
+      if (isText(document.activeElement)) return;
+      if (PAN_KEYS[e.key]) {
+        e.preventDefault();
+        this._keys.add(e.key);
+      } else if (e.key === 'r' || e.key === 'R') {
+        this.resetCamera();
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      this._keys.delete(e.key);
+    });
+    // Запоминаем стояние клавиш в update().
+    this._panSpeed = panSpeed;
     window.addEventListener('resize', () => { this.resize(); });
   }
 
