@@ -251,7 +251,26 @@ console.log('9) Камера');
 
   const floor = u.view.tileMesh(2, 1);
   const crate = u.view.tileMesh(3, 2);
-  check('ящик выше пола', crate && floor && crate.scale.y > floor.scale.y + 0.2);
+  check('ящик выше пола', crate && floor && crate !== floor && u.view._cellSig(3, 2).h > u.view._cellSig(2, 1).h + 0.2);
+  check('соседний пол — одна сетка', floor && u.view.tileMesh(8, 5) === u.view.tileMesh(9, 5) && u.view.tileMesh(8, 5) === u.view.tileMesh(8, 6));
+  check('соседние ящики сливаются', crate === u.view.tileMesh(4, 2) && crate === u.view.tileMesh(3, 3));
+
+  u.view.follow = {
+    x: 10, y: 8, facing: 0, isPlayer: true,
+    renderPos() { return { x: this.x, y: this.y }; },
+  };
+  u.setCamMode('third');
+  const hero = u.view.cellPos(10, 8, 0.95);
+  check('третье лицо рядом с героем', u.view.camera.position.distanceTo(hero) < 8 && u.view.camera.position.y < 8);
+  const fromShoulder = u.screenToGrid(u.w / 2, u.h / 2);
+  check('из третьего лица клик попадает в клетку', !!u.world.get(fromShoulder.x, fromShoulder.y));
+  u.setCamMode('first');
+  const eye = u.view.cellPos(10, 8, 1.15);
+  check('первое лицо у глаз героя', u.view.camera.position.distanceTo(eye) < 0.25);
+  const ahead = u.screenToGrid(u.w / 2, u.h / 2);
+  check('из первого лица взгляд смотрит вперёд по карте', ahead.y < 8 && !!u.world.get(ahead.x, ahead.y));
+  u.setCamMode('tactical');
+  check('возврат в тактический вид', u.camMode === 'tactical' && u.view.mode === 'tactical');
 
   u.resetCamera();
   const pCell = u.view.cellPos(10, 7, 0);

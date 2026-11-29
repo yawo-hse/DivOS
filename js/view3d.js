@@ -37,11 +37,15 @@ export class BoardView {
     this.yaw0 = Math.PI / 4;
     this.pitch0 = 0.92;
     this.baseDistance = 22;
+    this.mode = 'tactical';
+    this.follow = null;
+    this.followDist = 4.2;
+    this.fpFov = 68;
 
     this.target = new THREE.Vector3();
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#121624');
-    this.camera = new THREE.PerspectiveCamera(42, this.w / this.h, 0.1, 200);
+    this.camera = new THREE.PerspectiveCamera(42, this.w / this.h, 0.05, 200);
     this.raycaster = new THREE.Raycaster();
     this._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this._hit = new THREE.Vector3();
@@ -51,16 +55,17 @@ export class BoardView {
 
     this.world = null;
     this.renderer = null;
-    this._tiles = new Map();
+    this._slabs = [];
+    this._tileOf = new Map();
+    this._slabKey = '';
     this._actors = new Map();
     this._markers = new Map();
     this._floats = new Map();
     this._label = null;
 
     this._geos = {
-      box: new THREE.BoxGeometry(0.92, 1, 0.92),
       field: new THREE.BoxGeometry(0.86, 0.07, 0.86),
-      hl: new THREE.BoxGeometry(0.9, 0.045, 0.9),
+      hl: new THREE.BoxGeometry(1, 0.04, 1),
       body: new THREE.CapsuleGeometry(0.28, 0.4, 4, 8),
       head: new THREE.SphereGeometry(0.2, 12, 10),
       bar: new THREE.BoxGeometry(0.46, 0.06, 0.08),
@@ -87,7 +92,7 @@ export class BoardView {
     this.scene.add(this._moveInst, this._spellInst, this._aoeInst);
 
     this._hover = new THREE.Mesh(
-      new THREE.BoxGeometry(0.96, 0.05, 0.96),
+      new THREE.BoxGeometry(1, 0.045, 1),
       new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false }),
     );
     this._hover.visible = false;
@@ -146,17 +151,24 @@ export class BoardView {
     if (!world) return;
     this.baseDistance = Math.max(12, Math.hypot(world.w, world.h) * 0.92);
     this.target.set(0, 0, 0);
+    this._slabKey = '';
+    this._rebuildSlabs();
     for (let y = 0; y < world.h; y++) {
-      for (let x = 0; x < world.w; x++) this._ensureTile(x, y);
+      for (let x = 0; x < world.w; x++) this._syncField(x, y, world.get(x, y), tileHeight(world.get(x, y)));
     }
     this.syncCamera();
   }
 
   _clearBoard() {
-    for (const mesh of this._tiles.values()) this.board.remove(mesh);
+    for (const mesh of this._slabs) {
+      this.board.remove(mesh);
+      mesh.material?.dispose?.();
+    }
+    this._slabs = [];
+    this._tileOf.clear();
+    this._slabKey = '';
     for (const group of this._actors.values()) this.board.remove(group);
     for (const mesh of this._markers.values()) this.board.remove(mesh);
-    this._tiles.clear();
     this._actors.clear();
     this._markers.clear();
     this._fieldColors.clear();
@@ -182,7 +194,40 @@ export class BoardView {
     };
   }
 
+  setMode(mode) {
+    this.mode = mode === 'first' || mode === 'third' ? mode : 'tactical';
+    this.yawDrag = 0;
+    this.pitchDrag = 0;
+    this.syncCamera();
+  }
+
+  _followPoint() {
+    const a = this.follow;
+    if (!a) return null;
+    const p = a.renderPos?.() || { x: a.x, y: a.y };
+    return { x: p.x, y: p.y, facing: a.facing ?? 0 };
+  }
+
+  _facingYaw(facing) {
+    const table = { 0: 0, 2: Math.PI / 2, 4: Math.PI, 6: -Math.PI / 2 };
+    return (table[facing] ?? 0) + this.yawDrag;
+  }
+
+  _applyLens(fov) {
+    if (this.camera.fov !== fov) this.camera.fov = fov;
+    this.camera.near = this.mode === 'tactical' ? 0.1 : 0.05;
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+  }
+
   syncCamera() {
+    const who = this._followPoint();
+    if (this.mode === 'first' && who) this._syncFirst(who);
+    else if (this.mode === 'third' && who) this._syncThird(who);
+    else this._syncTactical();
+  }
+
+  _syncTactical() {
     const pitch = Math.max(0.35, Math.min(1.25, this.pitch0 + this.pitchDrag));
     const yaw = this.yaw0 + this.rot * (Math.PI / 2) + this.yawDrag;
     const dist = this.baseDistance / this.zoom;
@@ -192,8 +237,57 @@ export class BoardView {
       this.target.z + Math.cos(yaw) * Math.cos(pitch) * dist,
     );
     this.camera.lookAt(this.target);
-    this.camera.updateProjectionMatrix();
-    this.camera.updateMatrixWorld();
+    this._applyLens(42);
+  }
+
+  _syncFirst(who) {
+    const eye = this.cellPos(who.x, who.y, 1.15);
+    const yaw = this._facingYaw(who.facing);
+    const pitch = Math.max(-0.15, Math.min(0.9, 0.28 + this.pitchDrag));
+    const dir = new THREE.Vector3(
+      Math.sin(yaw) * Math.cos(pitch),
+      -Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch),
+    );
+    this.camera.position.copy(eye);
+    this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    this._applyLens(this.fpFov);
+  }
+
+  _syncThird(who) {
+    const focus = this.cellPos(who.x, who.y, 0.95);
+    const yaw = this._facingYaw(who.facing);
+    const pitch = Math.max(0.18, Math.min(1.15, 0.48 + this.pitchDrag));
+    const dist = Math.max(1.8, Math.min(8, this.followDist));
+    const horiz = Math.cos(pitch) * dist;
+    const backX = -Math.sin(yaw);
+    const backZ = Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = Math.sin(yaw);
+    const desired = new THREE.Vector3(
+      focus.x + backX * horiz + rightX * 0.42,
+      focus.y + Math.sin(pitch) * dist,
+      focus.z + backZ * horiz + rightZ * 0.42,
+    );
+    this.camera.position.copy(this._pullOutOfWalls(focus, desired));
+    this.camera.lookAt(focus.x - backX * 0.9, focus.y + 0.15, focus.z - backZ * 0.9);
+    this._applyLens(52);
+  }
+
+  _pullOutOfWalls(from, to) {
+    if (!this._slabs.length) return to;
+    this.board.updateMatrixWorld(true);
+    const dir = to.clone().sub(from);
+    const len = dir.length();
+    if (len < 0.2) return to;
+    dir.multiplyScalar(1 / len);
+    const prev = this.raycaster.far;
+    this.raycaster.set(from, dir);
+    this.raycaster.far = len;
+    const hits = this.raycaster.intersectObjects(this._slabs, false);
+    this.raycaster.far = prev;
+    if (!hits.length || hits[0].distance >= len - 0.15) return to;
+    return hits[0].point.clone().addScaledVector(dir, -0.35);
   }
 
   clampTarget() {
@@ -232,12 +326,13 @@ export class BoardView {
     this.syncCamera();
     this.board.updateMatrixWorld(true);
     this._setRay(sx, sy);
-    const solids = [...this._tiles.values(), ...this._actors.values()];
+    const solids = [...this._slabs, ...this._actors.values()];
     const hits = this.raycaster.intersectObjects(solids, true);
     for (const hit of hits) {
       let o = hit.object;
-      while (o && !o.userData.cell && o.parent) o = o.parent;
+      while (o && !o.userData.cell && !o.userData.slab && o.parent) o = o.parent;
       if (o?.userData.cell) return { ...o.userData.cell };
+      if (o?.userData.slab) return this.worldToCell(hit.point.x, hit.point.z);
     }
     const ground = this.raycaster.ray.intersectPlane(this._ground, this._hit);
     if (!ground) return null;
@@ -245,6 +340,10 @@ export class BoardView {
   }
 
   panBy(dx, dy) {
+    if (this.mode !== 'tactical') {
+      this.orbitBy(dx, dy);
+      return;
+    }
     const a = this.hitGround(this.w / 2, this.h / 2);
     const b = this.hitGround(this.w / 2 + dx, this.h / 2 + dy);
     if (!a || !b) return;
@@ -254,6 +353,16 @@ export class BoardView {
   }
 
   zoomBy(factor, sx, sy) {
+    if (this.mode === 'third') {
+      this.followDist = Math.max(1.8, Math.min(8, this.followDist / factor));
+      this.syncCamera();
+      return;
+    }
+    if (this.mode === 'first') {
+      this.fpFov = Math.max(46, Math.min(85, this.fpFov / factor));
+      this.syncCamera();
+      return;
+    }
     const before = this.hitGround(sx, sy);
     const next = Math.max(0.45, Math.min(3.2, this.zoom * factor));
     if (next === this.zoom) return;
@@ -268,12 +377,23 @@ export class BoardView {
   }
 
   orbitBy(dx, dy) {
-    this.yawDrag -= dx * 0.008;
-    this.pitchDrag = Math.max(-0.5, Math.min(0.28, this.pitchDrag - dy * 0.004));
+    if (this.mode === 'tactical') {
+      this.yawDrag -= dx * 0.008;
+      this.pitchDrag = Math.max(-0.5, Math.min(0.28, this.pitchDrag - dy * 0.004));
+    } else {
+      this.yawDrag -= dx * 0.006;
+      const lim = this.mode === 'first' ? 0.7 : 0.55;
+      this.pitchDrag = Math.max(-lim, Math.min(lim, this.pitchDrag - dy * 0.004));
+    }
     this.syncCamera();
   }
 
   rotateSteps(dir) {
+    if (this.mode !== 'tactical') {
+      this.yawDrag += (dir < 0 ? -1 : 1) * (Math.PI / 2);
+      this.syncCamera();
+      return;
+    }
     const anchor = this.pick(this.w / 2, this.h / 2);
     if (anchor && this.world?.get(anchor.x, anchor.y)) {
       const p = this.cellPos(anchor.x, anchor.y, 0);
@@ -286,38 +406,110 @@ export class BoardView {
   }
 
   reset() {
-    this.zoom = 1;
-    this.rot = 0;
     this.yawDrag = 0;
     this.pitchDrag = 0;
+    if (this.mode !== 'tactical') {
+      this.followDist = 4.2;
+      this.fpFov = 68;
+      this.syncCamera();
+      return;
+    }
+    this.zoom = 1;
+    this.rot = 0;
     this.target.set(0, 0, 0);
     this.clampTarget();
     this.syncCamera();
   }
 
-  _ensureTile(x, y) {
+  _cellSig(x, y) {
     const t = this.world.get(x, y);
     const h = tileHeight(t);
     const color = t?.destroyed ? TILES.FLOOR.color : (t?.tile?.color || '#5d6b47');
-    const sig = `${t?.tile?.id}|${t?.destroyed}|${h}|${color}|${t?.field?.el || ''}`;
-    let mesh = this._tiles.get(`${x},${y}`);
-    if (!mesh) {
-      mesh = new THREE.Mesh(
-        this._geos.box,
-        new THREE.MeshLambertMaterial({ color: hexColor(color) }),
-      );
-      mesh.userData.cell = { x, y };
+    return { h, color, key: `${h}|${color}` };
+  }
+
+  // Соседние клетки одного цвета — одна сетка: общие рёбра, без внутренних стенок и щелей.
+  _rebuildSlabs() {
+    if (!this.world) return;
+    const w = this.world.w;
+    const h = this.world.h;
+    const parts = [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const sig = this._cellSig(x, y);
+        parts.push(`${x},${y},${sig.key}`);
+      }
+    }
+    const key = parts.join(';');
+    if (key === this._slabKey) return;
+    this._slabKey = key;
+
+    for (const mesh of this._slabs) {
+      this.board.remove(mesh);
+      mesh.geometry?.dispose?.();
+      mesh.material?.dispose?.();
+    }
+    this._slabs = [];
+    this._tileOf.clear();
+
+    const groups = new Map();
+    const heightAt = (x, y) => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return 0;
+      return this._cellSig(x, y).h;
+    };
+    const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz) => {
+      const base = g.pos.length / 3;
+      g.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
+      g.nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const sig = this._cellSig(x, y);
+        let g = groups.get(sig.color);
+        if (!g) {
+          g = { pos: [], nrm: [], idx: [] };
+          groups.set(sig.color, g);
+        }
+        const c = this.cellPos(x, y, 0);
+        const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
+        const y1 = sig.h;
+        push(g, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0);
+        const sides = [
+          [1, 0, x1, z0, x1, z1, 1, 0],
+          [-1, 0, x0, z1, x0, z0, -1, 0],
+          [0, 1, x1, z1, x0, z1, 0, 1],
+          [0, -1, x0, z0, x1, z0, 0, -1],
+        ];
+        for (const [dx, dy, ax, az, bx, bz, nx, nz] of sides) {
+          const nh = heightAt(x + dx, y + dy);
+          if (nh >= y1 - 0.001) continue;
+          push(g, ax, nh, az, bx, nh, bz, bx, y1, bz, ax, y1, az, nx, 0, nz);
+        }
+      }
+    }
+    for (const [color, g] of groups) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.nrm, 3));
+      geo.setIndex(g.idx);
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: hexColor(color) }));
+      mesh.userData.slab = true;
       this.board.add(mesh);
-      this._tiles.set(`${x},${y}`, mesh);
+      this._slabs.push(mesh);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (this._cellSig(x, y).color === color) this._tileOf.set(`${x},${y}`, mesh);
+        }
+      }
     }
-    if (mesh.userData.sig !== sig) {
-      mesh.userData.sig = sig;
-      mesh.material.color.copy(hexColor(color));
-      mesh.scale.y = h;
-      const p = this.cellPos(x, y, h / 2);
-      mesh.position.copy(p);
-    }
-    this._syncField(x, y, t, h);
+  }
+
+  _ensureTile(x, y) {
+    this._rebuildSlabs();
+    const t = this.world.get(x, y);
+    this._syncField(x, y, t, tileHeight(t));
   }
 
   _syncField(x, y, t, top) {
@@ -388,7 +580,7 @@ export class BoardView {
   }
 
   tileMesh(x, y) {
-    return this._tiles.get(`${x},${y}`) || null;
+    return this._tileOf.get(`${x},${y}`) || null;
   }
 
   _paintInstances(inst, cells, yLift, colorHex) {
@@ -455,7 +647,8 @@ export class BoardView {
       const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
       group.userData.hp.scale.x = Math.max(0.05, ratio);
       group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
-      group.userData.ring.visible = !!a.isPlayer;
+      group.userData.ring.visible = !!a.isPlayer && this.mode !== 'first';
+      group.visible = !(this.mode === 'first' && a.isPlayer);
     }
     for (const [key, group] of this._actors) {
       if (!alive.has(key)) {

@@ -14,6 +14,7 @@ export class UI {
 
     this.zoom = 1;
     this.rot = 0;
+    this.camMode = 'tactical';
     this.camX = 0;
     this.camY = 0;
     this.dpr = Math.min((globalThis.window && window.devicePixelRatio) || 1, 2);
@@ -58,7 +59,38 @@ export class UI {
   syncCamera() {
     this.view.zoom = this.zoom;
     this.view.rot = this.rot;
+    this.view.mode = this.camMode;
+    this.view.follow = this.cb.getPlayer?.() || this.view.follow;
     this.view.syncCamera();
+  }
+
+  setCamMode(mode) {
+    this.camMode = mode === 'first' || mode === 'third' ? mode : 'tactical';
+    this.view.follow = this.cb.getPlayer?.() || this.view.follow;
+    this.view.setMode(this.camMode);
+    this._syncCamChrome();
+  }
+
+  cycleCamMode() {
+    const order = ['tactical', 'third', 'first'];
+    const i = order.indexOf(this.camMode);
+    this.setCamMode(order[(i + 1) % order.length]);
+  }
+
+  _syncCamChrome() {
+    if (typeof document === 'undefined') return;
+    const text = {
+      tactical: 'Тактика: правая кнопка — облёт · Shift+правая и WASD — сдвиг · колесо — зум · Q/E — на 90° · V — вид',
+      third: 'От третьего лица: мышь и WASD — взгляд · колесо — дистанция · Q/E — на 90° · клик — ход · V — вид',
+      first: 'От первого лица: мышь и WASD — взгляд · колесо — угол обзора · клик — ход · V — вид',
+    }[this.camMode];
+    const label = { tactical: 'Тактика', third: '3-е лицо', first: '1-е лицо' }[this.camMode];
+    const hint = document.getElementById('camHintText');
+    if (hint) hint.textContent = text;
+    const btn = document.getElementById('btnCamMode');
+    if (btn) btn.textContent = label;
+    const cross = document.getElementById('crosshair');
+    if (cross) cross.hidden = this.camMode === 'tactical';
   }
 
   panBy(dx, dy) {
@@ -382,12 +414,16 @@ export class UI {
       } else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) {
         e.preventDefault();
         this.rotateBy(e.code === 'KeyE' ? 1 : -1);
+      } else if (!e.repeat && e.code === 'KeyV') {
+        e.preventDefault();
+        this.cycleCamMode();
       } else if (e.key === 'r' || e.key === 'R' || e.code === 'KeyR') {
         this.resetCamera();
       }
     });
     document.getElementById('btnRotL')?.addEventListener('click', () => this.rotateBy(-1));
     document.getElementById('btnRotR')?.addEventListener('click', () => this.rotateBy(1));
+    document.getElementById('btnCamMode')?.addEventListener('click', () => this.cycleCamMode());
     window.addEventListener('keyup', (e) => {
       this._keys.delete(e.key);
     });

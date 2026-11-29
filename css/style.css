@@ -347,6 +347,19 @@ html, body {
   line-height: 1.5;
 }
 .cam-hint button:hover { color: var(--text, #fff); }
+.crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+.crosshair[hidden] { display: none; }
 
 /* ---- Скроллбары -------------------------------------- */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
