@@ -1360,41 +1360,61 @@ export class BoardView {
     return group;
   }
 
+  _jointBall(r, color) {
+    return new THREE.Mesh(
+      new THREE.SphereGeometry(r, 8, 6),
+      new THREE.MeshLambertMaterial({ color }),
+    );
+  }
+
   _makeHumanoidActor(a) {
     const group = new THREE.Group();
+    const isGoblin = a.template === 'goblin';
     const H = actorHeightM(a);
     const ref = ACTOR_RIG_REF_M;
     group.scale.setScalar(H / ref);
 
-    const legLen = ref * 0.48;
-    const legSpread = ref * 0.09;
-    const bodyRadius = ref * 0.08;
-    const bodyCyl = ref * 0.22;
+    // У гоблинов ноги заметно короче при том же росте.
+    const legLen = ref * (isGoblin ? 0.34 : 0.48);
+    const legSpread = ref * (isGoblin ? 0.1 : 0.09);
+    const bodyRadius = ref * (isGoblin ? 0.085 : 0.08);
+    const bodyCyl = ref * (isGoblin ? 0.2 : 0.22);
     const torsoH = bodyRadius * 2 + bodyCyl;
     const hipY = legLen;
     const shoulderY = hipY + torsoH - bodyRadius * 0.55;
     const armLen = ref * 0.26;
     const armSpread = ref * 0.17;
     const headY = hipY + torsoH + bodyRadius * 0.65;
-    const headR = ref * 0.075;
+    const headR = ref * (isGoblin ? 0.09 : 0.075);
     const barY = headY + headR + ref * 0.05;
     const col = hexColor(a.color || '#dddddd');
+    const jointR = ref * 0.058;
+    const jointCol = isGoblin ? col : new THREE.Color(col).multiplyScalar(0.82);
 
     const legGeo = new THREE.CylinderGeometry(ref * 0.045, ref * 0.05, legLen, 6);
-    const legMat = new THREE.MeshLambertMaterial({ color: 0x2a2a3a });
+    const legMat = new THREE.MeshLambertMaterial({ color: isGoblin ? 0x3d5038 : 0x2a2a3a });
 
     const hipL = new THREE.Group();
     hipL.position.set(-legSpread, hipY, ref * 0.02);
+    hipL.add(this._jointBall(jointR, jointCol));
     const legL = new THREE.Mesh(legGeo, legMat);
-    legL.position.y = -legLen / 2;
+    legL.position.y = -jointR - legLen / 2;
     hipL.add(legL);
 
     const hipR = new THREE.Group();
     hipR.position.set(legSpread, hipY, ref * 0.02);
+    hipR.add(this._jointBall(jointR, jointCol));
     const legR = new THREE.Mesh(legGeo, legMat);
-    legR.position.y = -legLen / 2;
+    legR.position.y = -jointR - legLen / 2;
     hipR.add(legR);
     group.add(hipL, hipR);
+
+    const pelvis = new THREE.Mesh(
+      new THREE.BoxGeometry(legSpread * 2.35, ref * 0.09, ref * 0.13),
+      new THREE.MeshLambertMaterial({ color: isGoblin ? col : 0x3a3a48 }),
+    );
+    pelvis.position.set(0, hipY - ref * 0.02, ref * 0.02);
+    group.add(pelvis);
 
     const torso = new THREE.Group();
     torso.position.y = hipY;
@@ -1409,27 +1429,41 @@ export class BoardView {
     const armMat = new THREE.MeshLambertMaterial({ color: col });
     const shL = new THREE.Group();
     shL.position.set(-armSpread, shoulderY - hipY, ref * 0.02);
+    shL.add(this._jointBall(jointR * 1.08, jointCol));
     const armL = new THREE.Mesh(armGeo, armMat);
-    armL.position.y = -armLen / 2;
+    armL.position.y = -jointR - armLen / 2;
     shL.add(armL);
     const shR = new THREE.Group();
     shR.position.set(armSpread, shoulderY - hipY, ref * 0.02);
+    shR.add(this._jointBall(jointR * 1.08, jointCol));
     const armR = new THREE.Mesh(armGeo, armMat);
-    armR.position.y = -armLen / 2;
+    armR.position.y = -jointR - armLen / 2;
     shR.add(armR);
     torso.add(shL, shR);
 
+    const headLocalY = shoulderY - hipY + bodyRadius * 0.85;
+    const headGroup = new THREE.Group();
+    headGroup.position.y = headLocalY;
     const head = new THREE.Mesh(
       new THREE.SphereGeometry(headR, 12, 10),
       new THREE.MeshLambertMaterial({ color: col }),
     );
-    const headLocalY = shoulderY - hipY + bodyRadius * 0.85;
-    head.position.y = headLocalY;
-    torso.add(head);
+    headGroup.add(head);
+    if (isGoblin) {
+      const earMat = new THREE.MeshLambertMaterial({ color: col });
+      for (const side of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(headR * 0.38, headR * 0.95, 4), earMat);
+        ear.position.set(side * headR * 1.02, headR * 0.15, 0);
+        ear.rotation.z = side * 0.65;
+        ear.rotation.x = -0.25;
+        headGroup.add(ear);
+      }
+    }
+    torso.add(headGroup);
     group.add(torso);
 
     this._attachActorBasics(group, a, body, headY, barY);
-    group.userData.head = head;
+    group.userData.head = headGroup;
     group.userData.headRestLocalY = headLocalY;
     group.userData.legs = [hipL, hipR];
     group.userData.arms = [shL, shR];
