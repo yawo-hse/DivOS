@@ -1384,8 +1384,8 @@ export class BoardView {
     const shoulderY = hipY + torsoH - bodyRadius * 0.55;
     const armLen = ref * 0.26;
     // Плечи у поверхности капсулы, не в воздухе по бокам.
-    const armSpread = bodyRadius * 1.05;
-    const armHangAngle = 0.28; // руки чуть «врозь» от туловища, не параллельно
+    const armSpread = bodyRadius * 1.08;
+    const armHangAngle = 0.22; // низ руки наружу от торса (знак rotation.z разный слева/справа)
     const headY = hipY + torsoH + bodyRadius * 0.65;
     const headR = ref * (isGoblin ? 0.09 : 0.075);
     const barY = headY + headR + ref * 0.05;
@@ -1432,17 +1432,17 @@ export class BoardView {
     const shoulderLocalY = shoulderY - hipY;
     const shL = new THREE.Group();
     shL.position.set(-armSpread, shoulderLocalY, ref * 0.02);
-    shL.rotation.z = armHangAngle;
+    shL.rotation.z = -armHangAngle;
     shL.add(this._jointBall(jointR * 1.08, jointCol));
     const armL = new THREE.Mesh(armGeo, armMat);
-    armL.position.y = -jointR - armLen / 2;
+    armL.position.set(-ref * 0.015, -jointR - armLen / 2, 0);
     shL.add(armL);
     const shR = new THREE.Group();
     shR.position.set(armSpread, shoulderLocalY, ref * 0.02);
-    shR.rotation.z = -armHangAngle;
+    shR.rotation.z = armHangAngle;
     shR.add(this._jointBall(jointR * 1.08, jointCol));
     const armR = new THREE.Mesh(armGeo, armMat);
-    armR.position.y = -jointR - armLen / 2;
+    armR.position.set(ref * 0.015, -jointR - armLen / 2, 0);
     shR.add(armR);
     torso.add(shL, shR);
 
