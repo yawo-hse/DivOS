@@ -20,6 +20,7 @@
         <button id="btnRest" class="btn">Отдых (проход)</button>
         <button id="btnPotion" class="btn">Зелье</button>
         <button id="btnGod" class="btn" title="Бог-режим: герой не получает урон (G)">Бог</button>
+        <button id="btnModel" class="btn" title="Модель героя (M)">🗡 Модель</button>
         <button id="btnFull" class="btn" title="Только поле игры (F)">⛶ Полный экран</button>
         <button id="btnMute" class="btn">🔊</button>
         <button id="btnSettings" class="btn">LLM</button>
@@ -129,6 +130,16 @@
         <div id="llmTestOut" class="llm-out"></div>
         <button id="btnSaveLLM" class="btn">Сохранить</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Модалка выбора модели героя -->
+  <div id="modelModal" class="modal">
+    <div class="modal-card">
+      <h2>Модель героя</h2>
+      <p class="muted">Выберите внешность персонажа. Можно менять в любой момент.</p>
+      <div class="class-grid" id="modelGrid"></div>
+      <p class="muted small">Модели — свободные (CC0 / CC-BY), список в AUTHORS.txt.</p>
     </div>
   </div>
 

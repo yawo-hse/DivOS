@@ -12,9 +12,8 @@ import {
 } from './scale.js';
 import { meshTop } from './world.js';
 import {
-  cloneHeroScene, findAnimation, HERO_ANIM_NAMES, HERO_GLB_HEIGHT_M, HERO_GLB_SCALE,
-  HERO_WALK_ANIM_SPEED,
-  HERO_MODEL_YAW, loadHeroGltf,
+  cloneHeroScene, findAnimation, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
+  loadHeroGltf,
 } from './heroModel.js';
 
 const TILE = CELL_M;
@@ -129,10 +128,8 @@ export class BoardView {
     this.scene.add(this._hover);
 
     this._heroGltf = null;
-    loadHeroGltf().then((t) => {
-      this._heroGltf = t;
-      if (t) this._rebuildHeroGltfActors();
-    });
+    this._heroModelId = HERO_DEFAULT_MODEL;
+    this.setHeroModel(HERO_DEFAULT_MODEL);
 
     this._tryRenderer();
     this.syncCamera();
@@ -1366,9 +1363,23 @@ export class BoardView {
     }
   }
 
+  /** Выбор модели героя: загружает (с кэшированием) и пересоздаёт героя. */
+  setHeroModel(modelId) {
+    this._heroModelId = modelId;
+    loadHeroGltf(modelId).then((t) => {
+      this._heroGltf = t;
+      if (t) this._rebuildHeroGltfActors();
+    });
+  }
+
+  /** Текущий id модели героя. */
+  getHeroModel() {
+    return this._heroModelId;
+  }
+
   _rebuildHeroGltfActors() {
     for (const [key, group] of this._actors) {
-      if (group.userData.modelKind !== 'humanoid' || !group.userData.isPlayer) continue;
+      if (group.userData.modelKind !== 'heroGltf' || !group.userData.isPlayer) continue;
       this.board.remove(group);
       group.userData.mixer?.stopAllAction?.();
       this._actors.delete(key);
@@ -1393,13 +1404,14 @@ export class BoardView {
 
   _makeHeroGltfActor(a) {
     const group = new THREE.Group();
+    const cfg = this._heroGltf.config;
     const model = cloneHeroScene(this._heroGltf);
     model.traverse((o) => {
       if (o.isCamera || o.isLight) o.visible = false;
     });
     const height = actorHeightM(a);
-    model.scale.setScalar((height / HERO_GLB_HEIGHT_M) * HERO_GLB_SCALE);
-    model.rotation.y = HERO_MODEL_YAW;
+    model.scale.setScalar((height / cfg.heightM) * cfg.scale);
+    model.rotation.y = cfg.yaw;
     group.add(model);
     model.updateMatrixWorld(true);
     const footBox = new THREE.Box3().setFromObject(model);
@@ -1454,6 +1466,7 @@ export class BoardView {
     group.userData.mixer = mixer;
     group.userData.animActions = actions;
     group.userData.animState = actions.idle ? 'idle' : null;
+    group.userData.walkSpeed = cfg.walkSpeed;
     group.userData.body = model;
     group.userData.hp = hp;
     group.userData.ring = ring;
@@ -1473,17 +1486,18 @@ export class BoardView {
     if (group.userData.attackUntil && now >= group.userData.attackUntil) {
       group.userData.attackUntil = 0;
     }
+    const walkSpeed = group.userData.walkSpeed || 1.55;
     let next = walking ? 'walk' : 'idle';
     if (!walking && act > 0.45 && animActions.attack) next = 'attack';
     if (!animActions[next]) return;
     const { animState } = group.userData;
     if (animState === 'walk' && animActions.walk) {
-      animActions.walk.setEffectiveTimeScale(HERO_WALK_ANIM_SPEED);
+      animActions.walk.setEffectiveTimeScale(walkSpeed);
     }
     if (next === animState) return;
     const to = animActions[next];
     const from = animState ? animActions[animState] : null;
-    const speed = next === 'attack' ? 1.35 : (next === 'walk' ? HERO_WALK_ANIM_SPEED : 1);
+    const speed = next === 'attack' ? 1.35 : (next === 'walk' ? walkSpeed : 1);
     to.reset().setEffectiveTimeScale(speed).fadeIn(0.1).play();
     if (from && from !== to) from.fadeOut(0.1);
     group.userData.animState = next;
