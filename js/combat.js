@@ -25,7 +25,13 @@ export class Combat {
   // ---- Начало раунда -----------------------------------
   startTurn(actor) {
     if (actor.isPlayer) this.audio?.sfx('turn');
-    actor.mp = actor.maxMp;
+    // Мана восстанавливается раз в раунд — на первом ходе (героя),
+    // иначе заклинания не кончаются между раундами
+    if (actor.isPlayer) this._mpReset = false;
+    if (!this._mpReset) {
+      actor.mp = actor.maxMp;
+      this._mpReset = true;
+    }
     const dmg = actor.tickStatuses(1);
     for (const d of dmg) {
       this.addLog(`${actor.name} горит/отравлен (${d.dmg})`, 'tick');
