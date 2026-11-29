@@ -6,6 +6,7 @@ import { SPELLS, STATUSES, ELEMENTS } from './config.js';
 import { createCreature } from './actors.js';
 import { applySpellToTile, applyStatus, computeDamage, makeField } from './physics.js';
 import { footLift, JUMP_REACH } from './world.js';
+import { MOVE_MS_PER_CELL } from './scale.js';
 
 export class Combat {
   constructor(world, ui) {
@@ -163,7 +164,7 @@ export class Combat {
     setTimeout(() => {
       this.busy = false;
       this.afterAction(actor);
-    }, actor._moveMs || 160);
+    }, actor._moveMs || MOVE_MS_PER_CELL);
   }
 
   // Прыжок на ящик, бочку или кристалл в радиусе JUMP_REACH. Стена замка — нет.
@@ -185,7 +186,7 @@ export class Combat {
     setTimeout(() => {
       this.busy = false;
       this.afterAction(actor);
-    }, actor._moveMs || 160);
+    }, actor._moveMs || MOVE_MS_PER_CELL);
   }
 
   // Поле действует сам по себе при входе: огонь/лава — урон+горение,
@@ -417,20 +418,20 @@ export class Combat {
       this.suppressTurnEnd = true;
       this.doAttack(actor, target);
       this.suppressTurnEnd = false;
-      await this.wait(220);
+      await this.wait(MOVE_MS_PER_CELL);
     } else {
       const step = this.stepTowards(actor, target);
       if (step) {
         const path = this.world.findPath(actor.x, actor.y, step.x, step.y);
         actor.moveTo(step.x, step.y, this.world, path);
         this.addLog(`${actor.name} движется к врагу`, 'move');
-        await this.wait(actor._moveMs || 160);
+        await this.wait(actor._moveMs || MOVE_MS_PER_CELL);
         actor.ap -= 1;
         if (this.dist(actor, target) <= actor.reach && actor.ap > 0) {
           this.suppressTurnEnd = true;
           this.doAttack(actor, target);
           this.suppressTurnEnd = false;
-          await this.wait(220);
+          await this.wait(MOVE_MS_PER_CELL);
         }
       }
     }
@@ -497,7 +498,7 @@ export class Combat {
         const path = this.world.findPath(actor.x, actor.y, step.x, step.y);
         actor.moveTo(step.x, step.y, this.world, path);
         this.addLog(`${actor.name} приближается`, 'move');
-        await this.wait(actor._moveMs || 160);
+        await this.wait(actor._moveMs || MOVE_MS_PER_CELL);
         actor.ap -= 1;
       }
     }

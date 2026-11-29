@@ -42,6 +42,9 @@ export const ACTOR_HEIGHT = {
   ELEMENTAL: 1.85,
 };
 
+/** Время сдвига на одну клетку пешком (мс). Меньше — рывки, больше — весомее шаг. */
+export const MOVE_MS_PER_CELL = 300;
+
 /** Эталон для локальной сборки скелета в _makeActor (м). */
 export const ACTOR_RIG_REF_M = ACTOR_HEIGHT.HERO;
 

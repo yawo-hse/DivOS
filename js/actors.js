@@ -4,7 +4,7 @@
 // =============================================================
 import { STATUSES, CLASSES, CREATURES, SPELLS, LEARN_AT_LEVEL, ELEMENTS } from './config.js';
 import { applyStatus, computeDamage, tickStatuses } from './physics.js';
-import { ACTOR_HEIGHT } from './scale.js';
+import { ACTOR_HEIGHT, MOVE_MS_PER_CELL } from './scale.js';
 import { footLift } from './world.js';
 
 let _id = 0;
@@ -180,8 +180,7 @@ export class Actor {
   playMove(path) {
     this._movePath = path.map((p) => ({ x: p.x, y: p.y, z: p.z || 0 }));
     this._moveStart = Date.now();
-    // ~1.7× медленнее шага, чем раньше (130 ms/клетку → 220).
-    this._moveMs = Math.max(200, (path.length - 1) * 220);
+    this._moveMs = Math.max(MOVE_MS_PER_CELL, (path.length - 1) * MOVE_MS_PER_CELL);
   }
 
   // Дробные координаты для отрисовки, пока идёт шаг. z — высота ног.

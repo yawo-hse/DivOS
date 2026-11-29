@@ -7,11 +7,13 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import {
-  actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, FLOOR_TOP_M, TILE_TOPS,
+  actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, FLOOR_TOP_M, MOVE_MS_PER_CELL,
+  TILE_TOPS,
 } from './scale.js';
 import { meshTop } from './world.js';
 import {
-  cloneHeroScene, findAnimation, HERO_ANIM_NAMES, HERO_GLB_HEIGHT_M,
+  cloneHeroScene, findAnimation, HERO_ANIM_NAMES, HERO_GLB_HEIGHT_M, HERO_GLB_SCALE,
+  HERO_WALK_ANIM_SPEED,
   HERO_MODEL_YAW, loadHeroGltf,
 } from './heroModel.js';
 
@@ -1281,7 +1283,7 @@ export class BoardView {
       const walking = !!(a._movePath && a._movePath.length >= 2);
       const act = a.anim?.act || 0;
       const hurtAmt = a.anim?.hurt || 0;
-      const bob = Math.sin(time * (walking ? 8 : 2) + phase) * (walking ? 0.05 : 0.012);
+      const bob = Math.sin(time * (walking ? 6.5 : 2) + phase) * (walking ? 0.04 : 0.012);
       const footY = actorFootY(this.world, a, pos);
       const p = this.cellPos(pos.x, pos.y, footY);
 
@@ -1289,7 +1291,7 @@ export class BoardView {
       let targetYaw = Math.PI - this._facingAngle(a.facing ?? 0);
       const path = a._movePath;
       if (walking && path?.length >= 2) {
-        const u = Math.min(1, (Date.now() - (a._moveStart || 0)) / (a._moveMs || 200));
+        const u = Math.min(1, (Date.now() - (a._moveStart || 0)) / (a._moveMs || MOVE_MS_PER_CELL));
         const n = path.length - 1;
         const t = u * n;
         const i = Math.min(n - 1, Math.floor(t));
@@ -1300,7 +1302,7 @@ export class BoardView {
         if (dx || dy) targetYaw = Math.PI - Math.atan2(dx, -dy);
       }
       if (group.userData.visualYaw == null) group.userData.visualYaw = targetYaw;
-      group.userData.visualYaw = this._easeAngle(group.userData.visualYaw, targetYaw, 0.22);
+      group.userData.visualYaw = this._easeAngle(group.userData.visualYaw, targetYaw, 0.17);
       group.rotation.y = group.userData.visualYaw;
 
       // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
@@ -1323,7 +1325,7 @@ export class BoardView {
       if (group.userData.legs?.length) {
         const [hipL, hipR] = group.userData.legs;
         const [shL, shR] = group.userData.arms;
-        const swing = walking ? Math.sin(time * 10 + phase) * 0.55 : Math.sin(time * 1.6 + phase) * 0.08;
+        const swing = walking ? Math.sin(time * 7.2 + phase) * 0.48 : Math.sin(time * 1.6 + phase) * 0.08;
         const armAct = act * 1.1;
         hipL.rotation.x = swing;
         hipR.rotation.x = -swing;
@@ -1396,7 +1398,7 @@ export class BoardView {
       if (o.isCamera || o.isLight) o.visible = false;
     });
     const height = actorHeightM(a);
-    model.scale.setScalar(height / HERO_GLB_HEIGHT_M);
+    model.scale.setScalar((height / HERO_GLB_HEIGHT_M) * HERO_GLB_SCALE);
     model.rotation.y = HERO_MODEL_YAW;
     group.add(model);
     model.updateMatrixWorld(true);
@@ -1475,10 +1477,13 @@ export class BoardView {
     if (!walking && act > 0.45 && animActions.attack) next = 'attack';
     if (!animActions[next]) return;
     const { animState } = group.userData;
+    if (animState === 'walk' && animActions.walk) {
+      animActions.walk.setEffectiveTimeScale(HERO_WALK_ANIM_SPEED);
+    }
     if (next === animState) return;
     const to = animActions[next];
     const from = animState ? animActions[animState] : null;
-    const speed = next === 'attack' ? 1.35 : 1;
+    const speed = next === 'attack' ? 1.35 : (next === 'walk' ? HERO_WALK_ANIM_SPEED : 1);
     to.reset().setEffectiveTimeScale(speed).fadeIn(0.1).play();
     if (from && from !== to) from.fadeOut(0.1);
     group.userData.animState = next;

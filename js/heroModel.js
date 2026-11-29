@@ -11,6 +11,10 @@ const HERO_GLB_RESOURCE_PATH = HERO_GLB_PATH
   : '';
 /** Рост модели в файле (м), для scale = actorHeightM / HERO_GLB_HEIGHT_M. */
 export const HERO_GLB_HEIGHT_M = 1.75;
+/** Доп. множитель визуального масштаба (0.92–1 = чуть меньше логического роста). */
+export const HERO_GLB_SCALE = 0.94;
+/** Ускорение клипа Walk относительно длительности шага (MOVE_MS_PER_CELL). */
+export const HERO_WALK_ANIM_SPEED = 1.55;
 /** Доп. поворот модели вокруг Y (радианы), если «идёт боком». */
 export const HERO_MODEL_YAW = 0;
 
