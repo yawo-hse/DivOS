@@ -277,6 +277,23 @@ if (freeTarget) {
   console.log('Клик по свободной клетке:', h10.x === 5 && h10.y === 9 ? 'переместился ✔' : `НЕ ТАК (${h10.x},${h10.y})`);
 }
 
+// 20) Мост проходим, лед и мост есть на карте
+{
+  const { TILES } = await import('../js/config.js');
+  const solidOk = TILES.BRIDGE.solid === false;
+  const mapText = STARTER_MAP.join('');
+  const iceOk = mapText.includes('7');
+  const bridgeOk = mapText.includes('8');
+  const w11 = new World(STARTER_MAP);
+  let walkOk = false;
+  for (let y = 0; y < STARTER_MAP.length && !walkOk; y++) {
+    for (let x = 0; x < STARTER_MAP[y].length; x++) {
+      if (STARTER_MAP[y][x] === '8' && w11.canWalk(x, y)) { walkOk = true; break; }
+    }
+  }
+  console.log('Мост:', solidOk ? 'проходим ✔' : 'НЕ ТАК', '| лед на карте:', iceOk ? '✔' : 'НЕ ТАК', '| мост на карте:', bridgeOk ? '✔' : 'НЕ ТАК', '| canWalk по мосту:', walkOk ? '✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {
