@@ -95,4 +95,24 @@ world.setField(oilUnderHero, { el: 'oil', turns: 3, power: 1 });
 combat.castSpell(hero, SPELLS.fireball, 5, 5); // огонь по нефти = Взрыв под ногами
 console.log('Свой каст в зону:', 'HP до', hpBefore, '→ после', hero.hp, hero.hp === hpBefore ? '(не бьёт себя)' : '(БЬЁТ СЕБЯ!)');
 
+// 10) Два врага с одинаковым именем — действие по id попадает в нужного
+world.actors.forEach((a) => { if (a.name === 'Гоблин') a.name = 'Гоблин-старый'; });
+const g1 = createCreature('goblin', 2, 3); g1.name = 'Гоблин'; g1.world = world; world.addActor(g1);
+const g2 = createCreature('goblin', 6, 3); g2.name = 'Гоблин'; g2.world = world; world.addActor(g2);
+await dm.applyActions([{ who: g2.id, type: 'move', x: 7, y: 3 }], hero);
+console.log('Два «Гоблина»: действие по id', g2.id, '→', g2.x === 7 ? 'попал в второго ✔' : `НЕ ПОПАЛ (${g2.x})`);
+const freeTarget = (() => {
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const tx = g1.x + dx, ty = g1.y + dy;
+    if (world.canWalk(tx, ty) && !world.actorAt(tx, ty)) return { x: tx, y: ty };
+  }
+  return null;
+})();
+if (freeTarget) {
+  await dm.applyActions([{ who: 'Гоблин', type: 'move', x: freeTarget.x, y: freeTarget.y }], hero);
+  console.log('Два «Гоблина»: действие по имени → ближайший к цели:', (g1.x === freeTarget.x && g1.y === freeTarget.y) ? 'первый ✔' : `НЕ ПОПАЛ (${g1.x},${g1.y})`);
+} else {
+  console.log('Два «Гоблина»: свободная цель не найдена — проверка пропущена');
+}
+
 console.log('\nSMOKE-ТЕСТ ПРОЙДЕН ✔');

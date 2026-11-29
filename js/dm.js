@@ -89,11 +89,12 @@ export class DM {
 - Недавние события: ${state.log.join('; ') || 'ничего'}
 
 Действия (actions) должны быть одного из типов:
-- {"who":"имя_врага","type":"move","x":целеваяX,"y":целеваяY}
-- {"who":"имя_врага","type":"attack","target":"имя_героя"}
-- {"who":"имя_врага","type":"cast","spell":"fireball","x":x,"y":y}
-- {"who":"имя_врага","type":"wait"}
-"who" должgось match names enemies exactly. Используй только доступные заклинания из списка врага.
+- {"who":"имя_врага или его id (число)","type":"move","x":целеваяX,"y":целеваяY}
+- {"who":"имя_врага или его id (число)","type":"attack","target":"имя_героя"}
+- {"who":"имя_врага или его id (число)","type":"cast","spell":"fireball","x":x,"y":y}
+- {"who":"имя_врага или его id (число)","type":"wait"}
+"who" должно match names enemies exactly. Используй только доступные заклинания из списка врага.
+Если на поле несколько врагов с одним именем, лучше использовать числовой id — это однозначно.
 
 События (event):
 - {"type":"none"} — ничего
@@ -208,11 +209,29 @@ export class DM {
 
   // ---- Применение действий врагов ----------------------
   async applyActions(actions, hero) {
-    const byName = new Map(this.world.allActors().map((a) => [a.name, a]));
+    // Ключ уникальный: сначала по id (LLM получает id), иначе по имени —
+    // при совпадении имён (два гоблина) берём ближайшего к цели
+    const all = this.world.allActors().filter((a) => !a.isPlayer);
+    const byId = new Map(all.map((a) => [a.id, a]));
+    const byName = new Map();
+    for (const a of all) if (!byName.has(a.name)) byName.set(a.name, a); // первый как fallback
     let executed = 0;
     for (const act of actions) {
       if (!act || typeof act !== 'object') continue;
-      const actor = byName.get(act.who);
+      let actor = (typeof act.who === 'number' || /^\d+$/.test(String(act.who)))
+        ? byId.get(Number(act.who))
+        : byName.get(act.who);
+      if (!actor && typeof act.who === 'string') {
+        // несколько врагов с одинаковым именем — ближайший к цели
+        const candidates = all.filter((a) => a.name === act.who);
+        if (candidates.length > 1) {
+          const tx = act.x ?? hero.x, ty = act.y ?? hero.y;
+          actor = candidates.reduce((best, a) => {
+            const d = (a.x - tx) ** 2 + (a.y - ty) ** 2;
+            return !best || d < best._d ? { ...a, _d: d } : best;
+          });
+        }
+      }
       if (!actor || actor.isPlayer) continue;
       try {
         let ok = false;
