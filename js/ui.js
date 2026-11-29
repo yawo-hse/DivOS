@@ -57,8 +57,10 @@ export class UI {
   }
 
   syncCamera() {
-    this.view.zoom = this.zoom;
-    this.view.rot = this.rot;
+    // rot/zoom — view является источником истины, ui лишь зеркалит через
+    // _pullCamera(). Переписывать view.rot/view.zoom здесь нельзя: если
+    // ui.rot/ui.zoom устареют, это «сбросит» ориентацию камеры. Поэтому
+    // пишем только mode/follow и пересчитаем позицию.
     this.view.mode = this.camMode;
     this.view.follow = this.cb.getPlayer?.() || this.view.follow;
     this.view.syncCamera();

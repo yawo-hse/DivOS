@@ -400,7 +400,9 @@ export class BoardView {
       this.target.set(p.x, 0, p.z);
     }
     this.rot = ((this.rot + dir) % 4 + 4) % 4;
-    this.yawDrag = 0;
+    // yawDrag не стираем: это пользовательский облёт, заданный наклоном
+    // (wheel/orbit). Поворот должен влиять только на ориентацию решетки,
+    // не обнулять вектор наклона камеры.
     this.clampTarget();
     this.syncCamera();
   }
