@@ -3,6 +3,7 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
+import { JUMP_REACH } from './world.js';
 import { BoardView } from './view3d.js';
 
 export class UI {
@@ -171,6 +172,15 @@ export class UI {
     this.moveTiles = this.world.reachable(actor.x, actor.y, actor.movePerAp)
       .map((c) => this.world.get(c.x, c.y))
       .filter(Boolean);
+    for (let y = 0; y < this.world.h; y++) {
+      for (let x = 0; x < this.world.w; x++) {
+        const d = Math.max(Math.abs(x - actor.x), Math.abs(y - actor.y));
+        if (d < 1 || d > JUMP_REACH) continue;
+        if (!this.world.canEnter(x, y, 'jump')) continue;
+        const t = this.world.get(x, y);
+        if (t) this.moveTiles.push(t);
+      }
+    }
   }
 
   setTargeting(spell) {
@@ -246,7 +256,14 @@ export class UI {
     this.effects.push({ kind: 'boom', x, y, color, life: 1 });
   }
 
+  // Снаряд. x/y могут быть дробными. hold: true — не гасить, пока летит
+  // (см. docs/game-logic.md). Без hold вспышка живёт меньше секунды.
+  shot(x, y, color, z = 0.55) {
+    this.effects.push({ kind: 'shot', x, y, z, color, life: 1 });
+  }
+
   castEffect(actor, spell, tx, ty) {
+    if (spell.delivery === 'projectile') return;
     const el = spell.element;
     const color = ELEMENTS[el]?.color || '#fff';
     if (spell.shape === 'line') {
@@ -289,7 +306,7 @@ export class UI {
       }
       if (dx || dy) this.panBy(dx * this._panSpeed * dt, dy * this._panSpeed * dt);
     }
-    for (const e of this.effects) e.life -= dt * 2.2;
+    for (const e of this.effects) if (!e.hold) e.life -= dt * 2.2;
     for (const f of this.floats) { f.life -= dt * 1.1; f.rise += dt * 0.55; }
     for (const c of this.comboFlash) c.life -= dt * 1.8;
     this.effects = this.effects.filter((e) => e.life > 0);

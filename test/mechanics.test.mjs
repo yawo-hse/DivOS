@@ -803,5 +803,60 @@ console.log('14) Живая среда, погода, призыв и 3D-виз�
   }
 }
 
+console.log('15) Прыжок и снаряд');
+{
+  const { footLift } = await import('../js/world.js');
+  const w = makeWorld();
+  const hero = createHero('warrior', 5, 5);
+  w.addActor(hero);
+  hero.world = w;
+  hero.ap = 3;
+  const c = new Combat(w, ui);
+  const ground = (x, y) => {
+    const t = w.get(x, y);
+    t.tile = TILES.FLOOR;
+    t.destroyed = false;
+    t.hp = 0;
+    t.field = null;
+    return t;
+  };
+  ground(5, 5);
+  const crate = ground(6, 5);
+  crate.tile = TILES.CRATE;
+  crate.hp = 30;
+  c.clickMoveOrAttack(hero, 6, 5);
+  check('прыжок на ящик', hero.x === 6 && hero.y === 5 && hero.z === footLift(crate));
+  check('прыжок тратит 1 AP', hero.ap === 2);
+  c.busy = false;
+  c.clickMoveOrAttack(hero, 5, 5);
+  check('спуск с ящика на пол', hero.x === 5 && hero.y === 5 && hero.z === 0);
+  const wall = ground(5, 6);
+  wall.tile = TILES.STONE;
+  c.clickMoveOrAttack(hero, 5, 6);
+  check('на стену прыжка нет', hero.x === 5 && hero.y === 5);
+
+  for (let x = 5; x <= 12; x++) ground(x, 5);
+  const foe = createCreature('goblin', 9, 5);
+  w.addActor(foe);
+  foe.world = w;
+  const hp = foe.hp;
+  c.castSpell(hero, SPELLS.throwingKnife, 11, 5);
+  check('нож бьёт врага на линии', foe.hp < hp);
+
+  for (let x = 5; x <= 12; x++) ground(x, 8);
+  const block = w.get(7, 8);
+  block.tile = TILES.CRATE;
+  block.hp = 30;
+  const foe2 = createCreature('goblin', 9, 8);
+  w.addActor(foe2);
+  foe2.world = w;
+  hero.x = 5;
+  hero.y = 8;
+  hero.z = 0;
+  const crateHp = block.hp;
+  c.castSpell(hero, SPELLS.throwingKnife, 11, 8);
+  check('ящик останавливает нож', foe2.hp === foe2.maxHp && block.hp < crateHp);
+}
+
 console.log(failed === 0 ? '\nТЕСТЫ МЕХАНИК ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);

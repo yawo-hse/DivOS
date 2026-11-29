@@ -173,7 +173,9 @@ export const STATUSES = {
 
 // ---- Заклинания -------------------------------------------
 // shape: self | point | line | cone | zone
-// cost: { ap, mp }
+// delivery: нет поля — удар сразу по всем клеткам формы.
+//           'projectile' — Combat.deliverProjectile, рецепт в docs/game-logic.md
+// cost: ap, mp на самом заклинании
 // power: масштабируемый урон (урон = power * comboMul)
 export const SPELLS = {
   fireball: {
@@ -252,6 +254,12 @@ export const SPELLS = {
     ap: 1, mp: 8, range: 7, length: 5, power: 2.1,
     desc: 'Прямой удар чистой магией. Игнорирует укрытия.',
   },
+  throwingKnife: {
+    id: 'throwingKnife', name: 'Метательный нож', element: 'physical', shape: 'line',
+    delivery: 'projectile',
+    ap: 1, mp: 0, range: 6, length: 6, power: 2.0,
+    desc: 'Летит по прямой и бьёт первую цель или препятствие.',
+  },
   telekinesis: {
     id: 'telekinesis', name: 'Телекинетика', element: null, shape: 'point',
     ap: 1, mp: 6, range: 5, power: 0,
@@ -287,7 +295,7 @@ export const CLASSES = {
     name: 'Воин',
     hp: 46, mp: 8, str: 4, dex: 2, int: 1,
     proficiency: 'physical',
-    spells: ['flameWall', 'telekinesis', 'summonWater'],
+    spells: ['throwingKnife', 'flameWall', 'telekinesis', 'summonWater'],
     startItems: { potion: 2 },
     desc: 'Брона, меч и толстая броня. Низкая магия, но выживаемость.',
   },
@@ -295,7 +303,7 @@ export const CLASSES = {
     name: 'Маг',
     hp: 28, mp: 22, str: 1, dex: 2, int: 5,
     proficiency: 'arcane',
-    spells: ['fireball', 'createWater', 'lightning', 'arcaneBolt', 'summonFire'],
+    spells: ['fireball', 'createWater', 'lightning', 'arcaneBolt', 'throwingKnife', 'summonFire'],
     startItems: { potion: 1 },
     desc: 'Полный спектр стихий. Слаб физически, но разрушителен.',
   },
@@ -303,7 +311,7 @@ export const CLASSES = {
     name: 'Трикстер',
     hp: 34, mp: 15, str: 3, dex: 4, int: 3,
     proficiency: 'mixed',
-    spells: ['oilSlick', 'whirlwind', 'poisonCloud', 'telekinesis', 'summonPoison'],
+    spells: ['throwingKnife', 'oilSlick', 'whirlwind', 'poisonCloud', 'telekinesis', 'summonPoison'],
     startItems: { potion: 2 },
     desc: 'Контроль поля: нефть, ветер, облака. Задаёт условия для комбо.',
   },

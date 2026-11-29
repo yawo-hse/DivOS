@@ -99,6 +99,7 @@ js/
   view3d.js   — простая 3D-сцена (единственный модуль на Three.js)
   vendor/three.module.js — Three.js r170, MIT
   main.js     — точка входа и ход раунда
+docs/game-logic.md — правила боя и куда вставлять новую механику
 test/smoke.mjs
 ```
 

@@ -6,18 +6,12 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
+import { STONE_TOP, meshTop } from './world.js';
 
 const TILE = 1;
-const STONE_TOP = 1.22;
 
 function tileHeight(t) {
-  if (!t || t.destroyed) return 0.16;
-  const tile = t.tile;
-  if (!tile) return 0.16;
-  if (tile === TILES.STONE) return STONE_TOP;
-  if ((tile.height || 0) > 0) return 0.22 + tile.height / 48;
-  if (tile.solid) return 0.42;
-  return 0.16;
+  return meshTop(t);
 }
 
 function hexColor(hex) {
@@ -682,7 +676,7 @@ export class BoardView {
   }
 
   _syncFirst(who) {
-    const eye = this.cellPos(who.x, who.y, 1.15);
+    const eye = this.cellPos(who.x, who.y, 1.15 + (who.renderPos?.().z || 0));
     const yaw = this._camYaw(who.facing);
     const pitch = Math.max(-0.15, Math.min(0.9, 0.28 + this.pitchDrag));
     const dir = new THREE.Vector3(
@@ -696,7 +690,7 @@ export class BoardView {
   }
 
   _syncThird(who) {
-    const focus = this.cellPos(who.x, who.y, 0.95);
+    const focus = this.cellPos(who.x, who.y, 0.95 + (who.renderPos?.().z || 0));
     const yaw = this._camYaw(who.facing);
     const pitch = Math.max(0.18, Math.min(1.15, 0.48 + this.pitchDrag));
     const dist = Math.max(1.8, Math.min(8, this.followDist));
@@ -1237,10 +1231,10 @@ export class BoardView {
         this.board.add(group);
         this._actors.set(key, group);
       }
-      const pos = a.renderPos?.() || { x: a.x, y: a.y };
+      const pos = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
       const bob = Math.sin(time * 2 + (a.anim?.bob || 0)) * 0.04;
-      const p = this.cellPos(pos.x, pos.y, 0);
-      group.position.set(p.x, bob, p.z);
+      const p = this.cellPos(pos.x, pos.y, pos.z || 0);
+      group.position.set(p.x, p.y + bob, p.z);
       group.userData.cell = { x: a.x, y: a.y };
       group.userData.key = key;
       const hurt = flashes.some((f) => f.actor === a);
@@ -1330,6 +1324,18 @@ export class BoardView {
         mesh.position.copy(a).addScaledVector(dir, 0.5);
         mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
         mesh.userData.disposeGeo = true;
+        this.fx.add(mesh);
+      } else if (e.kind === 'shot') {
+        const mesh = new THREE.Mesh(
+          this._geos.sphere,
+          new THREE.MeshLambertMaterial({
+            color: hexColor(e.color || '#fff'),
+            emissive: hexColor(e.color || '#fff'),
+            emissiveIntensity: 0.45,
+          }),
+        );
+        mesh.position.copy(this.cellPos(e.x, e.y, e.z ?? 0.55));
+        mesh.scale.setScalar(0.18);
         this.fx.add(mesh);
       } else if (e.kind === 'death') {
         for (let i = 0; i < 5; i++) {

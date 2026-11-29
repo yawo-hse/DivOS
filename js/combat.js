@@ -1,9 +1,11 @@
 // =============================================================
 // DivOS — боевая система: очки действий, очередь, цель, ИИ
+// Куда вставлять прыжок и снаряд: docs/game-logic.md
 // =============================================================
-import { SPELLS, STATUSES } from './config.js';
+import { SPELLS, STATUSES, ELEMENTS } from './config.js';
 import { createCreature } from './actors.js';
 import { applySpellToTile, applyStatus, computeDamage, makeField } from './physics.js';
+import { footLift, JUMP_REACH } from './world.js';
 
 export class Combat {
   constructor(world, ui) {
@@ -78,16 +80,7 @@ export class Combat {
     if (!tile) return;
 
     if (!this.selectedSpell) {
-      // Без заклинания — обычная атака по врагу или перемещение
-      const target = this.world.actorAt(x, y);
-      if (target && !actor.isFriendlyTo(target) && this.dist(actor, target) <= actor.reach) {
-        this.doAttack(actor, target);
-        return;
-      }
-      // Только клетки из подсветки: длина пути, не радиус Чебышёва.
-      const inRange = this.world.reachable(actor.x, actor.y, actor.movePerAp)
-        .some((t) => t.x === x && t.y === y);
-      if (inRange) this.doMove(actor, x, y);
+      this.clickMoveOrAttack(actor, x, y);
       return;
     }
 
@@ -97,6 +90,24 @@ export class Combat {
   }
 
   dist(a, b) { return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)); }
+
+  // Клик без выбранного заклинания. Прыжок вставляй между атакой и шагом.
+  clickMoveOrAttack(actor, x, y) {
+    const target = this.world.actorAt(x, y);
+    if (target && !actor.isFriendlyTo(target) && this.dist(actor, target) <= actor.reach) {
+      this.doAttack(actor, target);
+      return;
+    }
+    const hop = this.dist(actor, { x, y });
+    if (hop >= 1 && hop <= JUMP_REACH && this.world.canEnter(x, y, 'jump')) {
+      this.doJump(actor, x, y);
+      return;
+    }
+    // Только клетки из подсветки: длина пути, не радиус Чебышёва.
+    const inRange = this.world.reachable(actor.x, actor.y, actor.movePerAp)
+      .some((t) => t.x === x && t.y === y);
+    if (inRange) this.doMove(actor, x, y);
+  }
 
   // ---- Атака -------------------------------------------
   doAttack(actor, target) {
@@ -148,6 +159,28 @@ export class Combat {
     this.resolveDeaths(null);
     if (actor.isDead || this.over) return;
     // Логика уже на новой клетке, спрайт догоняет по пути.
+    this.busy = true;
+    setTimeout(() => {
+      this.busy = false;
+      this.afterAction(actor);
+    }, actor._moveMs || 160);
+  }
+
+  // Прыжок на ящик, бочку или кристалл в радиусе JUMP_REACH. Стена замка — нет.
+  // Спуск на соседний пол — обычный doMove: findPath пускает с твёрдой клетки.
+  doJump(actor, x, y) {
+    const land = footLift(this.world.get(x, y));
+    const path = [
+      { x: actor.x, y: actor.y, z: actor.z || 0 },
+      { x: (actor.x + x) / 2, y: (actor.y + y) / 2, z: Math.max(actor.z || 0, land) + 0.7 },
+      { x, y, z: land },
+    ];
+    actor.moveTo(x, y, this.world, path);
+    this.spendAp(actor, 1);
+    this.addLog(`${actor.name} запрыгивает`, 'move');
+    this._applyFieldEffect(actor, this.world.get(x, y));
+    this.resolveDeaths(null);
+    if (actor.isDead || this.over) return;
     this.busy = true;
     setTimeout(() => {
       this.busy = false;
@@ -223,7 +256,7 @@ export class Combat {
 
     // Собираем клетки по форме заклинания
     const tiles = this.shapeTiles(actor, spell, tx, ty);
-    const applied = this.applyShape(actor, spell, tiles, { who: 'player' });
+    const applied = this.deliverSpell(actor, spell, tiles, { who: 'player' });
     const totalDmg = applied.totalDmg;
 
     // Анимационные эффекты заклинания
@@ -240,7 +273,57 @@ export class Combat {
     );
 
     this.spendAp(actor, spell.ap);
-    setTimeout(() => { this.busy = false; this.afterAction(actor); }, 260);
+    const flight = spell.delivery === 'projectile' ? Math.max(260, tiles.length * 70 + 80) : 260;
+    setTimeout(() => { this.busy = false; this.afterAction(actor); }, flight);
+  }
+
+  // Как заклинание доезжает до клеток. Обычный удар — сразу.
+  // delivery: 'projectile' попадает в deliverProjectile (рецепт в docs/game-logic.md).
+  deliverSpell(actor, spell, tiles, opts) {
+    if (spell.delivery === 'projectile') return this.deliverProjectile(actor, spell, tiles, opts);
+    return this.applyShape(actor, spell, tiles, opts);
+  }
+
+  // Летит по линии и бьёт первую клетку с существом, твёрдым предметом или завесой.
+  // Урон сразу, сфера shot догоняет цель. castSpell остаётся синхронным.
+  deliverProjectile(actor, spell, tiles, opts) {
+    const path = tiles.filter((t) => t && (t.x !== actor.x || t.y !== actor.y));
+    let hitIndex = -1;
+    for (let i = 0; i < path.length; i++) {
+      const t = path[i];
+      const obscured = t.field?.obscure && !spell.pierceObscure;
+      const someone = this.world.actorsAt(t.x, t.y).some((a) => a !== actor && !a.isDead);
+      const blocked = !t.destroyed && !!t.tile?.solid;
+      if (obscured || someone || blocked) { hitIndex = i; break; }
+    }
+    const end = hitIndex >= 0 ? hitIndex : path.length - 1;
+    const hit = hitIndex >= 0 ? path[hitIndex] : null;
+    const applied = hit
+      ? this.applyShape(actor, spell, [hit], opts)
+      : { totalDmg: 0, combo: null };
+    const effects = this.ui?.effects;
+    if (hit && Array.isArray(effects) && end >= 0) {
+      const color = ELEMENTS[spell.element]?.color || '#e8e8e8';
+      const fx = {
+        kind: 'shot', x: actor.x, y: actor.y,
+        z: 0.55 + (actor.z || 0), color, life: 1, hold: true,
+      };
+      effects.push(fx);
+      let i = 0;
+      const timer = setInterval(() => {
+        const t = path[Math.min(i, end)];
+        fx.x = t.x;
+        fx.y = t.y;
+        fx.z = 0.55 + (actor.z || 0);
+        i += 1;
+        if (i > end) {
+          fx.hold = false;
+          clearInterval(timer);
+        }
+      }, 70);
+      timer.unref?.();
+    }
+    return applied;
   }
 
   shapeTiles(actor, spell, tx, ty) {
@@ -379,7 +462,7 @@ export class Combat {
           actor.facing = actor.facingTo(x, y);
           this.suppressTurnEnd = true; // враг не должен завершить ход игрока
           const tiles = this.shapeTiles(actor, spell, x, y);
-          this.applyShape(actor, spell, tiles, { who: 'enemy' });
+          this.deliverSpell(actor, spell, tiles, { who: 'enemy' });
           this.ui?.castEffect(actor, spell, x, y, tiles);
           this.addLog(`${actor.name} колдует ${spell.name}`, 'spell');
           this.suppressTurnEnd = false;

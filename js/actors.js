@@ -4,6 +4,7 @@
 // =============================================================
 import { STATUSES, CLASSES, CREATURES, SPELLS, LEARN_AT_LEVEL, ELEMENTS } from './config.js';
 import { applyStatus, computeDamage, tickStatuses } from './physics.js';
+import { footLift } from './world.js';
 
 let _id = 0;
 
@@ -42,6 +43,7 @@ export class Actor {
     this.statuses = new Map();
     this.isDead = false;
     this.facing = opts.facing ?? 0; // 0=север (вверх по карте)
+    this.z = 0; // высота ног, те же единицы, что footLift / cellPos lift
     this.anim = { bob: Math.random() * Math.PI * 2, hurt: 0, act: 0 };
     this.lastAction = '';
     // God-mode: актёр не получает урон и не умирает (для спокойного тестирования).
@@ -156,30 +158,37 @@ export class Actor {
   // ---- Движение и отбрасывание --------------------------
   // path — клетки от текущей до новой, включая обе. Без path скользит по прямой.
   moveTo(x, y, world, path) {
+    const toZ = world ? footLift(world.get(x, y)) : (this.z || 0);
     if (x !== this.x || y !== this.y) {
       const route = path && path.length >= 2 ? path : [{ x: this.x, y: this.y }, { x, y }];
-      this.playMove(route);
+      // z на точке пути, если задан, важнее высоты клетки — так рисуется дуга прыжка.
+      this.playMove(route.map((p) => ({
+        x: p.x,
+        y: p.y,
+        z: p.z ?? (world ? footLift(world.get(p.x, p.y)) : toZ),
+      })));
       this.facing = this.facingTo(x, y);
     }
     this.x = x;
     this.y = y;
+    this.z = toZ;
     this.anim.act = 1;
   }
 
   playMove(path) {
-    this._movePath = path.map((p) => ({ x: p.x, y: p.y }));
+    this._movePath = path.map((p) => ({ x: p.x, y: p.y, z: p.z || 0 }));
     this._moveStart = Date.now();
     this._moveMs = Math.max(120, (path.length - 1) * 130);
   }
 
-  // Дробные координаты для отрисовки, пока идёт шаг.
+  // Дробные координаты для отрисовки, пока идёт шаг. z — высота ног.
   renderPos() {
     const path = this._movePath;
-    if (!path || path.length < 2) return { x: this.x, y: this.y };
+    if (!path || path.length < 2) return { x: this.x, y: this.y, z: this.z || 0 };
     const u = Math.min(1, (Date.now() - this._moveStart) / this._moveMs);
     if (u >= 1) {
       this._movePath = null;
-      return { x: this.x, y: this.y };
+      return { x: this.x, y: this.y, z: this.z || 0 };
     }
     const n = path.length - 1;
     const t = u * n;
@@ -188,7 +197,11 @@ export class Actor {
     f = f * f * (3 - 2 * f);
     const a = path[i];
     const b = path[i + 1];
-    return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+    return {
+      x: a.x + (b.x - a.x) * f,
+      y: a.y + (b.y - a.y) * f,
+      z: (a.z || 0) + ((b.z || 0) - (a.z || 0)) * f,
+    };
   }
 
   facingTo(x, y) {

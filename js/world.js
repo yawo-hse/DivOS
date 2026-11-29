@@ -4,6 +4,28 @@
 import { MAP_W, MAP_H, TILES, WEATHER, WIND_DIRS } from './config.js';
 import { applyStatus, makeField } from './physics.js';
 
+// Верх клетки в тех же единицах, что BoardView.cellPos (аргумент lift).
+// Картинка берёт meshTop, ноги актёра — footLift. Третью копию формулы не заводи.
+export const STONE_TOP = 1.22;
+
+export function meshTop(t) {
+  if (!t || t.destroyed) return 0.16;
+  const tile = t.tile;
+  if (!tile) return 0.16;
+  if (tile === TILES.STONE) return STONE_TOP;
+  if ((tile.height || 0) > 0) return 0.22 + tile.height / 48;
+  if (tile.solid) return 0.42;
+  return 0.16;
+}
+
+// Куда ставить ноги. Пол, вода, куст — 0. Ящик, бочка, стена — верх меша.
+export const JUMP_REACH = 2;
+
+export function footLift(t) {
+  if (!t || t.destroyed || !t.tile?.solid) return 0;
+  return meshTop(t);
+}
+
 export class World {
   constructor(map) {
     this.w = MAP_W;
@@ -66,13 +88,27 @@ export class World {
     return !t.tile?.solid;
   }
 
+  // Единая проверка «можно ли занять клетку». Ходьба, поиск пути и враги
+  // зовут mode 'walk'. Прыжок — новый mode здесь, не ослабление canWalk.
+  // Неизвестный mode возвращает false.
+  canEnter(x, y, mode = 'walk') {
+    if (mode === 'walk') return this.canWalk(x, y);
+    if (mode === 'jump') {
+      const t = this.get(x, y);
+      if (!t || t.destroyed || this.actorAt(x, y)) return false;
+      if (t.tile === TILES.STONE) return false;
+      return !!t.tile?.solid && (t.tile.height || 0) > 0;
+    }
+    return false;
+  }
+
   // Перемещение актора с проверкой столкновений и принудительным событием
   // (возвращает список ячеек пути)
   walkableNeighbors(x, y) {
     const out = [];
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx, ny = y + dy;
-      if (!this.canWalk(nx, ny)) continue;
+      if (!this.canEnter(nx, ny, 'walk')) continue;
       if (this.actorAt(nx, ny)) continue; // нельзя на существо
       out.push({ x: nx, y: ny });
     }
