@@ -266,10 +266,12 @@ console.log('9) Камера');
   check('180° уводит угол (0,0)', Math.hypot(corner0.x - corner180.x, corner0.y - corner180.y) > 40);
 
   const floor = u.view.tileMesh(2, 1);
-  const crate = u.view.tileMesh(3, 2);
-  check('ящик выше пола', crate && floor && crate !== floor && u.view._cellSig(3, 2).h > u.view._cellSig(2, 1).h + 0.2);
+  const crateObj = u.view._objMeshes.get('3,2');
+  if (crateObj && crateObj.geometry) crateObj.geometry.computeBoundingBox();
+  const crateTop = crateObj ? crateObj.position.y + crateObj.geometry.boundingBox.max.y : 0;
+  check('ящик — отдельный объект выше пола', !!crateObj && crateTop > 0.25);
   check('соседний пол — одна сетка', floor && u.view.tileMesh(8, 5) === u.view.tileMesh(9, 5) && u.view.tileMesh(8, 5) === u.view.tileMesh(8, 6));
-  check('соседние ящики сливаются', crate === u.view.tileMesh(4, 2) && crate === u.view.tileMesh(3, 3));
+  check('соседние ящики — отдельные объекты', !!u.view._objMeshes.get('4,2') && !!u.view._objMeshes.get('3,3') && u.view._objMeshes.get('3,2') !== u.view._objMeshes.get('4,2'));
 
   u.view.follow = {
     x: 10, y: 8, facing: 0, isPlayer: true, heightM: 1.75,
