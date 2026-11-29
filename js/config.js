@@ -140,7 +140,7 @@ export const TILES = {
   BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', height: 34, solid: true,  destructible: true, hp: 20, element: 'oil', explodes: true },
   BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', height: 18, solid: false, element: null },
   ICE:    { id: 7, name: 'Лед',      color: '#bfe8ff', height: 0,  solid: false, element: 'ice' },
-  BRIDGE: { id: 8, name: 'Мост',     color: '#8a6a3a', height: 6,  solid: true,  destructible: true, hp: 40, element: null },
+  BRIDGE: { id: 8, name: 'Мост',     color: '#8a6a3a', height: 6,  solid: false, destructible: true, hp: 40, element: null },
   CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', height: 40, solid: true,  element: 'arcane' },
 };
 
@@ -326,8 +326,8 @@ export const STARTER_MAP = [
   '1..................1',
   '1..6....5.....6....1',
   '1..................1',
-  '1....22..33..22....1',
-  '1....22..33..22....1',
+  '1....77..33..22....1', // лед на воде
+  '1....88..33..22....1', // мост через воду
   '1..................1',
   '1..................1',
   '11111111111111111111',
