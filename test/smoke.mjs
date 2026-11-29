@@ -294,6 +294,27 @@ if (freeTarget) {
   console.log('Мост:', solidOk ? 'проходим ✔' : 'НЕ ТАК', '| лед на карте:', iceOk ? '✔' : 'НЕ ТАК', '| мост на карте:', bridgeOk ? '✔' : 'НЕ ТАК', '| canWalk по мосту:', walkOk ? '✔' : 'НЕ ТАК');
 }
 
+// 21) fireBoost: огонь в паре бьёт вдвое (множитель 2, по огненному урону комбо)
+{
+  const w12 = new World(STARTER_MAP);
+  const { resolveCombo } = await import('../js/physics.js');
+  const c12 = new Combat(w12, ui);
+  const h12 = createHero('mage', 10, 12); h12.world = w12; w12.addActor(h12);
+  const ctx = { world: w12, combat: c12, origin: { x: h12.x, y: h12.y }, log: () => {} };
+
+  const t1 = w12.get(5, 5);
+  const e1 = createCreature('goblin', 5, 5); e1.world = w12; w12.addActor(e1);
+  w12.setField(t1, { el: 'water', turns: 3, power: 1 });
+  const r1 = resolveCombo(ctx, t1, 'water', 'fire', 2); // Пар: fireBoost, dmg.el = fire
+  console.log('Пар (fire+water):', 'mul 2 — dmg', r1.hits[0].dmg, r1.hits[0].dmg >= 2 ? '✔' : 'НЕ ТАК');
+
+  const t2 = w12.get(9, 9);
+  const e2 = createCreature('goblin', 9, 9); e2.world = w12; w12.addActor(e2);
+  w12.setField(t2, { el: 'poison', turns: 3, power: 1 });
+  const r2 = resolveCombo(ctx, t2, 'poison', 'fire', 2); // Токсичное облако: dmg.el = poison
+  console.log('Токсичное облако (без fireBoost):', 'dmg', r2.hits[0].dmg, r2.hits[0].dmg < r1.hits[0].dmg ? '✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {
