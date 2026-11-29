@@ -8,12 +8,18 @@ function check(name, cond) {
   else { failed++; console.error(`  FAIL ${name}`); }
 }
 
-// ---- Заглушка HTMLAudioElement: фиксирует src и play() ----
+// ---- Заглушка HTMLAudioElement: фиксирует src и play(), моделирует окончание ----
 function makeFakeAudio() {
   const calls = [];
   return {
     src: '',
-    play() { calls.push(this.src); return Promise.resolve(); },
+    // Как реальный <audio>: play() → через onended сигнал об окончании.
+    // Заглушка запускает onended синхронно — очередь клипов вычитается.
+    play() {
+      calls.push(this.src);
+      if (this.onended) this.onended();
+      return Promise.resolve();
+    },
     calls,
   };
 }
@@ -25,6 +31,8 @@ function makeEngine() {
   eng._voice = fake;
   eng.voiceReady = true;
   eng.muted = false;
+  // onended → drain очереди (как в unlock(): this._voice.onended = ...)
+  fake.onended = () => eng._drainVoice();
   return { eng, fake };
 }
 
@@ -188,6 +196,46 @@ console.log('10) Звуки заклинаний (SFX)');
   e3.noiseBuf = ctx3.createBuffer(1, 100, 44100);
   e3.sfx('fire');
   check('sfx resume suspended-контекст', ctx3.state === 'running');
+}
+
+// 11) Очередь озвучки: не прерываем фразу — клипы идут по очереди
+console.log('11) Очередь озвучки мастера');
+{
+  // Заглушка без авто-onended: окончание клипа управляется вручную.
+  const eng = new SoundEngine();
+  const played = [];
+  const fake = {
+    src: '',
+    play() { played.push(this.src); return Promise.resolve(); },
+    onended: null,
+  };
+  eng._voice = fake;
+  eng.voiceReady = true;
+  eng.muted = false;
+  fake.onended = () => eng._drainVoice();
+
+  eng.voice('round1');
+  eng.voice('round2');
+  eng.voice('round3');
+  const onlyFirst = played.length === 1 && played[0] === VOICE_FILES.round1;
+  check('играющий клип не прерывается — играет только первый', onlyFirst);
+  check('оставшиеся в очереди (2 ожидают)', eng._voiceQueue.length === 2);
+
+  // Завершаем первый — идёт второй
+  fake.onended();
+  check('по окончании играет второй', played.length === 2 && played[1] === VOICE_FILES.round2);
+  check('в очереди остался третий', eng._voiceQueue.length === 1);
+
+  // Завершаем второй — идёт третий
+  fake.onended();
+  check('завершение второго → третий', played.length === 3 && played[2] === VOICE_FILES.round3);
+  check('очередь пуста', eng._voiceQueue.length === 0);
+
+  // clearVoice сбрасывает очередь
+  eng.voice('round1');
+  eng.voice('round2');
+  eng.clearVoice();
+  check('clearVoice очищает очередь и останавливает', eng._voiceQueue.length === 0 && eng._voicePlaying === false);
 }
 
 console.log(failed === 0 ? '\nТЕСТЫ АУДИО МАСТЕРА ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);

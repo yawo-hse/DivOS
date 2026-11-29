@@ -302,6 +302,21 @@ html, body {
 .over-title { font-size: 28px; font-weight: 800; margin-bottom: 8px; color: var(--accent); }
 .over-text { color: var(--muted); margin-bottom: 18px; }
 
+/* Начальный экран */
+.start-card { width: min(520px, 92vw); }
+.start-card .over-title { font-size: 40px; letter-spacing: 2px; }
+.start-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.start-actions .btn { padding: 12px 10px; font-size: 15px; }
+.start-actions .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* Слайсеры громкости */
+.field input[type="range"] {
+  flex: 1;
+  max-width: 240px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 /* ---- Тосты ------------------------------------------ */
 .toast {
   position: absolute;
