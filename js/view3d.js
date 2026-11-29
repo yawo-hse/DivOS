@@ -1277,14 +1277,14 @@ export class BoardView {
     body.position.y = 0.64;
     group.add(body);
 
-    // Руки: тонкие цилиндры по бокам
+    // Руки: тонкие цилиндры по бокам туловища (плечи у капсулы ~ y=0.84)
     const armGeo = new THREE.CylinderGeometry(0.05, 0.055, 0.5, 6);
     const armMat = new THREE.MeshLambertMaterial({ color: hexColor(a.color || '#dddddd') });
     const armL = new THREE.Mesh(armGeo, armMat);
-    armL.position.set(-0.45, 0.65, 0.05);
+    armL.position.set(-0.33, 0.84, 0.05);
     armL.rotation.z = Math.PI / 10;
     const armR = new THREE.Mesh(armGeo, armMat);
-    armR.position.set(0.45, 0.65, 0.05);
+    armR.position.set(0.33, 0.84, 0.05);
     armR.rotation.z = -Math.PI / 10;
     group.add(armL, armR);
 
