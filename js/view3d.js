@@ -41,6 +41,10 @@ export class BoardView {
     this.follow = null;
     this.followDist = 4.2;
     this.fpFov = 68;
+    // В тактике цель камеры плавно следует за героем (иначе после хода
+    // камера остаётся смотреть на дефолтный центр и кажется «сброшенной»).
+    // Ручное перетаскивание / удерживаные клавиши временно отключают follow.
+    this._follow = true;
 
     this.target = new THREE.Vector3();
     this.scene = new THREE.Scene();
@@ -224,7 +228,19 @@ export class BoardView {
     const who = this._followPoint();
     if (this.mode === 'first' && who) this._syncFirst(who);
     else if (this.mode === 'third' && who) this._syncThird(who);
-    else this._syncTactical();
+    else {
+      // Тактический режим: плавно догоняем героя, чтобы после хода/заклинания
+      // камера не оставалась на дефолтном центре.
+      if (this.mode === 'tactical' && who && this._follow) this._easeTargetTo(who);
+      this._syncTactical();
+    }
+  }
+
+  _easeTargetTo(who) {
+    const p = this.cellPos(who.x, who.y, 0);
+    this.target.x += (p.x - this.target.x) * 0.12;
+    this.target.z += (p.z - this.target.z) * 0.12;
+    this.target.y = 0;
   }
 
   _syncTactical() {

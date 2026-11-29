@@ -272,6 +272,7 @@ console.log('9) Камера');
   u.setCamMode('tactical');
   check('возврат в тактический вид', u.camMode === 'tactical' && u.view.mode === 'tactical');
 
+  u.view.follow = null; // чистая проверка поворота, без follow-ease
   u.resetCamera();
   const pCell = u.view.cellPos(10, 7, 0);
   u.view.target.set(pCell.x, 0, pCell.z);
@@ -287,6 +288,26 @@ console.log('9) Камера');
   u.rotateBy(1);
   u.rotateBy(1);
   check('четыре поворота возвращают rot=0', u.rot === 0);
+
+  // Исправление: в тактике цель камеры следует за героем — после хода
+  // она не остаётся на дефолтном центре (0,0,0).
+  u.view.follow = {
+    x: 10, y: 8, facing: 0, isPlayer: true,
+    renderPos() { return { x: this.x, y: this.y }; },
+  };
+  u.view._follow = true;
+  u.view.target.set(0, 0, 0); // дефолтный центр
+  u.view.syncCamera();
+  for (let i = 0; i < 20; i++) u.view.syncCamera();
+  const heroCell = u.view.cellPos(10, 8, 0);
+  const distToHero = Math.hypot(u.view.target.x - heroCell.x, u.view.target.z - heroCell.z);
+  check('тактическая камера следует за героем (target ушёл от центра)', distToHero < 0.5);
+
+  // Ручной перенос отключает follow, чтобы пользователь мог осмотреть карту.
+  u.view._follow = false;
+  const beforePan = { x: u.view.target.x, z: u.view.target.z };
+  u.panBy(0, 5);
+  check('при перетаскивании follow отключён, цель сдвигается', Math.abs(u.view.target.z - beforePan.z) > 0.1);
 }
 
 // ---- 10) Поля стихий своим цветом, зум меняет размер на экране ----
