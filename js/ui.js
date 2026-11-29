@@ -93,12 +93,20 @@ export class UI {
   // Не даём увести карту так, чтобы она исчезла полностью.
   clampCamera() {
     if (!this.world) return;
-    // Базовое положение углов (без камеры).
+    // Углы уже с зумом, но без сдвига камеры: при увеличении карта больше экрана.
+    const z = this.zoom || 1;
+    const project = (x, y) => {
+      const base = this.baseGridToScreen(x, y, 0);
+      return {
+        x: this.w / 2 + (base.x - this.w / 2) * z,
+        y: this.h / 2 + (base.y - this.h / 2) * z,
+      };
+    };
     const corners = [
-      this.baseGridToScreen(0, 0, 0),
-      this.baseGridToScreen(this.world.w - 1, 0, 0),
-      this.baseGridToScreen(0, this.world.h - 1, 0),
-      this.baseGridToScreen(this.world.w - 1, this.world.h - 1, 0),
+      project(0, 0),
+      project(this.world.w - 1, 0),
+      project(0, this.world.h - 1),
+      project(this.world.w - 1, this.world.h - 1),
     ];
     const xs = corners.map((c) => c.x);
     const ys = corners.map((c) => c.y);
@@ -134,12 +142,29 @@ export class UI {
 
   // Все координаты масштабируются вокруг центра экрана, камера сдвигает сцену
   // в пикселях. При zoom=1 и camX=camY=0 поведение совпадает со старым.
+  // Во время render() холст уже масштабирован, поэтому рисуем в базовых координатах —
+  // иначе центры уедут дважды, а размер ромба останется прежним.
   gridToScreen(x, y, z = 0) {
     const base = this.baseGridToScreen(x, y, z);
+    if (this._inWorld) return base;
     return {
       x: this.w / 2 + (base.x - this.w / 2) * this.zoom + this.camX,
       y: this.h / 2 + (base.y - this.h / 2) * this.zoom + this.camY,
     };
+  }
+
+  beginWorld() {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(this.w / 2 + this.camX, this.h / 2 + this.camY);
+    ctx.scale(this.zoom, this.zoom);
+    ctx.translate(-this.w / 2, -this.h / 2);
+    this._inWorld = true;
+  }
+
+  endWorld() {
+    this._inWorld = false;
+    this.ctx.restore();
   }
 
   screenToGrid(sx, sy) {
@@ -322,57 +347,63 @@ export class UI {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, this.w, this.h);
 
-    // 1) Все основные ромбы (полупрозрачные, для теней)
-    for (let y = 0; y < this.world.h; y++) {
-      for (let x = 0; x < this.world.w; x++) {
-        const t = this.world.get(x, y);
-        this.drawGround(t);
+    // Масштаб холста увеличивает и ромбы, и фигурки, не только расстояние между центрами.
+    this.beginWorld();
+    try {
+      // 1) Все основные ромбы (полупрозрачные, для теней)
+      for (let y = 0; y < this.world.h; y++) {
+        for (let x = 0; x < this.world.w; x++) {
+          const t = this.world.get(x, y);
+          this.drawGround(t);
+        }
       }
-    }
 
-    // 2) Поля стихий под подсветкой, иначе вода и нефть закрашивают зелёный ход
-    this.drawFields();
+      // 2) Поля стихий под подсветкой, иначе вода и нефть закрашивают зелёный ход
+      this.drawFields();
 
-    // 3) Куда можно шагнуть — поверх поля, чтобы лужа читалась как зелёная клетка
-    for (const t of this.moveTiles) {
-      this.drawHighlight(t, '#5dff9a', 0.62);
-      this.drawHighlight(t, '#e9fff2', 0.95, true);
-    }
-    for (const t of this.spellTiles) this.drawHighlight(t, this.targetingColor(), 0.35, true);
-    this.updateAim();
-    const aim = this.targetingColor();
-    for (const t of this.aoeTiles) {
-      this.drawHighlight(t, aim, 0.5);
-      this.drawHighlight(t, aim, 1, true);
-    }
-
-    // 4) Высоты (ящики, камни, кристаллы) и актёры — по порядку глубины
-    const items = [];
-    for (let y = 0; y < this.world.h; y++) {
-      for (let x = 0; x < this.world.w; x++) {
-        const t = this.world.get(x, y);
-        if ((t.tile?.height || 0) > 0 && !t.destroyed) items.push({ d: x + y, kind: 'tile', t });
+      // 3) Куда можно шагнуть — поверх поля, чтобы лужа читалась как зелёная клетка
+      for (const t of this.moveTiles) {
+        this.drawHighlight(t, '#5dff9a', 0.62);
+        this.drawHighlight(t, '#e9fff2', 0.95, true);
       }
-    }
-    for (const a of this.world.allActors()) {
-      const pos = a.renderPos?.() || { x: a.x, y: a.y };
-      items.push({ d: pos.x + pos.y + 0.5, kind: 'actor', a });
-    }
-    items.sort((a, b) => a.d - b.d);
-    for (const it of items) {
-      if (it.kind === 'tile') this.drawTile3D(it.t);
-      else this.drawActor(it.a);
+      for (const t of this.spellTiles) this.drawHighlight(t, this.targetingColor(), 0.35, true);
+      this.updateAim();
+      const aim = this.targetingColor();
+      for (const t of this.aoeTiles) {
+        this.drawHighlight(t, aim, 0.5);
+        this.drawHighlight(t, aim, 1, true);
+      }
+
+      // 4) Высоты (ящики, камни, кристаллы) и актёры — по порядку глубины
+      const items = [];
+      for (let y = 0; y < this.world.h; y++) {
+        for (let x = 0; x < this.world.w; x++) {
+          const t = this.world.get(x, y);
+          if ((t.tile?.height || 0) > 0 && !t.destroyed) items.push({ d: x + y, kind: 'tile', t });
+        }
+      }
+      for (const a of this.world.allActors()) {
+        const pos = a.renderPos?.() || { x: a.x, y: a.y };
+        items.push({ d: pos.x + pos.y + 0.5, kind: 'actor', a });
+      }
+      items.sort((a, b) => a.d - b.d);
+      for (const it of items) {
+        if (it.kind === 'tile') this.drawTile3D(it.t);
+        else this.drawActor(it.a);
+      }
+
+      // 5) Эффекты
+      for (const e of this.effects) this.drawEffect(e);
+      for (const c of this.comboFlash) this.drawComboFlash(c);
+
+      // 6) Ховёр
+      if (this.hover) this.drawHover(this.hover);
+    } finally {
+      this.endWorld();
     }
 
-    // 5) Эффекты
-    for (const e of this.effects) this.drawEffect(e);
-    for (const c of this.comboFlash) this.drawComboFlash(c);
+    // Цифры урона живут в экранных пикселях: их ставят в момент удара.
     for (const f of this.floats) this.drawFloat(f);
-
-    // 6) Ховёр
-    if (this.hover) this.drawHover(this.hover);
-
-    // 7) Окна инфо (HP/AP) — в DOM отдельно
   }
 
   targetingColor() {
@@ -402,6 +433,9 @@ export class UI {
 
   diamondPath(x, y) {
     const ctx = this.ctx;
+    // Свой beginPath: иначе заливка поля дописывается к предыдущим ромбам
+    // и последняя стихия перекрашивает все лужи одним цветом.
+    ctx.beginPath();
     ctx.moveTo(x, y - TH / 2);
     ctx.lineTo(x + TW / 2, y);
     ctx.lineTo(x, y + TH / 2);
@@ -445,21 +479,64 @@ export class UI {
       for (let x = 0; x < this.world.w; x++) {
         const t = this.world.get(x, y);
         if (!t?.field) continue;
+        const spec = ELEMENTS[t.field.el];
+        if (!spec) continue;
         const p = this.gridToScreen(t.x, t.y, 0);
-        const el = ELEMENTS[t.field.el];
         const pulse = 0.5 + 0.5 * Math.sin(this.time * 3 + x + y);
-        ctx.globalAlpha = t.field.el === 'fire' ? (0.35 + pulse * 0.25) : 0.45;
-        ctx.fillStyle = el?.color || '#888';
+        ctx.save();
+        ctx.globalAlpha = t.field.el === 'fire' ? (0.55 + pulse * 0.25) : 0.78;
+        ctx.fillStyle = spec.color;
         this.diamondPath(p.x, p.y);
         ctx.fill();
-        // Искры над огнём
+        this.drawFieldMark(t.field.el, p, spec);
         if (t.field.el === 'fire' && Math.random() < 0.3) {
-          ctx.globalAlpha = 0.6;
-          ctx.fillStyle = el.glow;
-          ctx.fillRect(p.x + (Math.random() - 0.5) * 20, p.y - 18 - Math.random() * 10, 2, 2);
+          ctx.globalAlpha = 0.75;
+          ctx.fillStyle = spec.glow;
+          ctx.fillRect(p.x + (Math.random() - 0.5) * 16, p.y - 14 - Math.random() * 8, 2, 2);
         }
-        ctx.globalAlpha = 1;
+        ctx.restore();
       }
+    }
+  }
+
+  // Маленький знак стихии, чтобы соседние лужи читались и по форме, не только по заливке.
+  drawFieldMark(el, p, spec) {
+    const ctx = this.ctx;
+    ctx.globalAlpha = 0.95;
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = spec.glow;
+    ctx.fillStyle = spec.glow;
+    ctx.beginPath();
+    if (el === 'water') {
+      ctx.moveTo(p.x - 12, p.y - 1);
+      ctx.quadraticCurveTo(p.x, p.y - 6, p.x + 12, p.y - 1);
+      ctx.moveTo(p.x - 9, p.y + 4);
+      ctx.quadraticCurveTo(p.x, p.y, p.x + 9, p.y + 4);
+      ctx.stroke();
+    } else if (el === 'oil') {
+      ctx.strokeStyle = '#e2b340';
+      ctx.moveTo(p.x - 9, p.y + 3);
+      ctx.quadraticCurveTo(p.x, p.y - 5, p.x + 9, p.y + 1);
+      ctx.stroke();
+    } else if (el === 'fire') {
+      ctx.moveTo(p.x, p.y - 9);
+      ctx.lineTo(p.x + 5, p.y + 1);
+      ctx.lineTo(p.x, p.y + 7);
+      ctx.lineTo(p.x - 5, p.y + 1);
+      ctx.closePath();
+      ctx.fill();
+    } else if (el === 'poison') {
+      ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (el === 'ice') {
+      ctx.moveTo(p.x - 7, p.y);
+      ctx.lineTo(p.x + 7, p.y);
+      ctx.moveTo(p.x, p.y - 5);
+      ctx.lineTo(p.x, p.y + 5);
+      ctx.stroke();
+    } else {
+      ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+      ctx.stroke();
     }
   }
 
