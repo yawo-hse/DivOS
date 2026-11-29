@@ -1102,7 +1102,12 @@ export class BoardView {
       }
     }
     const key = parts.join(';');
-    if (key === this._slabKey) return;
+    if (key === this._slabKey) {
+      // Объекты (бочка, ящик) на плите того же цвета/высоты — key не меняется,
+      // но позиция меша в _objMeshes должна обновиться (телекинез и т.п.).
+      this._rebuildObjects();
+      return;
+    }
     this._slabKey = key;
 
     for (const mesh of this._slabs) {

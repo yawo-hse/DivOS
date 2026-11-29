@@ -556,7 +556,7 @@ export class Combat {
       t.flash = 1;
       if (res.pushedTile || res.brokenTile) sceneObjectsDirty = true;
     }
-    if (sceneObjectsDirty) this.ui?.view?._rebuildSlabs?.();
+    if (sceneObjectsDirty) this.ui?.view?._rebuildObjects?.();
     return { totalDmg, combo };
   }
 
