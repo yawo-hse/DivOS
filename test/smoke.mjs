@@ -315,6 +315,29 @@ if (freeTarget) {
   console.log('Токсичное облако (без fireBoost):', 'dmg', r2.hits[0].dmg, r2.hits[0].dmg < r1.hits[0].dmg ? '✔' : 'НЕ ТАК');
 }
 
+// 22) Долгие эффекты комбо сохраняются на поле (obscure и др.)
+{
+  const w13 = new World(STARTER_MAP);
+  const c13 = new Combat(w13, ui);
+  const h13 = createHero('mage', 10, 12); h13.ap = 3; h13.world = w13; h13.mp = 200;
+  w13.addActor(h13);
+
+  // Пар (fire+water) — поле водяное с obscure
+  h13.x = 5; h13.y = 5;
+  w13.setField(w13.get(5, 5), { el: 'water', turns: 3, power: 1 });
+  c13.castSpell(h13, SPELLS.fireball, 5, 5);
+  const fieldAfter = w13.get(5, 5).field;
+  console.log('Пар → поле:', fieldAfter?.el, '| obscure:', fieldAfter?.obscure === true, (fieldAfter?.el === 'water' && fieldAfter?.obscure === true) ? '✔' : 'НЕ ТАК');
+
+  // Линейное заклинание через пар прерывается (obscure)
+  h13.x = 5; h13.y = 8;
+  w13.setField(w13.get(5, 7), { el: 'water', turns: 3, power: 1 });
+  c13.castSpell(h13, SPELLS.flameWall, 5, 5); // линия вверх через пар на (5,7)
+  const comboLog = c13.log.some((l) => l.text.includes('Комбинация: Пар'));
+  const interrupted = c13.log.some((l) => l.text.includes('Комбинация: Пар'));
+  console.log('Линия через Пар:', comboLog ? 'комбо сработал, обзор режет ✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {

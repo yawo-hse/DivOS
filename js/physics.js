@@ -4,10 +4,21 @@
 // =============================================================
 import { COMBOS, getCombo, ELEMENTS, STATUSES } from './config.js';
 
-// Поле на клетке: { el, turns, power }
+// Поле на клетке: { el, turns, power, ...флаги комбо }
 // power — накопленная «зарядка» (для однородного наложения одного заклинания за другим)
-export function makeField(el, turns = 3, power = 1) {
-  return { el, turns, power };
+// flags — долгие эффекты комбо: obscure, fireBoost, slow, dot
+export function makeField(el, turns = 3, power = 1, flags = {}) {
+  return { el, turns, power, ...flags };
+}
+
+// Флаги комбо, которые нужно перенести на созданное поле
+function comboFlags(combo) {
+  const f = {};
+  if (combo.obscure) f.obscure = true;
+  if (combo.fireBoost) f.fireBoost = true;
+  if (combo.slow) f.slow = true;
+  if (combo.dot) f.dot = combo.dot;
+  return f;
 }
 
 // Сжигание стауса в конце раунда (применение DoT)
@@ -131,9 +142,11 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
       }
     }
   }
-  // Создание постоянного поля (например, лава/пар/грязь)
+  // Создание постоянного поля (например, лава/пар/грязь) —
+  // с долгими эффектами комбо (obscure, fireBoost, slow, dot)
   if (combo.field) {
-    for (const t of zone) world.setField(t, makeField(combo.field, 4, 1));
+    const flags = comboFlags(combo);
+    for (const t of zone) world.setField(t, makeField(combo.field, 4, 1, flags));
   }
 
   // Флаги комбо, которые не описаны в statuses:
