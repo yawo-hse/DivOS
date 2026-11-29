@@ -138,11 +138,41 @@ export class Actor {
   }
 
   // ---- Движение и отбрасывание --------------------------
-  moveTo(x, y, world) {
+  // path — клетки от текущей до новой, включая обе. Без path скользит по прямой.
+  moveTo(x, y, world, path) {
+    if (x !== this.x || y !== this.y) {
+      const route = path && path.length >= 2 ? path : [{ x: this.x, y: this.y }, { x, y }];
+      this.playMove(route);
+      this.facing = this.facingTo(x, y);
+    }
     this.x = x;
     this.y = y;
     this.anim.act = 1;
-    this.facing = this.facingTo(x, y);
+  }
+
+  playMove(path) {
+    this._movePath = path.map((p) => ({ x: p.x, y: p.y }));
+    this._moveStart = Date.now();
+    this._moveMs = Math.max(120, (path.length - 1) * 130);
+  }
+
+  // Дробные координаты для отрисовки, пока идёт шаг.
+  renderPos() {
+    const path = this._movePath;
+    if (!path || path.length < 2) return { x: this.x, y: this.y };
+    const u = Math.min(1, (Date.now() - this._moveStart) / this._moveMs);
+    if (u >= 1) {
+      this._movePath = null;
+      return { x: this.x, y: this.y };
+    }
+    const n = path.length - 1;
+    const t = u * n;
+    const i = Math.min(n - 1, Math.floor(t));
+    let f = t - i;
+    f = f * f * (3 - 2 * f);
+    const a = path[i];
+    const b = path[i + 1];
+    return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
   }
 
   facingTo(x, y) {
@@ -162,10 +192,7 @@ export class Actor {
       if (!world.canWalk(nx, ny) || world.actorAt(nx, ny)) break;
       x = nx; y = ny; moved = true;
     }
-    if (moved) {
-      this.x = x; this.y = y;
-      this.anim.act = 1;
-    }
+    if (moved) this.moveTo(x, y, world);
     return moved;
   }
 

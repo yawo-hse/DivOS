@@ -213,23 +213,24 @@ export class DM {
     // при совпадении имён (два гоблина) берём ближайшего к цели
     const all = this.world.allActors().filter((a) => !a.isPlayer);
     const byId = new Map(all.map((a) => [a.id, a]));
-    const byName = new Map();
-    for (const a of all) if (!byName.has(a.name)) byName.set(a.name, a); // первый как fallback
     let executed = 0;
     for (const act of actions) {
       if (!act || typeof act !== 'object') continue;
-      let actor = (typeof act.who === 'number' || /^\d+$/.test(String(act.who)))
-        ? byId.get(Number(act.who))
-        : byName.get(act.who);
-      if (!actor && typeof act.who === 'string') {
-        // несколько врагов с одинаковым именем — ближайший к цели
-        const candidates = all.filter((a) => a.name === act.who);
-        if (candidates.length > 1) {
-          const tx = act.x ?? hero.x, ty = act.y ?? hero.y;
-          actor = candidates.reduce((best, a) => {
-            const d = (a.x - tx) ** 2 + (a.y - ty) ** 2;
-            return !best || d < best._d ? { ...a, _d: d } : best;
-          });
+      let actor = null;
+      if (typeof act.who === 'number' || (act.who != null && /^\d+$/.test(String(act.who)))) {
+        actor = byId.get(Number(act.who));
+      }
+      if (!actor && act.who != null) {
+        const same = all.filter((a) => a.name === act.who);
+        if (same.length === 1) actor = same[0];
+        else if (same.length > 1) {
+          const tx = act.x ?? hero?.x ?? 0;
+          const ty = act.y ?? hero?.y ?? 0;
+          actor = same.slice().sort((a, b) => {
+            const da = (a.x - tx) ** 2 + (a.y - ty) ** 2;
+            const db = (b.x - tx) ** 2 + (b.y - ty) ** 2;
+            return da - db || a.id - b.id;
+          })[0];
         }
       }
       if (!actor || actor.isPlayer) continue;

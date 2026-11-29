@@ -189,13 +189,16 @@ function dySign(v) { return v > 0 ? 1 : v < 0 ? -1 : 0; }
 
 // ---- Наложение заклинания на клетку -------------------------
 // spell: объект из SPELLS, tile: клетка, field: существующее поле на клетке
-export function applySpellToTile(ctx, spell, tile, field, power) {
+export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
   const world = ctx.world;
   const el = spell.element;
   const result = { combo: null, damage: [], statuses: [], field: null, pushed: [] };
+  const allowCombo = opts.allowCombo !== false;
+  // Пар уже лежит: следующий огонь бьёт вдвое и не запускает комбо заново.
+  const boost = !!(field?.fireBoost && el === 'fire');
 
   // 1) Если на клетке уже есть поле другого элемента — ищем комбо
-  if (field && field.el && el && field.el !== el) {
+  if (allowCombo && !boost && field && field.el && el && field.el !== el) {
     const comboRes = resolveCombo(ctx, tile, field.el, el, power, 1);
     if (comboRes) {
       result.combo = comboRes.combo;
@@ -205,8 +208,9 @@ export function applySpellToTile(ctx, spell, tile, field, power) {
   }
 
   // 2) Обычное наложение: урон по клетке и создание/усиление поля
+  const mul = boost ? 2 : 1;
   if (spell.power > 0) {
-    const baseDmg = spell.power * power;
+    const baseDmg = spell.power * power * mul;
     const isOrigin = (a) => ctx.origin && a.x === ctx.origin.x && a.y === ctx.origin.y;
     for (const a of world.actorsAt(tile.x, tile.y)) {
       if (a.isDead || isOrigin(a)) continue;
@@ -225,7 +229,7 @@ export function applySpellToTile(ctx, spell, tile, field, power) {
 
   // 2b) Заклинания разрушают хрупкие предметы (ящики, бочки, мосты)
   if (spell.power > 0 && tile.tile?.destructible) {
-    const broken = world.damageTile(tile.x, tile.y, spell.power * power * 0.8);
+    const broken = world.damageTile(tile.x, tile.y, spell.power * power * mul * 0.8);
     if (broken) result.brokenTile = true;
   }
 

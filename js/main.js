@@ -38,6 +38,12 @@ class Game {
       getSpell: (id) => SPELLS[id],
       getSelectedSpell: () => self.combat.selectedSpell,
       elementColor: (el) => ELEMENTS[el]?.glow || '#fff',
+      previewTiles: (x, y) => {
+        const id = self.combat.selectedSpell;
+        const spell = id && SPELLS[id];
+        if (!spell || !self.hero) return [];
+        return self.combat.shapeTiles(self.hero, spell, x, y).filter(Boolean);
+      },
     };
 
     this.ui = new UI(canvas, this.els, cb);

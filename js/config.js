@@ -33,7 +33,7 @@ export const ELEMENTS = {
 //   chain      — число цепочек (для молнии)
 //   statuses   — применить состоянию врагам в зоне
 //   obscure    — перекрывает обзор (пар, туман)
-//   fireBoost  — огонь в этой зоне бьёт на +50%
+//   fireBoost  — следующий огонь в этой зоне бьёт вдвое, комбо заново не запускается
 //   slow / freeze / dot / explode / push
 export const COMBOS = {
   'fire+water': {

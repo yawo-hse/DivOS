@@ -20,6 +20,7 @@ export class UI {
     this.targeting = null;   // заклинание для прицеливания
     this.moveTiles = [];
     this.spellTiles = [];
+    this.aoeTiles = [];
     this.effects = [];       // анимационные эффекты
     this.floats = [];        // цифры урона
     this.comboFlash = [];
@@ -89,23 +90,11 @@ export class UI {
   highlightMove(actor) {
     this.moveTiles = [];
     this.spellTiles = [];
-    if (!actor) return;
-    const reach = actor.movePerAp;
-    // BFS по проходимым клеткам
-    const seen = new Set();
-    const queue = [{ x: actor.x, y: actor.y, d: 0 }];
-    seen.add(`${actor.x},${actor.y}`);
-    while (queue.length) {
-      const cur = queue.shift();
-      if (cur.d > 0) this.moveTiles.push(this.world.get(cur.x, cur.y));
-      if (cur.d >= reach) continue;
-      for (const n of this.world.walkableNeighbors(cur.x, cur.y)) {
-        const k = `${n.x},${n.y}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
-        queue.push({ x: n.x, y: n.y, d: cur.d + 1 });
-      }
-    }
+    this.aoeTiles = [];
+    if (!actor || !this.world) return;
+    this.moveTiles = this.world.reachable(actor.x, actor.y, actor.movePerAp)
+      .map((c) => this.world.get(c.x, c.y))
+      .filter(Boolean);
   }
 
   // ---- Цели: подсветка заклинания ---------------------
@@ -113,6 +102,7 @@ export class UI {
     this.targeting = spell;
     this.moveTiles = [];
     this.spellTiles = [];
+    this.aoeTiles = [];
     const actor = this.cb.getPlayer();
     if (!spell || !actor) { this.refresh(); return; }
     const range = spell.range ?? 4;
@@ -240,12 +230,21 @@ export class UI {
       }
     }
 
-    // 2) Подсветка клеток (ход + заклинание)
-    for (const t of this.moveTiles) this.drawHighlight(t, '#66ff99', 0.16);
-    for (const t of this.spellTiles) this.drawHighlight(t, this.targetingColor(), 0.28, true);
-
-    // 3) Поля (вода, нефть, огонь...) — над землёй
+    // 2) Поля стихий под подсветкой, иначе вода и нефть закрашивают зелёный ход
     this.drawFields();
+
+    // 3) Куда можно шагнуть — поверх поля, чтобы лужа читалась как зелёная клетка
+    for (const t of this.moveTiles) {
+      this.drawHighlight(t, '#5dff9a', 0.62);
+      this.drawHighlight(t, '#e9fff2', 0.95, true);
+    }
+    for (const t of this.spellTiles) this.drawHighlight(t, this.targetingColor(), 0.35, true);
+    this.updateAim();
+    const aim = this.targetingColor();
+    for (const t of this.aoeTiles) {
+      this.drawHighlight(t, aim, 0.5);
+      this.drawHighlight(t, aim, 1, true);
+    }
 
     // 4) Высоты (ящики, камни, кристаллы) и актёры — по порядку глубины
     const items = [];
@@ -256,7 +255,8 @@ export class UI {
       }
     }
     for (const a of this.world.allActors()) {
-      items.push({ d: a.x + a.y + 0.5, kind: 'actor', a });
+      const pos = a.renderPos?.() || { x: a.x, y: a.y };
+      items.push({ d: pos.x + pos.y + 0.5, kind: 'actor', a });
     }
     items.sort((a, b) => a.d - b.d);
     for (const it of items) {
@@ -309,9 +309,22 @@ export class UI {
     ctx.closePath();
   }
 
+  updateAim() {
+    this.aoeTiles = [];
+    const spell = this.targeting;
+    const actor = this.cb.getPlayer?.();
+    if (!spell || !actor || !this.hover || !this.world) return;
+    const d = Math.max(Math.abs(this.hover.x - actor.x), Math.abs(this.hover.y - actor.y));
+    if (d > (spell.range ?? 99)) return;
+    if (d === 0 && spell.shape !== 'self') return;
+    this.aoeTiles = this.cb.previewTiles?.(this.hover.x, this.hover.y) || [];
+  }
+
   drawHighlight(t, color, alpha, ring = false) {
     const ctx = this.ctx;
+    if (!t) return;
     const p = this.gridToScreen(t.x, t.y, 0);
+    ctx.beginPath();
     ctx.globalAlpha = alpha;
     if (ring) {
       ctx.strokeStyle = color;
@@ -394,7 +407,8 @@ export class UI {
 
   drawActor(a) {
     const ctx = this.ctx;
-    const p = this.gridToScreen(a.x, a.y, 0);
+    const pos = a.renderPos?.() || { x: a.x, y: a.y };
+    const p = this.gridToScreen(pos.x, pos.y, 0);
     const bob = Math.sin(this.time * 2 + a.anim.bob) * 1.5;
     const hurt = a.anim.hurt;
     if (hurt > 0) a.anim.hurt = Math.max(0, hurt - 0.05);
