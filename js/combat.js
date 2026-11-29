@@ -526,6 +526,7 @@ export class Combat {
     let totalDmg = 0;
     let combo = null;
     let comboUsed = false;
+    let sceneObjectsDirty = false;
     for (const t of tiles) {
       if (!t) continue;
       if (spell.shape === 'line' && t.field?.obscure && !spell.pierceObscure) break;
@@ -553,7 +554,9 @@ export class Combat {
       for (const hit of res.damage) this.ui?.floatDamage(hit.actor, hit.dmg, hit.el);
       res.statuses.forEach((s) => this.ui?.flashStatus(s.actor, s.status));
       t.flash = 1;
+      if (res.pushedTile || res.brokenTile) sceneObjectsDirty = true;
     }
+    if (sceneObjectsDirty) this.ui?.view?._rebuildSlabs?.();
     return { totalDmg, combo };
   }
 
