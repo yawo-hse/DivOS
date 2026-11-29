@@ -195,6 +195,11 @@ class Game {
       this.ui.toast('Настройки сохранены');
     };
 
+    // Клик по фону modal — закрыть (отмена без сохранения)
+    document.getElementById('settingsModal').addEventListener('click', (e) => {
+      if (e.target.id === 'settingsModal') document.getElementById('settingsModal').classList.remove('show');
+    });
+
     window.addEventListener('keydown', (e) => {
       const tag = e.target?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
