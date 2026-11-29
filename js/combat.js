@@ -81,14 +81,10 @@ export class Combat {
         this.doAttack(actor, target);
         return;
       }
-      if (this.dist(actor, { x, y }) <= actor.movePerAp && this.world.canWalk(x, y) && !this.world.actorAt(x, y)) {
-        // Путь проверяется — нельзя перескочить препятствие (ящик, стена)
-        if (this.world.findPath(actor.x, actor.y, x, y)) {
-          this.doMove(actor, x, y);
-        } else {
-          this.ui?.toast('Дорога blocked');
-        }
-      }
+      // Только клетки из подсветки: длина пути, не радиус Чебышёва.
+      const inRange = this.world.reachable(actor.x, actor.y, actor.movePerAp)
+        .some((t) => t.x === x && t.y === y);
+      if (inRange) this.doMove(actor, x, y);
       return;
     }
 
@@ -114,12 +110,22 @@ export class Combat {
 
   // ---- Перемещение --------------------------------------
   doMove(actor, x, y) {
-    actor.moveTo(x, y, this.world);
-    actor.facing = actor.facingTo(x, y);
+    const path = this.world.findPath(actor.x, actor.y, x, y);
+    const steps = path ? path.length - 1 : 0;
+    if (!path || steps < 1 || steps > actor.movePerAp) {
+      this.ui?.toast('Нет пути');
+      return;
+    }
+    actor.moveTo(x, y, this.world, path);
     this.spendAp(actor, 1);
     this.addLog(`${actor.name} перемещается`, 'move');
     this._applyFieldEffect(actor, this.world.get(x, y));
-    this.afterAction(actor);
+    // Логика уже на новой клетке, спрайт догоняет по пути.
+    this.busy = true;
+    setTimeout(() => {
+      this.busy = false;
+      this.afterAction(actor);
+    }, actor._moveMs || 160);
   }
 
   // Поле действует сам по себе при входе: огонь/лава — урон+горение,
@@ -156,36 +162,8 @@ export class Combat {
 
     // Собираем клетки по форме заклинания
     const tiles = this.shapeTiles(actor, spell, tx, ty);
-    let totalDmg = 0;
-    let comboFired = null;
-
-    for (const t of tiles) {
-      // Проверка обзора: туман/пар не пропускает линейные заклинания
-      if (spell.shape === 'line' && t.field?.obscure && !spell.pierceObscure) {
-        // линия прерывается туманом
-        break;
-      }
-      const res = applySpellToTile(
-        { world: this.world, combat: this, log: (m) => this.addLog(m, 'spell'), origin: { x: actor.x, y: actor.y } },
-        spell, t, t.field, spell.power
-      );
-      if (res.combo) {
-        if (comboFired) {
-          // Комбо уже запущено на форме — не запускаем заново (не дублируем цепь/лог)
-          t.flash = 1;
-          continue;
-        }
-        comboFired = res.combo;
-        this.addLog(`Комбинация: ${comboFired.name}`, 'combo');
-        this.ui?.flashCombo(t.x, t.y, comboFired.color);
-        this.audio?.sfx(comboFired.explode ? 'explosion' : 'combo');
-        this.audio?.voice(comboFired.explode ? 'explosion' : 'combo');
-      }
-      totalDmg += res.damage.reduce((s, x) => s + x.dmg, 0);
-      for (const d of res.damage) this.ui?.floatDamage(d.actor, d.dmg, d.el);
-      res.statuses.forEach((s) => this.ui?.flashStatus(s.actor, s.status));
-      t.flash = 1;
-    }
+    const applied = this.applyShape(actor, spell, tiles, { who: 'player' });
+    const totalDmg = applied.totalDmg;
 
     // Анимационные эффекты заклинания
     this.ui?.castEffect(actor, spell, tx, ty, tiles);
@@ -288,18 +266,7 @@ export class Combat {
           actor.facing = actor.facingTo(x, y);
           this.suppressTurnEnd = true; // враг не должен завершить ход игрока
           const tiles = this.shapeTiles(actor, spell, x, y);
-          for (const t of tiles) {
-            const res = applySpellToTile(
-              { world: this.world, combat: this, log: () => {}, origin: { x: actor.x, y: actor.y } },
-              spell, t, t.field, spell.power
-            );
-            if (res.combo) {
-              this.addLog(`${actor.name} вызывает комбинацию: ${res.combo.name}`, 'combo');
-              this.ui?.flashCombo(t.x, t.y, res.combo.color);
-            }
-            for (const dd of res.damage) this.ui?.floatDamage(dd.actor, dd.dmg, dd.el);
-            t.flash = 1;
-          }
+          this.applyShape(actor, spell, tiles, { who: 'enemy' });
           this.ui?.castEffect(actor, spell, x, y, tiles);
           this.addLog(`${actor.name} колдует ${spell.name}`, 'spell');
           this.suppressTurnEnd = false;
@@ -329,10 +296,10 @@ export class Combat {
     if (actor.ap > 0) {
       const step = this.stepTowards(actor, player);
       if (step) {
-        actor.moveTo(step.x, step.y, this.world);
-        actor.facing = actor.facingTo(step.x, step.y);
+        const path = this.world.findPath(actor.x, actor.y, step.x, step.y);
+        actor.moveTo(step.x, step.y, this.world, path);
         this.addLog(`${actor.name} приближается`, 'move');
-        await this.wait(180);
+        await this.wait(actor._moveMs || 160);
         actor.ap -= 1;
       }
     }
@@ -347,9 +314,47 @@ export class Combat {
     return { x: player.x, y: player.y };
   }
 
+  // Общий проход по клеткам заклинания.
+  // Комбо на одной форме срабатывает один раз, остальные клетки получают обычный эффект.
+  applyShape(actor, spell, tiles, { who = 'player' } = {}) {
+    let totalDmg = 0;
+    let combo = null;
+    let comboUsed = false;
+    for (const t of tiles) {
+      if (!t) continue;
+      if (spell.shape === 'line' && t.field?.obscure && !spell.pierceObscure) break;
+      const res = applySpellToTile(
+        { world: this.world, combat: this, origin: { x: actor.x, y: actor.y } },
+        spell, t, t.field, spell.power,
+        { allowCombo: !comboUsed }
+      );
+      if (res.combo && !comboUsed) {
+        comboUsed = true;
+        combo = res.combo;
+        const text = who === 'enemy'
+          ? `${actor.name} вызывает комбинацию: ${res.combo.name}`
+          : `Комбинация: ${res.combo.name}`;
+        this.addLog(text, 'combo');
+        this.ui?.flashCombo(t.x, t.y, res.combo.color);
+        this.audio?.sfx(res.combo.explode ? 'explosion' : 'combo');
+        this.audio?.voice(res.combo.explode ? 'explosion' : 'combo');
+      }
+      totalDmg += res.damage.reduce((s, hit) => s + hit.dmg, 0);
+      for (const hit of res.damage) this.ui?.floatDamage(hit.actor, hit.dmg, hit.el);
+      res.statuses.forEach((s) => this.ui?.flashStatus(s.actor, s.status));
+      t.flash = 1;
+    }
+    return { totalDmg, combo };
+  }
+
   stepTowards(actor, target) {
     const path = this.world.findPath(actor.x, actor.y, target.x, target.y);
-    if (path && path.length) return path[0];
+    // path[0] — клетка, где актёр уже стоит. Следующий шаг — path[1].
+    if (path && path.length >= 2) {
+      const next = path[1];
+      if (this.world.actorAt(next.x, next.y)) return null;
+      return next;
+    }
     // Разрешает возникшие в лабиринте ситуации: гребанём в направлении
     for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
       const nx = actor.x + dx, ny = actor.y + dy;

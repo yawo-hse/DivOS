@@ -187,7 +187,29 @@ export class World {
   // Эвклидово расстояние
   dist(ax, ay, bx, by) { return Math.hypot(ax - bx, ay - by); }
 
+  // Клетки, куда можно дойти не больше чем за maxSteps ортогональных шагов.
+  // Подсветка хода и клик используют один и тот же набор.
+  reachable(x, y, maxSteps) {
+    const out = [];
+    if (maxSteps <= 0) return out;
+    const seen = new Set([`${x},${y}`]);
+    const queue = [{ x, y, d: 0 }];
+    while (queue.length) {
+      const cur = queue.shift();
+      if (cur.d > 0) out.push(cur);
+      if (cur.d >= maxSteps) continue;
+      for (const n of this.walkableNeighbors(cur.x, cur.y)) {
+        const k = `${n.x},${n.y}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        queue.push({ x: n.x, y: n.y, d: cur.d + 1 });
+      }
+    }
+    return out;
+  }
+
   // Простой A* для ИИ врагов (маленькие карты — достаточно быстро)
+  // Путь включает старт (индекс 0) и цель (последний элемент).
   findPath(sx, sy, tx, ty) {
     if (this.isSolid(tx, ty)) return null;
     const key = (x, y) => x * 100 + y;

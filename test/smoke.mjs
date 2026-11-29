@@ -364,4 +364,71 @@ if (freeTarget) {
   console.log('Взрыв knockback:', 'враг на', `(${kbEnemy.x},${kbEnemy.y})`, (kbEnemy.x === 7 && kbEnemy.y === 5) ? 'отлетел на 1 клетку ✔' : `НЕ ТАК (ожидалось 7,5)`);
 }
 
+// 24) Враг с открытым путём делает шаг вперёд, а не остаётся на месте
+{
+  const w = new World(STARTER_MAP);
+  const c = new Combat(w, ui);
+  const h = createHero('mage', 10, 12); h.world = w; w.addActor(h);
+  const g = createCreature('goblin', 5, 5); g.world = w; w.addActor(g);
+  const step = c.stepTowards(g, h);
+  const moved = step && (step.x !== 5 || step.y !== 5);
+  const closer = step && Math.abs(step.x - h.x) + Math.abs(step.y - h.y) < Math.abs(5 - h.x) + Math.abs(5 - h.y);
+  console.log('Шаг врага:', step && `(${step.x},${step.y})`, moved && closer ? '✔' : 'НЕ ТАК');
+  if (!moved || !closer) process.exitCode = 1;
+}
+
+// 25) Клик дальше зелёной зоны (Чебышёв короче пути) не двигает героя
+{
+  const w = new World(STARTER_MAP);
+  const c = new Combat(w, ui);
+  const h = createHero('mage', 5, 5); h.ap = 3; h.world = w; w.addActor(h);
+  const reach = w.reachable(h.x, h.y, h.movePerAp);
+  const green = new Set(reach.map((t) => `${t.x},${t.y}`));
+  // (8,8): Чебышёв 3, Манхэттен 6 — раньше клик проходил, подсветка нет
+  c.handleClick(8, 8);
+  const blocked = h.x === 5 && h.y === 5 && !green.has('8,8');
+  c.handleClick(5, 9);
+  const allowed = h.x === 5 && h.y === 9 && green.has('5,9');
+  console.log('Дальность клика = подсветка:', blocked && allowed ? '✔' : `НЕ ТАК (${h.x},${h.y})`);
+  if (!blocked || !allowed) process.exitCode = 1;
+}
+
+// 26) Огонь по уже готовому пару бьёт сильнее и не запускает комбо второй раз
+{
+  const w = new World(STARTER_MAP);
+  const c = new Combat(w, ui);
+  const h = createHero('mage', 6, 6); h.ap = 3; h.mp = 99; h.world = w; w.addActor(h);
+  const plain = createCreature('goblin', 4, 4); plain.world = w; w.addActor(plain);
+  const steamed = createCreature('goblin', 8, 4); steamed.world = w; w.addActor(steamed);
+  w.setField(w.get(8, 4), { el: 'water', turns: 4, power: 1, fireBoost: true, obscure: true });
+  const hpPlain = plain.hp;
+  const hpSteam = steamed.hp;
+  c.castSpell(h, SPELLS.fireball, 4, 4);
+  h.mp = 99;
+  c.castSpell(h, SPELLS.fireball, 8, 4);
+  const comboAgain = c.log.filter((l) => l.text.includes('Комбинация')).length;
+  const harder = (hpSteam - steamed.hp) > (hpPlain - plain.hp);
+  console.log('Огонь в паре:', `обычный ${hpPlain - plain.hp}, пар ${hpSteam - steamed.hp}, комбо в логе ${comboAgain}`,
+    harder && comboAgain === 0 ? '✔' : 'НЕ ТАК');
+  if (!harder || comboAgain !== 0) process.exitCode = 1;
+}
+
+// 27) Два гоблина: действие по имени идёт в того, кто ближе к клетке
+{
+  const w = new World(STARTER_MAP);
+  const c = new Combat(w, ui);
+  const dm2 = new DM(w, c, ui);
+  const h = createHero('mage', 10, 12); h.world = w; w.addActor(h);
+  const near = createCreature('goblin', 6, 3); near.name = 'Гоблин'; near.world = w; w.addActor(near);
+  const far = createCreature('goblin', 2, 3); far.name = 'Гоблин'; far.world = w; w.addActor(far);
+  await dm2.applyActions([{ who: 'Гоблин', type: 'move', x: 7, y: 3 }], h);
+  const ok = near.x === 7 && near.y === 3 && far.x === 2;
+  console.log('Ближний гоблин:', ok ? '✔' : `НЕ ТАК near ${near.x},${near.y} far ${far.x},${far.y}`);
+  if (!ok) process.exitCode = 1;
+}
+
+if (process.exitCode) {
+  console.error('\nSMOKE-ТЕСТ ПРОВАЛЕН');
+  process.exit(process.exitCode);
+}
 console.log('\nSMOKE-ТЕСТ ПРОЙДЕН ✔');
