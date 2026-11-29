@@ -86,6 +86,11 @@ export class BoardView {
     this._cliff = null;
     this._skyMat = null;
     this._waterPlane = null;
+    // Декор объектов поля (куст, ящик, бочка, кристалл, вода, нефть) —
+    // отдельные меши со своими текстурами и плавной геометрией.
+    this._objects = new THREE.Group();
+    this._objMeshes = new Map();
+    this._waterMeshes = [];
 
     this._geos = {
       field: new THREE.BoxGeometry(0.86, 0.07, 0.86),
@@ -111,6 +116,7 @@ export class BoardView {
     this.scene.add(this.board);
     this._wallDecor = new THREE.Group();
     this.board.add(this._wallDecor);
+    this.board.add(this._objects);
     this.fx = new THREE.Group();
     this.scene.add(this.fx);
     this._buildEnvironment();
@@ -211,6 +217,22 @@ export class BoardView {
     this._markers.clear();
     this._fieldColors.clear();
     this._disposeFloats();
+    this._clearObjects();
+  }
+
+  _clearObjects() {
+    for (const mesh of this._objMeshes.values()) {
+      this._objects.remove(mesh);
+      mesh.traverse((o) => {
+        if (o.isMesh) {
+          o.geometry?.dispose?.();
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
+          else o.material?.dispose?.();
+        }
+      });
+    }
+    this._objMeshes.clear();
+    this._waterMeshes.length = 0;
   }
 
   _clearWallDecor() {
@@ -436,6 +458,7 @@ export class BoardView {
 
   _makeWaterTexture() {
     if (this._textures.water) return this._textures.water;
+    if (typeof document === 'undefined') return null;
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 256;
@@ -465,6 +488,7 @@ export class BoardView {
 
   _makeGroundTexture() {
     if (this._textures.ground) return this._textures.ground;
+    if (typeof document === 'undefined') return null;
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 256;
@@ -595,6 +619,156 @@ export class BoardView {
     tex.colorSpace = THREE.SRGBColorSpace;
     this._textures.stone = tex;
     return tex;
+  }
+
+  // Дерево для ящиков и бочек: волокна, узлы, тёмные швы.
+  _makeWoodTexture() {
+    if (this._textures.wood) return this._textures.wood;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#8a5a30';
+    ctx.fillRect(0, 0, 128, 128);
+    // Волокна
+    for (let i = 0; i < 140; i++) {
+      const x = Math.random() * 128;
+      const y = Math.random() * 128;
+      const len = 10 + Math.random() * 40;
+      const ang = (Math.random() - 0.5) * 0.5;
+      ctx.strokeStyle = `rgba(${60 + Math.random() * 30}, ${36 + Math.random() * 20}, ${16 + Math.random() * 14}, ${0.18 + Math.random() * 0.25})`;
+      ctx.lineWidth = 0.6 + Math.random() * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+    // Доски: светлые полосы и тёмные швы
+    ctx.fillStyle = 'rgba(150, 96, 50, 0.35)';
+    ctx.fillRect(0, 31, 128, 2);
+    ctx.fillRect(0, 64, 128, 2);
+    ctx.fillRect(0, 97, 128, 2);
+    ctx.fillStyle = 'rgba(50, 30, 14, 0.5)';
+    ctx.fillRect(0, 33, 128, 1);
+    ctx.fillRect(0, 66, 128, 1);
+    ctx.fillRect(0, 99, 128, 1);
+    // Узлы
+    for (let i = 0; i < 4; i++) {
+      const kx = 16 + Math.random() * 96;
+      const ky = 16 + Math.random() * 96;
+      const g = ctx.createRadialGradient(kx, ky, 2, kx, ky, 7);
+      g.addColorStop(0, 'rgba(40, 24, 12, 0.8)');
+      g.addColorStop(1, 'rgba(40, 24, 12, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(kx, ky, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.wood = tex;
+    return tex;
+  }
+
+  // Листва куста: зелёный шум с пятнами светлых и тёмных листьев.
+  _makeFoliageTexture() {
+    if (this._textures.foliage) return this._textures.foliage;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#3c5a2a';
+    ctx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 220; i++) {
+      const x = Math.random() * 128;
+      const y = Math.random() * 128;
+      const r = 3 + Math.random() * 9;
+      const dark = Math.random() < 0.5;
+      ctx.fillStyle = dark
+        ? `rgba(${28 + Math.random() * 20}, ${60 + Math.random() * 30}, ${24 + Math.random() * 20}, 0.6)`
+        : `rgba(${120 + Math.random() * 60}, ${170 + Math.random() * 50}, ${70 + Math.random() * 40}, 0.5)`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Повисшие тени
+    for (let i = 0; i < 30; i++) {
+      ctx.fillStyle = `rgba(20, 40, 18, ${0.1 + Math.random() * 0.15})`;
+      ctx.beginPath();
+      ctx.ellipse(Math.random() * 128, Math.random() * 128, 8 + Math.random() * 10, 3, Math.random(), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.foliage = tex;
+    return tex;
+  }
+
+  // Нефть: тёмная гладкая поверхность с радужным блеском и разводами.
+  _makeOilTexture() {
+    if (this._textures.oil) return this._textures.oil;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#1a1a22';
+    ctx.fillRect(0, 0, 128, 128);
+    // Радужные разводы
+    const sheens = ['rgba(120,90,160,0.25)', 'rgba(60,120,170,0.22)', 'rgba(170,120,60,0.2)', 'rgba(90,160,120,0.18)'];
+    for (let i = 0; i < 26; i++) {
+      ctx.fillStyle = sheens[i % sheens.length];
+      ctx.beginPath();
+      ctx.ellipse(Math.random() * 128, Math.random() * 128, 14 + Math.random() * 22, 4 + Math.random() * 8, Math.random() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Тёмные пятна
+    for (let i = 0; i < 18; i++) {
+      const g = ctx.createRadialGradient(Math.random() * 128, Math.random() * 128, 1, Math.random() * 128, Math.random() * 128, 10);
+      g.addColorStop(0, 'rgba(0,0,0,0.5)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(Math.random() * 128, Math.random() * 128, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.oil = tex;
+    return tex;
+  }
+
+  // Плавный плавучий ящик: rounded-rect + chamfer через ExtrudeGeometry.
+  // ExtrudeGeometry выдавливает вдоль Z — вращаем, чтобы высота шла вдоль Y.
+  _makeCrateGeometry(w, h, d, bevel = 0.05) {
+    const shape = new THREE.Shape();
+    const x = -w / 2, y = -d / 2;
+    const r = Math.min(bevel, w / 2, d / 2);
+    shape.moveTo(x + r, y);
+    shape.lineTo(x + w - r, y);
+    shape.quadraticCurveTo(x + w, y, x + w, y + r);
+    shape.lineTo(x + w, y + d - r);
+    shape.quadraticCurveTo(x + w, y + d, x + w - r, y + d);
+    shape.lineTo(x + r, y + d);
+    shape.quadraticCurveTo(x, y + d, x, y + d - r);
+    shape.lineTo(x, y + r);
+    shape.quadraticCurveTo(x, y, x + r, y);
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: h, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, steps: 1,
+    });
+    geo.translate(0, 0, -h / 2);
+    geo.rotateX(-Math.PI / 2); // высота (бывший Z) → Y
+    geo.translate(0, h / 2, 0); // донашиваем до низа в y=0
+    geo.computeVertexNormals();
+    return geo;
   }
 
   cellPos(x, y, lift = 0) {
@@ -894,8 +1068,19 @@ export class BoardView {
     this.syncCamera();
   }
 
+  _isObjectTile(t) {
+    const id = t?.tile?.id;
+    return id === TILES.BUSH.id || id === TILES.CRATE.id || id === TILES.BARREL.id ||
+      id === TILES.CRYSTAL.id || id === TILES.WATER.id || id === TILES.OIL.id;
+  }
+
   _cellSig(x, y) {
     const t = this.world.get(x, y);
+    // Объектные клетки (куст, ящик, бочка, кристалл, вода, нефть) рисуются
+    // как ровное основание — сам объект выставляется отдельной сеткой.
+    if (t && !t.destroyed && this._isObjectTile(t)) {
+      return { h: FLOOR_TOP_M, color: TILES.FLOOR.color, key: `${FLOOR_TOP_M}|${TILES.FLOOR.color}` };
+    }
     const h = tileHeight(t);
     const color = t?.destroyed ? TILES.FLOOR.color : (t?.tile?.color || '#5d6b47');
     return { h, color, key: `${h}|${color}` };
@@ -989,6 +1174,209 @@ export class BoardView {
       }
     }
     this._rebuildCastleWalls();
+    this._rebuildObjects();
+  }
+
+  // ---- Объекты поля: текстурные меши с плавной геометрией ----
+  _rebuildObjects() {
+    if (!this.world) return;
+    const w = this.world.w;
+    const h = this.world.h;
+    // Сборка ключей текущих объектных клеток
+    const wanted = new Map();
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const t = this.world.get(x, y);
+        if (t && !t.destroyed && this._isObjectTile(t)) {
+          wanted.set(`${x},${y}`, { x, y, t });
+        }
+      }
+    }
+    // Удалённые объекты
+    for (const [key, mesh] of this._objMeshes) {
+      if (!wanted.has(key)) {
+        this._objects.remove(mesh);
+        mesh.traverse((o) => {
+          if (o.isMesh) {
+            o.geometry?.dispose?.();
+            if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
+            else o.material?.dispose?.();
+          }
+        });
+        this._objMeshes.delete(key);
+      }
+    }
+    // Создание/обновление
+    for (const [key, item] of wanted) {
+      let mesh = this._objMeshes.get(key);
+      if (mesh) continue; // объект уже есть
+      mesh = this._makeObjectMesh(item.t, item.x, item.y);
+      if (mesh) {
+        this._objects.add(mesh);
+        this._objMeshes.set(key, mesh);
+      }
+    }
+    // Пересобираем список водных мешайбов (удалённые клетки не остаются статичными).
+    this._waterMeshes.length = 0;
+    for (const mesh of this._objMeshes.values()) {
+      if (mesh.userData.obj === 'water') this._waterMeshes.push(mesh);
+    }
+  }
+
+  _makeObjectMesh(t, x, y) {
+    const id = t.tile.id;
+    const pos = this.cellPos(x, y, 0);
+    if (id === TILES.BUSH.id) return this._makeBush(pos, t);
+    if (id === TILES.CRATE.id) return this._makeCrate(pos, t);
+    if (id === TILES.BARREL.id) return this._makeBarrel(pos, t);
+    if (id === TILES.CRYSTAL.id) return this._makeCrystal(pos, t);
+    if (id === TILES.WATER.id) return this._makeWaterTile(pos, t);
+    if (id === TILES.OIL.id) return this._makeOilTile(pos, t);
+    return null;
+  }
+
+  // Куст: куча сфер-листьёв с текстурой листва (не куб, а плавные объёмы).
+  _makeBush(pos, t) {
+    const group = new THREE.Group();
+    const foliage = this._makeFoliageTexture();
+    const baseMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: foliage || undefined,
+      emissive: 0x14230c, emissiveIntensity: 0.2,
+    });
+    const leafMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: foliage || undefined,
+      emissive: 0x1a2e0e, emissiveIntensity: 0.25,
+    });
+    // 3–5 сфер, слегка чередуясь — плавная кустовая форма.
+    const blobs = [
+      [0.0, 0.42, 0.0, 0.46],
+      [0.24, 0.5, 0.1, 0.34],
+      [-0.24, 0.5, -0.1, 0.34],
+      [0.1, 0.66, -0.18, 0.28],
+      [-0.12, 0.66, 0.16, 0.28],
+    ];
+    blobs.forEach(([bx, by, bz, br], i) => {
+      const m = i === 0 ? baseMat : leafMat;
+      const s = new THREE.Mesh(this._geos.sphere, m);
+      s.position.set(bx, by, bz);
+      s.scale.set(br, br * 0.85, br);
+      s.rotation.y = i * 0.9;
+      group.add(s);
+    });
+    // тонкий стебель/корень
+    const stem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.06, 0.3, 6),
+      new THREE.MeshLambertMaterial({ color: 0x4a3a22 }),
+    );
+    stem.position.y = 0.15;
+    group.add(stem);
+    group.position.copy(pos);
+    group.userData.obj = 'bush';
+    return group;
+  }
+
+  // Ящик: плавный плавучий ящик (закруглённые углы) с текстурой дерева.
+  _makeCrate(pos, t) {
+    const topM = t.tile.topM || TILE_TOPS.CRATE;
+    const geo = this._makeCrateGeometry(0.86, topM, 0.86, 0.06);
+    const wood = this._makeWoodTexture();
+    const mat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: wood || undefined,
+      emissive: 0x2a1a08, emissiveIntensity: 0.15,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.position.y = 0.05; // на уровне пола
+    mesh.userData.obj = 'crate';
+    // Деревянная стяжка-обод (прочность/декор) — локальная позиция.
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(0.88, 0.05, 0.88),
+      new THREE.MeshLambertMaterial({ color: 0x4a3018 }),
+    );
+    band.position.set(0, topM * 0.5, 0);
+    mesh.add(band);
+    return mesh;
+  }
+
+  // Бочка: цилиндр с деревом и металлическими обручами.
+  _makeBarrel(pos, t) {
+    const topM = t.tile.topM || TILE_TOPS.BARREL;
+    const geo = new THREE.CylinderGeometry(0.34, 0.38, topM, 14, 1);
+    const wood = this._makeWoodTexture();
+    const mat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: wood || undefined,
+      emissive: 0x241408, emissiveIntensity: 0.12,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.position.y = 0.05 + topM / 2;
+    mesh.userData.obj = 'barrel';
+    const metalMat = new THREE.MeshLambertMaterial({ color: 0x6a6a72, emissive: 0x222228, emissiveIntensity: 0.3 });
+    for (const by of [-0.35, 0, 0.35]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.022, 6, 14), metalMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = by;
+      mesh.add(ring);
+    }
+    return mesh;
+  }
+
+  // Кристалл: вытянутый октаэдр с магическим блеском.
+  _makeCrystal(pos, t) {
+    const topM = t.tile.topM || TILE_TOPS.CRYSTAL;
+    const group = new THREE.Group();
+    const geo = new THREE.OctahedronGeometry(0.32, 0);
+    const mat = new THREE.MeshLambertMaterial({
+      color: 0xb9a3ff, emissive: 0x6a4cc4, emissiveIntensity: 0.55,
+      transparent: true, opacity: 0.85,
+    });
+    const main = new THREE.Mesh(geo, mat);
+    main.scale.set(0.7, topM / 0.64, 0.7);
+    main.position.y = topM / 2 + 0.05;
+    group.add(main);
+    // Вспомогательный кристалл
+    const small = new THREE.Mesh(geo, mat);
+    small.scale.set(0.4, 0.55, 0.4);
+    small.position.set(0.2, 0.3 + 0.05, 0.1);
+    small.rotation.z = 0.3;
+    group.add(small);
+    group.position.copy(pos);
+    group.userData.obj = 'crystal';
+    return group;
+  }
+
+  // Вода (клетка): плоскость с подструктурой и водной текстурой, лёгкая волна.
+  _makeWaterTile(pos, t) {
+    const geo = new THREE.PlaneGeometry(0.94, 0.94, 8, 8);
+    geo.rotateX(-Math.PI / 2);
+    const waterTex = this._makeWaterTexture();
+    const mat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: waterTex, transparent: true, opacity: 0.82,
+      emissive: 0x184a6a, emissiveIntensity: 0.25,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.position.y = 0.07;
+    mesh.userData.obj = 'water';
+    mesh.userData.basePos = geo.attributes.position.array.slice(0);
+    this._waterMeshes.push(mesh);
+    return mesh;
+  }
+
+  // Нефть (клетка): плоская тёмная поверхность с радужным блеском.
+  _makeOilTile(pos, t) {
+    const geo = new THREE.CircleGeometry(0.46, 18);
+    geo.rotateX(-Math.PI / 2);
+    const oilTex = this._makeOilTexture();
+    const mat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: oilTex || undefined, transparent: true, opacity: 0.92,
+      emissive: 0x0a0a12, emissiveIntensity: 0.3,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.position.y = 0.065;
+    mesh.userData.obj = 'oil';
+    return mesh;
   }
 
   // Декор замка на каменных стенах: зубцы (мерлоны) и угловые башни с факелами
@@ -1228,6 +1616,23 @@ export class BoardView {
     if (this._textures.water) {
       this._textures.water.offset.x = (time * 0.015) % 1;
       this._textures.water.offset.y = (time * 0.008) % 1;
+    }
+    // Волна на водных клетках: плавная геометрия, а не плоская плита.
+    if (this._waterMeshes.length) {
+      for (const m of this._waterMeshes) {
+        const geo = m.geometry;
+        const arr = geo.attributes.position.array;
+        const base = m.userData.basePos;
+        const cx = m.position.x, cz = m.position.z;
+        for (let i = 0; i < arr.length; i += 3) {
+          const dx = base[i] + cx;
+          const dz = base[i + 2] + cz;
+          arr[i + 1] = base[i + 1] + Math.sin(time * 2.2 + dx * 3 + dz * 3) * 0.025
+            + Math.sin(time * 1.4 + dx * 5 - dz * 4) * 0.012;
+        }
+        geo.attributes.position.needsUpdate = true;
+        geo.computeVertexNormals();
+      }
     }
     if (this._skyMat && state.weather) {
       const tint = {
