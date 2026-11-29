@@ -146,6 +146,40 @@ export class World {
     tile.field = field;
   }
 
+  /** Сдвигает ящик/бочку/куст на до `steps` клеток по направлению (телекинез). */
+  pushDestructible(x, y, dx, dy, steps = 1) {
+    const src = this.get(x, y);
+    if (!src || !src.tile?.solid || !src.tile?.destructible) return null;
+    if (!dx && !dy) return null;
+    let cx = x; let cy = y;
+    let moved = 0;
+    for (let i = 0; i < steps; i++) {
+      const nx = cx + dx; const ny = cy + dy;
+      if (!this.canWalk(nx, ny) || this.actorAt(nx, ny)) break;
+      if (!this._relocateDestructible(cx, cy, nx, ny)) break;
+      cx = nx; cy = ny;
+      moved += 1;
+    }
+    return moved > 0 ? { from: { x, y }, to: { x: cx, y: cy }, steps: moved } : null;
+  }
+
+  _relocateDestructible(fx, fy, tx, ty) {
+    const from = this.get(fx, fy);
+    const to = this.get(tx, ty);
+    if (!from || !to || !from.tile?.destructible) return false;
+    if (!this.canWalk(tx, ty) || this.actorAt(tx, ty)) return false;
+    const snap = { id: from.id, tile: from.tile, hp: from.hp, field: from.field };
+    from.id = TILES.FLOOR.id;
+    from.tile = TILES.FLOOR;
+    from.hp = 0;
+    from.field = null;
+    to.id = snap.id;
+    to.tile = snap.tile;
+    to.hp = snap.hp;
+    to.field = snap.field;
+    return true;
+  }
+
   // Повреждение разрушаемой клетки (ящик/бочка/мост). При нуле HP — превращается в землю.
   damageTile(x, y, amount) {
     const t = this.get(x, y);

@@ -165,6 +165,25 @@ console.log('6) applySpellToTile');
   const r2 = applySpellToTile(ctx, SPELLS.createWater, t2, null, 1);
   check('createWater создаёт поле water', t2.field?.el === 'water');
   check('результат field new', r2.field?.new === true);
+  // телекинез: толчок от кастера, не (0,0) на цели
+  h.x = 4; h.y = 5;
+  const foe = createCreature('goblin', 6, 5); foe.world = w; w.addActor(foe);
+  const tk = applySpellToTile(
+    { ...ctx, origin: { x: h.x, y: h.y }, originFacing: 2 },
+    SPELLS.telekinesis, w.get(6, 5), null, 0,
+  );
+  check('телекинез сдвигает врага', foe.x === 8 && foe.y === 5);
+  check('телекинез pushed', tk.pushed.length === 1);
+  const crateCell = w.get(10, 5);
+  crateCell.id = TILES.CRATE.id;
+  crateCell.tile = TILES.CRATE;
+  crateCell.hp = TILES.CRATE.hp;
+  const tk2 = applySpellToTile(
+    { ...ctx, origin: { x: 9, y: 5 }, originFacing: 2 },
+    SPELLS.telekinesis, crateCell, null, 0,
+  );
+  check('телекинез сдвигает ящик', w.get(10, 5).tile === TILES.FLOOR && w.get(12, 5).tile === TILES.CRATE);
+  check('телекинез pushedTile', !!tk2.pushedTile);
 }
 
 // ---- 7) DM-протокол: scriptedRound + voice hints ----

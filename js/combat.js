@@ -530,7 +530,11 @@ export class Combat {
       if (!t) continue;
       if (spell.shape === 'line' && t.field?.obscure && !spell.pierceObscure) break;
       const res = applySpellToTile(
-        { world: this.world, combat: this, origin: { x: actor.x, y: actor.y } },
+        {
+          world: this.world, combat: this,
+          origin: { x: actor.x, y: actor.y },
+          originFacing: actor.facing,
+        },
         spell, t, t.field, spell.power,
         { allowCombo: !comboUsed }
       );

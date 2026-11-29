@@ -199,6 +199,25 @@ function chainLightning(ctx, x, y, count, power) {
 function dxSign(v) { return v > 0 ? 1 : v < 0 ? -1 : 0; }
 function dySign(v) { return v > 0 ? 1 : v < 0 ? -1 : 0; }
 
+const FACING_DIRS = [
+  [0, -1], [1, -1], [1, 0], [1, 1],
+  [0, 1], [-1, 1], [-1, 0], [-1, -1],
+];
+
+/** Направление толчка от кастера к целевой клетке (не от клетки к актёру на ней). */
+function pushDirection(ctx, tile) {
+  const ox = ctx.origin?.x ?? tile.x;
+  const oy = ctx.origin?.y ?? tile.y;
+  let dx = dxSign(tile.x - ox);
+  let dy = dySign(tile.y - oy);
+  if (dx === 0 && dy === 0 && ctx.originFacing != null) {
+    const f = ((ctx.originFacing % 8) + 8) % 8;
+    [dx, dy] = FACING_DIRS[f] || [0, 1];
+  }
+  if (dx === 0 && dy === 0) dy = 1;
+  return { dx, dy };
+}
+
 // ---- Наложение заклинания на клетку -------------------------
 // spell: объект из SPELLS, tile: клетка, field: существующее поле на клетке
 export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
@@ -262,9 +281,15 @@ export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
   // 4) Специфические эффекты заклинаний
   if (spell.push) {
     const isOrigin = (a) => ctx.origin && a.x === ctx.origin.x && a.y === ctx.origin.y;
+    const { dx, dy } = pushDirection(ctx, tile);
+    const steps = spell.pushForce ?? 1;
     for (const a of world.actorsAt(tile.x, tile.y)) {
-      if (!a.isDead && !isOrigin(a)) a.knockback(dxSign(a.x - tile.x), dySign(a.y - tile.y), spell.pushForce ?? 1);
-      result.pushed.push(a);
+      if (a.isDead || isOrigin(a)) continue;
+      if (a.knockback(dx, dy, steps)) result.pushed.push(a);
+    }
+    if (tile.tile?.solid && tile.tile?.destructible) {
+      const moved = world.pushDestructible(tile.x, tile.y, dx, dy, steps);
+      if (moved) result.pushedTile = moved;
     }
   }
 
