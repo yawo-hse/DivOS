@@ -2,6 +2,7 @@
 // DivOS — мир: карта, клетки, поля, геометрия, поиск пути
 // =============================================================
 import { MAP_W, MAP_H, TILES } from './config.js';
+import { applyStatus } from './physics.js';
 
 export class World {
   constructor(map) {
@@ -239,6 +240,20 @@ export class World {
           if (t.field.turns <= 0) { t.field = null; decayed.push(t); }
         }
         if (t.flash > 0) t.flash -= 0.05;
+      }
+    }
+    // Поле действует сам по себе: урон/DoT для актёров, стоящих на огне/яде
+    for (const a of this.actors) {
+      if (a.isDead) continue;
+      const t = this.get(a.x, a.y);
+      const f = t?.field;
+      if (!f) continue;
+      if (f.el === 'fire' || f.el === 'lava') {
+        const dmg = Math.max(1, Math.round(2 * (a.armor ? 0.5 : 1)));
+        a.takeDamage(dmg, { el: 'fire', source: 'field', name: 'Горящее поле' });
+        if (!a.isDead) applyStatus?.(a, 'burn', 1, 1);
+      } else if (f.el === 'poison') {
+        applyStatus?.(a, 'poison', 1, 1);
       }
     }
     return decayed;

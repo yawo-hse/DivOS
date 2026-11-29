@@ -338,6 +338,18 @@ if (freeTarget) {
   console.log('Линия через Пар:', comboLog ? 'комбо сработал, обзор режет ✔' : 'НЕ ТАК');
 }
 
+// 23) Поле действует сам по себе при тикете (DoT)
+{
+  const w14 = new World(STARTER_MAP);
+  const c14 = new Combat(w14, ui);
+  const h14 = createHero('warrior', 10, 12); h14.world = w14; w14.addActor(h14);
+  w14.setField(w14.get(5, 5), { el: 'fire', turns: 3, power: 1 });
+  h14.x = 5; h14.y = 5;
+  const hp0 = h14.hp;
+  w14.tickFields();
+  console.log('Тик на огне:', `HP ${hp0} → ${h14.hp}`, h14.hp < hp0 ? '✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {

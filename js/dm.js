@@ -107,7 +107,7 @@ export class DM {
 Где voice — какую озвучку озвучить реплику (round* для начала раунда, combo — комбинация, explosion — взрыв, victory/defeat — конец, talk* — общая речь, intro — введение).`;
     const user = playerText
       ? `Героя интересует: "${playerText}". Ответь как Мастер и, если уместно, выдай JSON с narration/actions/event.`
-      : `Гонаров раунд ${state.turn}. Героем только что были завершены свои действия. Опиши произошедшее и выдай JSON с narration/actions/event.`;
+      : `Прошедший раунд ${state.turn}. Героем только что были завершены свои действия. Опиши произошедшее и выдай JSON с narration/actions/event.`;
     return [
       { role: 'system', content: sys },
       ...this.history.slice(-this.maxHistory),
