@@ -1392,6 +1392,9 @@ export class BoardView {
   _makeHeroGltfActor(a) {
     const group = new THREE.Group();
     const model = cloneHeroScene(this._heroGltf);
+    model.traverse((o) => {
+      if (o.isCamera || o.isLight) o.visible = false;
+    });
     const height = actorHeightM(a);
     model.scale.setScalar(height / HERO_GLB_HEIGHT_M);
     model.rotation.y = HERO_MODEL_YAW;
@@ -1409,9 +1412,22 @@ export class BoardView {
     };
     const actions = {};
     for (const [key, clip] of Object.entries(clips)) {
-      if (clip) actions[key] = mixer.clipAction(clip);
+      if (!clip) continue;
+      const action = mixer.clipAction(clip);
+      if (key === 'attack') {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      } else {
+        action.setLoop(THREE.LoopRepeat, Infinity);
+      }
+      actions[key] = action;
     }
     if (actions.idle) actions.idle.play();
+    if (typeof console !== 'undefined' && console.debug) {
+      console.debug('Hero clips:', Object.fromEntries(
+        Object.entries(actions).map(([k, a]) => [k, a.getClip().name]),
+      ));
+    }
 
     const box = new THREE.Box3().setFromObject(model);
     const barY = box.max.y + height * 0.04;
@@ -1456,7 +1472,7 @@ export class BoardView {
       group.userData.attackUntil = 0;
     }
     let next = walking ? 'walk' : 'idle';
-    if (act > 0.4 && animActions.attack) next = 'attack';
+    if (!walking && act > 0.45 && animActions.attack) next = 'attack';
     if (!animActions[next]) return;
     const { animState } = group.userData;
     if (next === animState) return;

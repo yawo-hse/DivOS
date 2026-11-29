@@ -139,7 +139,7 @@
 
 ## Картинка
 
-**Герой (glTF):** по умолчанию примитив (`HERO_GLB_PATH = null` в `js/heroModel.js`). Библиотека: `assets/characters/kaykit/`, `assets/characters/vuena/`. Подключение — путь в `HERO_GLB_PATH`, клипы в `HERO_ANIM_NAMES`, `AnimationMixer` в `view3d.js`.
+**Герой (glTF):** OGA Knight — `assets/characters/oga-knight/knight.gltf` (+ `.bin`, `.png`). Настройка в `js/heroModel.js` (`HERO_GLB_PATH`, `HERO_ANIM_NAMES`), `AnimationMixer` в `view3d.js`. Альтернативы: `kaykit/`, `vuena/`.
 
 `UI.render` раз в кадр отдаёт в `view.sync` актёров, подсветку (`moveTiles`, `spellTiles`, `aoeTiles`), эффекты, погоду. В `sync` передаётся `dt` для миксера. Подсветка шага рисуется на `meshTop` клетки, поэтому зелёный маркер на ящике ляжет на крышку, как только клетка попадёт в `moveTiles`.
 
