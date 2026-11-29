@@ -13,6 +13,7 @@ export class Combat {
     this.busy = false; // блокируем ввод, пока идёт анимация/ход ИИ
     this.log = [];
     this.over = false;
+    this.outcome = null;
     this.audio = null; // звуковой engine (AudioEngine)
   }
 
@@ -44,6 +45,7 @@ export class Combat {
         actor.skipTurn = true;
       }
     });
+    this.resolveDeaths(null);
   }
 
   // ---- Выбор заклинания -------------------------------
@@ -105,6 +107,7 @@ export class Combat {
     this.ui?.flashActor(target, 'physical');
     this.addLog(`${actor.name} бьёт ${target.name} — ${dmg}`, target.isDead ? 'kill' : 'hit');
     this.spendAp(actor, 1);
+    this.resolveDeaths(actor);
     this.afterAction(actor);
   }
 
@@ -120,6 +123,8 @@ export class Combat {
     this.spendAp(actor, 1);
     this.addLog(`${actor.name} перемещается`, 'move');
     this._applyFieldEffect(actor, this.world.get(x, y));
+    this.resolveDeaths(null);
+    if (actor.isDead || this.over) return;
     // Логика уже на новой клетке, спрайт догоняет по пути.
     this.busy = true;
     setTimeout(() => {
@@ -209,25 +214,40 @@ export class Combat {
     }
   }
 
-  // ---- Смерть врага, опыт и побочные эффекты ----------
+  // ---- Смерть, опыт и исход боя --------------------------
   resolveDeaths(killer) {
+    if (!this.world) return;
+    let enemyDied = false;
     for (const a of this.world.actors.filter((x) => x.justDied)) {
       a.justDied = false;
-      if (killer && !killer.isPlayer) {
-        // враг убил врага — опыт не даётся
-      } else if (killer) {
-        const xp = a.templateData?.xp ?? 10;
-        const leveled = killer.gainXp(xp);
-        if (leveled) this.audio?.sfx('levelup');
-        this.addLog(`${killer.name} получает ${xp} опыта за ${a.name}`, 'xp');
+      if (!a.isPlayer) {
+        enemyDied = true;
+        if (killer && killer.isPlayer && !killer.isDead) {
+          const xp = a.templateData?.xp ?? 10;
+          const leveled = killer.gainXp(xp);
+          if (leveled) this.audio?.sfx('levelup');
+          this.addLog(`${killer.name} получает ${xp} опыта за ${a.name}`, 'xp');
+        }
+        this.audio?.sfx('death');
+        this.onEnemyDeath(a);
+        this.ui?.onActorDeath?.(a);
       }
-      this.audio?.sfx('death');
-      this.onEnemyDeath(a);
-      this.ui?.onActorDeath?.(a);
       this.world.removeActor(a);
     }
-    const player = this.world.actors.find((a) => a.isPlayer);
-    if (!player || player.isDead) this.over = true;
+    this._syncOutcome(enemyDied);
+  }
+
+  _syncOutcome(enemyDied) {
+    if (this.over || !this.world) return;
+    const player = this.world.actors.find((a) => a.isPlayer && !a.isDead);
+    if (!player) {
+      this.over = true;
+      this.outcome = 'defeat';
+    } else if (enemyDied && !this.world.actors.some((a) => !a.isPlayer && !a.isDead)) {
+      this.over = true;
+      this.outcome = 'victory';
+    }
+    if (this.over) this.onOutcome?.(this.outcome);
   }
 
   onEnemyDeath(a) {
