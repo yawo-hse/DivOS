@@ -214,11 +214,19 @@ class Game {
     document.getElementById('settingsModal').addEventListener('click', (e) => {
       if (e.target.id === 'settingsModal') document.getElementById('settingsModal').classList.remove('show');
     });
+    document.getElementById('helpModal').addEventListener('click', (e) => {
+      if (e.target.id === 'helpModal') document.getElementById('helpModal').classList.remove('show');
+    });
 
     window.addEventListener('keydown', (e) => {
       const tag = e.target?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
       if (e.key === 'Escape') {
+        const openModal = document.querySelector('#settingsModal.show, #helpModal.show');
+        if (openModal) {
+          openModal.classList.remove('show');
+          return;
+        }
         this.combat.cancelSpell();
         return;
       }

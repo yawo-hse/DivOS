@@ -588,5 +588,79 @@ console.log('12) God-mode и урон полю');
   }
 }
 
+// ---- 13) DoT-смерть, godMode от тиков, счётчик DM и оптимизация sync ----
+console.log('13) Регрессионные проверки');
+{
+  // DoT в startTurn убивает врага через takeDamage/die и объявляет победу
+  {
+    const w = new World(STARTER_MAP);
+    const c = new Combat(w, ui);
+    const hero = createHero('warrior', 10, 12);
+    const foe = createCreature('goblin', 5, 5);
+    hero.world = w;
+    foe.world = w;
+    w.addActor(hero);
+    w.addActor(foe);
+    foe.hp = 1;
+    applyStatus(foe, 'burn', 1, 2);
+    c.startTurn(foe);
+    check('DoT убивает врага через die()', foe.isDead === true && foe.hp === 0);
+    check('DoT-смерть убирает врага и даёт победу', !w.actors.includes(foe) && c.over && c.outcome === 'victory');
+  }
+
+  // godMode защищает от тиков burn/poison
+  {
+    const hero = createHero('mage', 10, 12);
+    hero.godMode = true;
+    applyStatus(hero, 'burn', 1, 2);
+    applyStatus(hero, 'poison', 1, 2);
+    const ticks = tickStatuses(hero, 1);
+    check('godMode блокирует DoT-тики', hero.hp === hero.maxHp && hero.isDead === false && ticks.length === 0);
+  }
+
+  // DM.runRound возвращает числовые executed и skipped
+  {
+    const w = new World(STARTER_MAP);
+    const c = new Combat(w, ui);
+    const hero = createHero('mage', 10, 12);
+    const foe = createCreature('goblin', 5, 4);
+    hero.world = w;
+    foe.world = w;
+    w.addActor(hero);
+    w.addActor(foe);
+    const dm = new DM(w, c, ui);
+    dm.setConfig({ enabled: true });
+    dm.ping = async () => true;
+    dm.callLLM = async () => JSON.stringify({
+      narration: 'Гоблин шагает вперёд.',
+      actions: [
+        { who: foe.id, type: 'move', x: 6, y: 4 },
+        { who: 999999, type: 'wait' },
+      ],
+      event: { type: 'none' },
+      voice: 'round1',
+    });
+    const res = await dm.runRound(hero);
+    check('DM.runRound возвращает executed = 1', res.executed === 1);
+    check('DM.runRound возвращает skipped = 1', res.skipped === 1);
+  }
+
+  // BoardView.sync вызывает _rebuildSlabs один раз за кадр, а не на каждый тайл
+  {
+    const { UI } = await import('../js/ui.js');
+    const canvas = {
+      clientWidth: 500, clientHeight: 400, style: {},
+      getContext: () => ({ setTransform() {} }),
+    };
+    const u = new UI(canvas, {}, { getPlayer: () => null });
+    u.setWorld(new World(STARTER_MAP));
+    let rebuilds = 0;
+    const orig = u.view._rebuildSlabs.bind(u.view);
+    u.view._rebuildSlabs = () => { rebuilds++; return orig(); };
+    u.render();
+    check('BoardView.sync перестраивает слабы ровно 1 раз за кадр', rebuilds === 1);
+  }
+}
+
 console.log(failed === 0 ? '\nТЕСТЫ МЕХАНИК ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);

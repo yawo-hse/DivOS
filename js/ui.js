@@ -322,8 +322,9 @@ export class UI {
   drawFields() {
     if (!this.world) return;
     if (this.view.world !== this.world) this.view.setWorld(this.world);
+    this.view._rebuildSlabs();
     for (let y = 0; y < this.world.h; y++) {
-      for (let x = 0; x < this.world.w; x++) this.view._ensureTile(x, y);
+      for (let x = 0; x < this.world.w; x++) this.view._ensureTile(x, y, false);
     }
   }
 

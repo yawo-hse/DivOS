@@ -192,8 +192,8 @@ export class DM {
           return {
             narration: parsed.narration,
             source: 'llm',
-            executed: executed.length,
-            skipped: parsed.actions.length - executed.length,
+            executed,
+            skipped: parsed.actions.length - executed,
             voice: this._pickVoice(parsed),
           };
         }

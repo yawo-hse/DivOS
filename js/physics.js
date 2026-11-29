@@ -30,10 +30,16 @@ export function tickStatuses(actor, dt = 1) {
     if (!st) continue;
     if (st.tick) {
       const dmg = Math.max(1, Math.round(actor.maxHp * st.dmg * actor.statusPower(key)));
-      actor.hp -= dmg;
-      out.push({ actor, dmg, el: st.el, kind: 'tick', name: st.name });
+      if (typeof actor.takeDamage === 'function') {
+        actor.takeDamage(dmg, { el: st.el, source: 'status', name: st.name });
+      } else {
+        actor.hp = Math.max(0, actor.hp - dmg);
+      }
+      if (!actor.godMode) {
+        out.push({ actor, dmg, el: st.el, kind: 'tick', name: st.name });
+      }
     }
-    if (actor.hp <= 0) break;
+    if (actor.isDead || actor.hp <= 0) break;
   }
   return out;
 }

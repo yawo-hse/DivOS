@@ -543,8 +543,8 @@ export class BoardView {
     }
   }
 
-  _ensureTile(x, y) {
-    this._rebuildSlabs();
+  _ensureTile(x, y, rebuildSlabs = true) {
+    if (rebuildSlabs) this._rebuildSlabs();
     const t = this.world.get(x, y);
     this._syncField(x, y, t, tileHeight(t));
   }
@@ -641,8 +641,9 @@ export class BoardView {
   sync(state) {
     if (!this.world) return;
     const time = state.time || 0;
+    this._rebuildSlabs();
     for (let y = 0; y < this.world.h; y++) {
-      for (let x = 0; x < this.world.w; x++) this._ensureTile(x, y);
+      for (let x = 0; x < this.world.w; x++) this._ensureTile(x, y, false);
     }
     this._paintInstances(this._moveInst, state.moveTiles || [], 0.05, '#5dff9a');
     this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
