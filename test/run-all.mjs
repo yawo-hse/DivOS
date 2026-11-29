@@ -9,6 +9,7 @@ const tests = [
   'test/smoke.mjs',
   'test/audio_master.test.mjs',
   'test/mechanics.test.mjs',
+  'test/hero_model.test.mjs',
 ];
 
 let failed = 0;

@@ -1,28 +1,65 @@
-// Герой: glTF/glB с ригом. См. assets/characters/ (oga-knight/, kaykit/, vuena/).
+// =============================================================
+// DivOS — модели героя. Список моделей (glTF/glB) с возможностью выбора.
+// см. assets/characters/ (oga-knight/, kaykit/, vuena/).
+// --------------------------------------------------------------
+// Каждая модель: id, имя для UI, путь, рост в файле (м), visual-scale,
+// скорость walk-клипа, поворот вокруг Y и алиасы анимаций.
+// =============================================================
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import * as SkeletonUtils from './vendor/SkeletonUtils.js';
 
-/** glTF (.gltf+.bin) или .glb; null — примитивный гуманоид. */
-export const HERO_GLB_PATH = 'assets/characters/oga-knight/knight.gltf';
-/** bump ?v= при смене файла — сброс кэша браузера. */
-export const HERO_GLB_URL = HERO_GLB_PATH ? `${HERO_GLB_PATH}?v=1` : null;
-const HERO_GLB_RESOURCE_PATH = HERO_GLB_PATH
-  ? `${HERO_GLB_PATH.replace(/\/[^/]+$/, '/')}`
-  : '';
-/** Рост модели в файле (м), для scale = actorHeightM / HERO_GLB_HEIGHT_M. */
-export const HERO_GLB_HEIGHT_M = 1.75;
-/** Доп. множитель визуального масштаба (0.92–1 = чуть меньше логического роста). */
-export const HERO_GLB_SCALE = 0.94;
-/** Ускорение клипа Walk относительно длительности шага (MOVE_MS_PER_CELL). */
-export const HERO_WALK_ANIM_SPEED = 1.55;
-/** Доп. поворот модели вокруг Y (радианы), если «идёт боком». */
-export const HERO_MODEL_YAW = 0;
-
+/** Алиасы анимаций по умолчанию (case-insensitive, частичное совпадение).
+ *  Покрывают все три модели: oga-knight (Idle/Walk/Attack),
+ *  kaykit (Idle/Walking_A/Hit_A), vuena (idle/walk/punch). */
 export const HERO_ANIM_NAMES = {
-  idle: ['Idle', 'idle', 'Idle_A', '2H_Melee_Idle'],
-  walk: ['Walk', 'walk', 'Walking_A', 'Walking_B'],
-  attack: ['Attack', 'Hit_A', 'Hit', 'Punch'],
+  idle: ['Idle', 'idle', 'Idle_A', '2H_Melee_Idle', 'Unarmed_Idle'],
+  walk: ['Walk', 'walk', 'Walking_A', 'Walking_B', 'Running_A'],
+  attack: ['Attack', 'Hit_A', 'Hit', 'Punch', '1H_Melee_Attack_Chop'],
 };
+
+/** Доступные модели героя. Первая — текущая («тактический рыцарь»). */
+export const HERO_MODELS = [
+  {
+    id: 'oga-knight',
+    name: 'Тактик-рыцарь',
+    desc: 'OpenGameArt «Animated Knight» — классический рыцарь с копьём.',
+    path: 'assets/characters/oga-knight/knight.gltf',
+    heightM: 1.75,
+    scale: 0.94,
+    walkSpeed: 1.55,
+    yaw: 0,
+  },
+  {
+    id: 'kaykit',
+    name: 'Кай-рыцарь',
+    desc: 'KayKit Adventurers (CC0) — объёмный рыцарь с богатой анимацией.',
+    path: 'assets/characters/kaykit/knight.glb',
+    heightM: 1.8,
+    scale: 0.94,
+    walkSpeed: 1.55,
+    yaw: 0,
+  },
+  {
+    id: 'vuena',
+    name: 'Блоковый герой',
+    desc: 'Vuena Free Low-Poly Characters (CC0) — стилизованный герой.',
+    path: 'assets/characters/vuena/blocky_01_hero.glb',
+    heightM: 1.7,
+    scale: 0.94,
+    walkSpeed: 1.55,
+    yaw: 0,
+  },
+];
+
+/** Модель по умолчанию (тактический рыцарь). */
+export const HERO_DEFAULT_MODEL = 'oga-knight';
+
+/** Версия для сброса кэша браузера (?v=). */
+const GLB_VERSION = '1';
+
+export function getHeroModel(id) {
+  return HERO_MODELS.find((m) => m.id === id) || HERO_MODELS[0];
+}
 
 const HERO_GLB_MIN_BYTES = 50_000;
 
@@ -45,51 +82,66 @@ function assertGlbComplete(buf) {
   }
 }
 
-let _template = null;
-let _loadPromise = null;
+/** Кэш шаблонов по id: { scene, animations, config }. */
+const _templates = {};
+const _loadPromises = {};
 
-async function loadHeroFile(loader) {
-  if (HERO_GLB_PATH.endsWith('.glb')) {
-    const res = await fetch(HERO_GLB_URL);
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${HERO_GLB_URL}`);
-    const buf = await res.arrayBuffer();
-    assertGlbComplete(buf);
-    return loader.parseAsync(buf, HERO_GLB_RESOURCE_PATH);
-  }
-  // .gltf: JSON + knight.bin + knight.png — GLTFLoader сам догружает соседние файлы.
-  return loader.loadAsync(HERO_GLB_URL);
+function resourcePathFor(path) {
+  return path.replace(/\/[^/]+$/, '/');
 }
 
-export function loadHeroGltf() {
-  if (!HERO_GLB_PATH || !HERO_GLB_URL) return Promise.resolve(null);
-  if (_template) return Promise.resolve(_template);
-  if (_loadPromise) return _loadPromise;
+async function loadHeroFile(loader, model) {
+  const url = `${model.path}?v=${GLB_VERSION}`;
+  if (model.path.endsWith('.glb')) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    const buf = await res.arrayBuffer();
+    assertGlbComplete(buf);
+    return loader.parseAsync(buf, resourcePathFor(model.path));
+  }
+  // .gltf: JSON + knight.bin + knight.png — GLTFLoader сам догружает соседние файлы.
+  return loader.loadAsync(url);
+}
+
+/** Загружает (с кэшированием) шаблон модели героя.
+ *  Возвращает { scene, animations, config } или null при ошибке. */
+export function loadHeroGltf(modelId = HERO_DEFAULT_MODEL) {
+  const model = getHeroModel(modelId);
+  if (!model?.path) return Promise.resolve(null);
+  if (_templates[model.id]) return Promise.resolve(_templates[model.id]);
+  if (_loadPromises[model.id]) return _loadPromises[model.id];
   if (typeof fetch === 'undefined') return Promise.resolve(null);
   const loader = new GLTFLoader();
-  _loadPromise = loadHeroFile(loader)
+  _loadPromises[model.id] = loadHeroFile(loader, model)
     .then((gltf) => {
-      _template = { scene: gltf.scene, animations: gltf.animations || [] };
+      const template = {
+        scene: gltf.scene,
+        animations: gltf.animations || [],
+        config: model,
+      };
+      _templates[model.id] = template;
       console.info(
-        `Hero glTF OK (${_template.animations.length} clips): ${HERO_GLB_PATH}`,
+        `Hero glTF OK [${model.id}] (${template.animations.length} clips): ${model.path}`,
       );
-      return _template;
+      return template;
     })
     .catch((err) => {
       console.warn(
-        'Hero glTF not loaded, fallback to primitives:',
+        `Hero glTF [${model.id}] not loaded, fallback to primitives:`,
         err?.message || err,
-        `(запрос: ${HERO_GLB_URL})`,
       );
-      _loadPromise = null;
+      _loadPromises[model.id] = null;
       return null;
     });
-  return _loadPromise;
+  return _loadPromises[model.id];
 }
 
+/** Клон сцен моделей (сохраняет скелет). */
 export function cloneHeroScene(template) {
   return SkeletonUtils.clone(template.scene);
 }
 
+/** Поиск анимации по списку алиасов (case-insensitive, частичное совпадение). */
 export function findAnimation(animations, nameOrAliases) {
   const names = Array.isArray(nameOrAliases) ? nameOrAliases : [nameOrAliases];
   for (const want of names) {

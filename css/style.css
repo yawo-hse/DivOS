@@ -273,6 +273,7 @@ html, body {
   transition: 0.15s;
 }
 .class-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+.class-card.selected { border-color: var(--accent); background: var(--accent-soft, rgba(96,140,255,0.12)); }
 .cc-name { font-weight: 700; font-size: 15px; margin-bottom: 6px; }
 .cc-desc { font-size: 12px; color: var(--muted); line-height: 1.4; min-height: 50px; }
 .cc-tags { font-size: 11px; color: var(--accent); margin-top: 6px; }

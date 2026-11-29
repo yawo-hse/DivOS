@@ -8,6 +8,7 @@ import { UI } from './ui.js';
 import { SoundEngine } from './sound.js';
 import { createHero, createCreature } from './actors.js';
 import { SPELLS, CLASSES, ELEMENTS, STARTER_MAP } from './config.js';
+import { HERO_MODELS, getHeroModel } from './heroModel.js';
 
 class Game {
   constructor() {
@@ -173,6 +174,7 @@ class Game {
     document.getElementById('btnHelp').onclick = () => this.showHelp();
     document.getElementById('btnMute').onclick = () => this.toggleMute();
     document.getElementById('btnGod').onclick = () => this.toggleGodMode();
+    document.getElementById('btnModel').onclick = () => this.showModelSelect();
     document.getElementById('btnFull').onclick = () => this.toggleFullscreen();
     document.getElementById('btnFullExit').onclick = () => this.toggleFullscreen();
 
@@ -218,12 +220,15 @@ class Game {
     document.getElementById('helpModal').addEventListener('click', (e) => {
       if (e.target.id === 'helpModal') document.getElementById('helpModal').classList.remove('show');
     });
+    document.getElementById('modelModal').addEventListener('click', (e) => {
+      if (e.target.id === 'modelModal') document.getElementById('modelModal').classList.remove('show');
+    });
 
     window.addEventListener('keydown', (e) => {
       const tag = e.target?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
       if (e.key === 'Escape') {
-        const openModal = document.querySelector('#settingsModal.show, #helpModal.show');
+        const openModal = document.querySelector('#settingsModal.show, #helpModal.show, #modelModal.show');
         if (openModal) {
           openModal.classList.remove('show');
           return;
@@ -235,6 +240,7 @@ class Game {
       if (typing) return;
       if (e.key === ' ') { e.preventDefault(); this.rest(); }
       if (e.code === 'KeyG' && !e.repeat) { e.preventDefault(); this.toggleGodMode(); return; }
+      if (e.code === 'KeyM' && !e.repeat) { e.preventDefault(); this.showModelSelect(); return; }
       if (e.code === 'KeyF' && !e.repeat) { e.preventDefault(); this.toggleFullscreen(); return; }
       const n = parseInt(e.key, 10);
       if (n >= 1 && n <= 9) {
@@ -401,6 +407,33 @@ class Game {
   // ---- Модуль настроек -------------------------------
   showSettings() {
     document.getElementById('settingsModal').classList.add('show');
+  }
+
+  // ---- Выбор модели героя -----------------------------
+  showModelSelect() {
+    const grid = document.getElementById('modelGrid');
+    const current = this.ui.view.getHeroModel();
+    grid.innerHTML = '';
+    HERO_MODELS.forEach((m) => {
+      const card = document.createElement('div');
+      card.className = 'class-card' + (m.id === current ? ' selected' : '');
+      card.innerHTML =
+        `<div class="cc-name">${m.name}</div>` +
+        `<div class="cc-desc">${m.desc}</div>` +
+        `<div class="cc-tags">${m.id === current ? 'Текущая модель' : 'Выбрать'}</div>`;
+      card.onclick = () => this.changeHeroModel(m.id);
+      grid.appendChild(card);
+    });
+    document.getElementById('modelModal').classList.add('show');
+  }
+
+  changeHeroModel(modelId) {
+    const model = getHeroModel(modelId);
+    if (!model) { this.ui.toast('Неизвестная модель'); return; }
+    this.ui.view.setHeroModel(modelId);
+    document.getElementById('modelModal').classList.remove('show');
+    this.ui.toast(`Модель: ${model.name}`);
+    this.syncUI();
   }
 
   showHelp() {
