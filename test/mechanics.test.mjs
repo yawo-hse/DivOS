@@ -350,6 +350,71 @@ console.log('9) Камера');
     check('поворот не обнуляет угол наклона', Math.abs(u.view.yawDrag - 0.5) < 0.01);
     check('поворот всё ещё меняет rot', u.view.rot === 1);
   }
+
+  // Регрессионные тесты: в режимах 1-го/3-го лица каст и атака не должны
+  // резко поворачивать камеру (было: castSpell/doAttack меняли actor.facing,
+  // а камера yaw = _facingYaw(who.facing) следовала за этим — рывок ~1.36).
+  {
+    const { Combat } = await import('../js/combat.js');
+    const lookDir = () => {
+      const v = u.view.camera.position.constructor;
+      const f = u.view.camera.getWorldDirection(new v());
+      return { x: f.x, z: f.z };
+    };
+    for (const mode of ['first', 'third']) {
+      const hero = makeHero();
+      hero.ap = 3; hero.mp = 999;
+      const goblin = createCreature('goblin', 15, 12);
+      goblin.world = w; w.addActor(hero); w.addActor(goblin);
+      u.view.follow = hero;
+      u.setCamMode(mode);
+      u.view.yawDrag = 0.2;
+      u.view.syncCamera();
+
+      // каст на восток — раньше менял facing → рывок камеры
+      let b = lookDir();
+      const c = new Combat(w, {
+        setTargeting() {}, refresh() {}, render() {}, renderLog() {},
+        toast() {}, addLog() {}, flashActor() {}, floatDamage() {},
+        flashStatus() {}, flashCombo() {}, castEffect() {}, onActorDeath() {},
+        endPlayerTurn() {},
+        audio: { sfx() {}, spellSfx() {}, voice() {} },
+      });
+      c.selectedSpell = 'fireball';
+      c.handleClick(20, 12);
+      u.refresh(); u.render();
+      let a = lookDir();
+      check(`${mode}: каст не меняет направление камеры`,
+        Math.hypot(a.x - b.x, a.z - b.z) < 0.01);
+      check(`${mode}: каст не меняет actor.facing`, hero.facing === 0);
+
+      // атака — раньше тоже менял facing → рывок
+      b = lookDir();
+      c.doAttack(hero, goblin);
+      u.refresh(); u.render();
+      a = lookDir();
+      check(`${mode}: атака не меняет направление камеры`,
+        Math.hypot(a.x - b.x, a.z - b.z) < 0.01);
+
+      hero.isDead = true; goblin.isDead = true;
+      w.removeActor(hero); w.removeActor(goblin);
+    }
+
+    // конус-заклинание: направление задаётся из (tx,ty), не из actor.facing
+    {
+      const hero = makeHero();
+      w.addActor(hero);
+      const c = new Combat(w, {});
+      const east = c.shapeTiles(hero, SPELLS.flameWall, 20, 12).filter(Boolean);
+      check('конус на восток: направлен на восток',
+        east.length > 0 && east.every((t) => t.x >= hero.x));
+      const north = c.shapeTiles(hero, SPELLS.flameWall, 10, 2).filter(Boolean);
+      check('конус на север: направлен на север',
+        north.length > 0 && north.every((t) => t.y <= hero.y));
+      check('конус не меняет actor.facing', hero.facing === 0);
+      hero.isDead = true; w.removeActor(hero);
+    }
+  }
 }
 
 // ---- 10) Поля стихий своим цветом, зум меняет размер на экране ----

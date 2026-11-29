@@ -102,7 +102,8 @@ export class Combat {
     const dmg = computeDamage(actor.attack + actor.str, 'physical', target, 1);
     target.takeDamage(dmg, { el: 'physical', source: 'attack', name: actor.name });
     this.audio?.sfx('hit');
-    actor.facing = actor.facingTo(target.x, target.y);
+    // Не меняем actor.facing (анимация поворота камеры в 1-м/3-м лице
+    // после удара — тот же рывок, что и после заклинания).
     actor.anim.act = 1;
     this.ui?.flashActor(target, 'physical');
     this.addLog(`${actor.name} бьёт ${target.name} — ${dmg}`, target.isDead ? 'kill' : 'hit');
@@ -158,7 +159,10 @@ export class Combat {
       return;
     }
     actor.mp -= spell.mp;
-    actor.facing = actor.facingTo(tx, ty);
+    // Не меняем actor.facing: в режимах 1-го/3-го лица камера yaw
+    // задаётся через _facingYaw(who.facing), и резкий поворот заклинания
+    // ломает ориентацию. Направление конуса берётся напрямую из (tx,ty)
+    // в shapeTiles, поэтому функциональность заклинаний не страдает.
     actor.anim.act = 1;
     this.audio?.spellSfx(spell);
     this.selectedSpell = null;
@@ -193,7 +197,7 @@ export class Combat {
       case 'point': return [this.world.get(tx, ty)];
       case 'zone': return this.world.tilesInRadius(tx, ty, spell.radius ?? 1);
       case 'line': return this.world.lineTiles(actor.x, actor.y, tx, ty).slice(0, spell.length ?? 99);
-      case 'cone': return this.world.coneTiles(actor.x, actor.y, actor.facing, spell.angle ?? 90, spell.range ?? 4);
+      case 'cone': return this.world.coneTiles(actor.x, actor.y, actor.facingTo(tx, ty), spell.angle ?? 90, spell.range ?? 4);
       default: return [this.world.get(tx, ty)];
     }
   }
