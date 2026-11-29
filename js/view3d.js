@@ -1259,26 +1259,60 @@ export class BoardView {
     const group = new THREE.Group();
     const size = a.size || 0.9;
     group.scale.setScalar(size);
+
+    // Ноги: два цилиндра, чуть уже туловища
+    const legGeo = new THREE.CylinderGeometry(0.08, 0.09, 0.55, 6);
+    const legMat = new THREE.MeshLambertMaterial({ color: 0x2a2a3a });
+    const legL = new THREE.Mesh(legGeo, legMat);
+    legL.position.set(-0.16, 0.275, 0.05);
+    const legR = new THREE.Mesh(legGeo, legMat);
+    legR.position.set(0.16, 0.275, 0.05);
+    group.add(legL, legR);
+
+    // Туловище
     const body = new THREE.Mesh(
       this._geos.body,
       new THREE.MeshLambertMaterial({ color: hexColor(a.color || '#dddddd'), emissive: 0x000000 }),
     );
     body.position.y = 0.64;
+    group.add(body);
+
+    // Руки: тонкие цилиндры по бокам
+    const armGeo = new THREE.CylinderGeometry(0.05, 0.055, 0.5, 6);
+    const armMat = new THREE.MeshLambertMaterial({ color: hexColor(a.color || '#dddddd') });
+    const armL = new THREE.Mesh(armGeo, armMat);
+    armL.position.set(-0.45, 0.65, 0.05);
+    armL.rotation.z = Math.PI / 10;
+    const armR = new THREE.Mesh(armGeo, armMat);
+    armR.position.set(0.45, 0.65, 0.05);
+    armR.rotation.z = -Math.PI / 10;
+    group.add(armL, armR);
+
+    // Голова
     const head = new THREE.Mesh(
       this._geos.head,
       new THREE.MeshLambertMaterial({ color: hexColor(a.color || '#dddddd') }),
     );
     head.position.y = 1.18;
+    group.add(head);
+
+    // Полоска спины / брони
     const back = new THREE.Mesh(
       this._geos.bar,
       new THREE.MeshLambertMaterial({ color: 0x2a1010 }),
     );
     back.position.y = 1.48;
+    group.add(back);
+
+    // HP-бар
     const hp = new THREE.Mesh(
       this._geos.bar,
       new THREE.MeshLambertMaterial({ color: 0x5fd35f }),
     );
     hp.position.y = 1.48;
+    group.add(hp);
+
+    // Кольцо под ногами
     const ring = new THREE.Mesh(
       this._geos.ring,
       new THREE.MeshLambertMaterial({ color: a.isPlayer ? 0xffe28a : 0x5dff9a }),
@@ -1286,8 +1320,11 @@ export class BoardView {
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.03;
     ring.visible = !!a.isPlayer || !!a.isAlly;
-    group.add(body, head, back, hp, ring);
+    group.add(ring);
+
     group.userData.body = body;
+    group.userData.legs = [legL, legR];
+    group.userData.arms = [armL, armR];
     group.userData.hp = hp;
     group.userData.ring = ring;
     group.userData.cell = { x: a.x, y: a.y };
