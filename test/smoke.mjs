@@ -134,6 +134,34 @@ if (freeTarget) {
   console.log('Бочка:', broken && w3.get(bx, by).tile.name === 'Земля' && oilNeighbors === walkableNeighbors ? 'взрыв + разлив ✔' : 'НЕ ТАК');
 }
 
+// 13) Комбо slow/dot: грязь/паровой лёд накладывают slow, токсичное облако — poison
+{
+  const w4 = new World(STARTER_MAP);
+  const { resolveCombo } = await import('../js/physics.js');
+  const c4 = new Combat(w4, ui);
+  const h4 = createHero('mage', 10, 12); h4.ap = 3; h4.world = w4; h4.mp = h4.maxMp;
+  w4.addActor(h4);
+  const ctx = { world: w4, combat: c4, origin: { x: h4.x, y: h4.y }, log: () => {} };
+
+  const t1 = w4.get(5, 5);
+  const e1 = createCreature('goblin', 5, 5); e1.world = w4; w4.addActor(e1);
+  w4.setField(t1, { el: 'water', turns: 3, power: 1 });
+  resolveCombo(ctx, t1, 'water', 'earth', 1); // грязь → slow
+  console.log('Грязь → slow:', e1.statuses.has('slow') ? '✔' : 'НЕ ТАК');
+
+  const t2 = w4.get(9, 9);
+  const e2 = createCreature('goblin', 9, 9); e2.world = w4; w4.addActor(e2);
+  w4.setField(t2, { el: 'poison', turns: 3, power: 1 });
+  resolveCombo(ctx, t2, 'poison', 'fire', 1); // токсичное облако → poison
+  console.log('Токсичное облако → poison:', e2.statuses.has('poison') ? '✔' : 'НЕ ТАК');
+
+  const t3 = w4.get(13, 9);
+  const e3 = createCreature('goblin', 13, 9); e3.world = w4; w4.addActor(e3);
+  w4.setField(t3, { el: 'ice', turns: 3, power: 1 });
+  resolveCombo(ctx, t3, 'ice', 'fire', 1); // паровой лёд → slow
+  console.log('Паровой лёд → slow:', e3.statuses.has('slow') ? '✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {

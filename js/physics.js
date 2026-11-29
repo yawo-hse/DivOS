@@ -134,6 +134,19 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
     for (const t of zone) world.setField(t, makeField(combo.field, 4, 1));
   }
 
+  // Флаги комбо, которые не описаны в statuses:
+  // slow — замедление (грязь, паровой лёд), dot — горение/яд (лава, токсичное облако)
+  if (combo.slow) {
+    for (const a of zoneActors) {
+      if (!a.isDead) { applyStatus(a, 'slow', 1, 3); hits.push({ actor: a, dmg: 0, el: null, status: 'slow' }); }
+    }
+  }
+  if (combo.dot && !(combo.statuses || []).includes(combo.dot)) {
+    for (const a of zoneActors) {
+      if (!a.isDead) { applyStatus(a, combo.dot, 1, 3); hits.push({ actor: a, dmg: 0, el: null, status: combo.dot }); }
+    }
+  }
+
   return { combo, hits, zone };
 }
 
