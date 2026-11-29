@@ -82,7 +82,9 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
     for (const t of zone) {
       for (const a of world.actorsAt(t.x, t.y)) {
         if (a.isDead || isOrigin(a)) continue;
-        const mul = combo.fireBoost && spellEl === 'fire' ? 1.5 : 1;
+        // fireBoost: огонь в паре бьёт в два раза сильнее —
+        // множитель по огненному урону комбо, а не по запускающей стихии
+        const mul = combo.fireBoost && combo.dmg?.el === 'fire' ? 2 : 1;
         const dmg = computeDamage(dmgBase, combo.dmg.el, a, mul * extraMul);
         a.takeDamage(dmg, { el: combo.dmg.el, source: 'combo', name: combo.name });
         hits.push({ actor: a, dmg, el: combo.dmg.el });
