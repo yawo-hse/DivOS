@@ -234,17 +234,33 @@ export class BoardView {
     skyDome.raycast = () => {};
     this.env.add(skyDome);
 
-    // Озеро вокруг утёса. Basic, чтобы свет не уводил воду в почти чёрный синий.
-    this._waterPlane = new THREE.Mesh(
-      new THREE.CircleGeometry(94, 48),
-      new THREE.MeshBasicMaterial({ map: waterTex, color: 0xffffff }),
+    // Равнина вокруг замка и одна река. Океан в виде сверху закрывал весь горизонт.
+    const groundTex = this._makeGroundTexture();
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(80, 64),
+      new THREE.MeshLambertMaterial({ map: groundTex, color: 0xffffff }),
     );
-    this._waterPlane.rotation.x = -Math.PI / 2;
-    this._waterPlane.position.y = -1.75;
-    this._waterPlane.raycast = () => {};
-    this.env.add(this._waterPlane);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = 0.02;
+    ground.raycast = () => {};
+    this.env.add(ground);
 
-    // Горы стоят сразу за стенами: с тактической камеры дальний горизонт не попадает в кадр.
+    const riverMap = waterTex.clone();
+    riverMap.repeat.set(1.2, 14);
+    riverMap.needsUpdate = true;
+    const river = new THREE.Mesh(
+      new THREE.PlaneGeometry(64, 2.6),
+      new THREE.MeshLambertMaterial({ map: riverMap, color: 0xd8f2ff }),
+    );
+    river.rotation.x = -Math.PI / 2;
+    river.position.set(0, 0.05, -16.5);
+    river.raycast = () => {};
+    this.env.add(river);
+
+    // Горы (и объёмные, и плоские спрайты) в виде сверху прячем: сверху они мешают полю.
+    this._overheadMountains = new THREE.Group();
+    this._overheadMountains.visible = this.mode !== 'tactical';
+    this.env.add(this._overheadMountains);
     this._addCloseMountains();
 
     const ridgeTex = this._makeMountainSpriteTexture();
@@ -277,7 +293,7 @@ export class BoardView {
       sp.scale.set(16 + (i % 3) * 4, 7 + (i % 2) * 2, 1);
       sp.position.set(Math.cos(ang) * dist, 2.4, Math.sin(ang) * dist);
       sp.raycast = () => {};
-      this.env.add(sp);
+      this._overheadMountains.add(sp);
     }
   }
 
@@ -302,18 +318,18 @@ export class BoardView {
     ];
     const add = (mesh) => {
       mesh.raycast = () => {};
-      this.env.add(mesh);
+      this._overheadMountains.add(mesh);
     };
     for (const [x, h, z, r] of peaks) {
       const cone = new THREE.Mesh(
         new THREE.ConeGeometry(r, h, 7),
         (x + z) > 0 ? rockMat : rockDark,
       );
-      cone.position.set(x, -1.75 + h / 2, z);
+      cone.position.set(x, 0.02 + h / 2, z);
       add(cone);
       const capH = h * 0.3;
       const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.46, capH, 7), snowMat);
-      cap.position.set(x, -1.75 + h - capH * 0.32, z);
+      cap.position.set(x, 0.02 + h - capH * 0.32, z);
       add(cap);
     }
   }
@@ -428,6 +444,31 @@ export class BoardView {
     tex.repeat.set(16, 16);
     tex.colorSpace = THREE.SRGBColorSpace;
     this._textures.water = tex;
+    return tex;
+  }
+
+  _makeGroundTexture() {
+    if (this._textures.ground) return this._textures.ground;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#6d8a48';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 90; i++) {
+      const x = (i * 47) % 256;
+      const y = (i * 83) % 256;
+      ctx.fillStyle = i % 4 === 0 ? 'rgba(92, 74, 42, 0.28)' : 'rgba(186, 214, 120, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 10 + (i % 5) * 6, 6 + (i % 3) * 3, i * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(18, 18);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.ground = tex;
     return tex;
   }
 
@@ -570,7 +611,13 @@ export class BoardView {
       this._smoothFacingYaw = this._facingAngle(this.follow?.facing ?? 0);
       this._smoothFacingStale = false;
     }
+    this._syncVista();
     this.syncCamera();
+  }
+
+  // Плоские спрайты гор смотрят в камеру и в виде сверху выглядят как карточки.
+  _syncVista() {
+    if (this._overheadMountains) this._overheadMountains.visible = this.mode !== 'tactical';
   }
 
   _followPoint() {
@@ -853,12 +900,15 @@ export class BoardView {
       if (x < 0 || y < 0 || x >= w || y >= h) return 0;
       return this._cellSig(x, y).h;
     };
-    const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, uScale = 1, vScale = 1) => {
+    const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, uScale = 1, vScale = 1, reverse = false) => {
       const base = g.pos.length / 3;
       g.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
       g.nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
       g.uv.push(0, 0, uScale, 0, uScale, vScale, 0, vScale);
-      g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      // Боковые квады собраны по часовой — без reverse FrontSide выкидывает грань,
+      // которая смотрит в камеру, и стена/бочка/куст теряют ближнюю стенку.
+      if (reverse) g.idx.push(base, base + 3, base + 2, base, base + 2, base + 1);
+      else g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     };
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -881,7 +931,7 @@ export class BoardView {
         for (const [dx, dy, ax, az, bx, bz, nx, nz] of sides) {
           const nh = heightAt(x + dx, y + dy);
           if (nh >= y1 - 0.001) continue;
-          push(g, ax, nh, az, bx, nh, bz, bx, y1, bz, ax, y1, az, nx, 0, nz, 1, Math.max(0.3, y1 - nh));
+          push(g, ax, nh, az, bx, nh, bz, bx, y1, bz, ax, y1, az, nx, 0, nz, 1, Math.max(0.3, y1 - nh), true);
         }
       }
     }
