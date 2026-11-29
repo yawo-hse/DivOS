@@ -279,13 +279,12 @@ export class UI {
     this.time += dt;
     if (this._keys.size && this.world) {
       let dx = 0, dy = 0;
+      const KEY_DIR = {
+        KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0],
+        ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+      };
       for (const k of this._keys) {
-        const [kx, ky] = {
-          ArrowUp: [0, -1], w: [0, -1], W: [0, -1],
-          ArrowDown: [0, 1], s: [0, 1], S: [0, 1],
-          ArrowLeft: [-1, 0], a: [-1, 0], A: [-1, 0],
-          ArrowRight: [1, 0], d: [1, 0], D: [1, 0],
-        }[k] || [0, 0];
+        const [kx, ky] = KEY_DIR[k] || [0, 0];
         dx += kx; dy += ky;
       }
       if (dx || dy) this.panBy(dx * this._panSpeed * dt, dy * this._panSpeed * dt);
@@ -401,25 +400,25 @@ export class UI {
       this.zoomBy(factor, sx, sy);
     }, { passive: false });
     const isText = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+    // WASD и стрелки — по физическим клавишам (e.code), чтобы работали
+    // независимо от раскладки. Q/E/V/R — тоже по e.code.
     const PAN_KEYS = {
-      ArrowUp: [0, -1], w: [0, -1], W: [0, -1],
-      ArrowDown: [0, 1], s: [0, 1], S: [0, 1],
-      ArrowLeft: [-1, 0], a: [-1, 0], A: [-1, 0],
-      ArrowRight: [1, 0], d: [1, 0], D: [1, 0],
+      KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0],
+      ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
     };
     this._panSpeed = 220;
     window.addEventListener('keydown', (e) => {
       if (isText(document.activeElement)) return;
-      if (PAN_KEYS[e.key]) {
+      if (PAN_KEYS[e.code]) {
         e.preventDefault();
-        this._keys.add(e.key);
+        this._keys.add(e.code);
       } else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) {
         e.preventDefault();
         this.rotateBy(e.code === 'KeyE' ? 1 : -1);
       } else if (!e.repeat && e.code === 'KeyV') {
         e.preventDefault();
         this.cycleCamMode();
-      } else if (e.key === 'r' || e.key === 'R' || e.code === 'KeyR') {
+      } else if (e.code === 'KeyR') {
         this.resetCamera();
       }
     });
@@ -427,7 +426,7 @@ export class UI {
     document.getElementById('btnRotR')?.addEventListener('click', () => this.rotateBy(1));
     document.getElementById('btnCamMode')?.addEventListener('click', () => this.cycleCamMode());
     window.addEventListener('keyup', (e) => {
-      this._keys.delete(e.key);
+      this._keys.delete(e.code);
     });
     window.addEventListener('resize', () => { this.resize(); });
   }
@@ -453,7 +452,7 @@ export class UI {
     if (!el || !hero) return;
     const cls = this.cb.getClassName();
     el.innerHTML = `
-      <div class="hero-name">${this.esc(hero.name)} <span class="lv">Lv ${hero.level}</span></div>
+      <div class="hero-name">${this.esc(hero.name)} <span class="lv">Lv ${hero.level}</span>${hero.godMode ? ' <span class="god-badge">⚚ Бог</span>' : ''}</div>
       <div class="bar"><div class="bar-fill hp" style="width:${(hero.hp / hero.maxHp) * 100}%">${hero.hp}/${hero.maxHp}</div></div>
       <div class="bar"><div class="bar-fill mp" style="width:${hero.maxMp ? (hero.mp / hero.maxMp) * 100 : 0}%">${hero.mp}/${hero.maxMp}</div></div>
       <div class="bar"><div class="bar-fill xp" style="width:${(hero.xp / hero.xpToNext()) * 100}%">Опыт ${hero.xp}/${hero.xpToNext()}</div></div>

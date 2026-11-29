@@ -39,6 +39,8 @@ export class Actor {
     this.facing = opts.facing ?? 0; // 0=север (вверх по карте)
     this.anim = { bob: Math.random() * Math.PI * 2, hurt: 0, act: 0 };
     this.lastAction = '';
+    // God-mode: актёр не получает урон и не умирает (для спокойного тестирования).
+    this.godMode = false;
   }
 
   // ---- Скорость и модификаторы ---------------------------
@@ -62,6 +64,11 @@ export class Actor {
   // ---- Урон ---------------------------------------------
   takeDamage(amount, meta = {}) {
     if (this.isDead) return;
+    // God-mode: урон пропускается, HP удерживается на максимуме.
+    if (this.godMode) {
+      this.hp = this.maxHp;
+      return;
+    }
     this.hp -= amount;
     this.anim.hurt = 1;
     if (this.hp <= 0) {

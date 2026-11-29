@@ -548,5 +548,45 @@ console.log('11) Победа и поражение');
   }
 }
 
+// ---- 12) God-mode и урон стоящего в опасной зоне ----
+console.log('12) God-mode и урон полю');
+{
+  // God-mode: урон пропускается, смерть не наступает, HP на максимуме
+  {
+    const w = new World(STARTER_MAP);
+    const hero = createHero('mage', 10, 12);
+    hero.world = w;
+    w.addActor(hero);
+    hero.godMode = true;
+    hero.hp = 5;
+    hero.takeDamage(99, { el: 'fire' });
+    check('god-mode: урон пропускается', hero.hp === hero.maxHp);
+    check('god-mode: смерть не наступает', hero.isDead === false);
+  }
+  // Урон стоящему в опасной зоне: короткое поле (turns=1) бьёт до спада
+  {
+    const w = new World(STARTER_MAP);
+    const hero = createHero('mage', 10, 12);
+    hero.world = w;
+    w.addActor(hero);
+    const t = w.get(10, 12);
+    t.field = makeField('fire', 1, 1);
+    hero.hp = hero.maxHp;
+    w.tickFields();
+    check('стоящий в огне получает урон (turns=1)', hero.hp < hero.maxHp);
+  }
+  // Яд: стоя в облаке накладывает status (не только при входе)
+  {
+    const w = new World(STARTER_MAP);
+    const hero = createHero('mage', 10, 12);
+    hero.world = w;
+    w.addActor(hero);
+    const t = w.get(10, 12);
+    t.field = makeField('poison', 1, 1);
+    w.tickFields();
+    check('стоящий в яде получает poison', hero.statuses.has('poison'));
+  }
+}
+
 console.log(failed === 0 ? '\nТЕСТЫ МЕХАНИК ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);

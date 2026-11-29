@@ -18,6 +18,8 @@
       <div class="top-actions">
         <button id="btnRest" class="btn">Отдых (проход)</button>
         <button id="btnPotion" class="btn">Зелье</button>
+        <button id="btnGod" class="btn" title="Бог-режим: герой не получает урон (G)">Бог</button>
+        <button id="btnFull" class="btn" title="Только поле игры (F)">⛶ Полный экран</button>
         <button id="btnMute" class="btn">🔊</button>
         <button id="btnSettings" class="btn">LLM</button>
         <button id="btnHelp" class="btn">Как играть</button>
@@ -30,6 +32,7 @@
     <main class="layout">
       <section class="stage">
         <canvas id="game" width="1088" height="720"></canvas>
+        <button id="btnFullExit" class="btn" title="Выйти из полного экрана (F)">⛶ Выход</button>
         <div id="crosshair" class="crosshair" hidden></div>
         <div id="toast" class="toast"></div>
         <div class="cam-hint">
@@ -148,7 +151,7 @@
         <li><b>Местность:</b> ящики и бочки разрушамы. Бочка с нефтью взрывается от огня/электричества. Лёд/вода/нефть — поверхности для комбинаций.</li>
         <li><b>Создайте условия:</b> залейте воду → потом ударьте молнией; налив нефть → поджгите; покройте паром → кидайте огненные заклинания.</li>
         <li><b>Мастер:</b> общайтесь с ним внизу. При включённом LLM он управляет врагами и сюжетом; без него — встроенный нарратор.</li>
-        <li><b>Управление:</b> клик по клетке (атака/ход/заклинание), цифры 1–9 — заклинания, Esc — отмена, Пробел — отдых. Камера: правая кнопка — облёт, Shift+правая кнопка и WASD — сдвиг, колесо — масштаб, Q/E — поворот на 90°, R — сброс, V — вид от третьего или первого лица.</li>
+        <li><b>Управление:</b> клик по клетке (атака/ход/заклинание), цифры 1–9 — заклинания, Esc — отмена, Пробел — отдых. Камера: правая кнопка — облёт, Shift+правая кнопка и WASD — сдвиг, колесо — масштаб, Q/E — поворот на 90°, R — сброс, V — вид от третьего или первого лица. <b>G</b> — бог-режим (герой не получает урон), <b>F</b> — полный экран (только поле).</li>
       </ul>
       <div class="modal-actions">
         <button class="btn" onclick="document.getElementById('helpModal').classList.remove('show')">Понятно</button>
