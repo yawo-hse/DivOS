@@ -87,4 +87,12 @@ console.log('Ящик до:', crate.hp, 'тип:', crate.tile.name);
 world.damageTile(3, 2, 50);
 console.log('Ящик после:', crate.hp, 'тип:', crate.tile.name);
 
+// 9) Свой каст в зону не бьёт заклинателя (источник исключён)
+hero.x = 5; hero.y = 5; hero.mp = hero.maxMp; hero.hp = hero.maxHp;
+const hpBefore = hero.hp;
+const oilUnderHero = world.get(5, 5);
+world.setField(oilUnderHero, { el: 'oil', turns: 3, power: 1 });
+combat.castSpell(hero, SPELLS.fireball, 5, 5); // огонь по нефти = Взрыв под ногами
+console.log('Свой каст в зону:', 'HP до', hpBefore, '→ после', hero.hp, hero.hp === hpBefore ? '(не бьёт себя)' : '(БЬЁТ СЕБЯ!)');
+
 console.log('\nSMOKE-ТЕСТ ПРОЙДЕН ✔');
