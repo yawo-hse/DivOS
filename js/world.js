@@ -188,7 +188,7 @@ export class World {
 
   // Простой A* для ИИ врагов (маленькие карты — достаточно быстро)
   findPath(sx, sy, tx, ty) {
-    if (this.isSolid(tx, ty) || this.actorAt(tx, ty)) return null;
+    if (this.isSolid(tx, ty)) return null;
     const key = (x, y) => x * 100 + y;
     const open = new Map();
     const came = new Map();
@@ -201,7 +201,7 @@ export class World {
       heap.sort((a, b) => a.f - b.f);
       const cur = heap.shift();
       if (cur.x === tx && cur.y === ty) {
-        const path = [];
+        const path = [{ x: tx, y: ty }]; // цель включена
         let k = key(cur.x, cur.y);
         while (came.has(k)) {
           const prev = came.get(k);
@@ -210,7 +210,12 @@ export class World {
         }
         return path;
       }
-      for (const n of this.walkableNeighbors(cur.x, cur.y)) {
+      const neighbors = this.walkableNeighbors(cur.x, cur.y);
+      // Цель добавляется явно — враг подходит к игроку, стоящему на цели
+      if (!this.isSolid(tx, ty) && (Math.abs(cur.x - tx) + Math.abs(cur.y - ty) === 1)) {
+        neighbors.push({ x: tx, y: ty });
+      }
+      for (const n of neighbors) {
         const nk = key(n.x, n.y);
         const tent = (g.get(key(cur.x, cur.y)) ?? 999) + 1;
         if (tent < (g.get(nk) ?? 99999)) {

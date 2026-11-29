@@ -239,6 +239,20 @@ if (freeTarget) {
   console.log('мана:', 'герой恢复:', heroOk, '| враг нет:', enemyNo, '| следующий ход героя恢复:', heroOk2, (heroOk && enemyNo && heroOk2) ? '✔' : 'НЕ ТАК');
 }
 
+// 18) findPath: путь к цели включает цель, путь к клетке с актёром строится
+{
+  const w9 = new World(STARTER_MAP);
+  const hero9 = createHero('warrior', 10, 12); hero9.world = w9; w9.addActor(hero9);
+  const path = w9.findPath(5, 5, 8, 5);
+  const hasGoal = path && path[path.length - 1].x === 8 && path[path.length - 1].y === 5;
+  console.log('findPath:', 'path найден:', !!path, '| цель в path:', hasGoal, (!!path && hasGoal) ? '✔' : 'НЕ ТАК');
+
+  // Путь к клетке, где стоит актёр (игрок)
+  hero9.x = 8; hero9.y = 8;
+  const path2 = w9.findPath(5, 5, 8, 8);
+  console.log('findPath к клетке с актёром:', !!path2 ? '✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {
