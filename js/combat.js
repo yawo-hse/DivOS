@@ -112,11 +112,12 @@ export class Combat {
 
   // ---- Атака -------------------------------------------
   doAttack(actor, target) {
+    // Поворачиваемся к цели перед ударом (8 направлений, включая диагонали).
+    // Камера в 1-м/3-м лице доворачивается плавно через _easeAngle, без рывка.
+    actor.facing = actor.facingTo(target.x, target.y);
     const dmg = computeDamage(actor.attack + actor.str, 'physical', target, 1);
     target.takeDamage(dmg, { el: 'physical', source: 'attack', name: actor.name });
     this.audio?.sfx('hit');
-    // Не меняем actor.facing (анимация поворота камеры в 1-м/3-м лице
-    // после удара — тот же рывок, что и после заклинания).
     actor.anim.act = 1;
     this.ui?.flashActor(target, 'physical');
     this.ui?.floatDamage(target, dmg, 'physical');
@@ -225,10 +226,10 @@ export class Combat {
       }
     }
     actor.mp -= spell.mp;
-    // Не меняем actor.facing: в режимах 1-го/3-го лица камера yaw
-    // задаётся через _facingYaw(who.facing), и резкий поворот заклинания
-    // ломает ориентацию. Направление конуса берётся напрямую из (tx,ty)
-    // в shapeTiles, поэтому функциональность заклинаний не страдает.
+    // Поворот к точке каста (8 направлений). Направление конуса и так берётся
+    // напрямую из (tx,ty) в shapeTiles, а камера в 1-м/3-м лице доворачивается
+    // плавно через _easeAngle — резкого рывка нет.
+    actor.facing = actor.facingTo(tx, ty);
     actor.anim.act = 1;
     this.audio?.spellSfx(spell);
     this.selectedSpell = null;
@@ -460,6 +461,12 @@ export class Combat {
       if (d <= spell.range && spell.shape !== 'self') {
         const aim = this.pickSpellTarget(actor, target, spell);
         if (aim) {
+          // Дружественный огонь учитывается: если форма заклинания накрывает
+          // собственных союзников — враг бережёт своих и кастует другое.
+          const shape = this.shapeTiles(actor, spell, aim.x, aim.y).filter(Boolean);
+          const hitsOwn = shape.some((t) => this.world.actorsAt(t.x, t.y)
+            .some((a) => a !== actor && a.isFriendlyTo(actor)));
+          if (hitsOwn) continue;
           const { x, y } = aim;
           actor.mp -= spell.mp;
           actor.facing = actor.facingTo(x, y);
@@ -554,7 +561,7 @@ export class Combat {
       if (this.world.actorAt(next.x, next.y)) return null;
       return next;
     }
-    // Разрешает возникшие в лабиринте ситуации: гребанём в направлении
+    // Разрешает возникшие в лабиринте ситуации: гребём в направлении
     for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
       const nx = actor.x + dx, ny = actor.y + dy;
       if (this.world.canWalk(nx, ny) && !this.world.actorAt(nx, ny)) {

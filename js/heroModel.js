@@ -25,7 +25,7 @@ export const HERO_MODELS = [
     desc: 'OpenGameArt «Animated Knight» — классический рыцарь с копьём.',
     path: 'assets/characters/oga-knight/knight.gltf',
     heightM: 1.75,
-    scale: 0.94,
+    scale: 0.846, // на 10% ниже прежнего (0.94): рыцарь был слишком высок рядом с остальными
     walkSpeed: 1.55,
     yaw: 0,
   },

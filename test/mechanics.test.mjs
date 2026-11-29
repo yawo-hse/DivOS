@@ -85,6 +85,20 @@ console.log('2) Комбо — поля и флаги');
   resolveCombo(ctx, t4, 'poison', 'fire', 1);
   check('Токсичное облако → поле poison', t4.field.el === 'poison');
   check('Токсичное облако → poison на актёре', e4.statuses.has('poison'));
+
+  // Молния (electricity+water): цепь бьёт только врагов кастера, своих не задевает.
+  // Союзник стоит ближе к точке комбо, чем враг — при старом поведении цепь попала бы в него.
+  const t5 = w.get(7, 5);
+  const ally = createCreature('water_elemental', 6, 5, { team: 'player', isAlly: true });
+  ally.world = w; w.addActor(ally);
+  const foe = createCreature('goblin', 9, 6);
+  foe.world = w; w.addActor(foe);
+  const allyHp = ally.hp;
+  const resChain = resolveCombo(ctx, t5, 'water', 'electricity', 2);
+  check('цепная молния не бьёт союзника кастера',
+    resChain.hits.every((hit) => hit.actor !== ally) && ally.hp === allyHp);
+  check('цепная молния бьёт врага',
+    resChain.hits.some((hit) => hit.actor === foe) && foe.hp < foe.maxHp);
 }
 
 // ---- 3) Damage-расчёт: броня и уязвимость ----
@@ -352,9 +366,9 @@ console.log('9) Камера');
     check('поворот всё ещё меняет rot', u.view.rot === 1);
   }
 
-  // Регрессионные тесты: в режимах 1-го/3-го лица каст и атака не должны
-  // резко поворачивать камеру (было: castSpell/doAttack меняли actor.facing,
-  // а камера yaw = _facingYaw(who.facing) следовала за этим — рывок ~1.36).
+  // Поведение после правки: атака и каст ПОВОРАЧАЮТ актёра к цели (8 направлений,
+  // шаг 45°), а камера в 1-м/3-м лице доворачивается плавно через _easeAngle —
+  // без мгновенного рывка в первый кадр.
   {
     const { Combat } = await import('../js/combat.js');
     const lookDir = () => {
@@ -372,7 +386,7 @@ console.log('9) Камера');
       u.view.yawDrag = 0.2;
       u.view.syncCamera();
 
-      // каст на восток — раньше менял facing → рывок камеры
+      // каст на восток: facing → восток, камера доворачивается плавно
       let b = lookDir();
       const c = new Combat(w, {
         setTargeting() {}, refresh() {}, render() {}, renderLog() {},
@@ -382,23 +396,32 @@ console.log('9) Камера');
         audio: { sfx() {}, spellSfx() {}, voice() {} },
       });
       c.selectedSpell = 'fireball';
-      c.handleClick(20, 12);
+      c.handleClick(15, 12);
       u.refresh(); u.render();
       let a = lookDir();
-      check(`${mode}: каст не меняет направление камеры`,
-        Math.hypot(a.x - b.x, a.z - b.z) < 0.01);
-      check(`${mode}: каст не меняет actor.facing`, hero.facing === 0);
+      check(`${mode}: каст меняет actor.facing на цель (восток)`, hero.facing === 2);
+      const castShift = Math.hypot(a.x - b.x, a.z - b.z);
+      check(`${mode}: камера после каста доворачивается`, castShift > 0.01);
+      check(`${mode}: доворот камеры после каста плавный (без рывка)`, castShift < 0.6);
+      for (let i = 0; i < 20; i++) u.render();
+      a = lookDir();
+      check(`${mode}: камера сходится к направлению каста`,
+        Math.hypot(a.x - b.x, a.z - b.z) > 1.2);
 
-      // атака — раньше тоже менял facing → рывок
-      b = lookDir();
-      c.doAttack(hero, goblin);
+      // атака по диагонали (СВ): facing → нечётный октант, плавный доворот на 45°
+      const goblin2 = createCreature('goblin', 12, 10);
+      goblin2.world = w; w.addActor(goblin2);
+      b = a;
+      c.doAttack(hero, goblin2);
       u.refresh(); u.render();
       a = lookDir();
-      check(`${mode}: атака не меняет направление камеры`,
-        Math.hypot(a.x - b.x, a.z - b.z) < 0.01);
+      check(`${mode}: атака поворачивает actor.facing к цели (СВ, 45°)`, hero.facing === 1);
+      const atkShift = Math.hypot(a.x - b.x, a.z - b.z);
+      check(`${mode}: атака доворачивает камеру`, atkShift > 0.01);
+      check(`${mode}: доворот камеры после атаки плавный`, atkShift < 0.6);
 
-      hero.isDead = true; goblin.isDead = true;
-      w.removeActor(hero); w.removeActor(goblin);
+      hero.isDead = true; goblin.isDead = true; goblin2.isDead = true;
+      w.removeActor(hero); w.removeActor(goblin); w.removeActor(goblin2);
     }
 
     // конус-заклинание: направление задаётся из (tx,ty), не из actor.facing
@@ -413,6 +436,20 @@ console.log('9) Камера');
       check('конус на север: направлен на север',
         north.length > 0 && north.every((t) => t.y <= hero.y));
       check('конус не меняет actor.facing', hero.facing === 0);
+
+      // coneTiles принимает октант facing (0..7, шаг 45°), а не только 4 стороны света
+      const coneE = w.coneTiles(hero.x, hero.y, 2, 90, 3).filter(Boolean);
+      check('coneTiles (октант 2, восток) уходит на восток',
+        coneE.length > 0 && coneE.every((t) => t.x > hero.x));
+      const coneN = w.coneTiles(hero.x, hero.y, 0, 90, 3).filter(Boolean);
+      check('coneTiles (октант 0, север) уходит на север',
+        coneN.length > 0 && coneN.every((t) => t.y < hero.y));
+      const coneNW = w.coneTiles(hero.x, hero.y, 7, 90, 3).filter(Boolean);
+      // конус 90° с вершиной на СЗ захватывает и соседние стороны (север, запад),
+      // но ни одна клетка не должна уйти на восток или юг
+      check('coneTiles (октант 7, СЗ) не уходит на восток/юг',
+        coneNW.length > 0
+        && coneNW.every((t) => t.x <= hero.x && t.y <= hero.y && (t.x < hero.x || t.y < hero.y)));
       hero.isDead = true; w.removeActor(hero);
     }
 

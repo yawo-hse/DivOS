@@ -215,7 +215,9 @@ export class World {
   coneTiles(x, y, dir, angleDeg, range) {
     const out = [];
     const dirs = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
-    const dirIdx = Math.round(((dir + 4) % 8) / 45) * 45;
+    // dir — октант 0..7 (0=север). В этой таблице dirs север = atan2(-1,0) = 270°.
+    // Старая формула ((dir+4)%8)/45*45 округлялась в ноль для любого dir — конус всегда смотрел на север.
+    const dirIdx = ((((Math.round(dir) % 8) + 8) % 8) * 45 + 270) % 360;
     const half = angleDeg / 2;
     for (const [dx, dy] of dirs) {
       const len = Math.hypot(dx, dy) || 1;

@@ -191,7 +191,7 @@ export const SPELLS = {
     desc: 'Строит стену огня на 4 клетки. Горит несколько раундов.',
   },
   iceSpear: {
-    id: 'iceSpear', name: 'Ледяная копья', element: 'ice', shape: 'line',
+    id: 'iceSpear', name: 'Ледяные копья', element: 'ice', shape: 'line',
     ap: 1, mp: 8, range: 6, length: 4, power: 2.0,
     desc: 'Холодный луч по прямой, замедляет попавших.',
     statuses: ['slow'],
@@ -210,7 +210,7 @@ export const SPELLS = {
   chainLightning: {
     id: 'chainLightning', name: 'Цепная молния', element: 'electricity', shape: 'point',
     ap: 2, mp: 18, range: 6, radius: 0, power: 1.9, chain: 3,
-    desc: 'Бьёт 3 самых близких врага, перескаки через воду увеличат урон.',
+    desc: 'Бьёт 3 самых близких врага, перескоки через воду увеличат урон.',
     statuses: ['stun'],
   },
   createWater: {
@@ -223,13 +223,13 @@ export const SPELLS = {
     id: 'mud', name: 'Земляной груз', element: 'earth', shape: 'zone',
     ap: 1, mp: 8, range: 6, radius: 2, power: 1.0,
     leavesField: 'earth', fieldTurns: 3, slow: true,
-    desc: 'Грязная луна замедляет врагов.',
+    desc: 'Грязная лужа замедляет врагов.',
     statuses: ['slow'],
   },
   stoneSpike: {
     id: 'stoneSpike', name: 'Каменный столб', element: 'earth', shape: 'zone',
     ap: 2, mp: 14, range: 5, radius: 2, power: 2.3,
-    desc: 'Скатывающиеся камни ломают хрупкие ящики.',
+    desc: 'Каменный столб из-под земли ломает хрупкие ящики.',
     statuses: [],
   },
   poisonCloud: {
@@ -242,7 +242,7 @@ export const SPELLS = {
     id: 'oilSlick', name: 'Нефтяная лужа', element: 'oil', shape: 'zone',
     ap: 1, mp: 7, range: 6, radius: 2, power: 0,
     leavesField: 'oil', fieldTurns: 4,
-    desc: 'Годная подставка под огненный шар.',
+    desc: 'Готовая подставка под огненный шар.',
   },
   whirlwind: {
     id: 'whirlwind', name: 'Вихрь', element: 'air', shape: 'zone',

@@ -644,8 +644,11 @@ export class BoardView {
   }
 
   _facingAngle(facing) {
-    const table = { 0: 0, 2: Math.PI / 2, 4: Math.PI, 6: -Math.PI / 2 };
-    return table[facing] ?? 0;
+    // 8 направлений, шаг 45°: 0=север, 2=восток, 4=юг, 6=запад (нечётные — диагонали).
+    // Углы эквивалентны старой таблице {0:0, 2:PI/2, 4:PI, 6:-PI/2} по модулю 2PI;
+    // _easeAngle всегда доворачивает по кратчайшей дуге, так что скачка не видно.
+    const f = ((Math.round(facing) % 8) + 8) % 8;
+    return f * (Math.PI / 4);
   }
 
   _facingYaw(facing) {

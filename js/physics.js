@@ -172,15 +172,20 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
   return { combo, hits, zone };
 }
 
-// Цепная молния — вспомогательная функция
+// Цепная молния — вспомогательная функция.
+// Дружественный огонь для цепи выключен: разряд прыгает только по врагам
+// кастера (по команде источника из ctx.origin), своих не задевает.
 function chainLightning(ctx, x, y, count, power) {
   const world = ctx.world;
   const hits = [];
+  const caster = ctx.origin ? world.actorAt(ctx.origin.x, ctx.origin.y) : null;
+  const hostileToCaster = (a) => !caster || !a.isFriendlyTo(caster);
   let from = { x, y };
   let remaining = count;
   const used = new Set();
   while (remaining-- > 0) {
-    const target = world.nearestActor(from.x, from.y, (a) => !a.isDead && !used.has(a.id), 8);
+    const target = world.nearestActor(from.x, from.y,
+      (a) => !a.isDead && !used.has(a.id) && hostileToCaster(a), 8);
     if (!target) break;
     used.add(target.id);
     const dmg = computeDamage(power * 1.8, 'electricity', target, 1);

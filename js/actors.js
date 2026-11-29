@@ -206,10 +206,13 @@ export class Actor {
     };
   }
 
+  // 8 направлений с шагом 45°: 0=север, 1=СВ, 2=восток, 3=ЮВ, 4=юг, 5=ЮЗ, 6=запад, 7=СЗ.
+  // Атака по диагонали и прыжок тоже дают корректный поворот, а не «ближайшую сторону света».
   facingTo(x, y) {
     const dx = x - this.x, dy = y - this.y;
-    if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 2 : 6;
-    return dy > 0 ? 4 : 0;
+    if (dx === 0 && dy === 0) return this.facing;
+    const oct = Math.round(Math.atan2(dx, -dy) / (Math.PI / 4));
+    return ((oct % 8) + 8) % 8;
   }
 
   // Отбрасывание на `steps` клеток, пока не упёрся в препятствие
