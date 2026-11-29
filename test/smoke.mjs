@@ -115,6 +115,25 @@ if (freeTarget) {
   console.log('Два «Гоблина»: свободная цель не найдена — проверка пропущена');
 }
 
+// 12) Бочка взрывается: урон по области + разлив нефти
+{
+  const w3 = new World(STARTER_MAP);
+  const c3 = new Combat(w3, ui);
+  const h3 = createHero('mage', 10, 12); h3.ap = 3; h3.world = w3; h3.mp = h3.maxMp;
+  w3.addActor(h3);
+  const { TILES } = await import('../js/config.js');
+  const bx = 5, by = 5;
+  const bTile = w3.get(bx, by);
+  bTile.tile = TILES.BARREL; bTile.id = TILES.BARREL.id; bTile.hp = TILES.BARREL.hp; bTile.field = null;
+  const broken = w3.damageTile(bx, by, 999);
+  const oilNeighbors = [w3.get(4, 5), w3.get(6, 5), w3.get(5, 4), w3.get(5, 6)]
+    .filter((t) => t.field?.el === 'oil').length;
+  const walkableNeighbors = [w3.get(4, 5), w3.get(6, 5), w3.get(5, 4), w3.get(5, 6)]
+    .filter((t) => w3.canWalk(t.x, t.y)).length;
+  console.log('Бочка: разрушена:', broken, '| тип после:', w3.get(bx, by).tile.name, '| нефть на соседях:', oilNeighbors, '/ проходимых:', walkableNeighbors);
+  console.log('Бочка:', broken && w3.get(bx, by).tile.name === 'Земля' && oilNeighbors === walkableNeighbors ? 'взрыв + разлив ✔' : 'НЕ ТАК');
+}
+
 // 11) Взрыв не отбрасывает дважды (explode+push не дублируют knockback)
 // Изолированный мир — чтобы не зависеть от состояния, оставленного предыдущими секциями
 {
