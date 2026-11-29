@@ -799,7 +799,7 @@ console.log('14) Живая среда, погода, призыв и 3D-виз�
     check('пар отличается от воды (floating=true и облако поднято над землёй)',
       waterMarker.userData.kind === 'water'
       && steamMarker.userData.floating === true
-      && steamMaxY >= 0.5);
+      && steamMaxY >= 1.5);
   }
 }
 

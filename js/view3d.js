@@ -8,12 +8,13 @@ import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 
 const TILE = 1;
+const STONE_TOP = 1.22;
 
 function tileHeight(t) {
   if (!t || t.destroyed) return 0.16;
   const tile = t.tile;
   if (!tile) return 0.16;
-  if (tile === TILES.STONE) return 0.78;
+  if (tile === TILES.STONE) return STONE_TOP;
   if ((tile.height || 0) > 0) return 0.22 + tile.height / 48;
   if (tile.solid) return 0.42;
   return 0.16;
@@ -51,7 +52,7 @@ export class BoardView {
 
     this.target = new THREE.Vector3();
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#27476e');
+    this.scene.background = new THREE.Color('#8ec8ef');
     this.camera = new THREE.PerspectiveCamera(42, this.w / this.h, 0.05, 200);
     this.raycaster = new THREE.Raycaster();
     this._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -233,48 +234,87 @@ export class BoardView {
     skyDome.raycast = () => {};
     this.env.add(skyDome);
 
-    // Водный массив (озеро/море) вокруг замкового утёса
+    // Озеро вокруг утёса. Basic, чтобы свет не уводил воду в почти чёрный синий.
     this._waterPlane = new THREE.Mesh(
       new THREE.CircleGeometry(94, 48),
-      new THREE.MeshLambertMaterial({ map: waterTex, color: 0x6ea8d8 }),
+      new THREE.MeshBasicMaterial({ map: waterTex, color: 0xffffff }),
     );
     this._waterPlane.rotation.x = -Math.PI / 2;
     this._waterPlane.position.y = -1.75;
     this._waterPlane.raycast = () => {};
     this.env.add(this._waterPlane);
 
-    // Кольцо горных хребтов и спрайтов на горизонте (видно и сверху, и от 1-го/3-го лица)
+    // Горы стоят сразу за стенами: с тактической камеры дальний горизонт не попадает в кадр.
+    this._addCloseMountains();
+
     const ridgeTex = this._makeMountainSpriteTexture();
     const cloudTex = this._makeCloudSpriteTexture();
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * Math.PI * 2;
-      const dist = 26 + (i % 3) * 6;
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: ridgeTex,
-        transparent: true,
-        opacity: 0.92,
-        depthWrite: false,
-      }));
-      const scaleW = 18 + (i % 3) * 5;
-      const scaleH = 8 + (i % 2) * 3;
-      sp.scale.set(scaleW, scaleH, 1);
-      sp.position.set(Math.cos(ang) * dist, 1.2 + (i % 2) * 0.6, Math.sin(ang) * dist);
-      sp.raycast = () => {};
-      this.env.add(sp);
-    }
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * Math.PI * 2 + 0.2;
-      const dist = 28 + (i % 2) * 9;
+    // Ближние облака над хребтом — их видно и сверху, и из-за стены.
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2 + 0.3;
+      const dist = 15.5 + (i % 3) * 1.4;
       const cl = new THREE.Sprite(new THREE.SpriteMaterial({
         map: cloudTex,
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.82,
         depthWrite: false,
       }));
-      cl.scale.set(14 + (i % 3) * 4, 5, 1);
-      cl.position.set(Math.cos(ang) * dist, 7.5 + (i % 3) * 1.8, Math.sin(ang) * dist);
+      cl.scale.set(7 + (i % 3) * 2.2, 2.6, 1);
+      cl.position.set(Math.cos(ang) * dist, 6.2 + (i % 3) * 0.7, Math.sin(ang) * dist * 0.82);
       cl.raycast = () => {};
       this.env.add(cl);
+    }
+    // Дальний ряд гор и облаков — для вида от первого и третьего лица.
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const dist = 28 + (i % 3) * 5;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: ridgeTex,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      }));
+      sp.scale.set(16 + (i % 3) * 4, 7 + (i % 2) * 2, 1);
+      sp.position.set(Math.cos(ang) * dist, 2.4, Math.sin(ang) * dist);
+      sp.raycast = () => {};
+      this.env.add(sp);
+    }
+  }
+
+  _addCloseMountains() {
+    const rockMat = new THREE.MeshLambertMaterial({ color: 0x8ea0b8 });
+    const rockDark = new THREE.MeshLambertMaterial({ color: 0x667892 });
+    const snowMat = new THREE.MeshLambertMaterial({ color: 0xf5f9ff });
+    // x, высота, z, радиус основания — эллипс сразу за прямоугольным утёсом
+    const peaks = [
+      [-13.4, 6.6, 1.2, 2.5],
+      [13.6, 5.8, -1.6, 2.2],
+      [0.6, 7.4, -11.0, 2.7],
+      [-1.4, 6.2, 10.6, 2.3],
+      [-12.6, 8.2, -8.2, 2.9],
+      [12.4, 7.0, 7.8, 2.6],
+      [-7.2, 5.4, -11.2, 2.1],
+      [6.8, 5.6, 10.8, 2.2],
+      [14.8, 5.2, 4.6, 2.0],
+      [-14.6, 6.4, 5.4, 2.3],
+      [5.2, 7.6, -12.0, 2.5],
+      [-6.0, 5.2, 11.6, 2.0],
+    ];
+    const add = (mesh) => {
+      mesh.raycast = () => {};
+      this.env.add(mesh);
+    };
+    for (const [x, h, z, r] of peaks) {
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(r, h, 7),
+        (x + z) > 0 ? rockMat : rockDark,
+      );
+      cone.position.set(x, -1.75 + h / 2, z);
+      add(cone);
+      const capH = h * 0.3;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.46, capH, 7), snowMat);
+      cap.position.set(x, -1.75 + h - capH * 0.32, z);
+      add(cap);
     }
   }
 
@@ -287,13 +327,13 @@ export class BoardView {
 
     // Небо: от глубокого сапфирового зенита к тёплому золотистому горизонту и водной глади
     const skyGrad = ctx.createLinearGradient(0, 0, 0, 512);
-    skyGrad.addColorStop(0.0, '#132442');
-    skyGrad.addColorStop(0.28, '#2b548a');
-    skyGrad.addColorStop(0.47, '#6fa3d2');
-    skyGrad.addColorStop(0.54, '#e6b88a');
-    skyGrad.addColorStop(0.60, '#5a8ab0');
-    skyGrad.addColorStop(0.75, '#27527a');
-    skyGrad.addColorStop(1.0, '#16324d');
+    skyGrad.addColorStop(0.0, '#1d4e86');
+    skyGrad.addColorStop(0.22, '#4d8ec4');
+    skyGrad.addColorStop(0.42, '#9fd4f2');
+    skyGrad.addColorStop(0.52, '#f2d2a8');
+    skyGrad.addColorStop(0.58, '#6eb0d4');
+    skyGrad.addColorStop(0.74, '#3d86b8');
+    skyGrad.addColorStop(1.0, '#2f74a8');
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, 1024, 512);
 
@@ -368,13 +408,19 @@ export class BoardView {
     c.width = 256;
     c.height = 256;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#255e8f';
+    const g = ctx.createLinearGradient(0, 0, 256, 256);
+    g.addColorStop(0, '#3f97c9');
+    g.addColorStop(0.5, '#2f7eb4');
+    g.addColorStop(1, '#4aa6d4');
+    ctx.fillStyle = g;
     ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 70; i++) {
-      const x = (i * 37) % 256;
-      const y = (i * 73) % 256;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(130, 198, 245, 0.25)' : 'rgba(18, 48, 80, 0.28)';
-      ctx.fillRect(x, y, 24 + (i % 3) * 12, 3);
+    for (let i = 0; i < 48; i++) {
+      const x = (i * 41) % 256;
+      const y = (i * 67) % 256;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(214, 240, 255, 0.38)' : 'rgba(18, 70, 110, 0.16)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 22 + (i % 4) * 10, 3.5, i * 0.2, 0, Math.PI * 2);
+      ctx.fill();
     }
     const tex = new THREE.CanvasTexture(c);
     tex.wrapS = THREE.RepeatWrapping;
@@ -459,9 +505,9 @@ export class BoardView {
     c.width = 128;
     c.height = 128;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#757b87';
+    ctx.fillStyle = '#4e5560';
     ctx.fillRect(0, 0, 128, 128);
-    // Каменная кладка замка
+    // Каменная кладка замка: светлые блоки и тёмный шов
     const rows = 4;
     const rh = 128 / rows;
     for (let r = 0; r < rows; r++) {
@@ -469,17 +515,16 @@ export class BoardView {
       for (let col = -1; col < 3; col++) {
         const bx = col * 64 + offset;
         const by = r * rh;
-        const shade = ((r * 7 + col * 13) & 3) * 8;
-        ctx.fillStyle = `rgb(${110 + shade}, ${116 + shade}, ${126 + shade})`;
-        ctx.fillRect(bx + 2, by + 2, 60, rh - 4);
-        // Лёгкий мох/фактура на некоторых камнях
+        const shade = ((r * 7 + col * 13) & 3) * 10;
+        ctx.fillStyle = `rgb(${168 + shade}, ${174 + shade}, ${184 + shade})`;
+        ctx.fillRect(bx + 3, by + 3, 58, rh - 6);
         if ((r + col) % 3 === 0) {
-          ctx.fillStyle = 'rgba(72, 102, 68, 0.22)';
-          ctx.fillRect(bx + 6, by + rh - 9, 20, 5);
+          ctx.fillStyle = 'rgba(62, 92, 58, 0.28)';
+          ctx.fillRect(bx + 8, by + rh - 11, 18, 5);
         }
       }
     }
-    ctx.strokeStyle = '#404550';
+    ctx.strokeStyle = '#3a404a';
     ctx.lineWidth = 3;
     for (let r = 0; r <= rows; r++) {
       ctx.beginPath();
@@ -851,7 +896,7 @@ export class BoardView {
       const matOpts = { color: hexColor(color) };
       if (color === TILES.STONE.color && stoneTex) {
         matOpts.map = stoneTex;
-        matOpts.color = new THREE.Color('#cfd5e0');
+        matOpts.color = new THREE.Color('#ffffff');
       }
       const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial(matOpts));
       mesh.userData.slab = true;
@@ -874,14 +919,14 @@ export class BoardView {
     const h = this.world.h;
     const stoneTex = this._makeStoneTexture();
     const wallMat = new THREE.MeshLambertMaterial(
-      stoneTex ? { color: 0xc2c8d4, map: stoneTex } : { color: 0x6b6f78 }
+      stoneTex ? { color: 0xffffff, map: stoneTex } : { color: 0xb7bec8 }
     );
     const roofMat = new THREE.MeshLambertMaterial({ color: 0x3f4c68 });
     const torchMat = new THREE.MeshLambertMaterial({ color: 0xffb347, emissive: 0xff6a2b, emissiveIntensity: 0.7 });
-    const merlonGeo = new THREE.BoxGeometry(0.34, 0.24, 0.2);
-    const towerGeo = new THREE.CylinderGeometry(0.56, 0.64, 1.35, 8);
-    const roofGeo = new THREE.ConeGeometry(0.72, 0.75, 8);
-    const torchGeo = new THREE.SphereGeometry(0.11, 8, 6);
+    const merlonGeo = new THREE.BoxGeometry(0.36, 0.46, 0.28);
+    const towerGeo = new THREE.CylinderGeometry(0.58, 0.68, 1.7, 8);
+    const roofGeo = new THREE.ConeGeometry(0.78, 0.82, 8);
+    const torchGeo = new THREE.SphereGeometry(0.12, 8, 6);
 
     const isStone = (x, y) => {
       const t = this.world.get(x, y);
@@ -897,31 +942,31 @@ export class BoardView {
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         if (!isStone(x, y)) continue;
-        const p = this.cellPos(x, y, 0.78);
+        const p = this.cellPos(x, y, STONE_TOP);
         if (corners.has(`${x},${y}`)) {
           const tower = new THREE.Mesh(towerGeo, wallMat);
-          addDeco(tower, p.x, 0.68, p.z);
+          addDeco(tower, p.x, STONE_TOP + 0.2, p.z);
           const roof = new THREE.Mesh(roofGeo, roofMat);
-          addDeco(roof, p.x, 1.72, p.z);
+          addDeco(roof, p.x, STONE_TOP + 1.35, p.z);
           const torch = new THREE.Mesh(torchGeo, torchMat);
-          const inwardX = x === 0 ? 0.52 : -0.52;
-          const inwardZ = y === 0 ? 0.52 : -0.52;
-          addDeco(torch, p.x + inwardX, 1.05, p.z + inwardZ);
+          const inwardX = x === 0 ? 0.55 : -0.55;
+          const inwardZ = y === 0 ? 0.55 : -0.55;
+          addDeco(torch, p.x + inwardX, STONE_TOP + 0.55, p.z + inwardZ);
           continue;
         }
-        // Зубцы замковой стены по внешним/внутренним открытым краям
+        // Зубцы по внешнему краю: щель между ними читается как бойница
         if (y === 0 || y === h - 1) {
-          const zEdge = y === 0 ? -0.36 : 0.36;
-          addDeco(new THREE.Mesh(merlonGeo, wallMat), p.x - 0.24, p.y + 0.12, p.z + zEdge);
-          addDeco(new THREE.Mesh(merlonGeo, wallMat), p.x + 0.24, p.y + 0.12, p.z + zEdge);
+          const zEdge = y === 0 ? -0.34 : 0.34;
+          addDeco(new THREE.Mesh(merlonGeo, wallMat), p.x - 0.22, p.y + 0.2, p.z + zEdge);
+          addDeco(new THREE.Mesh(merlonGeo, wallMat), p.x + 0.22, p.y + 0.2, p.z + zEdge);
         } else if (x === 0 || x === w - 1) {
-          const xEdge = x === 0 ? -0.36 : 0.36;
+          const xEdge = x === 0 ? -0.34 : 0.34;
           const m1 = new THREE.Mesh(merlonGeo, wallMat);
           m1.rotation.y = Math.PI / 2;
-          addDeco(m1, p.x + xEdge, p.y + 0.12, p.z - 0.24);
+          addDeco(m1, p.x + xEdge, p.y + 0.2, p.z - 0.22);
           const m2 = new THREE.Mesh(merlonGeo, wallMat);
           m2.rotation.y = Math.PI / 2;
-          addDeco(m2, p.x + xEdge, p.y + 0.12, p.z + 0.24);
+          addDeco(m2, p.x + xEdge, p.y + 0.2, p.z + 0.22);
         }
       }
     }
@@ -965,37 +1010,37 @@ export class BoardView {
   _fieldMarker(el, spec, f = null) {
     const group = new THREE.Group();
 
-    // Облака пара, тумана и вихря — подняты высоко над землёй, чтобы не сливались с водой
+    // Пар и туман — столбом над клеткой. Синяя лужа под паром делала его неотличимым от воды.
     if (f?.obscure) {
       const isSteam = !!f.fireBoost;
       const isDust = el === 'earth' || el === 'air';
-      if (el === 'water' && isSteam) {
-        const wet = new THREE.Mesh(
-          this._geos.field,
-          new THREE.MeshLambertMaterial({ color: hexColor(spec.color), transparent: true, opacity: 0.35 }),
-        );
-        group.add(wet);
-      }
-      const cloudColor = isSteam ? 0xeaf6ff : (isDust ? 0xe8d3a8 : 0xd4e2f4);
-      const puffs = [
-        [0, 0.64, 0, 1.55],
-        [-0.22, 0.56, 0.16, 1.15],
-        [0.24, 0.6, -0.14, 1.2],
-        [0.05, 0.78, 0.06, 1.05],
-      ];
+      const cloudColor = isSteam ? 0xf7fbff : (isDust ? 0xe8d3a8 : 0xd5e4f6);
+      const puffs = isSteam
+        ? [
+            [0, 0.55, 0, 0.55],
+            [0.04, 1.05, 0.02, 0.75],
+            [-0.22, 1.7, 0.16, 1.35],
+            [0.26, 1.85, -0.14, 1.25],
+            [0.02, 2.25, 0.04, 1.15],
+          ]
+        : [
+            [0, 1.05, 0, 1.4],
+            [-0.22, 0.95, 0.14, 1.1],
+            [0.24, 1.15, -0.12, 1.15],
+          ];
       for (const [px, py, pz, s] of puffs) {
         const puff = new THREE.Mesh(
           this._geos.sphere,
           new THREE.MeshLambertMaterial({
             color: cloudColor,
-            emissive: isSteam ? 0x6ba2d8 : 0x263448,
-            emissiveIntensity: 0.22,
+            emissive: isSteam ? 0xd0e6ff : 0x263448,
+            emissiveIntensity: isSteam ? 0.35 : 0.18,
             transparent: true,
-            opacity: isSteam ? 0.74 : 0.62,
+            opacity: isSteam ? 0.8 : 0.58,
           }),
         );
         puff.position.set(px, py, pz);
-        puff.scale.set(s * 1.1, s * 0.72, s * 1.1);
+        puff.scale.set(s * 1.15, s * 0.7, s * 1.15);
         group.add(puff);
       }
       group.userData.floating = true;

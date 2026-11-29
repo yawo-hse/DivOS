@@ -316,7 +316,8 @@ export class Combat {
       for (const t of this.world.tilesInRadius(a.x, a.y, radius)) {
         if (!this.world.isSolid(t.x, t.y)) this.world.setField(t, makeField(field, 3, 1));
       }
-      this.addLog(`${a.name} разрывается, оставляя стихию`, 'effect');
+      const how = a.isSummon ? 'рассыпается и оставляет стихию' : 'разрывается, оставляя стихию';
+      this.addLog(`${a.name} ${how}`, 'effect');
     }
   }
 
