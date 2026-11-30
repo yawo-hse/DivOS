@@ -16,7 +16,7 @@ import {
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
 import { meshTop } from './world.js';
 import {
-  cloneHeroScene, findAnimation, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
+  cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
 } from './heroModel.js';
 
@@ -2080,9 +2080,16 @@ export class BoardView {
   /** Выбор модели героя: загружает (с кэшированием) и пересоздаёт героя. */
   setHeroModel(modelId) {
     this._heroModelId = modelId;
+    const model = getHeroModel(modelId);
+    if (!model.path) {
+      this._heroGltf = null;
+      this._rebuildPlayerActors();
+      return;
+    }
     loadHeroGltf(modelId).then((t) => {
+      if (this._heroModelId !== modelId) return;
       this._heroGltf = t;
-      if (t) this._rebuildHeroGltfActors();
+      this._rebuildPlayerActors();
     });
   }
 
@@ -2091,9 +2098,9 @@ export class BoardView {
     return this._heroModelId;
   }
 
-  _rebuildHeroGltfActors() {
+  _rebuildPlayerActors() {
     for (const [key, group] of this._actors) {
-      if (group.userData.modelKind !== 'heroGltf' || !group.userData.isPlayer) continue;
+      if (!group.userData.isPlayer) continue;
       this.board.remove(group);
       group.userData.mixer?.stopAllAction?.();
       this._actors.delete(key);
@@ -2104,6 +2111,7 @@ export class BoardView {
     const t = a.template || '';
     if (t === 'slime') return 'slime';
     if (t.includes('elemental')) return 'elemental';
+    if (a.isPlayer && getHeroModel(this._heroModelId).procedural) return 'capsule';
     if (a.isPlayer && this._heroGltf) return 'heroGltf';
     return 'humanoid';
   }
@@ -2111,9 +2119,38 @@ export class BoardView {
   _makeActor(a) {
     const kind = this._actorModelKind(a);
     if (kind === 'heroGltf') return this._makeHeroGltfActor(a);
+    if (kind === 'capsule') return this._makeCapsuleActor(a);
     if (kind === 'slime') return this._makeSlimeActor(a);
     if (kind === 'elemental') return this._makeElementalActor(a);
     return this._makeHumanoidActor(a);
+  }
+
+  _makeCapsuleActor(a) {
+    const group = new THREE.Group();
+    const H = actorHeightM(a);
+    const col = hexColor(a.color || '#d8d8e8');
+    const radius = H * 0.16;
+    const bodyH = H * 0.62;
+    const cyl = Math.max(0.05, bodyH - radius * 2);
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(radius, cyl, 6, 12),
+      new THREE.MeshLambertMaterial({ color: col, emissive: 0x000000 }),
+    );
+    body.position.y = (cyl + radius * 2) / 2;
+    group.add(body);
+    const headR = H * 0.13;
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(headR, 14, 12),
+      new THREE.MeshLambertMaterial({ color: col }),
+    );
+    head.position.y = body.position.y + cyl / 2 + radius + headR * 0.72;
+    group.add(head);
+    group.userData.modelKind = 'capsule';
+    group.userData.blob = body;
+    group.userData.blobRestY = body.position.y;
+    group.userData.head = head;
+    group.userData.headRestLocalY = head.position.y;
+    return this._attachActorBasics(group, a, body, head.position.y, head.position.y + headR + H * 0.06);
   }
 
   _makeHeroGltfActor(a) {

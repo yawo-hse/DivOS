@@ -49,6 +49,17 @@ export const HERO_MODELS = [
     walkSpeed: 1.55,
     yaw: 0,
   },
+  {
+    id: 'capsule',
+    name: 'Простой',
+    desc: 'Самая первая модель: капсула-тело и голова, без рук и ног.',
+    path: null,
+    procedural: true,
+    heightM: 1.75,
+    scale: 1,
+    walkSpeed: 1,
+    yaw: 0,
+  },
 ];
 
 /** Модель по умолчанию (тактический рыцарь). */

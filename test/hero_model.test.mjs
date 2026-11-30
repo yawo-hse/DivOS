@@ -19,13 +19,17 @@ const ok = (cond, msg) => {
 console.log('▶ Модели героя');
 
 // 1. Список содержит 2–3 модели, каждый с обязательными полями.
-ok(HERO_MODELS.length >= 2 && HERO_MODELS.length <= 3,
-  `есть 2–3 модели (найден${HERO_MODELS.length})`);
-const reqFields = ['id', 'name', 'desc', 'path', 'heightM', 'scale', 'walkSpeed', 'yaw'];
+ok(HERO_MODELS.length >= 2 && HERO_MODELS.length <= 4,
+  `есть 2–4 модели (найден${HERO_MODELS.length})`);
+const reqFields = ['id', 'name', 'desc', 'heightM', 'scale', 'walkSpeed', 'yaw'];
 let fieldsOk = true;
 for (const m of HERO_MODELS) {
   for (const f of reqFields) {
     if (m[f] === undefined) { fieldsOk = false; console.error(`  пропущено поле ${f} в ${m.id}`); }
+  }
+  if (!m.procedural && !m.path) {
+    fieldsOk = false;
+    console.error(`  у ${m.id} нет path`);
   }
 }
 ok(fieldsOk, 'у каждой модели все обязательные поля (id/name/desc/path/heightM/scale/walkSpeed/yaw)');
@@ -42,6 +46,8 @@ ok(getHeroModel('nonexistent-xyz') !== undefined,
 
 // 4. Дефолт — тактик-рыцарь (по запросу игрока).
 ok(HERO_DEFAULT_MODEL === 'oga-knight', 'дефолт = тактик-рыцарь (oga-knight)');
+ok(HERO_MODELS.some((m) => m.id === 'capsule' && m.procedural && !m.path),
+  'простая модель (тело и голова) есть в списке');
 
 // 5. findAnimation: каждая модель разрешает idle/walk/attack через свои имена.
 const animSamples = {
@@ -50,6 +56,10 @@ const animSamples = {
   vuena: ['idle', 'walk', 'punch'],
 };
 for (const m of HERO_MODELS) {
+  if (m.procedural) {
+    ok(true, `${m.id}: без glTF-клипов`);
+    continue;
+  }
   const names = animSamples[m.id] || [];
   const anims = names.map((n) => ({ name: n }));
   const idle = findAnimation(anims, HERO_ANIM_NAMES.idle);
