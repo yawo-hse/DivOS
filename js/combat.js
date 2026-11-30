@@ -569,16 +569,23 @@ export class Combat {
       if (this.world.actorAt(next.x, next.y)) return null;
       return next;
     }
-    // Разрешает возникшие в лабиринте ситуации: гребём в направлении
-    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    const dirs = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+    let best = null;
+    let bestD = Math.hypot(actor.x - target.x, actor.y - target.y);
+    for (const [dx, dy] of dirs) {
       const nx = actor.x + dx, ny = actor.y + dy;
-      if (this.world.canWalk(nx, ny) && !this.world.actorAt(nx, ny)) {
-        if (Math.abs(nx - target.x) + Math.abs(ny - target.y) < Math.abs(actor.x - target.x) + Math.abs(actor.y - target.y)) {
-          return { x: nx, y: ny };
-        }
+      if (dx && dy) {
+        if (!this.world.canWalk(actor.x + dx, actor.y) || this.world.actorAt(actor.x + dx, actor.y)) continue;
+        if (!this.world.canWalk(actor.x, actor.y + dy) || this.world.actorAt(actor.x, actor.y + dy)) continue;
+      }
+      if (!this.world.canWalk(nx, ny) || this.world.actorAt(nx, ny)) continue;
+      const d = Math.hypot(nx - target.x, ny - target.y);
+      if (d < bestD) {
+        bestD = d;
+        best = { x: nx, y: ny };
       }
     }
-    return null;
+    return best;
   }
 
   wait(ms) { return new Promise((r) => setTimeout(r, ms)); }

@@ -377,18 +377,17 @@ if (freeTarget) {
   if (!moved || !closer) process.exitCode = 1;
 }
 
-// 25) Клик дальше зелёной зоны (Чебышёв короче пути) не двигает героя
+// 25) Клик дальше зелёной зоны не двигает героя; диагональ внутри зоны — двигает
 {
   const w = new World(STARTER_MAP);
   const c = new Combat(w, ui);
   const h = createHero('mage', 5, 5); h.ap = 3; h.world = w; w.addActor(h);
   const reach = w.reachable(h.x, h.y, h.movePerAp);
   const green = new Set(reach.map((t) => `${t.x},${t.y}`));
-  // (8,8): Чебышёв 3, Манхэттен 6 — раньше клик проходил, подсветка нет
-  c.handleClick(8, 8);
-  const blocked = h.x === 5 && h.y === 5 && !green.has('8,8');
-  c.handleClick(5, 9);
-  const allowed = h.x === 5 && h.y === 9 && green.has('5,9');
+  c.handleClick(10, 10);
+  const blocked = h.x === 5 && h.y === 5 && !green.has('10,10');
+  c.handleClick(6, 6);
+  const allowed = h.x === 6 && h.y === 6 && green.has('6,6');
   console.log('Дальность клика = подсветка:', blocked && allowed ? '✔' : `НЕ ТАК (${h.x},${h.y})`);
   if (!blocked || !allowed) process.exitCode = 1;
 }

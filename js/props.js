@@ -11,7 +11,7 @@ export const MOVABLE_PROP_IDS = new Set([TILES.CRATE.id, TILES.BARREL.id]);
 /** Клетки с отдельной 3D-декорацией (основание — ровный пол). */
 export const SCENE_OBJECT_IDS = new Set([
   TILES.BUSH.id, TILES.CRATE.id, TILES.BARREL.id,
-  TILES.CRYSTAL.id, TILES.WATER.id, TILES.OIL.id,
+  TILES.CRYSTAL.id,
 ]);
 
 export function isMovableProp(cell) {

@@ -112,10 +112,19 @@ export class World {
   // (возвращает список ячеек пути)
   walkableNeighbors(x, y) {
     const out = [];
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const ortho = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const diag = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const open = (nx, ny) => this.canEnter(nx, ny, 'walk') && !this.actorAt(nx, ny);
+    for (const [dx, dy] of ortho) {
       const nx = x + dx, ny = y + dy;
-      if (!this.canEnter(nx, ny, 'walk')) continue;
-      if (this.actorAt(nx, ny)) continue; // нельзя на существо
+      if (!open(nx, ny)) continue;
+      out.push({ x: nx, y: ny });
+    }
+    for (const [dx, dy] of diag) {
+      const nx = x + dx, ny = y + dy;
+      if (!open(nx, ny)) continue;
+      // Угол стены или существа не прорезаем.
+      if (!open(x + dx, y) || !open(x, y + dy)) continue;
       out.push({ x: nx, y: ny });
     }
     return out;
@@ -289,8 +298,8 @@ export class World {
   // Эвклидово расстояние
   dist(ax, ay, bx, by) { return Math.hypot(ax - bx, ay - by); }
 
-  // Клетки, куда можно дойти не больше чем за maxSteps ортогональных шагов.
-  // Подсветка хода и клик используют один и тот же набор.
+  // Клетки, куда можно дойти не больше чем за maxSteps шагов (включая диагональ).
+  // Подсветка хода и клик используют один и тот же набор. Диагональ стоит 1 шаг.
   reachable(x, y, maxSteps) {
     const out = [];
     if (maxSteps <= 0) return out;
@@ -336,8 +345,14 @@ export class World {
         return path;
       }
       const neighbors = this.walkableNeighbors(cur.x, cur.y);
-      // Цель добавляется явно — враг подходит к игроку, стоящему на цели
-      if (!this.isSolid(tx, ty) && (Math.abs(cur.x - tx) + Math.abs(cur.y - ty) === 1)) {
+      // Цель добавляется явно — враг подходит к игроку, стоящему на цели.
+      const adx = Math.abs(cur.x - tx);
+      const ady = Math.abs(cur.y - ty);
+      const beside = Math.max(adx, ady) === 1;
+      const cornerOpen = adx !== 1 || ady !== 1
+        || (this.canEnter(cur.x + (tx - cur.x), cur.y, 'walk') && !this.actorAt(cur.x + (tx - cur.x), cur.y)
+          && this.canEnter(cur.x, cur.y + (ty - cur.y), 'walk') && !this.actorAt(cur.x, cur.y + (ty - cur.y)));
+      if (!this.isSolid(tx, ty) && beside && cornerOpen) {
         neighbors.push({ x: tx, y: ty });
       }
       for (const n of neighbors) {
@@ -346,7 +361,8 @@ export class World {
         if (tent < (g.get(nk) ?? 99999)) {
           g.set(nk, tent);
           came.set(nk, { x: cur.x, y: cur.y });
-          heap.push({ x: n.x, y: n.y, f: tent + this.dist(n.x, n.y, tx, ty) });
+          const h = Math.max(Math.abs(n.x - tx), Math.abs(n.y - ty));
+          heap.push({ x: n.x, y: n.y, f: tent + h });
         }
       }
       if (heap.length > 4000) break;

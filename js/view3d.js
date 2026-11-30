@@ -10,6 +10,9 @@ import {
   actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, FLOOR_TOP_M, MOVE_MS_PER_CELL,
   TILE_TOPS,
 } from './scale.js';
+import {
+  collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
+} from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
 import { meshTop } from './world.js';
 import {
@@ -93,6 +96,9 @@ export class BoardView {
     this._objMeshes = new Map();
     this._propSlides = new Map();
     this._waterMeshes = [];
+    this._liquids = new THREE.Group();
+    this._liquidMeshes = [];
+    this._liquidKey = '';
 
     this._geos = {
       field: new THREE.BoxGeometry(0.86, 0.07, 0.86),
@@ -119,6 +125,7 @@ export class BoardView {
     this._wallDecor = new THREE.Group();
     this.board.add(this._wallDecor);
     this.board.add(this._objects);
+    this.board.add(this._liquids);
     this.fx = new THREE.Group();
     this.scene.add(this.fx);
     this._buildEnvironment();
@@ -235,7 +242,13 @@ export class BoardView {
     }
     this._objMeshes.clear();
     this._propSlides.clear();
+    this._clearLiquids();
     this._waterMeshes.length = 0;
+  }
+
+  _clearLiquids() {
+    this._disposeLiquidMeshes();
+    this._liquidKey = '';
   }
 
   _clearWallDecor() {
@@ -512,6 +525,41 @@ export class BoardView {
     tex.repeat.set(18, 18);
     tex.colorSpace = THREE.SRGBColorSpace;
     this._textures.ground = tex;
+    return tex;
+  }
+
+  /** Мелкая трава и песок без крупных пятен — иначе они читаются как круги в лужах. */
+  _makeTerrainTexture() {
+    if (this._textures.terrain) return this._textures.terrain;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#6a8448';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 900; i++) {
+      const x = (i * 47) % 256;
+      const y = (i * 83) % 256;
+      const sand = i % 11 === 0;
+      ctx.fillStyle = sand ? 'rgba(176, 148, 96, 0.35)' : `rgba(${70 + (i % 5) * 8}, ${110 + (i % 7) * 4}, 48, 0.28)`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+    for (let g = 0; g < 220; g++) {
+      const px = (g * 19) % 256;
+      const py = (g * 29) % 256;
+      ctx.strokeStyle = `rgba(${46 + (g % 4) * 10}, ${96 + (g % 5) * 6}, 40, 0.4)`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + Math.sin(g) * 3, py - 4);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.terrain = tex;
     return tex;
   }
 
@@ -1078,7 +1126,7 @@ export class BoardView {
     const t = this.world.get(x, y);
     // Объектные клетки (куст, ящик, бочка, кристалл, вода, нефть) рисуются
     // как ровное основание — сам объект выставляется отдельной сеткой.
-    if (t && isSceneObject(t)) {
+    if (t && (isSceneObject(t) || t.id === TILES.WATER.id || t.id === TILES.OIL.id)) {
       return { h: FLOOR_TOP_M, color: TILES.FLOOR.color, key: `${FLOOR_TOP_M}|${TILES.FLOOR.color}` };
     }
     const h = tileHeight(t);
@@ -1103,6 +1151,7 @@ export class BoardView {
       // Объекты (бочка, ящик) на плите того же цвета/высоты — key не меняется,
       // но позиция меша в _objMeshes должна обновиться (телекинез и т.п.).
       this._rebuildObjects();
+      this._rebuildLiquids();
       return;
     }
     this._slabKey = key;
@@ -1120,11 +1169,16 @@ export class BoardView {
       if (x < 0 || y < 0 || x >= w || y >= h) return 0;
       return this._cellSig(x, y).h;
     };
-    const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, uScale = 1, vScale = 1, reverse = false) => {
+    const terrainTex = this._makeTerrainTexture();
+    const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, uScale = 1, vScale = 1, reverse = false, uvRect = null) => {
       const base = g.pos.length / 3;
       g.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
       g.nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
-      g.uv.push(0, 0, uScale, 0, uScale, vScale, 0, vScale);
+      if (uvRect) {
+        g.uv.push(uvRect.u0, uvRect.v0, uvRect.u1, uvRect.v0, uvRect.u1, uvRect.v1, uvRect.u0, uvRect.v1);
+      } else {
+        g.uv.push(0, 0, uScale, 0, uScale, vScale, 0, vScale);
+      }
       // Боковые квады собраны по часовой — без reverse FrontSide выкидывает грань,
       // которая смотрит в камеру, и стена/бочка/куст теряют ближнюю стенку.
       if (reverse) g.idx.push(base, base + 3, base + 2, base, base + 2, base + 1);
@@ -1141,7 +1195,12 @@ export class BoardView {
         const c = this.cellPos(x, y, 0);
         const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
         const y1 = sig.h;
-        push(g, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0);
+        const ground = sig.color === TILES.FLOOR.color && terrainTex;
+        const uvScale = 0.42;
+        const uvRect = ground
+          ? { u0: x0 * uvScale, v0: z1 * uvScale, u1: x1 * uvScale, v1: z0 * uvScale }
+          : null;
+        push(g, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0, 1, 1, false, uvRect);
         const sides = [
           [1, 0, x1, z0, x1, z1, 1, 0],
           [-1, 0, x0, z1, x0, z0, -1, 0],
@@ -1164,7 +1223,10 @@ export class BoardView {
       geo.setIndex(g.idx);
       geo.computeBoundingSphere();
       const matOpts = { color: hexColor(color) };
-      if (color === TILES.STONE.color && stoneTex) {
+      if (color === TILES.FLOOR.color && terrainTex) {
+        matOpts.map = terrainTex;
+        matOpts.color = new THREE.Color('#ffffff');
+      } else if (color === TILES.STONE.color && stoneTex) {
         matOpts.map = stoneTex;
         matOpts.color = new THREE.Color('#ffffff');
       }
@@ -1180,6 +1242,110 @@ export class BoardView {
     }
     this._rebuildCastleWalls();
     this._rebuildObjects();
+    this._rebuildLiquids();
+  }
+
+  _computeLiquidKey() {
+    if (!this.world) return '';
+    const parts = [];
+    for (let y = 0; y < this.world.h; y++) {
+      for (let x = 0; x < this.world.w; x++) {
+        const lk = liquidKindAt(this.world.get(x, y));
+        if (lk) parts.push(`${x},${y}:${lk}`);
+      }
+    }
+    return parts.join(';');
+  }
+
+  _disposeLiquidMeshes() {
+    for (const mesh of this._liquidMeshes) {
+      this._liquids.remove(mesh);
+      mesh.geometry?.dispose?.();
+      if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose?.());
+      else mesh.material?.dispose?.();
+    }
+    this._liquidMeshes.length = 0;
+    this._waterMeshes.length = 0;
+  }
+
+  _rebuildLiquids() {
+    if (!this.world) return;
+    const key = this._computeLiquidKey();
+    if (key === this._liquidKey) return;
+    this._liquidKey = key;
+    this._disposeLiquidMeshes();
+    const waterTex = this._makeWaterTexture();
+    const oilTex = this._makeOilTexture();
+  for (const kind of LIQUID_KINDS) {
+      const cells = collectLiquidCells(this.world, kind);
+      if (!cells.length) continue;
+      for (const comp of liquidComponents(cells)) {
+        const centers = comp.map(({ x, y }) => this.cellPos(x, y, 0));
+        const pad = 0.95;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const c of centers) {
+          minX = Math.min(minX, c.x);
+          maxX = Math.max(maxX, c.x);
+          minZ = Math.min(minZ, c.z);
+          maxZ = Math.max(maxZ, c.z);
+        }
+        minX -= pad;
+        maxX += pad;
+        minZ -= pad;
+        maxZ += pad;
+        const width = Math.max(0.4, maxX - minX);
+        const depth = Math.max(0.4, maxZ - minZ);
+        const step = 0.12;
+        const geo = new THREE.PlaneGeometry(
+          width, depth,
+          Math.max(6, Math.ceil(width / step)),
+          Math.max(6, Math.ceil(depth / step)),
+        );
+        geo.rotateX(-Math.PI / 2);
+        geo.translate((minX + maxX) / 2, kind === 'water' ? 0.08 : 0.072, (minZ + maxZ) / 2);
+        const pos = geo.attributes.position;
+        const cols = new Float32Array(pos.count * 4);
+        for (let i = 0; i < pos.count; i++) {
+          const a = liquidAlpha(liquidField(pos.getX(i), pos.getZ(i), centers));
+          cols[i * 4] = 1;
+          cols[i * 4 + 1] = 1;
+          cols[i * 4 + 2] = 1;
+          cols[i * 4 + 3] = a;
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(cols, 4));
+        const mat = kind === 'water'
+          ? new THREE.MeshLambertMaterial({
+            color: 0x8ec8ee,
+            map: waterTex,
+            vertexColors: true,
+            transparent: true,
+            depthWrite: true,
+            alphaTest: 0.4,
+            emissive: 0x184a6a,
+            emissiveIntensity: 0.18,
+          })
+          : new THREE.MeshLambertMaterial({
+            color: 0x2a2a32,
+            map: oilTex || undefined,
+            vertexColors: true,
+            transparent: true,
+            depthWrite: true,
+            alphaTest: 0.4,
+            emissive: 0x0a0a12,
+            emissiveIntensity: 0.2,
+          });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.liquid = kind;
+        mesh.userData.basePos = geo.attributes.position.array.slice(0);
+        mesh.renderOrder = 2;
+        this._liquids.add(mesh);
+        this._liquidMeshes.push(mesh);
+        if (kind === 'water') this._waterMeshes.push(mesh);
+      }
+    }
   }
 
   _objectMeshKey(cell, x, y) {
@@ -1303,8 +1469,6 @@ export class BoardView {
     if (id === TILES.CRATE.id) return this._makeCrate(pos, t);
     if (id === TILES.BARREL.id) return this._makeBarrel(pos, t);
     if (id === TILES.CRYSTAL.id) return this._makeCrystal(pos, t);
-    if (id === TILES.WATER.id) return this._makeWaterTile(pos, t);
-    if (id === TILES.OIL.id) return this._makeOilTile(pos, t);
     return null;
   }
 
@@ -1349,9 +1513,9 @@ export class BoardView {
     return group;
   }
 
-  // Ящик: плавный плавучий ящик (закруглённые углы) с текстурой дерева.
+  // Ящик: скруглённый, чуть ниже исходной высоты.
   _makeCrate(pos, t) {
-    const topM = t.tile.topM || TILE_TOPS.CRATE;
+    const topM = (t.tile.topM || TILE_TOPS.CRATE) * 0.9;
     const geo = this._makeCrateGeometry(0.86, topM, 0.86, 0.06);
     const wood = this._makeWoodTexture();
     const mat = new THREE.MeshLambertMaterial({
@@ -1397,11 +1561,11 @@ export class BoardView {
     return mesh;
   }
 
-  // Кристалл: вытянутый октаэдр с магическим блеском.
+  // Кристалл: сглаженные многогранники.
   _makeCrystal(pos, t) {
     const topM = t.tile.topM || TILE_TOPS.CRYSTAL;
     const group = new THREE.Group();
-    const geo = new THREE.OctahedronGeometry(0.32, 0);
+    const geo = new THREE.IcosahedronGeometry(0.34, 1);
     const mat = new THREE.MeshLambertMaterial({
       color: 0xb9a3ff, emissive: 0x6a4cc4, emissiveIntensity: 0.55,
       transparent: true, opacity: 0.85,
@@ -1592,6 +1756,11 @@ export class BoardView {
       return group;
     }
 
+    if (el === 'water' || el === 'oil') {
+      group.userData.liquidField = true;
+      return group;
+    }
+
     const isLava = !!(f?.lava || el === 'lava');
     const puddle = new THREE.Mesh(
       this._geos.field,
@@ -1620,23 +1789,6 @@ export class BoardView {
       );
       flame.position.y = 0.2;
       group.add(flame);
-    } else if (el === 'water') {
-      const wave = new THREE.Mesh(
-        this._geos.ring,
-        new THREE.MeshLambertMaterial({ color: hexColor(spec.glow) }),
-      );
-      wave.rotation.x = Math.PI / 2;
-      wave.position.y = 0.06;
-      group.add(wave);
-    } else if (el === 'oil') {
-      const sheen = new THREE.Mesh(
-        this._geos.ring,
-        new THREE.MeshLambertMaterial({ color: 0xe2b340 }),
-      );
-      sheen.rotation.x = Math.PI / 2;
-      sheen.scale.setScalar(0.65);
-      sheen.position.y = 0.07;
-      group.add(sheen);
     } else if (el === 'poison') {
       const fume = new THREE.Mesh(
         this._geos.sphere,
@@ -1693,21 +1845,25 @@ export class BoardView {
       this._textures.water.offset.x = (time * 0.015) % 1;
       this._textures.water.offset.y = (time * 0.008) % 1;
     }
-    // Волна на водных клетках: плавная геометрия, а не плоская плита.
+    // Волна только вверх-вниз в пределах зазора над полом.
+    // Пол на FLOOR_TOP_M (0.05), вода на 0.08: амплитуда больше ~0.02
+    // уводит вершины под землю, и в луже появляются дыры. У нефти волны нет.
     if (this._waterMeshes.length) {
+      const floorClear = FLOOR_TOP_M + 0.012;
       for (const m of this._waterMeshes) {
         const geo = m.geometry;
         const arr = geo.attributes.position.array;
         const base = m.userData.basePos;
-        const cx = m.position.x, cz = m.position.z;
+        const cx = m.position.x;
+        const cz = m.position.z;
         for (let i = 0; i < arr.length; i += 3) {
           const dx = base[i] + cx;
           const dz = base[i + 2] + cz;
-          arr[i + 1] = base[i + 1] + Math.sin(time * 2.2 + dx * 3 + dz * 3) * 0.025
-            + Math.sin(time * 1.4 + dx * 5 - dz * 4) * 0.012;
+          const ripple = Math.sin(time * 2.2 + dx * 3 + dz * 3) * 0.008
+            + Math.sin(time * 1.4 + dx * 5 - dz * 4) * 0.004;
+          arr[i + 1] = Math.max(floorClear, base[i + 1] + ripple);
         }
         geo.attributes.position.needsUpdate = true;
-        geo.computeVertexNormals();
       }
     }
     if (this._skyMat && state.weather) {
