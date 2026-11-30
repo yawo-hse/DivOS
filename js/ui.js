@@ -169,6 +169,8 @@ export class UI {
     this.spellTiles = [];
     this.aoeTiles = [];
     if (!actor || !this.world) return;
+    // Чужой ход, конец действий или стан: зелёную зону шага и прыжка не рисуем.
+    if (this.cb.canMove && !this.cb.canMove(actor)) return;
     this.moveTiles = this.world.reachable(actor.x, actor.y, actor.movePerAp)
       .map((c) => this.world.get(c.x, c.y))
       .filter(Boolean);

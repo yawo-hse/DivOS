@@ -126,6 +126,10 @@ export class BoardView {
     this.board.add(this._wallDecor);
     this.board.add(this._objects);
     this.board.add(this._liquids);
+    this._moveHl = new THREE.Group();
+    this._moveHlKey = '';
+    this._moveHlMat = null;
+    this.scene.add(this._moveHl);
     this.fx = new THREE.Group();
     this.scene.add(this.fx);
     this._buildEnvironment();
@@ -139,6 +143,7 @@ export class BoardView {
       new THREE.BoxGeometry(1, 0.045, 1),
       new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false }),
     );
+    this._hover.renderOrder = 6;
     this._hover.visible = false;
     this.scene.add(this._hover);
 
@@ -157,6 +162,7 @@ export class BoardView {
     const mesh = new THREE.InstancedMesh(this._geos.hl, mat, 400);
     mesh.count = 0;
     mesh.frustumCulled = false;
+    mesh.renderOrder = 5;
     return mesh;
   }
 
@@ -227,6 +233,7 @@ export class BoardView {
     this._fieldColors.clear();
     this._disposeFloats();
     this._clearObjects();
+    this._clearMoveHighlight();
   }
 
   _clearObjects() {
@@ -1340,7 +1347,7 @@ export class BoardView {
         const mesh = new THREE.Mesh(geo, mat);
         mesh.userData.liquid = kind;
         mesh.userData.basePos = geo.attributes.position.array.slice(0);
-        mesh.renderOrder = 2;
+        mesh.renderOrder = 1;
         this._liquids.add(mesh);
         this._liquidMeshes.push(mesh);
         if (kind === 'water') this._waterMeshes.push(mesh);
@@ -1809,6 +1816,74 @@ export class BoardView {
     return this._tileOf.get(`${x},${y}`) || null;
   }
 
+  _clearMoveHighlight() {
+    if (!this._moveHl) return;
+    for (const mesh of this._moveHl.children) mesh.geometry?.dispose?.();
+    this._moveHl.clear();
+    this._moveHlKey = '';
+  }
+
+  /** Скруглённый контур одной клетки зоны хода. Сосед внутри зоны — общий прямой край. */
+  _roundedTileShape(L, R, U, D) {
+    const shape = new THREE.Shape();
+    const xW = L ? -0.52 : -0.46;
+    const xE = R ? 0.52 : 0.46;
+    const yS = D ? -0.52 : -0.46;
+    const yN = U ? 0.52 : 0.46;
+    const r = 0.22;
+    const rSW = (!L && !D) ? r : 0;
+    const rNW = (!L && !U) ? r : 0;
+    const rNE = (!R && !U) ? r : 0;
+    const rSE = (!R && !D) ? r : 0;
+    shape.moveTo(xW, yS + rSW);
+    shape.lineTo(xW, yN - rNW);
+    if (rNW) shape.quadraticCurveTo(xW, yN, xW + rNW, yN);
+    else shape.lineTo(xW, yN);
+    shape.lineTo(xE - rNE, yN);
+    if (rNE) shape.quadraticCurveTo(xE, yN, xE, yN - rNE);
+    else shape.lineTo(xE, yN);
+    shape.lineTo(xE, yS + rSE);
+    if (rSE) shape.quadraticCurveTo(xE, yS, xE - rSE, yS);
+    else shape.lineTo(xE, yS);
+    shape.lineTo(xW + rSW, yS);
+    if (rSW) shape.quadraticCurveTo(xW, yS, xW, yS + rSW);
+    else shape.lineTo(xW, yS);
+    return shape;
+  }
+
+  _syncMoveHighlight(cells) {
+    const key = cells.map((t) => `${t.x},${t.y}`).sort().join(';');
+    if (key === this._moveHlKey) return;
+    this._clearMoveHighlight();
+    this._moveHlKey = key;
+    if (!cells.length) return;
+    if (!this._moveHlMat) {
+      this._moveHlMat = new THREE.MeshLambertMaterial({
+        color: 0x5dff9a,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+      });
+    }
+    const set = new Set(key.split(';'));
+    for (const t of cells) {
+      const shape = this._roundedTileShape(
+        set.has(`${t.x - 1},${t.y}`),
+        set.has(`${t.x + 1},${t.y}`),
+        set.has(`${t.x},${t.y - 1}`),
+        set.has(`${t.x},${t.y + 1}`),
+      );
+      const geo = new THREE.ShapeGeometry(shape, 2);
+      geo.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geo, this._moveHlMat);
+      const top = tileHeight(this.world.get(t.x, t.y));
+      mesh.position.copy(this.cellPos(t.x, t.y, top + 0.12));
+      mesh.renderOrder = 5;
+      mesh.raycast = () => {};
+      this._moveHl.add(mesh);
+    }
+  }
+
   _paintInstances(inst, cells, yLift, colorHex) {
     const use = Math.min(cells.length, 400);
     if (colorHex) inst.material.color.set(colorHex);
@@ -1877,7 +1952,8 @@ export class BoardView {
       }[state.weather] || '#ffffff';
       this._skyMat.color.set(tint);
     }
-    this._paintInstances(this._moveInst, state.moveTiles || [], 0.05, '#5dff9a');
+    this._paintInstances(this._moveInst, [], 0.05, '#5dff9a');
+    this._syncMoveHighlight(state.moveTiles || []);
     this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aimColor || '#ffb347');
 
@@ -2565,6 +2641,7 @@ export class BoardView {
       this._label = this._textSprite(text, '#ffffff');
       this._label.userData.text = text;
       this._label.scale.set(1.6, 0.5, 1);
+      this._label.renderOrder = 10;
       this.scene.add(this._label);
     }
     const top = tileHeight(this.world.get(hover.x, hover.y));

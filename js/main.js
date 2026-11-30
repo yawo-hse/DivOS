@@ -34,6 +34,13 @@ class Game {
 
     const cb = {
       getPlayer: () => self.hero,
+      canMove: (actor) => !!(
+        actor
+        && !self.combat?.busy
+        && !self.combat?.over
+        && actor.ap > 0
+        && actor.movePerAp > 0
+      ),
       onClick: (x, y) => self.onClick(x, y),
       onSpell: (id) => self.onSpell(id),
       getLog: () => self.combat.log,
@@ -550,13 +557,14 @@ class Game {
     this.combat.resolveDeaths(this.hero);
     if (this.combat.over) { this.finish(); return; }
 
-    // 4) Новое тур героя
+    // 4) Новое тур героя. Сначала снимаем busy, иначе подсветка
+    // считает, что ход ещё чужой, и не возвращается до следующего клика.
     this.combat.startTurn(this.hero);
     if (this.combat.over) { this.finish(); return; }
     this.hero.ap = 3;
+    this.combat.busy = false;
     this.ui.refresh();
     this.syncUI();
-    this.combat.busy = false;
     this.ui.setDMStatus(this.dm.status);
     this.saveGame(); // авто-сохранение по окончании хода
   }

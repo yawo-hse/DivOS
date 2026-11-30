@@ -354,7 +354,9 @@ export class Combat {
     if (actor.ap <= 0 || actor.skipTurn) {
       actor.skipTurn = false;
       this.ui?.endPlayerTurn?.();
+      return;
     }
+    this.ui?.refresh?.();
   }
 
   // ---- Смерть, опыт и исход боя --------------------------
