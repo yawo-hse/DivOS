@@ -3,6 +3,7 @@
 // =============================================================
 import { MAP_W, MAP_H, TILES, WEATHER, WIND_DIRS } from './config.js';
 import { applyStatus, makeField } from './physics.js';
+import { ensurePropId, isMovableProp, transferPropId } from './props.js';
 import { FLOOR_TOP_M, STONE_TOP_M } from './scale.js';
 
 // Верх клетки в метрах (BoardView.cellPos lift). meshTop / footLift — единственное место формулы.
@@ -39,6 +40,7 @@ export class World {
     this.wind = { ...WIND_DIRS[0] };
     this.weather = 'clear';
     this.nextWeather = 'rain';
+    this._nextPropId = 1;
     this.load(map);
   }
 
@@ -57,7 +59,7 @@ export class World {
         else if (tile !== TILES.WATER && tile !== TILES.OIL && tile !== TILES.ICE && tile !== TILES.BRIDGE) {
           elevation = (y <= 4 || x <= 2 || x >= this.w - 3) ? 1 : 0;
         }
-        row.push({
+        const cell = {
           x, y,
           id,
           tile,
@@ -66,7 +68,9 @@ export class World {
           destroyed: false,
           flash: 0,
           elevation,
-        });
+        };
+        ensurePropId(this, cell);
+        row.push(cell);
       }
       this.tiles.push(row);
     }
@@ -153,14 +157,25 @@ export class World {
     if (!dx && !dy) return null;
     let cx = x; let cy = y;
     let moved = 0;
+    const path = [{ x, y }];
     for (let i = 0; i < steps; i++) {
       const nx = cx + dx; const ny = cy + dy;
       if (!this.canWalk(nx, ny) || this.actorAt(nx, ny)) break;
       if (!this._relocateDestructible(cx, cy, nx, ny)) break;
       cx = nx; cy = ny;
+      path.push({ x: cx, y: cy });
       moved += 1;
     }
-    return moved > 0 ? { from: { x, y }, to: { x: cx, y: cy }, steps: moved } : null;
+    if (moved <= 0) return null;
+    const dest = this.get(cx, cy);
+    const oid = isMovableProp(dest) ? ensurePropId(this, dest) : null;
+    return {
+      from: { x, y },
+      to: { x: cx, y: cy },
+      steps: moved,
+      path,
+      oid,
+    };
   }
 
   _relocateDestructible(fx, fy, tx, ty) {
@@ -177,6 +192,7 @@ export class World {
     to.tile = snap.tile;
     to.hp = snap.hp;
     to.field = snap.field;
+    if (isMovableProp(to)) transferPropId(from, to);
     return true;
   }
 

@@ -554,7 +554,8 @@ export class Combat {
       for (const hit of res.damage) this.ui?.floatDamage(hit.actor, hit.dmg, hit.el);
       res.statuses.forEach((s) => this.ui?.flashStatus(s.actor, s.status));
       t.flash = 1;
-      if (res.pushedTile || res.brokenTile) sceneObjectsDirty = true;
+      if (res.pushedTile?.oid) this.ui?.view?.startPropPush?.(res.pushedTile);
+      else if (res.pushedTile || res.brokenTile) sceneObjectsDirty = true;
     }
     if (sceneObjectsDirty) this.ui?.view?._rebuildObjects?.();
     return { totalDmg, combo };

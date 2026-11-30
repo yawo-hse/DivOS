@@ -9,6 +9,7 @@ import {
 import {
   resolveCombo, applySpellToTile, applyStatus, computeDamage, tickStatuses, makeField,
 } from '../js/physics.js';
+import { ensurePropId } from '../js/props.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -178,12 +179,15 @@ console.log('6) applySpellToTile');
   crateCell.id = TILES.CRATE.id;
   crateCell.tile = TILES.CRATE;
   crateCell.hp = TILES.CRATE.hp;
+  ensurePropId(w, crateCell);
   const tk2 = applySpellToTile(
     { ...ctx, origin: { x: 9, y: 5 }, originFacing: 2 },
     SPELLS.telekinesis, crateCell, null, 0,
   );
   check('телекинез сдвигает ящик', w.get(10, 5).tile === TILES.FLOOR && w.get(12, 5).tile === TILES.CRATE);
   check('телекинез pushedTile', !!tk2.pushedTile);
+  check('телекинез pushedTile oid', tk2.pushedTile?.oid != null);
+  check('телекинез pushedTile path', (tk2.pushedTile?.path?.length ?? 0) >= 2);
 }
 
 // ---- 7) DM-протокол: scriptedRound + voice hints ----
@@ -285,12 +289,12 @@ console.log('9) Камера');
   check('180° уводит угол (0,0)', Math.hypot(corner0.x - corner180.x, corner0.y - corner180.y) > 40);
 
   const floor = u.view.tileMesh(2, 1);
-  const crateObj = u.view._objMeshes.get('3,2');
+  const crateObj = u.view.objectMeshAt(3, 2);
   if (crateObj && crateObj.geometry) crateObj.geometry.computeBoundingBox();
   const crateTop = crateObj ? crateObj.position.y + crateObj.geometry.boundingBox.max.y : 0;
   check('ящик — отдельный объект выше пола', !!crateObj && crateTop > 0.25);
   check('соседний пол — одна сетка', floor && u.view.tileMesh(8, 5) === u.view.tileMesh(9, 5) && u.view.tileMesh(8, 5) === u.view.tileMesh(8, 6));
-  check('соседние ящики — отдельные объекты', !!u.view._objMeshes.get('4,2') && !!u.view._objMeshes.get('3,3') && u.view._objMeshes.get('3,2') !== u.view._objMeshes.get('4,2'));
+  check('соседние ящики — отдельные объекты', !!u.view.objectMeshAt(4, 2) && !!u.view.objectMeshAt(3, 3) && u.view.objectMeshAt(3, 2) !== u.view.objectMeshAt(4, 2));
 
   u.view.follow = {
     x: 10, y: 8, facing: 0, isPlayer: true, heightM: 1.75,

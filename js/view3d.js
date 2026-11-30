@@ -10,6 +10,7 @@ import {
   actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, FLOOR_TOP_M, MOVE_MS_PER_CELL,
   TILE_TOPS,
 } from './scale.js';
+import { isMovableProp, isSceneObject, PropSlide } from './props.js';
 import { meshTop } from './world.js';
 import {
   cloneHeroScene, findAnimation, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
@@ -90,6 +91,7 @@ export class BoardView {
     // отдельные меши со своими текстурами и плавной геометрией.
     this._objects = new THREE.Group();
     this._objMeshes = new Map();
+    this._propSlides = new Map();
     this._waterMeshes = [];
 
     this._geos = {
@@ -232,6 +234,7 @@ export class BoardView {
       });
     }
     this._objMeshes.clear();
+    this._propSlides.clear();
     this._waterMeshes.length = 0;
   }
 
@@ -1071,17 +1074,11 @@ export class BoardView {
     this.syncCamera();
   }
 
-  _isObjectTile(t) {
-    const id = t?.tile?.id;
-    return id === TILES.BUSH.id || id === TILES.CRATE.id || id === TILES.BARREL.id ||
-      id === TILES.CRYSTAL.id || id === TILES.WATER.id || id === TILES.OIL.id;
-  }
-
   _cellSig(x, y) {
     const t = this.world.get(x, y);
     // Объектные клетки (куст, ящик, бочка, кристалл, вода, нефть) рисуются
     // как ровное основание — сам объект выставляется отдельной сеткой.
-    if (t && !t.destroyed && this._isObjectTile(t)) {
+    if (t && isSceneObject(t)) {
       return { h: FLOOR_TOP_M, color: TILES.FLOOR.color, key: `${FLOOR_TOP_M}|${TILES.FLOOR.color}` };
     }
     const h = tileHeight(t);
@@ -1185,22 +1182,84 @@ export class BoardView {
     this._rebuildObjects();
   }
 
+  _objectMeshKey(cell, x, y) {
+    if (isMovableProp(cell) && cell.oid != null) return `oid:${cell.oid}`;
+    return `${x},${y}`;
+  }
+
+  /** Меш объекта на клетке (для тестов и отладки). */
+  objectMeshAt(x, y) {
+    for (const mesh of this._objMeshes.values()) {
+      if (mesh.userData.cellX === x && mesh.userData.cellY === y) return mesh;
+    }
+    return this._objMeshes.get(`${x},${y}`) || null;
+  }
+
+  /** Плавный сдвиг ящика/бочки после телекинеза (логика клетки уже обновлена). */
+  startPropPush(pushed) {
+    if (!pushed?.oid || !pushed.path?.length) return;
+    let slide = this._propSlides.get(pushed.oid);
+    if (!slide) {
+      slide = new PropSlide();
+      this._propSlides.set(pushed.oid, slide);
+    }
+    slide.play(pushed.path);
+    this._rebuildObjects();
+  }
+
+  _placeObjectMesh(mesh, x, y) {
+    const base = this.cellPos(x, y, 0);
+    mesh.position.x = base.x;
+    mesh.position.z = base.z;
+    mesh.position.y = mesh.userData.baseY ?? 0.05;
+    mesh.rotation.set(0, 0, 0);
+  }
+
+  _tagObjectMesh(mesh, cell, x, y) {
+    mesh.userData.cellX = x;
+    mesh.userData.cellY = y;
+    mesh.userData.oid = isMovableProp(cell) ? cell.oid : null;
+  }
+
+  _syncPropMeshes() {
+    for (const mesh of this._objMeshes.values()) {
+      if (mesh.userData.cellX == null) continue;
+      const oid = mesh.userData.oid;
+      const lx = mesh.userData.cellX;
+      const ly = mesh.userData.cellY;
+      const slide = oid != null ? this._propSlides.get(oid) : null;
+      const r = slide ? slide.renderPos(lx, ly) : { x: lx, y: ly, hop: 0, spin: 0, rollAxis: null };
+      const base = this.cellPos(r.x, r.y, 0);
+      mesh.position.x = base.x;
+      mesh.position.z = base.z;
+      mesh.position.y = (mesh.userData.baseY ?? 0.05) + (r.hop || 0);
+      if (mesh.userData.obj === 'barrel' && r.rollAxis) {
+        const { dx, dy } = r.rollAxis;
+        if (dx !== 0) mesh.rotation.z = (r.spin || 0) * (dx > 0 ? 1 : -1);
+        else if (dy !== 0) mesh.rotation.x = (r.spin || 0) * (dy > 0 ? -1 : 1);
+      } else if (mesh.userData.obj === 'crate' && r.spin) {
+        mesh.rotation.y = r.spin * 0.35;
+      } else if (!slide?.isAnimating()) {
+        mesh.rotation.set(0, 0, 0);
+      }
+    }
+  }
+
   // ---- Объекты поля: текстурные меши с плавной геометрией ----
   _rebuildObjects() {
     if (!this.world) return;
     const w = this.world.w;
     const h = this.world.h;
-    // Сборка ключей текущих объектных клеток
     const wanted = new Map();
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const t = this.world.get(x, y);
-        if (t && !t.destroyed && this._isObjectTile(t)) {
-          wanted.set(`${x},${y}`, { x, y, t });
+        if (t && isSceneObject(t)) {
+          const key = this._objectMeshKey(t, x, y);
+          wanted.set(key, { x, y, t, key });
         }
       }
     }
-    // Удалённые объекты
     for (const [key, mesh] of this._objMeshes) {
       if (!wanted.has(key)) {
         this._objects.remove(mesh);
@@ -1211,24 +1270,30 @@ export class BoardView {
             else o.material?.dispose?.();
           }
         });
+        if (mesh.userData.oid != null) this._propSlides.delete(mesh.userData.oid);
         this._objMeshes.delete(key);
       }
     }
-    // Создание/обновление
     for (const [key, item] of wanted) {
       let mesh = this._objMeshes.get(key);
-      if (mesh) continue; // объект уже есть
+      if (mesh) {
+        this._tagObjectMesh(mesh, item.t, item.x, item.y);
+        const slide = item.t.oid != null ? this._propSlides.get(item.t.oid) : null;
+        if (!slide?.isAnimating()) this._placeObjectMesh(mesh, item.x, item.y);
+        continue;
+      }
       mesh = this._makeObjectMesh(item.t, item.x, item.y);
       if (mesh) {
+        this._tagObjectMesh(mesh, item.t, item.x, item.y);
         this._objects.add(mesh);
         this._objMeshes.set(key, mesh);
       }
     }
-    // Пересобираем список водных мешайбов (удалённые клетки не остаются статичными).
     this._waterMeshes.length = 0;
     for (const mesh of this._objMeshes.values()) {
       if (mesh.userData.obj === 'water') this._waterMeshes.push(mesh);
     }
+    this._syncPropMeshes();
   }
 
   _makeObjectMesh(t, x, y) {
@@ -1280,6 +1345,7 @@ export class BoardView {
     group.add(stem);
     group.position.copy(pos);
     group.userData.obj = 'bush';
+    group.userData.baseY = group.position.y;
     return group;
   }
 
@@ -1294,8 +1360,9 @@ export class BoardView {
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(pos);
-    mesh.position.y = 0.05; // на уровне пола
+    mesh.position.y = 0.05;
     mesh.userData.obj = 'crate';
+    mesh.userData.baseY = mesh.position.y;
     // Деревянная стяжка-обод (прочность/декор) — локальная позиция.
     const band = new THREE.Mesh(
       new THREE.BoxGeometry(0.88, 0.05, 0.88),
@@ -1319,6 +1386,7 @@ export class BoardView {
     mesh.position.copy(pos);
     mesh.position.y = 0.05 + topM / 2;
     mesh.userData.obj = 'barrel';
+    mesh.userData.baseY = mesh.position.y;
     const metalMat = new THREE.MeshLambertMaterial({ color: 0x6a6a72, emissive: 0x222228, emissiveIntensity: 0.3 });
     for (const by of [-0.35, 0, 0.35]) {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.022, 6, 14), metalMat);
@@ -1665,6 +1733,7 @@ export class BoardView {
     }
 
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
+    this._syncPropMeshes();
     this._syncFx(state, time);
     this._syncLabel(state.label, hover);
     if (this.renderer) this.renderer.render(this.scene, this.camera);
