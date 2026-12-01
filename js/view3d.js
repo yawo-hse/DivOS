@@ -14,6 +14,7 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
+import { Ragdoll } from './ragdoll.js';
 import { meshTop } from './world.js';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
@@ -1972,6 +1973,17 @@ export class BoardView {
   }
 
   _syncActors(actors, time, flashes, dt = 0.016) {
+    // Ragdoll-модуль: шаг физики раз в кадр (ленивая инициализация).
+    if (!this._ragdoll) {
+      Ragdoll.init({
+        cellPos: (x, y, lift = 0) => this.cellPos(x, y, lift),
+        obstacleHeightAt: (x, y) => this.world?.get(x, y)?.tile?.topM ?? 1.4,
+        tileM: TILE,
+      });
+      this._ragdoll = Ragdoll;
+    }
+    this._ragdoll.update(dt);
+
     const alive = new Set();
     for (const a of actors) {
       const key = a.id != null ? `id:${a.id}` : `p:${a.x},${a.y},${a.name}`;
@@ -1997,6 +2009,19 @@ export class BoardView {
       const bob = Math.sin(time * (walking ? 6.5 : 2) + phase) * (walking ? 0.04 : 0.012);
       const footY = actorFootY(this.world, a, pos);
       const p = this.cellPos(pos.x, pos.y, footY);
+
+      // Ragdoll (гибрид «hit-react»): физика ведёт позу на время слэма,
+      // затем плавный возврат. Обычная процедурная анимация пропускается.
+      if (this._ragdoll.syncActor(a, group, p)) {
+        const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
+        this._setActorHurtTint(group, hurt, a.color || '#dddddd');
+        const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
+        group.userData.hp.scale.x = Math.max(0.05, ratio);
+        group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
+        group.userData.cell = { x: a.x, y: a.y };
+        group.userData.key = key;
+        continue;
+      }
 
       // Плавный поворот: при ходьбе — по направлению сегмента пути, иначе к facing.
       let targetYaw = Math.PI - this._facingAngle(a.facing ?? 0);

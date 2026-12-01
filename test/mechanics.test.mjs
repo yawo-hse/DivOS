@@ -208,6 +208,7 @@ console.log('6b) Слэм при отбрасывании');
   check('knockback: результат — объект', typeof open === 'object' && open !== null);
   check('knockback в пустоту: moved + нет препятствия',
     open.moved === true && open.blockedBy === null && open.steps === 2 && open.requested === 2);
+  check('knockback: dir в результате', open.dir && open.dir.x === 1 && open.dir.y === 0);
 
   // стена справа — упёрся сразу
   setWall(7, 7);
@@ -289,6 +290,91 @@ console.log('6b) Слэм при отбрасывании');
   const comboRes = resolveCombo(ctx, w.get(5, 5), 'oil', 'fire', 2);
   check('взрыв в стену: флаг slammed', comboRes.slammed === true);
   check('взрыв в стену: танк не сдвинулся', tank.x === 4 && tank.y === 5);
+
+  // Ragdoll-пайлоад ставится при слэме (потребляет view3d)
+  check('телекинез в стену: ragdoll-пайлоад',
+    foe.anim?.ragdoll != null && foe.anim.ragdoll.remaining >= 1
+    && foe.anim.ragdoll.obstacle?.x === 6 && foe.anim.ragdoll.obstacle?.y === 5);
+}
+
+// ---- 6c) Ragdoll (гибрид «hit-react», cannon-es) ----
+console.log('6c) Ragdoll');
+{
+  const { Ragdoll } = await import('../js/ragdoll.js');
+  const THREE = await import('../js/vendor/three.module.js');
+
+  const mkMesh = (g) => new THREE.Mesh(g);
+  function mkHumanoid() {
+    const group = new THREE.Group();
+    const torso = new THREE.Group(); torso.position.y = 0.5;
+    torso.add(mkMesh(new THREE.CapsuleGeometry(0.11, 0.28, 4, 8)));
+    const head = new THREE.Group(); head.position.y = 0.42;
+    head.add(mkMesh(new THREE.SphereGeometry(0.09, 12, 10)));
+    torso.add(head);
+    const shL = new THREE.Group(); shL.position.set(-0.15, 0.3, 0);
+    shL.add(mkMesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 6)));
+    const shR = new THREE.Group(); shR.position.set(0.15, 0.3, 0);
+    shR.add(mkMesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 6)));
+    torso.add(shL, shR);
+    const hipL = new THREE.Group(); hipL.position.set(-0.07, 0.35, 0);
+    hipL.add(mkMesh(new THREE.CylinderGeometry(0.025, 0.02, 0.35, 6)));
+    const hipR = new THREE.Group(); hipR.position.set(0.07, 0.35, 0);
+    hipR.add(mkMesh(new THREE.CylinderGeometry(0.025, 0.02, 0.35, 6)));
+    group.add(hipL, hipR, torso);
+    const pelvis = mkMesh(new THREE.BoxGeometry(0.18, 0.05, 0.06));
+    pelvis.position.y = 0.33; group.add(pelvis);
+    group.userData = { modelKind: 'humanoid', torso, head, arms: [shL, shR], legs: [hipL, hipR], pelvis };
+    return { group, torso, head };
+  }
+
+  Ragdoll.init({
+    cellPos: (x, y, lift = 0) => new THREE.Vector3(x, lift, y),
+    obstacleHeightAt: () => 2.8,
+    tileM: 1,
+  });
+  const scene = new THREE.Scene();
+
+  const { group, torso, head } = mkHumanoid();
+  group.position.set(3, 0.05, 3);
+  scene.add(group);
+  group.updateMatrixWorld(true);
+  const ragActor = { anim: { ragdoll: { dir: { x: 1, y: 0 }, remaining: 2, obstacle: { x: 4, y: 3 } } }, heightM: 1.35 };
+
+  check('ragdoll: syncActor стартует', Ragdoll.syncActor(ragActor, group, new THREE.Vector3(3, 0.05, 3)) === true);
+  check('ragdoll: активен', Ragdoll.activeFor(ragActor));
+  check('ragdoll: пайлоад потреблён', ragActor.anim.ragdoll === undefined);
+  const cons0 = Ragdoll.debugWorld.constraints.length;
+  check('ragdoll: констрейнты созданы', cons0 >= 5);
+
+  for (let i = 0; i < 20; i++) Ragdoll.update(1 / 60);
+  const mid = torso.getWorldPosition(new THREE.Vector3());
+  check('ragdoll: физика двигает торс', Math.abs(mid.x - 3) > 0.03 || Math.abs(mid.y - 0.55) > 0.03);
+
+  for (let i = 0; i < 120; i++) Ragdoll.update(1 / 60);
+  check('ragdoll: завершился', !Ragdoll.activeFor(ragActor));
+  check('ragdoll: констрейнты убраны', Ragdoll.debugWorld.constraints.length === 0);
+  check('ragdoll: остались только статик-тела', Ragdoll.debugWorld.bodies.length <= 2);
+  check('ragdoll: group вернулся в клетку',
+    Math.abs(group.position.x - 3) < 0.02 && Math.abs(group.position.y - 0.05) < 0.02
+    && Math.abs(group.position.z - 3) < 0.02);
+  check('ragdoll: torso вернулся в rest', Math.abs(torso.position.x) < 0.01 && Math.abs(torso.position.y - 0.5) < 0.01);
+  check('ragdoll: head вернулся в rest', Math.abs(head.position.y - 0.42) < 0.01);
+
+  // Fallback tumble для группы без рига (слайм/элементаль)
+  const g2 = new THREE.Group();
+  g2.add(mkMesh(new THREE.SphereGeometry(0.3, 10, 8)));
+  scene.add(g2);
+  g2.position.set(0, 0.05, 0);
+  g2.updateMatrixWorld(true);
+  const a2 = { anim: { ragdoll: { dir: { x: 0, y: 1 }, remaining: 1, obstacle: null } }, heightM: 1.7 };
+  check('ragdoll tumble: стартует', Ragdoll.syncActor(a2, g2, new THREE.Vector3(0, 0.05, 0)) === true);
+  for (let i = 0; i < 120; i++) Ragdoll.update(1 / 60);
+  check('ragdoll tumble: завершился', !Ragdoll.activeFor(a2));
+  check('ragdoll tumble: вернулся в rest',
+    Math.abs(g2.position.x) < 0.02 && Math.abs(g2.position.y - 0.05) < 0.02);
+  check('ragdoll: мир пуст после всех слэмов', Ragdoll.debugWorld.constraints.length === 0);
+
+  Ragdoll.clearAll();
 }
 
 // ---- 7) DM-протокол: scriptedRound + voice hints ----

@@ -223,7 +223,7 @@ export class Actor {
   knockback(dx, dy, steps = 1) {
     const fx = this.x, fy = this.y;
     if (dx === 0 && dy === 0) {
-      return this._kbResult(false, 0, steps, null, null, fx, fy, fx, fy);
+      return this._kbResult(false, 0, steps, null, null, fx, fy, fx, fy, dx, dy);
     }
     const world = this.world;
     let x = fx, y = fy;
@@ -248,10 +248,10 @@ export class Actor {
     }
     if (moved) this.moveTo(x, y, world);
     const traveled = moved ? Math.abs(x - fx) + Math.abs(y - fy) : 0;
-    return this._kbResult(moved, traveled, steps, blockedBy, obstacle, fx, fy, x, y);
+    return this._kbResult(moved, traveled, steps, blockedBy, obstacle, fx, fy, x, y, dx, dy);
   }
 
-  _kbResult(moved, steps, requested, blockedBy, obstacle, fx, fy, tx, ty) {
+  _kbResult(moved, steps, requested, blockedBy, obstacle, fx, fy, tx, ty, dx = 0, dy = 0) {
     return {
       moved,
       steps,
@@ -260,6 +260,8 @@ export class Actor {
       obstacle,
       from: { x: fx, y: fy },
       to: { x: tx, y: ty },
+      // Направление толчка (для ragdoll-импульса в view3d).
+      dir: { x: Math.sign(tx - fx) || Math.sign(dx || 0), y: Math.sign(ty - fy) || Math.sign(dy || 0) },
     };
   }
 

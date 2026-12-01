@@ -110,6 +110,22 @@ export function resolveSlam(ctx, actor, result) {
 
   // Само препятствие реагирует на удар.
   const ob = result.obstacle;
+
+  // Ragdoll-пайлоад для view3d (гибрид C «hit-react»): физика берёт позу
+  // актёра только на время слэма, потом плавный возврат в idle.
+  // dir/remaining задают импульс; obstacle — клетка препятствия (статик-бокс).
+  if (actor.anim) {
+    const kd = result.dir || { x: 0, y: 0 };
+    const hasDir = kd.x !== 0 || kd.y !== 0;
+    actor.anim.ragdoll = {
+      // Ноль компоненты легитимен (чисто горизонтальный толчок) — дефолт
+      // только для вектора (0,0), когда направление неизвестно вовсе.
+      dir: hasDir ? { x: kd.x, y: kd.y } : { x: 0, y: 1 },
+      remaining,
+      obstacle: ob && !ob.actor ? { x: ob.x, y: ob.y } : null,
+    };
+  }
+
   if (ob?.actor && ob.actor !== actor) {
     slamActor(ob.actor); // удар о другого актёра — страдают оба
   } else if (ob?.tile?.destructible) {
