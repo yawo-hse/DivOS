@@ -37,6 +37,10 @@ jobs:
 
       - name: Настройка Pages
         uses: actions/configure-pages@v5
+        with:
+          # Если Pages ещё не включён в настройках репозитория —
+          # включаем автоматически (хватает permissions.pages: write).
+          enablement: true
 
       # Сайт — вся статика репозитория (index.html, js/, css/, assets/, audio/).
       # .nojekyll отключает Jekyll-обработку: раздаём файлы как есть.
