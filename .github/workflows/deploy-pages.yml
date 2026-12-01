@@ -1,0 +1,56 @@
+# Ручной деплой DivOS на GitHub Pages через Actions (actions/deploy-pages).
+#
+# ВАЖНО: сейчас сайт работает в классическом режиме Pages («Deploy from a
+# branch», source: main / root) — он собирает и публикует сайт сам при каждом
+# пуше в main (workflow «pages-build-deployment»). В этом режиме этот workflow
+# запускать НЕ нужно: actions/deploy-pages требует, чтобы Pages был переключён
+# на «GitHub Actions» (build_type: workflow).
+#
+# Если захотите переехать на этот способ:
+#   1) Settings → Pages → Source → «GitHub Actions»;
+#   2) верните триггер on: push: branches: [main] вместо workflow_dispatch.
+# Тогда деплой снова будет gated тестами: упавшие тесты не попадут на сайт.
+name: Deploy to GitHub Pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Тесты ядра (комбо, бой, мастер, модели)
+        run: node test/run-all.mjs
+
+      - name: Настройка Pages
+        uses: actions/configure-pages@v5
+
+      # Сайт — вся статика репозитория (index.html, js/, css/, assets/, audio/).
+      # .nojekyll отключает Jekyll-обработку: раздаём файлы как есть.
+      - name: Загрузка артефакта
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - name: Деплой
+        id: deployment
+        uses: actions/deploy-pages@v4
