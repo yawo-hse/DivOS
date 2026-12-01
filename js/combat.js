@@ -275,7 +275,9 @@ export class Combat {
     );
 
     this.spendAp(actor, spell.ap);
-    const flight = spell.delivery === 'projectile' ? Math.max(260, tiles.length * 70 + 80) : 260;
+    // Слэм длиннее обычного каста: даём анимации «впечатал → упал» дойти.
+    let flight = spell.delivery === 'projectile' ? Math.max(260, tiles.length * 70 + 80) : 260;
+    if (applied.slammed) flight = Math.max(flight, 540);
     setTimeout(() => { this.busy = false; this.afterAction(actor); }, flight);
   }
 
@@ -302,7 +304,7 @@ export class Combat {
     const hit = hitIndex >= 0 ? path[hitIndex] : null;
     const applied = hit
       ? this.applyShape(actor, spell, [hit], opts)
-      : { totalDmg: 0, combo: null };
+      : { totalDmg: 0, combo: null, slammed: false };
     const effects = this.ui?.effects;
     if (hit && Array.isArray(effects) && end >= 0) {
       const color = ELEMENTS[spell.element]?.color || '#e8e8e8';
@@ -529,6 +531,7 @@ export class Combat {
     let combo = null;
     let comboUsed = false;
     let sceneObjectsDirty = false;
+    let slammed = false;
     for (const t of tiles) {
       if (!t) continue;
       if (spell.shape === 'line' && t.field?.obscure && !spell.pierceObscure) break;
@@ -555,12 +558,13 @@ export class Combat {
       totalDmg += res.damage.reduce((s, hit) => s + hit.dmg, 0);
       for (const hit of res.damage) this.ui?.floatDamage(hit.actor, hit.dmg, hit.el);
       res.statuses.forEach((s) => this.ui?.flashStatus(s.actor, s.status));
+      if (res.slammed) slammed = true;
       t.flash = 1;
       if (res.pushedTile?.oid) this.ui?.view?.startPropPush?.(res.pushedTile);
       else if (res.pushedTile || res.brokenTile) sceneObjectsDirty = true;
     }
     if (sceneObjectsDirty) this.ui?.view?._rebuildObjects?.();
-    return { totalDmg, combo };
+    return { totalDmg, combo, slammed };
   }
 
   stepTowards(actor, target) {

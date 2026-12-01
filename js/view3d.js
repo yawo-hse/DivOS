@@ -5,7 +5,7 @@
 // клиент) не должна трогать physics/combat/world.
 // =============================================================
 import * as THREE from './vendor/three.module.js';
-import { ELEMENTS, TILES } from './config.js';
+import { ELEMENTS, TILES, SLAM } from './config.js';
 import {
   actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, FLOOR_TOP_M, MOVE_MS_PER_CELL,
   TILE_TOPS,
@@ -2015,6 +2015,14 @@ export class BoardView {
       if (group.userData.visualYaw == null) group.userData.visualYaw = targetYaw;
       group.userData.visualYaw = this._easeAngle(group.userData.visualYaw, targetYaw, 0.17);
       group.rotation.y = group.userData.visualYaw;
+
+      // Слэм: актёр «сваливается» — наклон корпуса на 90° с опусканием и подъёмом.
+      // Тот же слот и тот же _easeAngle, что у поворота: без рывка.
+      const slam = a.anim?.slam || 0;
+      if (group.userData.slamX == null) group.userData.slamX = 0;
+      const slamTarget = slam > 0.02 ? slam * SLAM.TIP_RAD : 0;
+      group.userData.slamX = this._easeAngle(group.userData.slamX, slamTarget, slam > 0.02 ? 0.4 : 0.1);
+      group.rotation.x = group.userData.slamX;
 
       // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
       const lunge = act * 0.28;
