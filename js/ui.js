@@ -309,11 +309,12 @@ export class UI {
       }
       if (dx || dy) this.panBy(dx * this._panSpeed * dt, dy * this._panSpeed * dt);
     }
-    // Затухание анимаций атаки/урона (view3d читает anim.act / anim.hurt).
+    // Затухание анимаций атаки/урона/слэма (view3d читает anim.act / anim.hurt / anim.slam).
     for (const a of this.world?.allActors?.() || []) {
       if (!a.anim) continue;
       if (a.anim.act > 0) a.anim.act = Math.max(0, a.anim.act - dt * 3.5);
       if (a.anim.hurt > 0) a.anim.hurt = Math.max(0, a.anim.hurt - dt * 4);
+      if (a.anim.slam > 0) a.anim.slam = Math.max(0, a.anim.slam - dt * 2.2);
     }
     for (const e of this.effects) if (!e.hold) e.life -= dt * 2.2;
     for (const f of this.floats) { f.life -= dt * 1.1; f.rise += dt * 0.55; }

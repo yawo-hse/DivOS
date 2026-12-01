@@ -46,7 +46,7 @@ export class Actor {
     this.facing = opts.facing ?? 0; // 0=север (вверх по карте)
     this.z = 0; // высота ног (м), как footLift / cellPos lift
     this.heightM = opts.heightM;
-    this.anim = { bob: Math.random() * Math.PI * 2, hurt: 0, act: 0 };
+    this.anim = { bob: Math.random() * Math.PI * 2, hurt: 0, act: 0, slam: 0 };
     this.lastAction = '';
     // God-mode: актёр не получает урон и не умирает (для спокойного тестирования).
     this.godMode = false;
@@ -215,19 +215,52 @@ export class Actor {
     return ((oct % 8) + 8) % 8;
   }
 
-  // Отбрасывание на `steps` клеток, пока не упёрся в препятствие
+  // Отбрасывание на `steps` клеток, пока не упёрся в препятствие.
+  // Возвращает объект-результат соударения (нужен для слэма — удара об стену/ящик/актёра):
+  //   { moved, steps, requested, blockedBy, obstacle, from, to }
+  // blockedBy: null | 'wall' | 'fragile' | 'actor'
+  // obstacle:  { x, y, tile?, actor? } либо null
   knockback(dx, dy, steps = 1) {
-    if (dx === 0 && dy === 0) return false;
-    let x = this.x, y = this.y;
+    const fx = this.x, fy = this.y;
+    if (dx === 0 && dy === 0) {
+      return this._kbResult(false, 0, steps, null, null, fx, fy, fx, fy);
+    }
     const world = this.world;
+    let x = fx, y = fy;
     let moved = false;
+    let blockedBy = null;
+    let obstacle = null;
     for (let i = 0; i < steps; i++) {
       const nx = x + dx, ny = y + dy;
-      if (!world.canWalk(nx, ny) || world.actorAt(nx, ny)) break;
+      if (!world.canWalk(nx, ny)) {
+        const t = world.get(nx, ny);
+        blockedBy = t?.tile?.destructible ? 'fragile' : 'wall';
+        obstacle = { x: nx, y: ny, tile: t?.tile ?? null };
+        break;
+      }
+      const other = world.actorAt(nx, ny);
+      if (other) {
+        blockedBy = 'actor';
+        obstacle = { x: nx, y: ny, actor: other };
+        break;
+      }
       x = nx; y = ny; moved = true;
     }
     if (moved) this.moveTo(x, y, world);
-    return moved;
+    const traveled = moved ? Math.abs(x - fx) + Math.abs(y - fy) : 0;
+    return this._kbResult(moved, traveled, steps, blockedBy, obstacle, fx, fy, x, y);
+  }
+
+  _kbResult(moved, steps, requested, blockedBy, obstacle, fx, fy, tx, ty) {
+    return {
+      moved,
+      steps,
+      requested,
+      blockedBy,
+      obstacle,
+      from: { x: fx, y: fy },
+      to: { x: tx, y: ty },
+    };
   }
 
   serialize() {
