@@ -407,6 +407,87 @@ console.log('6c) Ragdoll');
     Math.abs(g2.position.x) < 0.02 && Math.abs(g2.position.y - 0.05) < 0.02);
   check('ragdoll: мир пуст после всех слэмов', Ragdoll.debugWorld.constraints.length === 0);
 
+  // 4) Интеграция с view3d._syncActors — реальный клей вида (фейковый this
+  //    через прототип, без WebGL/WebGL-конструктора). Rest для ragdoll должна
+  //    быть ЛОГИЧЕСКАЯ клетка актёра (итог толчка), а не интерполированная
+  //    renderPos() на первом кадре слэма (≈ клетка from). Регрессия: модель
+  //    собиралась обратно в стартовую клетку и по окончании ragdoll
+  //    телепортировалась в итоговую (рывок ~2 м за один кадр).
+  {
+    const { BoardView } = await import('../js/view3d.js');
+    const kbWorld = new World(STARTER_MAP);
+    kbWorld.get(6, 5).tile = TILES.STONE;                      // стена
+    const goblin = createCreature('goblin', 3, 5); goblin.world = kbWorld; kbWorld.addActor(goblin);
+
+    const view = Object.create(BoardView.prototype);
+    view.world = kbWorld;
+    view.board = new THREE.Group();
+    view._actors = new Map();
+    view.mode = 'tactical';
+    view._actorModelKind = () => 'humanoid';
+    view._setActorHurtTint = () => {};
+    view._makeActor = () => {
+      const g = mkHumanoid().group;
+      const hp = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.06), new THREE.MeshBasicMaterial());
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38), new THREE.MeshBasicMaterial());
+      g.add(hp, ring); g.userData.hp = hp; g.userData.ring = ring;
+      return g;
+    };
+    // Часы как в игре: кадр = 16.7 мс (иначе 190 кадров проходят быстрее
+    // 300 мс шага и renderPos() не доезжает до цели), затухание anim.* как в ui.js.
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    const frame = () => {
+      now += 1000 / 60;
+      goblin.anim.act = Math.max(0, (goblin.anim.act || 0) - (1 / 60) * 3.5);
+      goblin.anim.hurt = Math.max(0, (goblin.anim.hurt || 0) - (1 / 60) * 4);
+      goblin.anim.slam = Math.max(0, (goblin.anim.slam || 0) - (1 / 60) * 2.2);
+      view._syncActors([goblin], 0, [], 1 / 60);
+    };
+    try {
+      frame(); // кадр до толчка: группа стоит в клетке from
+      const group = [...view._actors.values()][0];
+      const from = view.cellPos(3, 5, 0.05), to = view.cellPos(5, 5, 0.05);
+      check('view+ragdoll: до толчка группа в клетке from', group.position.distanceTo(from) < 0.02);
+
+      // Толчок (3,5)→(5,5) на 3 клетки, удар о стену (6,5) → слэм → ragdoll-пайлоад
+      const kr = goblin.knockback(1, 0, 3);
+      resolveSlam({ world: kbWorld, log: () => {} }, goblin, kr);
+      check('view+ragdoll: пайлоад from→to (3,5)→(5,5)',
+        goblin.anim.ragdoll?.from?.x === 3 && goblin.anim.ragdoll?.to?.x === 5);
+
+      frame(); // первый кадр слэма: интерполяция шага только началась
+      check('view+ragdoll: ragdoll подхватил актёра', Ragdoll.activeFor(goblin));
+      check('view+ragdoll: renderPos на первом кадре ещё у from', Math.abs(goblin.renderPos().x - 3) < 0.1);
+
+      let maxJump = 0, seamJump = null, lastActivePos = null;
+      const prev = group.position.clone();
+      for (let i = 0; i < CYCLE; i++) {
+        const wasActive = Ragdoll.activeFor(goblin);
+        frame();
+        const d = group.position.distanceTo(prev);
+        maxJump = Math.max(maxJump, d);
+        prev.copy(group.position);
+        if (wasActive && !Ragdoll.activeFor(goblin)) seamJump = d; // кадр стыка с обычной синхронизацией
+        if (Ragdoll.activeFor(goblin)) lastActivePos = group.position.clone();
+      }
+      check('view+ragdoll: завершился', !Ragdoll.activeFor(goblin));
+      check('view+ragdoll: последний кадр ragdoll — группа в клетке to, не from',
+        lastActivePos != null && lastActivePos.distanceTo(to) < 0.03 && lastActivePos.distanceTo(from) > 1.5);
+      // Полёт в физфазе — до ~10 см/кадр при скорости толчка; телепорт в
+      // регрессии был ~2 м (2 клетки) за один кадр. Порог с 4-кратным запасом.
+      check('view+ragdoll: нигде нет рывка размером с клетку (< 0.5 м/кадр)', maxJump < 0.5);
+      // На кадре стыка anim.act/hurt/slam уже погашены (как в игре) — рывка нет вовсе.
+      check('view+ragdoll: стык с обычной синхронизацией без рывка (< 1 см)',
+        seamJump != null && seamJump < 0.01);
+      check('view+ragdoll: после ragdoll группа остаётся в клетке to', group.position.distanceTo(to) < 0.03);
+      check('view+ragdoll: мир пуст после слэма', Ragdoll.debugWorld.constraints.length === 0);
+    } finally {
+      Date.now = realNow;
+    }
+  }
+
   Ragdoll.clearAll();
 }
 
