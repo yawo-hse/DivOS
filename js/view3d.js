@@ -1972,6 +1972,15 @@ export class BoardView {
     if (this.renderer) this.renderer.render(this.scene, this.camera);
   }
 
+  /** Позиция покоя актёра в мире: его логическая клетка (куда пришёл
+   *  толчок/шаг) и высота ног в ней. Ровно сюда обычная синхронизация
+   *  поставит группу после ragdoll, поэтому возврат из физики в rest
+   *  не даёт рывка. Отличается от `cellPos(renderPos())`, пока идёт
+   *  интерполяция шага (первые MOVE_MS_PER_CELL мс). */
+  _actorRestPos(a) {
+    return this.cellPos(a.x, a.y, actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 }));
+  }
+
   _syncActors(actors, time, flashes, dt = 0.016) {
     // Ragdoll-модуль: шаг физики раз в кадр (ленивая инициализация).
     if (!this._ragdoll) {
@@ -2012,7 +2021,11 @@ export class BoardView {
 
       // Ragdoll (гибрид «hit-react»): физика ведёт позу на время слэма,
       // затем плавный возврат. Обычная процедурная анимация пропускается.
-      if (this._ragdoll.syncActor(a, group, p)) {
+      // Rest — ЛОГИЧЕСКАЯ клетка актёра (итог толчка), а не текущая
+      // интерполированная renderPos: на первом кадре слэма группа ещё стоит
+      // в клетке «откуда», и возврат в неё после ragdoll был бы рывком в
+      // итоговую клетку на следующем же кадре.
+      if (this._ragdoll.syncActor(a, group, this._actorRestPos(a))) {
         const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
         this._setActorHurtTint(group, hurt, a.color || '#dddddd');
         const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
