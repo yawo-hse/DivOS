@@ -115,8 +115,12 @@ export function resolveSlam(ctx, actor, result) {
   // актёра только на время слэма, потом плавный возврат в idle.
   // dir/remaining задают импульс; obstacle — клетка препятствия (статик-бокс).
   if (actor.anim) {
+    const kd = result.dir || { x: 0, y: 0 };
+    const hasDir = kd.x !== 0 || kd.y !== 0;
     actor.anim.ragdoll = {
-      dir: { x: result.dir?.x || 0, y: result.dir?.y || (result.to.y - result.from.y) || 1 },
+      // Ноль компоненты легитимен (чисто горизонтальный толчок) — дефолт
+      // только для вектора (0,0), когда направление неизвестно вовсе.
+      dir: hasDir ? { x: kd.x, y: kd.y } : { x: 0, y: 1 },
       remaining,
       obstacle: ob && !ob.actor ? { x: ob.x, y: ob.y } : null,
     };

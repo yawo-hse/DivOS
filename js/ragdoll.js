@@ -423,12 +423,13 @@ function startSlam(actor, group, payload, restPos) {
   // Импульс: остаток неиспользованного хода качает силу (эмерджентность слэма).
   const rem = Math.max(1, payload.remaining ?? 1);
   const dir = payload.dir || { x: 0, y: 1 };
+  const dl = Math.hypot(dir.x, dir.y) || 1; // нормализация: диагональ не быстрее
   const speed = 1.6 + rem * 1.3;
   const follow = built.follow;
   Engine.setVelocity(follow.body, {
-    x: dir.x * speed,
+    x: (dir.x / dl) * speed,
     y: 1.5 + rem * 1.1,
-    z: dir.y * speed,
+    z: (dir.y / dl) * speed,
   });
   const tumble = 3 + rem * 2.2;
   Engine.setAngularVelocity(follow.body, {
