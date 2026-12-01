@@ -19,8 +19,8 @@ const ok = (cond, msg) => {
 console.log('▶ Модели героя');
 
 // 1. Список содержит 2–3 модели, каждый с обязательными полями.
-ok(HERO_MODELS.length >= 2 && HERO_MODELS.length <= 4,
-  `есть 2–4 модели (найден${HERO_MODELS.length})`);
+ok(HERO_MODELS.length >= 2 && HERO_MODELS.length <= 6,
+  `есть 2–6 моделей (найден${HERO_MODELS.length})`);
 const reqFields = ['id', 'name', 'desc', 'heightM', 'scale', 'walkSpeed', 'yaw'];
 let fieldsOk = true;
 for (const m of HERO_MODELS) {
@@ -54,6 +54,7 @@ const animSamples = {
   'oga-knight': ['Idle', 'Walk', 'Attack'],
   kaykit: ['Idle', 'Walking_A', 'Hit_A'],
   vuena: ['idle', 'walk', 'punch'],
+  wizard1: ['Idle', 'Walk', 'Attack'],
 };
 for (const m of HERO_MODELS) {
   if (m.procedural) {

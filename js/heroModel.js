@@ -1,6 +1,6 @@
 // =============================================================
 // DivOS — модели героя. Список моделей (glTF/glB) с возможностью выбора.
-// см. assets/characters/ (oga-knight/, kaykit/, vuena/).
+// см. assets/characters/ (oga-knight/, kaykit/, vuena/, wizards/).
 // --------------------------------------------------------------
 // Каждая модель: id, имя для UI, путь, рост в файле (м), visual-scale,
 // скорость walk-клипа, поворот вокруг Y и алиасы анимаций.
@@ -9,7 +9,7 @@ import { GLTFLoader } from './vendor/GLTFLoader.js';
 import * as SkeletonUtils from './vendor/SkeletonUtils.js';
 
 /** Алиасы анимаций по умолчанию (case-insensitive, частичное совпадение).
- *  Покрывают все три модели: oga-knight (Idle/Walk/Attack),
+ *  Покрывают модели: oga-knight и wizard1 (Idle/Walk/Attack),
  *  kaykit (Idle/Walking_A/Hit_A), vuena (idle/walk/punch). */
 export const HERO_ANIM_NAMES = {
   idle: ['Idle', 'idle', 'Idle_A', '2H_Melee_Idle', 'Unarmed_Idle'],
@@ -45,6 +45,16 @@ export const HERO_MODELS = [
     desc: 'Vuena Free Low-Poly Characters (CC0) — стилизованный герой.',
     path: 'assets/characters/vuena/blocky_01_hero.glb',
     heightM: 1.7,
+    scale: 0.94,
+    walkSpeed: 1.55,
+    yaw: 0,
+  },
+  {
+    id: 'wizard1',
+    name: 'Волшебник',
+    desc: 'Волшебник в мантии со посохом.',
+    path: 'assets/characters/wizards/wizard1.glb',
+    heightM: 2.3, // от подошвы до макушки; острый колпак выше и не входит в рост
     scale: 0.94,
     walkSpeed: 1.55,
     yaw: 0,
