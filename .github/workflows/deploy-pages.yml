@@ -1,0 +1,50 @@
+# Автодеплой DivOS на GitHub Pages.
+# Триггер: пуш в main (после мержа PR) или ручной запуск.
+# Перед выкладкой гоняет ядерные тесты — сломанный main на Pages не попадёт.
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Тесты ядра (комбо, бой, мастер, модели)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: node test/run-all.mjs
+        run: node test/run-all.mjs
+
+      - name: Настройка Pages
+        uses: actions/configure-pages@v5
+
+      # Сайт — вся статика репозитория (index.html, js/, css/, assets/, audio/).
+      # .nojekyll отключает Jekyll-обработку: раздаём файлы как есть.
+      - name: Загрузка артефакта
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - name: Деплой
+        id: deployment
+        uses: actions/deploy-pages@v4
