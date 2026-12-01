@@ -1,11 +1,18 @@
-# Автодеплой DivOS на GitHub Pages.
-# Триггер: пуш в main (после мержа PR) или ручной запуск.
-# Перед выкладкой гоняет ядерные тесты — сломанный main на Pages не попадёт.
+# Ручной деплой DivOS на GitHub Pages через Actions (actions/deploy-pages).
+#
+# ВАЖНО: сейчас сайт работает в классическом режиме Pages («Deploy from a
+# branch», source: main / root) — он собирает и публикует сайт сам при каждом
+# пуше в main (workflow «pages-build-deployment»). В этом режиме этот workflow
+# запускать НЕ нужно: actions/deploy-pages требует, чтобы Pages был переключён
+# на «GitHub Actions» (build_type: workflow).
+#
+# Если захотите переехать на этот способ:
+#   1) Settings → Pages → Source → «GitHub Actions»;
+#   2) верните триггер on: push: branches: [main] вместо workflow_dispatch.
+# Тогда деплой снова будет gated тестами: упавшие тесты не попадут на сайт.
 name: Deploy to GitHub Pages
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -27,20 +34,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Тесты ядра (комбо, бой, мастер, модели)
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: node test/run-all.mjs
+      - name: Тесты ядра (комбо, бой, мастер, модели)
         run: node test/run-all.mjs
 
       - name: Настройка Pages
         uses: actions/configure-pages@v5
-        with:
-          # Если Pages ещё не включён в настройках репозитория —
-          # включаем автоматически (хватает permissions.pages: write).
-          enablement: true
 
       # Сайт — вся статика репозитория (index.html, js/, css/, assets/, audio/).
       # .nojekyll отключает Jekyll-обработку: раздаём файлы как есть.

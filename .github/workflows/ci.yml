@@ -1,0 +1,27 @@
+# CI: тесты ядра DivOS на каждый пуш в main и каждый PR.
+# Сайт при этом деплоится GitHub Pages автоматически (режим «Deploy from a
+# branch»: пуш в main → pages-build-deployment). Тесты здесь — сигнал:
+# красный крест = в main попала поломка, её нужно чинить следующим коммитом.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: node test/run-all.mjs
+        run: node test/run-all.mjs
