@@ -7,7 +7,7 @@ import {
   COMBOS, getCombo, SPELLS, STATUSES, ELEMENTS, TILES, CLASSES, STARTER_MAP,
 } from '../js/config.js';
 import {
-  resolveCombo, applySpellToTile, applyStatus, computeDamage, tickStatuses, makeField,
+  resolveCombo, applySpellToTile, resolveSlam, applyStatus, computeDamage, tickStatuses, makeField,
 } from '../js/physics.js';
 import { ensurePropId } from '../js/props.js';
 
@@ -188,6 +188,193 @@ console.log('6) applySpellToTile');
   check('телекинез pushedTile', !!tk2.pushedTile);
   check('телекинез pushedTile oid', tk2.pushedTile?.oid != null);
   check('телекинез pushedTile path', (tk2.pushedTile?.path?.length ?? 0) >= 2);
+}
+
+// ---- 6b) Слэм: удар об препятствие при отбрасывании ----
+console.log('6b) Слэм при отбрасывании');
+{
+  const w = makeWorld([makeHero()]);
+  const c = new Combat(w, ui);
+  const h = w.actors.find((a) => a.isPlayer);
+  const ctx = { world: w, combat: c, origin: { x: h.x, y: h.y }, log: () => {} };
+  const setWall = (x, y) => {
+    const t = w.get(x, y);
+    t.tile = TILES.STONE; t.id = TILES.STONE.id; t.destroyed = false; t.hp = 0;
+  };
+
+  // knockback возвращает результат-объект, а не boolean
+  const a1 = createCreature('goblin', 2, 1); a1.world = w; w.addActor(a1);
+  const open = a1.knockback(1, 0, 2);
+  check('knockback: результат — объект', typeof open === 'object' && open !== null);
+  check('knockback в пустоту: moved + нет препятствия',
+    open.moved === true && open.blockedBy === null && open.steps === 2 && open.requested === 2);
+  check('knockback: dir в результате', open.dir && open.dir.x === 1 && open.dir.y === 0);
+
+  // стена справа — упёрся сразу
+  setWall(7, 7);
+  const a2 = createCreature('goblin', 6, 7); a2.world = w; w.addActor(a2);
+  const intoWall = a2.knockback(1, 0, 2);
+  check('knockback в стену: не сдвинулся', intoWall.moved === false && intoWall.steps === 0);
+  check('knockback в стену: blockedBy=wall', intoWall.blockedBy === 'wall');
+  check('knockback в стену: requested=2', intoWall.requested === 2);
+
+  // хрупкий предмет
+  const crateCell = w.get(10, 7);
+  crateCell.id = TILES.CRATE.id; crateCell.tile = TILES.CRATE; crateCell.hp = TILES.CRATE.hp;
+  ensurePropId(w, crateCell);
+  const a3 = createCreature('goblin', 9, 7); a3.world = w; w.addActor(a3);
+  const intoCrate = a3.knockback(1, 0, 2);
+  check('knockback в ящик: blockedBy=fragile', intoCrate.blockedBy === 'fragile' && intoCrate.obstacle?.tile === TILES.CRATE);
+
+  // другой актёр
+  const a4 = createCreature('goblin', 12, 7); a4.world = w; w.addActor(a4);
+  const a5 = createCreature('goblin', 13, 7); a5.world = w; w.addActor(a5);
+  const intoActor = a4.knockback(1, 0, 2);
+  check('knockback в актёра: blockedBy=actor', intoActor.blockedBy === 'actor' && intoActor.obstacle?.actor === a5);
+
+  // resolveSlam: удар о стену — урон + анимация + стан (pushForce 2)
+  const a6 = createCreature('goblin', 6, 9); a6.world = w; w.addActor(a6);
+  setWall(7, 9);
+  const kbWall = a6.knockback(1, 0, 2);
+  const hpBefore = a6.hp;
+  const slamHits = resolveSlam(ctx, a6, kbWall);
+  check('слэм о стену: урон нанесён', a6.hp < hpBefore && slamHits.length >= 1);
+  check('слэм о стену: анимация slam', a6.anim.slam === 1);
+  check('слэм о стену (pushForce 2): стан на ход', a6.statuses.has('stun'));
+  // без препятствия — слэма нет
+  const aNo = createCreature('goblin', 5, 11); aNo.world = w; w.addActor(aNo);
+  const kbNo = aNo.knockback(1, 0, 2);
+  const hpNo = aNo.hp;
+  const hitsNo = resolveSlam(ctx, aNo, kbNo);
+  check('слэм без препятствия: нет урона', hitsNo.length === 0 && aNo.hp === hpNo);
+
+  // resolveSlam: удар о ящик повреждает сам ящик, актёр тоже страдает
+  const a7 = createCreature('goblin', 9, 9); a7.world = w; w.addActor(a7);
+  const crate2 = w.get(10, 9);
+  crate2.id = TILES.CRATE.id; crate2.tile = TILES.CRATE; crate2.hp = TILES.CRATE.hp;
+  ensurePropId(w, crate2);
+  const kbCrate = a7.knockback(1, 0, 2);
+  const crateHpBefore = crate2.hp;
+  const hits2 = resolveSlam(ctx, a7, kbCrate);
+  check('слэм о ящик: ящик повреждён', crate2.hp < crateHpBefore);
+  check('слэм о ящик: актёр страдает', a7.hp < a7.maxHp && hits2.length >= 1);
+
+  // resolveSlam: удар о другого актёра бьёт обоих
+  const a8 = createCreature('goblin', 12, 9); a8.world = w; w.addActor(a8);
+  const a9 = createCreature('goblin', 13, 9); a9.world = w; w.addActor(a9);
+  const kbAct = a8.knockback(1, 0, 2);
+  const h8 = a8.hp, h9 = a9.hp;
+  resolveSlam(ctx, a8, kbAct);
+  check('слэм о актёра: страдает тот, кого толкнули', a8.hp < h8);
+  check('слэм о актёра: страдает преграда', a9.hp < h9);
+
+  // Интеграция: телекинез прямо в стену → слэм + стан (флаг slammed)
+  setWall(6, 5);
+  h.x = 4; h.y = 5;
+  const foe = createCreature('goblin', 5, 5); foe.world = w; w.addActor(foe);
+  const beforeFoe = foe.hp;
+  const tkRes = applySpellToTile(
+    { world: w, combat: c, origin: { x: h.x, y: h.y }, originFacing: 2 },
+    SPELLS.telekinesis, w.get(5, 5), null, 0,
+  );
+  check('телекинез в стену: враг не сдвинулся', foe.x === 5 && foe.y === 5);
+  check('телекинез в стену: получил урон', foe.hp < beforeFoe);
+  check('телекинез в стену: флаг slammed', tkRes.slammed === true);
+  check('телекинез в стену: стан', foe.statuses.has('stun'));
+
+  // Интеграция: взрыв (fire+oil) отбрасывает в стену → слэм
+  h.x = 10; h.y = 12; // вернуть героя-кастера подальше от зоны
+  setWall(3, 5);
+  const tank = createCreature('goblin', 4, 5); tank.world = w; tank.hp = 999; tank.maxHp = 999; w.addActor(tank);
+  w.setField(w.get(5, 5), makeField('oil', 3, 1));
+  const comboRes = resolveCombo(ctx, w.get(5, 5), 'oil', 'fire', 2);
+  check('взрыв в стену: флаг slammed', comboRes.slammed === true);
+  check('взрыв в стену: танк не сдвинулся', tank.x === 4 && tank.y === 5);
+
+  // Ragdoll-пайлоад ставится при слэме (потребляет view3d)
+  check('телекинез в стену: ragdoll-пайлоад',
+    foe.anim?.ragdoll != null && foe.anim.ragdoll.remaining >= 1
+    && foe.anim.ragdoll.obstacle?.x === 6 && foe.anim.ragdoll.obstacle?.y === 5);
+}
+
+// ---- 6c) Ragdoll (гибрид «hit-react», cannon-es) ----
+console.log('6c) Ragdoll');
+{
+  const { Ragdoll } = await import('../js/ragdoll.js');
+  const THREE = await import('../js/vendor/three.module.js');
+
+  const mkMesh = (g) => new THREE.Mesh(g);
+  function mkHumanoid() {
+    const group = new THREE.Group();
+    const torso = new THREE.Group(); torso.position.y = 0.5;
+    torso.add(mkMesh(new THREE.CapsuleGeometry(0.11, 0.28, 4, 8)));
+    const head = new THREE.Group(); head.position.y = 0.42;
+    head.add(mkMesh(new THREE.SphereGeometry(0.09, 12, 10)));
+    torso.add(head);
+    const shL = new THREE.Group(); shL.position.set(-0.15, 0.3, 0);
+    shL.add(mkMesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 6)));
+    const shR = new THREE.Group(); shR.position.set(0.15, 0.3, 0);
+    shR.add(mkMesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 6)));
+    torso.add(shL, shR);
+    const hipL = new THREE.Group(); hipL.position.set(-0.07, 0.35, 0);
+    hipL.add(mkMesh(new THREE.CylinderGeometry(0.025, 0.02, 0.35, 6)));
+    const hipR = new THREE.Group(); hipR.position.set(0.07, 0.35, 0);
+    hipR.add(mkMesh(new THREE.CylinderGeometry(0.025, 0.02, 0.35, 6)));
+    group.add(hipL, hipR, torso);
+    const pelvis = mkMesh(new THREE.BoxGeometry(0.18, 0.05, 0.06));
+    pelvis.position.y = 0.33; group.add(pelvis);
+    group.userData = { modelKind: 'humanoid', torso, head, arms: [shL, shR], legs: [hipL, hipR], pelvis };
+    return { group, torso, head };
+  }
+
+  Ragdoll.init({
+    cellPos: (x, y, lift = 0) => new THREE.Vector3(x, lift, y),
+    obstacleHeightAt: () => 2.8,
+    tileM: 1,
+  });
+  const scene = new THREE.Scene();
+
+  const { group, torso, head } = mkHumanoid();
+  group.position.set(3, 0.05, 3);
+  scene.add(group);
+  group.updateMatrixWorld(true);
+  const ragActor = { anim: { ragdoll: { dir: { x: 1, y: 0 }, remaining: 2, obstacle: { x: 4, y: 3 } } }, heightM: 1.35 };
+
+  check('ragdoll: syncActor стартует', Ragdoll.syncActor(ragActor, group, new THREE.Vector3(3, 0.05, 3)) === true);
+  check('ragdoll: активен', Ragdoll.activeFor(ragActor));
+  check('ragdoll: пайлоад потреблён', ragActor.anim.ragdoll === undefined);
+  const cons0 = Ragdoll.debugWorld.constraints.length;
+  check('ragdoll: констрейнты созданы', cons0 >= 5);
+
+  for (let i = 0; i < 20; i++) Ragdoll.update(1 / 60);
+  const mid = torso.getWorldPosition(new THREE.Vector3());
+  check('ragdoll: физика двигает торс', Math.abs(mid.x - 3) > 0.03 || Math.abs(mid.y - 0.55) > 0.03);
+
+  for (let i = 0; i < 120; i++) Ragdoll.update(1 / 60);
+  check('ragdoll: завершился', !Ragdoll.activeFor(ragActor));
+  check('ragdoll: констрейнты убраны', Ragdoll.debugWorld.constraints.length === 0);
+  check('ragdoll: остались только статик-тела', Ragdoll.debugWorld.bodies.length <= 2);
+  check('ragdoll: group вернулся в клетку',
+    Math.abs(group.position.x - 3) < 0.02 && Math.abs(group.position.y - 0.05) < 0.02
+    && Math.abs(group.position.z - 3) < 0.02);
+  check('ragdoll: torso вернулся в rest', Math.abs(torso.position.x) < 0.01 && Math.abs(torso.position.y - 0.5) < 0.01);
+  check('ragdoll: head вернулся в rest', Math.abs(head.position.y - 0.42) < 0.01);
+
+  // Fallback tumble для группы без рига (слайм/элементаль)
+  const g2 = new THREE.Group();
+  g2.add(mkMesh(new THREE.SphereGeometry(0.3, 10, 8)));
+  scene.add(g2);
+  g2.position.set(0, 0.05, 0);
+  g2.updateMatrixWorld(true);
+  const a2 = { anim: { ragdoll: { dir: { x: 0, y: 1 }, remaining: 1, obstacle: null } }, heightM: 1.7 };
+  check('ragdoll tumble: стартует', Ragdoll.syncActor(a2, g2, new THREE.Vector3(0, 0.05, 0)) === true);
+  for (let i = 0; i < 120; i++) Ragdoll.update(1 / 60);
+  check('ragdoll tumble: завершился', !Ragdoll.activeFor(a2));
+  check('ragdoll tumble: вернулся в rest',
+    Math.abs(g2.position.x) < 0.02 && Math.abs(g2.position.y - 0.05) < 0.02);
+  check('ragdoll: мир пуст после всех слэмов', Ragdoll.debugWorld.constraints.length === 0);
+
+  Ragdoll.clearAll();
 }
 
 // ---- 7) DM-протокол: scriptedRound + voice hints ----

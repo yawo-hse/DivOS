@@ -5,7 +5,7 @@
 // клиент) не должна трогать physics/combat/world.
 // =============================================================
 import * as THREE from './vendor/three.module.js';
-import { ELEMENTS, TILES } from './config.js';
+import { ELEMENTS, TILES, SLAM } from './config.js';
 import {
   actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, FLOOR_TOP_M, MOVE_MS_PER_CELL,
   TILE_TOPS,
@@ -14,6 +14,7 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
+import { Ragdoll } from './ragdoll.js';
 import { meshTop } from './world.js';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
@@ -1972,6 +1973,17 @@ export class BoardView {
   }
 
   _syncActors(actors, time, flashes, dt = 0.016) {
+    // Ragdoll-модуль: шаг физики раз в кадр (ленивая инициализация).
+    if (!this._ragdoll) {
+      Ragdoll.init({
+        cellPos: (x, y, lift = 0) => this.cellPos(x, y, lift),
+        obstacleHeightAt: (x, y) => this.world?.get(x, y)?.tile?.topM ?? 1.4,
+        tileM: TILE,
+      });
+      this._ragdoll = Ragdoll;
+    }
+    this._ragdoll.update(dt);
+
     const alive = new Set();
     for (const a of actors) {
       const key = a.id != null ? `id:${a.id}` : `p:${a.x},${a.y},${a.name}`;
@@ -1998,6 +2010,19 @@ export class BoardView {
       const footY = actorFootY(this.world, a, pos);
       const p = this.cellPos(pos.x, pos.y, footY);
 
+      // Ragdoll (гибрид «hit-react»): физика ведёт позу на время слэма,
+      // затем плавный возврат. Обычная процедурная анимация пропускается.
+      if (this._ragdoll.syncActor(a, group, p)) {
+        const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
+        this._setActorHurtTint(group, hurt, a.color || '#dddddd');
+        const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
+        group.userData.hp.scale.x = Math.max(0.05, ratio);
+        group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
+        group.userData.cell = { x: a.x, y: a.y };
+        group.userData.key = key;
+        continue;
+      }
+
       // Плавный поворот: при ходьбе — по направлению сегмента пути, иначе к facing.
       let targetYaw = Math.PI - this._facingAngle(a.facing ?? 0);
       const path = a._movePath;
@@ -2015,6 +2040,14 @@ export class BoardView {
       if (group.userData.visualYaw == null) group.userData.visualYaw = targetYaw;
       group.userData.visualYaw = this._easeAngle(group.userData.visualYaw, targetYaw, 0.17);
       group.rotation.y = group.userData.visualYaw;
+
+      // Слэм: актёр «сваливается» — наклон корпуса на 90° с опусканием и подъёмом.
+      // Тот же слот и тот же _easeAngle, что у поворота: без рывка.
+      const slam = a.anim?.slam || 0;
+      if (group.userData.slamX == null) group.userData.slamX = 0;
+      const slamTarget = slam > 0.02 ? slam * SLAM.TIP_RAD : 0;
+      group.userData.slamX = this._easeAngle(group.userData.slamX, slamTarget, slam > 0.02 ? 0.4 : 0.1);
+      group.rotation.x = group.userData.slamX;
 
       // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
       const lunge = act * 0.28;

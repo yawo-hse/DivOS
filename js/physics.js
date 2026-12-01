@@ -2,7 +2,7 @@
 // DivOS — физическая/элементальная система
 // Поля (fields) на клетках, их взаимодействие, комбо, урон по обстоятельствам
 // =============================================================
-import { COMBOS, getCombo, ELEMENTS, STATUSES } from './config.js';
+import { COMBOS, getCombo, ELEMENTS, STATUSES, SLAM } from './config.js';
 
 // Поле на клетке: { el, turns, power, ...флаги комбо }
 // power — накопленная «зарядка» (для однородного наложения одного заклинания за другим)
@@ -76,6 +76,60 @@ export function computeDamage(base, el, target, mul = 1) {
   return Math.max(1, Math.round(dmg));
 }
 
+// ---- Слэм: удар об препятствие при отбрасывании --------------
+// result — объект, который вернул actor.knockback. Урон растёт от
+// «непройденного» импульса: врезался в стену сразу (0 клеток пути) =
+// жёстче, чем затормозил на второй клетке. Универсально для ВСЕХ толчков
+// (телекинез, взрыв, вихрь). Возвращает массив хитов для всплывающих цифр.
+//  - актёр, врезавшийся в стену/ящик/актёра, получает урон;
+//  - удар о другого актёра бьёт обоих;
+//  - удар о хрупкий предмет (ящик/бочка) повреждает сам предмет
+//    (можно «пробить укрытие» телом врага);
+//  - жёсткий слэм (остаток импульса >= STUN_MIN_REMAINING) накладывает стан —
+//    превращает слэм в тактику контроля, а не только в урон.
+export function resolveSlam(ctx, actor, result) {
+  if (!result || !result.blockedBy) return [];
+  const world = ctx.world;
+  const remaining = Math.max(1, result.requested - result.steps); // неиспользованный импульс
+  const base = remaining * SLAM.DMG_PER_CELL;
+  const mul = ctx.slamMul ?? 1;
+  const hits = [];
+
+  const slamActor = (a) => {
+    if (!a || a.isDead || a.godMode) return;
+    const dmg = computeDamage(base, 'physical', a, mul);
+    a.takeDamage(dmg, { el: 'physical', source: 'slam', name: 'Удар об препятствие' });
+    a.anim = a.anim || {};
+    a.anim.slam = 1;
+    hits.push({ actor: a, dmg, el: 'physical', slam: true });
+    if (remaining >= SLAM.STUN_MIN_REMAINING) applyStatus(a, 'stun', 1, 1);
+  };
+
+  // Тот, кого отбросило, бьётся об препятствие.
+  slamActor(actor);
+
+  // Само препятствие реагирует на удар.
+  const ob = result.obstacle;
+
+  // Ragdoll-пайлоад для view3d (гибрид C «hit-react»): физика берёт позу
+  // актёра только на время слэма, потом плавный возврат в idle.
+  // dir/remaining задают импульс; obstacle — клетка препятствия (статик-бокс).
+  if (actor.anim) {
+    actor.anim.ragdoll = {
+      dir: { x: result.dir?.x || 0, y: result.dir?.y || (result.to.y - result.from.y) || 1 },
+      remaining,
+      obstacle: ob && !ob.actor ? { x: ob.x, y: ob.y } : null,
+    };
+  }
+
+  if (ob?.actor && ob.actor !== actor) {
+    slamActor(ob.actor); // удар о другого актёра — страдают оба
+  } else if (ob?.tile?.destructible) {
+    world.damageTile(ob.x, ob.y, remaining * SLAM.TILE_DMG_PER_CELL); // повреждаем укрытие
+  }
+  return hits;
+}
+
 // ---- Запуск комбинации на клетке ---------------------------
 // ctx: { world, combat, origin:{x,y}, radius, dmgMul, power, log }
 // Клетка уже содержит поле `existing` (стихию, с которой взаимодействует заклинание)
@@ -124,6 +178,7 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
   // Актёров в зоне собираем один раз — иначе после первого knockback
   // враг может оказаться на другой клетке зоны и получить отбрасывание вторично
   const zoneActors = [];
+  let slammed = false;
   for (const t of zone) {
     for (const a of world.actorsAt(t.x, t.y)) {
       if (!a.isDead && !isOrigin(a) && !zoneActors.includes(a)) zoneActors.push(a);
@@ -131,11 +186,19 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
   }
   if (combo.explode) {
     // Отбрасывание при взрыве
-    for (const a of zoneActors) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
+    for (const a of zoneActors) {
+      const kr = a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
+      const slamHits = resolveSlam(ctx, a, kr);
+      if (slamHits.length) { slammed = true; hits.push(...slamHits); }
+    }
   }
   // Отбрасывание: взрыв уже отбросил в своём блоке — не дублируем
   if (combo.push && !combo.explode) {
-    for (const a of zoneActors) a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
+    for (const a of zoneActors) {
+      const kr = a.knockback(dxSign(a.x - cx), dySign(a.y - cy), 1);
+      const slamHits = resolveSlam(ctx, a, kr);
+      if (slamHits.length) { slammed = true; hits.push(...slamHits); }
+    }
   }
   // Станы от комбо
   if (combo.statuses) {
@@ -169,7 +232,7 @@ export function resolveCombo(ctx, tile, existing, spellEl, spellPower, extraMul 
     }
   }
 
-  return { combo, hits, zone };
+  return { combo, hits, zone, slammed };
 }
 
 // Цепная молния — вспомогательная функция.
@@ -223,7 +286,7 @@ function pushDirection(ctx, tile) {
 export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
   const world = ctx.world;
   const el = spell.element;
-  const result = { combo: null, damage: [], statuses: [], field: null, pushed: [] };
+  const result = { combo: null, damage: [], statuses: [], field: null, pushed: [], slammed: false };
   const allowCombo = opts.allowCombo !== false;
   // Пар уже лежит: следующий огонь бьёт вдвое и не запускает комбо заново.
   const boost = !!(field?.fireBoost && el === 'fire');
@@ -234,6 +297,7 @@ export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
     if (comboRes) {
       result.combo = comboRes.combo;
       result.damage = comboRes.hits;
+      result.slammed = result.slammed || comboRes.slammed;
       return result;
     }
   }
@@ -285,7 +349,13 @@ export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
     const steps = spell.pushForce ?? 1;
     for (const a of world.actorsAt(tile.x, tile.y)) {
       if (a.isDead || isOrigin(a)) continue;
-      if (a.knockback(dx, dy, steps)) result.pushed.push(a);
+      const kr = a.knockback(dx, dy, steps);
+      if (kr.moved) result.pushed.push(a);
+      const hits = resolveSlam(ctx, a, kr); // слэм: удар об препятствие
+      if (hits.length) {
+        result.slammed = true;
+        for (const h of hits) if (h.actor) result.damage.push(h);
+      }
     }
     if (tile.tile?.solid && tile.tile?.destructible) {
       const moved = world.pushDestructible(tile.x, tile.y, dx, dy, steps);
