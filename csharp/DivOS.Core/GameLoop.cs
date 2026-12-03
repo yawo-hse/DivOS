@@ -119,6 +119,79 @@ public class GameLoop
         CaptureSnapshot(); // начальное состояние для отката
     }
 
+    /// <summary>
+    /// Запуск партии на карте из редактора (порт Game.startGame(customMap)).
+    /// Карта предполагается провалидированной (EditorMapValidator.Validate);
+    /// невозможные спавны пропускаются, герой при занятой клетке — на первую свободную.
+    /// </summary>
+    public void StartGameCustom(EditorMap map, string heroClass, GameOptions opts = null)
+    {
+        Options = opts ?? new GameOptions();
+        HeroClass = heroClass;
+        World = new World(map.ToMapRows());
+        Combat.World = World;
+        Dm.World = World;
+        Combat.Turn = 0;
+        Combat.Over = false;
+        Combat.Outcome = null;
+        Combat.Log.Clear();
+        Finished = false;
+        Outcome = null;
+        _roundRunning = false;
+        Combat.Busy = false;
+
+        // Герой: спавн из редактора; если он непроходим/занят — первая свободная клетка.
+        int hx = map.HeroSpawn?.X ?? 1, hy = map.HeroSpawn?.Y ?? 1;
+        if (!World.CanWalk(hx, hy) || World.ActorAt(hx, hy) != null)
+        {
+            (hx, hy) = FindFreeCell();
+        }
+        Hero = ActorFactory.CreateHero(heroClass, hx, hy);
+        Hero.Ap = 3;
+        Hero.World = World;
+        if (Options.StickyGloves) Hero.Items["stickyGloves"] = 1;
+        World.AddActor(Hero);
+
+        foreach (var s in map.EnemySpawns)
+        {
+            if (World.CanWalk(s.X, s.Y) && World.ActorAt(s.X, s.Y) == null)
+            {
+                var c = ActorFactory.CreateCreature(s.Template, s.X, s.Y);
+                c.World = World;
+                c.MaxHp = (int)Math.Round(c.MaxHp * Options.EnemyHpMul, MidpointRounding.AwayFromZero);
+                c.Hp = c.MaxHp;
+                c.Attack = (int)Math.Round(c.Attack * Options.EnemyDmgMul, MidpointRounding.AwayFromZero);
+                World.AddActor(c);
+            }
+        }
+
+        if (!Options.DynamicWeather) { World.Weather = "clear"; World.NextWeather = "clear"; }
+        Dm.SetConfig(Options.DmConfig());
+        Dm.Status = Options.LlmEnabled ? "thinking" : "scripted";
+        Ui.SetDMStatus(Dm.Status);
+        if (!Options.LlmEnabled)
+        {
+            Ui.AddDMMessage("Встроенный мастер ведёт игру. Локальный LLM можно подключить в настройках.", "script");
+        }
+        Ui.AddDMMessage("Ты играешь на собственной карте из редактора. Враги расставлены там, где ты их поставил.", "script");
+        Audio.Voice("intro");
+        SyncUi();
+        CaptureSnapshot();
+    }
+
+    /// <summary>Первая свободная проходимая клетка (спираль от края поля).</summary>
+    private (int, int) FindFreeCell()
+    {
+        for (int y = 1; y < World.H - 1; y++)
+        {
+            for (int x = 1; x < World.W - 1; x++)
+            {
+                if (World.CanWalk(x, y) && World.ActorAt(x, y) == null) return (x, y);
+            }
+        }
+        return (1, 1);
+    }
+
     // ---- Ввод игрока (порт Game.onClick / Game.onSpell) ----
     public void HandleClick(int x, int y)
     {
