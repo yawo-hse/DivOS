@@ -151,7 +151,7 @@ expect(
 {
   const fs = await import('node:fs');
   const modelIds = new Set(HERO_MODELS.map((m) => m.id));
-  const humanoids = ['goblin', 'archer', 'brute', 'mage_foe'];
+  const humanoids = ['goblin', 'brute', 'mage_foe']; // archer — процедурный
 
   for (const tpl of humanoids) {
     const spec = getEnemySpec(tpl);
@@ -173,10 +173,10 @@ expect(
     'mage_foe: должен использовать модель Волшебника (wizard1)');
   expect(getEnemySpec('goblin').visual.scaleMul < 1, 'goblin: мельче базовой модели (scaleMul < 1)');
   expect(getEnemySpec('brute').visual.scaleMul > 1, 'brute: крупнее базовой модели (scaleMul > 1)');
-  expect(getEnemySpec('archer').visual.weaponSlot === 'handslot.r',
-    'archer: лук крепится в ноду-слот handslot.r');
-  expect((getEnemySpec('archer').visual.hide || []).includes('1H_Sword'),
-    'archer: запечённый меч скрыт');
+  expect(!getEnemySpec('archer').visual,
+    'archer: процедурная модель (skinned-моделей под лучника нет)');
+  const archerName = (await import('../js/config.js')).CREATURES.archer.name;
+  expect(archerName === 'Стрелок', 'archer: имя «Стрелок», а не «Стрелка»');
 
   // Wiring: view3d подключает skinned-врагов тем же пайплайном, что героя.
   const fs2 = await import('node:fs');

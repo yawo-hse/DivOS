@@ -103,7 +103,32 @@ public static class Physics
 
     public static List<ComboHit> ResolveSlam(SpellCtx ctx, Actor actor, KnockbackResult result)
     {
-        if (result == null || result.BlockedBy == null) return new List<ComboHit>();
+        if (result == null) return new List<ComboHit>();
+        // Свободный полёт (препятствий не было): актёра сбивает с ног —
+        // рагдолл-полёт в целевую клетку без урона и стана (весь импульс
+        // ушел в полёт). Прямой перенос js/physics.js resolveSlam.
+        if (result.BlockedBy == null)
+        {
+            if (result.Moved && actor.Anim != null && !actor.IsDead && !actor.GodMode)
+            {
+                var kdF = result.Dir ?? new Point(0, 0);
+                bool hasDirF = kdF.X != 0 || kdF.Y != 0;
+                actor.Anim["ragdoll"] = new RagdollPayload
+                {
+                    DirX = hasDirF ? kdF.X : 0,
+                    DirY = hasDirF ? kdF.Y : 1,
+                    Remaining = Math.Max(1, result.Requested - result.Steps),
+                    FromX = result.From?.X ?? actor.X,
+                    FromY = result.From?.Y ?? actor.Y,
+                    ToX = result.To?.X ?? actor.X,
+                    ToY = result.To?.Y ?? actor.Y,
+                    ObstacleX = null,
+                    ObstacleY = null,
+                    Flight = true,
+                };
+            }
+            return new List<ComboHit>();
+        }
         var world = ctx.World;
         int remaining = Math.Max(1, result.Requested - result.Steps);
         int baseDmg = remaining * Config.SLAM.DMG_PER_CELL;

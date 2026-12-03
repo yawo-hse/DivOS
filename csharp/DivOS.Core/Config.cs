@@ -228,7 +228,7 @@ public static class Config
     public static readonly Dictionary<string, CreatureTemplate> CREATURES = new()
     {
         ["goblin"] = new() { Name = "Гоблин", Hp = 22, Mp = 4, Str = 3, Dex = 3, Int = 1, Ai = "melee", Xp = 12, Attack = 5, Reach = 1, Color = "#7fae4a", Spells = new(), HeightM = Scale.ACTOR_HEIGHT["GOBLIN"] },
-        ["archer"] = new() { Name = "Стрелка", Hp = 18, Mp = 6, Str = 2, Dex = 4, Int = 2, Ai = "ranged", Xp = 14, Attack = 4, Reach = 4, Color = "#b07a3a", Spells = new(), HeightM = Scale.ACTOR_HEIGHT["HUMAN"] },
+        ["archer"] = new() { Name = "Стрелок", Hp = 18, Mp = 6, Str = 2, Dex = 4, Int = 2, Ai = "ranged", Xp = 14, Attack = 4, Reach = 4, Color = "#b07a3a", Spells = new(), HeightM = Scale.ACTOR_HEIGHT["HUMAN"] },
         ["brute"] = new() { Name = "Дикарь", Hp = 40, Mp = 0, Str = 5, Dex = 2, Int = 1, Ai = "melee", Xp = 26, Attack = 8, Reach = 1, Color = "#8a5a3a", Spells = new(), HeightM = Scale.ACTOR_HEIGHT["BRUTE"] },
         ["mage_foe"] = new() { Name = "Чернокнижник", Hp = 26, Mp = 18, Str = 1, Dex = 2, Int = 4, Ai = "caster", Xp = 28, Attack = 5, Reach = 5, Color = "#6a4a8a", Spells = new() { "fireball", "lightning" }, HeightM = Scale.ACTOR_HEIGHT["HUMAN"] },
         ["slime"] = new() { Name = "Слизень", Hp = 24, Mp = 0, Str = 2, Dex = 1, Int = 0, Ai = "melee", Xp = 10, Attack = 3, Reach = 1, Color = "#6abf8a", Spells = new(), HeightM = Scale.ACTOR_HEIGHT["SLIME"], OnDeath = new() { Field = "water", Radius = 1 }, Statuses = new() { "poison" } },
