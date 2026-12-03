@@ -4,60 +4,170 @@
 @implements IDisposable
 
 <div class="csharp-root">
-    @if (!_started)
+    @switch (_screen)
     {
-        <div class="class-select">
-            <h1>DivOS — C#-версия</h1>
-            <p class="lead">
-                Логика боя — ядро <code>DivOS.Core</code> (C#, WASM). Картинка —
-                <code>js/view3d.js</code>, звук — <code>js/sound.js</code>: переиспользуются
-                из JS-версии без копирования на Pages (по относительному URL <code>../js/…</code>).
-            </p>
-            <div class="class-cards">
-                @foreach (var kv in Config.CLASSES)
-                {
-                    <button class="class-card" @onclick="() => ChooseClass(kv.Key)">
-                        <div class="cc-name">@kv.Value.Name</div>
-                        <div class="cc-desc">@kv.Value.Desc</div>
-                        <div class="cc-tags">Играть за @kv.Value.Name</div>
-                    </button>
-                }
-            </div>
-            @if (_error != null)
-            {
-                <p class="bad">@_error</p>
-            }
-        </div>
-    }
-    else
-    {
-        <div id="game-host"></div>
-        @if (_outcome != null)
-        {
-            <div class="over-overlay show">
-                <div class="over-box">
-                    <div class="over-title">@(_outcome == "victory" ? "Победа!" : "Ты погиб.")</div>
-                    <div class="over-text">Раунд: @_turn</div>
-                    <button class="over-btn" @onclick="Restart">Играть снова</button>
+        case Screen.Start:
+            <div class="ds-start">
+                <div class="ds-start-card">
+                    <div class="ds-start-logo">⚔</div>
+                    <div class="ds-start-title">DivOS</div>
+                    <div class="ds-start-sub">тактика · стихии · мастер</div>
+                    <div class="ds-start-text">
+                        Тактическая РПГ с элементальной физикой и LLM-мастером.
+                        Ядро логики — <code>DivOS.Core</code> (C#, WASM); рендер и звук
+                        переиспользуются из JS-версии.
+                    </div>
+                    <div class="ds-start-actions">
+                        <button class="ds-btn primary" @onclick="GoToClassSelect">Новая игра</button>
+                        <button class="ds-btn" @onclick="ShowSettings">Настройки</button>
+                    </div>
+                    <a class="ds-start-link" href="../">JS-версия →</a>
                 </div>
             </div>
-        }
+            break;
+
+        case Screen.ClassSelect:
+            <div class="ds-class-select">
+                <h1>Выберите героя</h1>
+                <p class="ds-lead">Класс влияет на стартовые очки, броню и доступные стихии.</p>
+                <div class="ds-class-cards">
+                    @foreach (var kv in Config.CLASSES)
+                    {
+                        <button class="ds-class-card" @onclick="() => ChooseClass(kv.Key)">
+                            <div class="cc-name">@kv.Value.Name</div>
+                            <div class="cc-desc">@kv.Value.Desc</div>
+                            <div class="cc-tags">Играть за @kv.Value.Name</div>
+                        </button>
+                    }
+                </div>
+                <button class="ds-btn ghost" @onclick="BackToStart">← Назад</button>
+                @if (_error != null)
+                {
+                    <p class="bad">@_error</p>
+                }
+            </div>
+            break;
+
+        case Screen.Game:
+            <div id="game-host"></div>
+            @if (_outcome != null)
+            {
+                <div class="over-overlay show">
+                    <div class="over-box">
+                        <div class="over-title">@(_outcome == "victory" ? "Победа!" : "Ты погиб.")</div>
+                        <div class="over-text">Раунд: @_turn</div>
+                        <button class="over-btn" @onclick="Restart">Играть снова</button>
+                    </div>
+                </div>
+            }
+            break;
+    }
+
+    @if (_showSettings)
+    {
+        <div class="ds-modal-overlay show" @onclick="CloseSettings">
+            <div class="ds-modal-card" @onclick:stopPropagation="true">
+                <h2>Настройки</h2>
+
+                <div class="ds-set-section">
+                    <div class="ds-set-title">Игра</div>
+                    <label class="ds-field">
+                        <span>Сложность</span>
+                        <select @bind="_settings.Difficulty">
+                            <option value="easy">Лёгкая — враги слабее на 30%</option>
+                            <option value="normal">Обычная</option>
+                            <option value="hard">Тяжёлая — враги сильнее на 30%</option>
+                        </select>
+                    </label>
+                    <label class="ds-field">
+                        <span>Динамическая погода</span>
+                        <input type="checkbox" @bind="_settings.DynamicWeather" />
+                    </label>
+                    <label class="ds-field">
+                        <span>Липкие перчатки (лазание по стенам)</span>
+                        <input type="checkbox" @bind="_settings.StickyGloves" />
+                    </label>
+                </div>
+
+                <div class="ds-set-section">
+                    <div class="ds-set-title">Мастер (LLM)</div>
+                    <label class="ds-field">
+                        <span>Включить LLM-мастера</span>
+                        <input type="checkbox" @bind="_settings.LlmEnabled" />
+                    </label>
+                    <label class="ds-field">
+                        <span>Провайдер</span>
+                        <select @bind="_settings.LlmProvider">
+                            <option value="ollama">Ollama (localhost:11434)</option>
+                            <option value="openai">OpenAI-совместимый (LM Studio / vLLM)</option>
+                        </select>
+                    </label>
+                    <label class="ds-field">
+                        <span>Адрес (base URL)</span>
+                        <input type="text" @bind="_settings.LlmBaseUrl" />
+                    </label>
+                    <label class="ds-field">
+                        <span>Модель</span>
+                        <input type="text" @bind="_settings.LlmModel" />
+                    </label>
+                    <p class="ds-set-hint">LLM запускается локально. Программа не обращается в интернет.</p>
+                </div>
+
+                <div class="ds-set-section">
+                    <div class="ds-set-title">Звук</div>
+                    <label class="ds-field">
+                        <span>Громкость звуков: @_settings.SfxVolumePct%</span>
+                        <input type="range" min="0" max="100" @bind="_settings.SfxVolumePct" />
+                    </label>
+                    <label class="ds-field">
+                        <span>Озвучка мастера: @_settings.VoiceVolumePct%</span>
+                        <input type="range" min="0" max="100" @bind="_settings.VoiceVolumePct" />
+                    </label>
+                    <label class="ds-field">
+                        <span>Подавить звук</span>
+                        <input type="checkbox" @bind="_settings.AudioMuted" />
+                    </label>
+                </div>
+
+                <div class="ds-modal-actions">
+                    <button class="ds-btn" @onclick="SaveSettings">Сохранить</button>
+                </div>
+            </div>
+        </div>
     }
 </div>
 
 @code {
+    enum Screen { Start, ClassSelect, Game }
+
     private IJSObjectReference? _bridge;
     private DotNetObjectReference<Game>? _dotnetRef;
     private GameLoop? _game;
-    private bool _started;
+    private Screen _screen = Screen.Start;
+    private bool _showSettings;
     private string? _pendingClass;
     private string? _outcome;
     private string? _error;
     private int _turn;
+    private SettingsDto _settings = new();
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_pendingClass != null && _bridge == null)
+        if (firstRender)
+        {
+            // Импортируем мост один раз — и для настроек, и для игры.
+            _bridge ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/bridge.js");
+            try
+            {
+                var saved = await _bridge.InvokeAsync<SettingsDto>("loadSettings");
+                if (saved != null) _settings = saved;
+                await _bridge.InvokeVoidAsync("applyAudio", _settings);
+            }
+            catch (Exception e) { Console.Error.WriteLine($"DivOS settings load: {e}"); }
+            StateHasChanged();
+        }
+
+        if (_pendingClass != null && _screen == Screen.Game && _game == null)
         {
             var cls = _pendingClass;
             _pendingClass = null;
@@ -68,27 +178,65 @@
             catch (Exception ex)
             {
                 _error = "Не удалось запустить игру: " + ex.Message;
-                _started = false;
+                _screen = Screen.ClassSelect;
                 StateHasChanged();
             }
         }
     }
 
-    private async Task ChooseClass(string cls)
+    // ---- Навигация по экранам ----
+
+    void GoToClassSelect()
+    {
+        _error = null;
+        _screen = Screen.ClassSelect;
+    }
+
+    void BackToStart()
+    {
+        _screen = Screen.Start;
+    }
+
+    void ShowSettings()
+    {
+        _showSettings = true;
+    }
+
+    void CloseSettings()
+    {
+        _showSettings = false;
+    }
+
+    async Task SaveSettings()
+    {
+        _showSettings = false;
+        if (_bridge != null)
+        {
+            try
+            {
+                await _bridge.InvokeVoidAsync("saveSettings", _settings);
+                await _bridge.InvokeVoidAsync("applyAudio", _settings);
+            }
+            catch (Exception e) { Console.Error.WriteLine($"DivOS settings save: {e}"); }
+        }
+    }
+
+    // ---- Выбор класса и запуск ----
+
+    void ChooseClass(string cls)
     {
         _outcome = null;
         _error = null;
         _pendingClass = cls;
-        _started = true;
+        _screen = Screen.Game;
         StateHasChanged();
         // Инициализация моста произойдёт в OnAfterRenderAsync, когда #game-host попадёт в DOM.
-        await Task.CompletedTask;
     }
 
-    private async Task StartAsync(string cls)
+    async Task StartAsync(string cls)
     {
         _dotnetRef = DotNetObjectReference.Create(this);
-        _bridge = await JS.InvokeAsync<IJSObjectReference>("import", "./js/bridge.js");
+        _bridge ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/bridge.js");
         await _bridge.InvokeVoidAsync("init", "game-host", _dotnetRef);
 
         var audio = new AudioInterop(_bridge);
@@ -103,16 +251,15 @@
 
         // Статические метаданные один раз: заклинания, цвета стихий, тайлы.
         await _bridge.InvokeVoidAsync("meta", BuildMeta(cls));
-        _game.StartGame(cls);
+        // Настройки из модалки применяются к ядру.
+        _game.StartGame(cls, _settings.ToOptions());
     }
 
-    private async Task Restart()
+    void Restart()
     {
         _outcome = null;
-        _started = false;
         _game = null;
-        StateHasChanged();
-        await Task.CompletedTask;
+        _screen = Screen.Start;
     }
 
     private static MetaDto BuildMeta(string heroClass)
@@ -215,7 +362,6 @@
         return SafeAsync(() => _game.AskDM(text));
     }
 
-    // Конец хода героя: мост дёргает когда АП кончились (Combat.AfterAction).
     [JSInvokable]
     public Task EndPlayerTurn()
     {
@@ -223,16 +369,17 @@
         return SafeAsync(async () => await _game.EndPlayerTurnAsync());
     }
 
+    // Настройки: мост может запросить текущие (например, после перезагрузки).
+    [JSInvokable]
+    public Task<SettingsDto> GetSettings()
+    {
+        return Task.FromResult(_settings);
+    }
+
     private async Task SafeAsync(Func<Task> action)
     {
-        try
-        {
-            await action();
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine("DivOS: ошибка игрового цикла: " + ex);
-        }
+        try { await action(); }
+        catch (Exception ex) { Console.Error.WriteLine("DivOS: ошибка игрового цикла: " + ex); }
     }
 
     public void Dispose()
