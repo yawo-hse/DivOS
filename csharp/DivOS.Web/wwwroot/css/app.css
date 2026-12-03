@@ -441,3 +441,158 @@ a { color: #9ec1ff; }
 }
 
 .over-btn:hover { border-color: #ffd98a; }
+
+/* ---- Экран запуска ---- */
+
+.ds-start {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    background: linear-gradient(135deg, #161a23 0%, #1d232e 100%);
+}
+
+.ds-start-card {
+    text-align: center;
+    max-width: 460px;
+    padding: 2.5rem;
+}
+
+.ds-start-logo { font-size: 3rem; margin-bottom: 0.3rem; }
+.ds-start-title { font-size: 2.2rem; font-weight: 700; color: #ffd98a; }
+.ds-start-sub { color: #6b7280; margin-bottom: 1.2rem; font-size: 0.9rem; }
+.ds-start-text { color: #9aa3b2; line-height: 1.6; margin-bottom: 1.8rem; }
+.ds-start-text code { background: #2b3542; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.85rem; }
+
+.ds-start-actions {
+    display: flex;
+    gap: 0.8rem;
+    justify-content: center;
+    margin-bottom: 1.5rem;
+}
+
+.ds-start-link { color: #6b7280; font-size: 0.85rem; text-decoration: none; }
+.ds-start-link:hover { color: #9aa3b2; }
+
+/* ---- Кнопки ---- */
+
+.ds-btn {
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    color: #c5cdda;
+    border-radius: 10px;
+    padding: 0.55rem 1.4rem;
+    cursor: pointer;
+    font-size: 0.95rem;
+    transition: border-color 0.15s, background 0.15s;
+}
+.ds-btn:hover { border-color: #5a6a7e; background: #323e4d; }
+.ds-btn.primary { background: #3a5a3a; border-color: #4a7a4a; color: #dfe; }
+.ds-btn.primary:hover { background: #446a44; border-color: #6a9a6a; }
+.ds-btn.ghost { background: transparent; border-color: #2a3340; color: #6b7280; }
+.ds-btn.ghost:hover { color: #9aa3b2; border-color: #3a4656; }
+
+/* ---- Выбор класса ---- */
+
+.ds-class-select {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 2rem;
+    background: #161a23;
+}
+.ds-class-select h1 { color: #ffd98a; margin-bottom: 0.3rem; }
+.ds-lead { color: #6b7280; margin-bottom: 1.5rem; }
+
+.ds-class-cards {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-bottom: 1.5rem;
+}
+
+.ds-class-card {
+    background: #1d232e;
+    border: 1px solid #2a3340;
+    border-radius: 12px;
+    padding: 1.2rem;
+    width: 220px;
+    cursor: pointer;
+    text-align: center;
+    transition: border-color 0.15s, transform 0.1s;
+}
+.ds-class-card:hover { border-color: #ffd98a; transform: translateY(-2px); }
+.ds-class-card .cc-name { font-size: 1.2rem; color: #ffd98a; margin-bottom: 0.4rem; }
+.ds-class-card .cc-desc { color: #9aa3b2; font-size: 0.85rem; line-height: 1.4; margin-bottom: 0.6rem; }
+.ds-class-card .cc-tags { color: #6b7280; font-size: 0.8rem; }
+
+/* ---- Модалка настроек ---- */
+
+.ds-modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+}
+.ds-modal-overlay.show { display: flex; }
+
+.ds-modal-card {
+    background: #1d232e;
+    border: 1px solid #3a4656;
+    border-radius: 16px;
+    padding: 1.8rem 2rem;
+    max-width: 520px;
+    width: 90%;
+    max-height: 85vh;
+    overflow-y: auto;
+}
+.ds-modal-card h2 { color: #ffd98a; margin-bottom: 1rem; }
+
+.ds-set-section {
+    border-top: 1px solid #2a3340;
+    padding-top: 1rem;
+    margin-bottom: 1rem;
+}
+.ds-set-section:first-of-type { border-top: none; padding-top: 0; }
+
+.ds-set-title {
+    color: #6b7280;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 0.6rem;
+}
+
+.ds-field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.5rem;
+}
+.ds-field span { color: #c5cdda; font-size: 0.9rem; }
+.ds-field input[type="text"], .ds-field select {
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    color: #c5cdda;
+    border-radius: 6px;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.9rem;
+    flex: 1;
+    max-width: 240px;
+}
+.ds-field input[type="range"] { flex: 1; max-width: 200px; }
+.ds-field input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
+
+.ds-set-hint { color: #6b7280; font-size: 0.8rem; margin-top: 0.3rem; }
+
+.ds-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.5rem;
+}

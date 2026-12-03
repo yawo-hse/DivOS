@@ -23,6 +23,7 @@ public class GameLoop
     public string HeroClass;
     public IUi Ui;
     public IAudio Audio;
+    public GameOptions Options;
 
     public bool Finished;
     public string Outcome; // "victory" | "defeat"
@@ -51,8 +52,11 @@ public class GameLoop
     }
 
     // ---- Запуск игры: мир, герой, враги (порт Game.startGame) ----
-    public void StartGame(string heroClass)
+    // opts задаёт сложность, погоду, перчатки, LLM и звук. null = значения
+    // по умолчанию (normal, dynamic weather, sticky gloves, scripted DM).
+    public void StartGame(string heroClass, GameOptions opts = null)
     {
+        Options = opts ?? new GameOptions();
         HeroClass = heroClass;
         World = new World(STARTER_MAP);
         Combat.World = World;
@@ -69,6 +73,8 @@ public class GameLoop
         Hero = ActorFactory.CreateHero(heroClass, 10, 12);
         Hero.Ap = 3;
         Hero.World = World;
+        // Липкие перчатки — стартовый предмет героя (см. фичу вертикальности).
+        if (Options.StickyGloves) Hero.Items["stickyGloves"] = 1;
         World.AddActor(Hero);
 
         var spawns = new (string Tpl, int X, int Y)[]
@@ -82,13 +88,25 @@ public class GameLoop
             {
                 var c = ActorFactory.CreateCreature(s.Tpl, s.X, s.Y);
                 c.World = World;
+                // Сложность: множители HP и урона врагов.
+                c.MaxHp = (int)Math.Round(c.MaxHp * Options.EnemyHpMul, MidpointRounding.AwayFromZero);
+                c.Hp = c.MaxHp;
+                c.Attack = (int)Math.Round(c.Attack * Options.EnemyDmgMul, MidpointRounding.AwayFromZero);
                 World.AddActor(c);
             }
         }
 
-        Dm.Status = "scripted";
-        Ui.SetDMStatus("scripted");
-        Ui.AddDMMessage("Встроенный мастер ведёт игру. Локальный LLM можно подключить позже.", "script");
+        // Динамическая погода: если выключена — всегда ясно.
+        if (!Options.DynamicWeather) { World.Weather = "clear"; World.NextWeather = "clear"; }
+
+        // Конфиг мастера из настроек (LLM или сценарный).
+        Dm.SetConfig(Options.DmConfig());
+        Dm.Status = Options.LlmEnabled ? "thinking" : "scripted";
+        Ui.SetDMStatus(Dm.Status);
+        if (!Options.LlmEnabled)
+        {
+            Ui.AddDMMessage("Встроенный мастер ведёт игру. Локальный LLM можно подключить в настройках.", "script");
+        }
         Ui.AddDMMessage("Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.", "script");
         Audio.Voice("intro");
         SyncUi();

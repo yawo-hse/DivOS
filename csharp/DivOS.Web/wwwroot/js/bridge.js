@@ -276,6 +276,7 @@ export function init(containerId, dotnetRef) {
   mirror.shapePreview = {};
 
   audio = new SoundEngine();
+  applyAudio(); // применить сохранённые настройки громкости
   ui = new UI(canvas, els, cb);
   ui.setWorld(shadowWorld);
   ui.resize();
@@ -565,4 +566,39 @@ export function voice(name) { audio?.voice?.(name); }
 
 export function playMaster(voiceKey) {
   audio?.playMaster?.({ voice: voiceKey });
+}
+
+// ---- Настройки (localStorage) --------------------------------
+// Сохраняются между сессиями. applyAudio вызывается из Game.razor
+// после загрузки и после сохранения настроек; в init() — повторно,
+// когда SoundEngine уже создан.
+
+let savedSettings = null;
+
+export function loadSettings() {
+  try {
+    const raw = localStorage.getItem('divos_settings');
+    if (!raw) return null;
+    const s = JSON.parse(raw);
+    savedSettings = s;
+    return s;
+  } catch { return null; }
+}
+
+export function saveSettings(s) {
+  savedSettings = s;
+  try {
+    localStorage.setItem('divos_settings', JSON.stringify(s));
+  } catch {}
+}
+
+export function applyAudio(s) {
+  if (s) savedSettings = s;
+  if (!audio) return;
+  const muted = savedSettings?.audioMuted ?? false;
+  const sfxVol = (savedSettings?.sfxVolumePct ?? 55) / 100;
+  const voiceVol = (savedSettings?.voiceVolumePct ?? 90) / 100;
+  audio.setMuted?.(muted);
+  audio.setSfxVolume?.(sfxVol);
+  audio.setVoiceVolume?.(voiceVol);
 }

@@ -1,0 +1,42 @@
+using DivOS.Core;
+
+namespace DivOS.Web
+{
+    /// <summary>
+    /// Настройки игры для JS-interop (localStorage через bridge.js).
+    /// Поля совпадают с ключами объекта в bridge.js loadSettings/saveSettings.
+    /// </summary>
+    public class SettingsDto
+    {
+        // Игра
+        public string Difficulty { get; set; } = "normal";
+        public bool DynamicWeather { get; set; } = true;
+        public bool StickyGloves { get; set; } = true;
+
+        // Мастер (LLM)
+        public bool LlmEnabled { get; set; } = false;
+        public string LlmProvider { get; set; } = "ollama";
+        public string LlmBaseUrl { get; set; } = "http://localhost:11434";
+        public string LlmModel { get; set; } = "llama3.1:8b";
+
+        // Звук (проценты 0..100 для range-инпутов)
+        public int SfxVolumePct { get; set; } = 55;
+        public int VoiceVolumePct { get; set; } = 90;
+        public bool AudioMuted { get; set; } = false;
+
+        /// <summary>Конвертация в GameOptions ядра.</summary>
+        public GameOptions ToOptions() => new()
+        {
+            Difficulty = Difficulty,
+            DynamicWeather = DynamicWeather,
+            StickyGloves = StickyGloves,
+            LlmEnabled = LlmEnabled,
+            LlmProvider = LlmProvider,
+            LlmBaseUrl = LlmBaseUrl,
+            LlmModel = LlmModel,
+            SfxVolume = SfxVolumePct / 100.0,
+            VoiceVolume = VoiceVolumePct / 100.0,
+            AudioMuted = AudioMuted,
+        };
+    }
+}
