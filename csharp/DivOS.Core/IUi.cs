@@ -1,0 +1,68 @@
+// ============================================================
+// DivOS — интерфейсы UI и звука для головной (headless) сборки
+// В браузерной версии JS они реализованы в js/ui.js и js/sound.js;
+// здесь — только то, что нужно логике боя для обратных вызовов.
+// ============================================================
+namespace DivOS.Core;
+
+public interface IUi
+{
+    void Toast(string msg);
+    void AddDMMessage(string text);
+    void SetDMStatus(string status);
+    void FlashActor(Actor actor, string el);
+    void FloatDamage(Actor actor, int dmg, string el);
+    void FlashCombo(int x, int y, string color);
+    void FlashStatus(Actor actor, string status);
+    void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles);
+    void OnActorDeath(Actor actor);
+    void SetTargeting(Spell spell);
+    void Refresh();
+    void RenderLog();
+    void RenderHero();
+    void RenderSpells();
+    void HighlightMove();
+    void EndPlayerTurn();
+    // Эффекты (визуальные) — нужны Combat.deliverProjectile
+    List<object> Effects { get; }
+    // View (3D) — может быть null в headless
+    object View { get; }
+}
+
+public interface IAudio
+{
+    void Sfx(string name);
+    void SpellSfx(Spell spell);
+    void Voice(string name);
+}
+
+// Зомби-UI: принимает все вызовы и ничего не делает (как в test/smoke.mjs)
+public class NoopUi : IUi
+{
+    public List<object> Effects { get; } = new();
+    public object View => null;
+
+    public void Toast(string msg) { }
+    public void AddDMMessage(string text) { }
+    public void SetDMStatus(string status) { }
+    public void FlashActor(Actor actor, string el) { }
+    public void FloatDamage(Actor actor, int dmg, string el) { }
+    public void FlashCombo(int x, int y, string color) { }
+    public void FlashStatus(Actor actor, string status) { }
+    public void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles) { }
+    public void OnActorDeath(Actor actor) { }
+    public void SetTargeting(Spell spell) { }
+    public void Refresh() { }
+    public void RenderLog() { }
+    public void RenderHero() { }
+    public void RenderSpells() { }
+    public void HighlightMove() { }
+    public void EndPlayerTurn() { }
+}
+
+public class NoopAudio : IAudio
+{
+    public void Sfx(string name) { }
+    public void SpellSfx(Spell spell) { }
+    public void Voice(string name) { }
+}

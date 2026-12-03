@@ -1,0 +1,28 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DivOS.Core", "DivOS.Core\DivOS.Core.csproj", "{67734F9A-6687-4DF9-B285-87AF3234D6EC}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DivOS.Core.Tests", "DivOS.Core.Tests\DivOS.Core.Tests.csproj", "{FB7022FA-C0A6-4A30-8CA6-CDE2D2BCDD54}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{67734F9A-6687-4DF9-B285-87AF3234D6EC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{67734F9A-6687-4DF9-B285-87AF3234D6EC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{67734F9A-6687-4DF9-B285-87AF3234D6EC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{67734F9A-6687-4DF9-B285-87AF3234D6EC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FB7022FA-C0A6-4A30-8CA6-CDE2D2BCDD54}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FB7022FA-C0A6-4A30-8CA6-CDE2D2BCDD54}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FB7022FA-C0A6-4A30-8CA6-CDE2D2BCDD54}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FB7022FA-C0A6-4A30-8CA6-CDE2D2BCDD54}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

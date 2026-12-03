@@ -1,0 +1,65 @@
+// ============================================================
+// DivOS — масштаб мира: 1 клетка = 1 м, вертикаль = метры
+// Прямой перенос js/scale.js без рефакторинга.
+// ============================================================
+namespace DivOS.Core;
+
+public static class Scale
+{
+    public const double CELL_M = 1;
+    public const double FLOOR_TOP_M = 0.05;
+
+    // Высоты верха меша по типам объектов (м).
+    public static readonly Dictionary<string, double> TILE_TOPS = new()
+    {
+        ["FLOOR"] = FLOOR_TOP_M,
+        ["STONE"] = 2.8,
+        ["WATER"] = FLOOR_TOP_M,
+        ["OIL"] = FLOOR_TOP_M,
+        ["CRATE"] = 0.8,
+        ["BARREL"] = 1.05,
+        ["BUSH"] = 1.0,
+        ["ICE"] = FLOOR_TOP_M,
+        ["BRIDGE"] = 0.22,
+        ["CRYSTAL"] = 1.75,
+    };
+
+    // Где стоят ноги при опоре на объект (м). 0 — уровень земли.
+    public static readonly Dictionary<string, double> TILE_STAND = new()
+    {
+        ["CRATE"] = TILE_TOPS["CRATE"],
+        ["BARREL"] = TILE_TOPS["BARREL"],
+        ["CRYSTAL"] = TILE_TOPS["CRYSTAL"],
+        ["BRIDGE"] = 0.15,
+    };
+
+    // Рост людей и существ (м).
+    public static readonly Dictionary<string, double> ACTOR_HEIGHT = new()
+    {
+        ["HERO"] = 1.75,
+        ["GOBLIN"] = 1.35,
+        ["HUMAN"] = 1.72,
+        ["BRUTE"] = 1.95,
+        ["SLIME"] = 0.55,
+        ["ELEMENTAL"] = 1.85,
+    };
+
+    public const int MOVE_MS_PER_CELL = 300;
+    public const double ACTOR_RIG_REF_M = 1.75;
+    public const double EYE_HEIGHT_M = 1.62;
+
+    public static double EyeHeightM(Actor actor)
+    {
+        double h = ActorHeightM(actor);
+        return (EYE_HEIGHT_M / ACTOR_RIG_REF_M) * h;
+    }
+
+    public static double ActorHeightM(Actor actor)
+    {
+        if (actor?.HeightM != null) return actor.HeightM.Value;
+        return ACTOR_HEIGHT["HERO"] * (actor?.Size ?? 1);
+    }
+
+    // Deprecated alias для TILE_TOPS["STONE"]
+    public const double STONE_TOP_M = 2.8;
+}
