@@ -172,7 +172,7 @@
     public Task OnClick(int x, int y)
     {
         try { _game?.HandleClick(x, y); }
-        catch (Exception) { }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS OnClick: {e}"); }
         return Task.CompletedTask;
     }
 
@@ -180,28 +180,31 @@
     public Task OnSpell(string id)
     {
         try { _game?.ToggleSpell(id); }
-        catch (Exception) { }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS OnSpell: {e}"); }
         return Task.CompletedTask;
     }
 
     [JSInvokable]
     public Task CancelSpell()
     {
-        _game?.CancelSpell();
+        try { _game?.CancelSpell(); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS CancelSpell: {e}"); }
         return Task.CompletedTask;
     }
 
     [JSInvokable]
     public Task Rest()
     {
-        _game?.Rest();
+        try { _game?.Rest(); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS Rest: {e}"); }
         return Task.CompletedTask;
     }
 
     [JSInvokable]
     public Task UsePotion()
     {
-        _game?.UsePotion();
+        try { _game?.UsePotion(); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS UsePotion: {e}"); }
         return Task.CompletedTask;
     }
 
