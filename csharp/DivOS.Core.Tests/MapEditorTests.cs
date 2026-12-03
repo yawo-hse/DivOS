@@ -19,6 +19,12 @@ public class MapEditorTests
             combatFactory: (w, ui) => new FastCombat(w, ui));
     }
 
+    class FastCombat : Combat
+    {
+        public FastCombat(World w, IUi ui) : base(w, ui) { }
+        public override Task Wait(int ms) => Task.CompletedTask;
+    }
+
     [Fact]
     public void EditorMap_DefaultsAreFloorWithStoneBorder()
     {
