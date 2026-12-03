@@ -13,6 +13,8 @@ const tests = [
   'test/mechanics.test.mjs',
   'test/hero_model.test.mjs',
   'test/enemy_models.test.mjs',
+  'test/neural_net.test.mjs',
+  'test/map_editor.test.mjs',
 ];
 
 let failed = 0;
