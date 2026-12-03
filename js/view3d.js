@@ -142,10 +142,23 @@ export class BoardView {
     this._aoeInst = this._makeInstances(0xffb347, 0.5);
     this.scene.add(this._moveInst, this._spellInst, this._aoeInst);
 
-    this._hover = new THREE.Mesh(
-      new THREE.BoxGeometry(1, 0.045, 1),
-      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false }),
+    // Курсор наведения — мягкий круг (диск + кольцо), а не квадрат клетки:
+    // квадрат выдаёт сетку даже там, где её не должно быть видно.
+    this._hover = new THREE.Group();
+    const hoverDisc = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.4, 0.4, 0.03, 24),
+      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false }),
     );
+    const hoverRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.36, 0.44, 32),
+      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false }),
+    );
+    hoverRing.rotation.x = -Math.PI / 2;
+    hoverDisc.renderOrder = 6;
+    hoverRing.renderOrder = 6;
+    hoverDisc.raycast = () => {};
+    hoverRing.raycast = () => {};
+    this._hover.add(hoverDisc, hoverRing);
     this._hover.renderOrder = 6;
     this._hover.visible = false;
     this.scene.add(this._hover);
@@ -1991,8 +2004,31 @@ export class BoardView {
    *  поставит группу после ragdoll, поэтому возврат из физики в rest
    *  не даёт рывка. Отличается от `cellPos(renderPos())`, пока идёт
    *  интерполяция шага (первые MOVE_MS_PER_CELL мс). */
+  /**
+   * Стояночный офсет модели (визуальный): детерминированный сдвиг от центра
+   * клетки, свой у каждого актёра (хеш по id). Логика занятости клеток не
+   * меняется — глаз перестаёт видеть решётку из ровных центров. Радиус
+   * ограничен, чтобы модель не «въезжала» в соседние клетки визуально.
+   */
+  _actorVisualOffset(a) {
+    const s = String(a.id ?? `${a.x},${a.y},${a.name}`);
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    const u1 = ((h >>> 0) % 1000) / 1000;
+    const u2 = ((Math.imul(h ^ 0x9e3779b9, 2654435761) >>> 0) % 1000) / 1000;
+    const ang = u1 * Math.PI * 2;
+    const rad = 0.10 + u2 * 0.14; // 0.10–0.24 м
+    return new THREE.Vector3(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+  }
+
   _actorRestPos(a) {
-    return this.cellPos(a.x, a.y, actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 }));
+    // Rest для ragdoll включает стояночный офсет: возврат из физики попадает
+    // ровно в ту же точку, куда обычная синхронизация ставит группу — стык без рывка.
+    return this.cellPos(a.x, a.y, actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 }))
+      .add(this._actorVisualOffset(a));
   }
 
   _syncActors(actors, time, flashes, dt = 0.016) {
@@ -2092,7 +2128,8 @@ export class BoardView {
       // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
       const lunge = act * 0.28;
       const recoil = hurtAmt * 0.12;
-      group.position.set(p.x, p.y, p.z);
+      const vOff = this._actorVisualOffset(a); // стояночный офсет (визуальный)
+      group.position.set(p.x + vOff.x, p.y, p.z + vOff.z);
       group.translateZ(lunge - recoil);
       if (group.userData.torso) {
         group.userData.torso.position.y = (group.userData.hipY ?? 0) + bob;
