@@ -504,8 +504,15 @@ class Game {
 
   // ---- Окончание хода героя --------------------------
   async endPlayerTurn() {
+    if (this._endTurnChain) return this._endTurnChain;
     if (this.combat.busy || this.combat.over) return;
+    this.combat.cancelPendingAction();
     this.combat.busy = true;
+    this._endTurnChain = this._runEndPlayerTurn().finally(() => { this._endTurnChain = null; });
+    return this._endTurnChain;
+  }
+
+  async _runEndPlayerTurn() {
     this.combat.turn += 1;
     this.ui.setDMStatus('thinking');
 

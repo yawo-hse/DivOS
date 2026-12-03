@@ -292,7 +292,9 @@ function pushDirection(ctx, tile) {
 export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
   const world = ctx.world;
   const el = spell.element;
-  const result = { combo: null, damage: [], statuses: [], field: null, pushed: [], slammed: false };
+  const result = {
+    combo: null, damage: [], statuses: [], field: null, pushed: [], slammed: false, slamRemaining: 0,
+  };
   const allowCombo = opts.allowCombo !== false;
   // Пар уже лежит: следующий огонь бьёт вдвое и не запускает комбо заново.
   const boost = !!(field?.fireBoost && el === 'fire');
@@ -360,6 +362,8 @@ export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
       const hits = resolveSlam(ctx, a, kr); // слэм: удар об препятствие
       if (hits.length) {
         result.slammed = true;
+        const rem = Math.max(1, kr.requested - (kr.steps || 0));
+        result.slamRemaining = Math.max(result.slamRemaining, rem);
         for (const h of hits) if (h.actor) result.damage.push(h);
       }
     }

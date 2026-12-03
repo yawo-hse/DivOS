@@ -28,7 +28,7 @@ import * as CANNON from './vendor/cannon-es.js';
 
 const PHYSICS_BASE_S = 0.55;
 const PHYSICS_PER_REMAINING_S = 0.12;
-const BLEND_S = 2.0;         // возврат позы: 2 с (этап разработки — длинный, чтобы смотреть)
+const BLEND_S = 0.45;        // возврат позы к idle после слэма
 const FIXED_DT = 1 / 60;
 const DRIFT_MARGIN = 0.25;   // запас за точку старта/цели перелёта (м)
 const GROUND_EPS = 0.02;
@@ -361,6 +361,13 @@ function buildTumbleRig(group) {
 // =============================================================
 // СЕКЦИЯ C — ЖИЗНЕННЫЙ ЦИКЛ (движко-независимая)
 // =============================================================
+
+/** Длительность визуала слэма (физика + blend), мс — для блокировки ввода героя. */
+export function slamAnimDurationMs(remaining = 1) {
+  const rem = Math.max(1, remaining);
+  const dur = Math.min(1.1, PHYSICS_BASE_S + rem * PHYSICS_PER_REMAINING_S);
+  return Math.ceil((dur + BLEND_S) * 1000);
+}
 
 export const Ragdoll = {
   init({ cellPos, obstacleHeightAt, tileM = 1 }) {

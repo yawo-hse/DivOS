@@ -261,9 +261,7 @@ export class DM {
         } else if (act.type === 'cast' && act.spell) {
           const s = SPELLS[act.spell];
           if (s && actor.knowsSpell(act.spell)) {
-            this.combat.suppressTurnEnd = true;
-            this.combat.castSpell(actor, s, Math.floor(act.x), Math.floor(act.y));
-            this.combat.suppressTurnEnd = false;
+            this.combat.applyNpcSpell(actor, s, Math.floor(act.x), Math.floor(act.y));
             ok = true;
           }
         }
