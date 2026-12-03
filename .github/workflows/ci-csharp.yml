@@ -58,7 +58,12 @@ jobs:
 
       # normal печатает предупреждения компилятора в лог, но не валит сборку из-за них.
       - name: Build
-        run: dotnet build csharp/DivOS.sln -c Release --no-restore --verbosity normal
+        run: set -o pipefail && dotnet build csharp/DivOS.sln -c Release --no-restore --verbosity normal 2>&1 | tee /tmp/build.log
+
+      # ВРЕМЕННО (диагностика): ошибки сборки как ::error::-аннотации.
+      - name: Build errors to annotations
+        if: failure()
+        run: grep -nE "error" /tmp/build.log | sed 's/^/::error::/' | head -40
 
       - name: Test
         run: dotnet test csharp/DivOS.sln -c Release --no-build --no-restore --verbosity normal
