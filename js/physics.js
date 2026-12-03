@@ -98,7 +98,7 @@ export function resolveSlam(ctx, actor, result) {
       const hasDir = kd.x !== 0 || kd.y !== 0;
       actor.anim.ragdoll = {
         dir: hasDir ? { x: kd.x, y: kd.y } : { x: 0, y: 1 },
-        remaining: Math.max(1, (result.requested ?? 1) - (result.steps ?? 0)),
+        remaining: Math.max(1, result.impact ?? ((result.requested ?? 1) - (result.steps ?? 0))),
         from: { x: result.from?.x ?? actor.x, y: result.from?.y ?? actor.y },
         to: { x: result.to?.x ?? actor.x, y: result.to?.y ?? actor.y },
         obstacle: null,
@@ -108,7 +108,8 @@ export function resolveSlam(ctx, actor, result) {
     return [];
   }
   const world = ctx.world;
-  const remaining = Math.max(1, result.requested - result.steps); // неиспользованный импульс
+  // Импульс в клеточных единицах: микро-сдвиг внутри клетки перед стеной не сжигает его.
+  const remaining = Math.max(1, result.impact ?? (result.requested - result.steps));
   const base = remaining * SLAM.DMG_PER_CELL;
   const mul = ctx.slamMul ?? 1;
   const hits = [];
@@ -380,7 +381,7 @@ export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
       const hits = resolveSlam(ctx, a, kr); // слэм: удар об препятствие
       if (hits.length) {
         result.slammed = true;
-        const rem = Math.max(1, kr.requested - (kr.steps || 0));
+        const rem = Math.max(1, kr.impact ?? (kr.requested - (kr.steps || 0)));
         result.slamRemaining = Math.max(result.slamRemaining, rem);
         for (const h of hits) if (h.actor) result.damage.push(h);
       }
