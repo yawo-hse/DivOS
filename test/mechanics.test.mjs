@@ -508,6 +508,56 @@ console.log('6c) Ragdoll');
     }
   }
 
+  // 5) Skinned-риг по костям (как у героев GLTF): раньше buildHeroRig падал с
+  //    TypeError (pair.updateMassProperties вместо pair.body.*) — исключение
+  //    глоталось try/catch во view3d, и skinned-враги «просто отходили».
+  {
+    function mkBone(name, x, y, parent) {
+      const b = new THREE.Bone(); b.name = name; b.position.set(x, y, 0);
+      if (parent) parent.add(b);
+      return b;
+    }
+    const skGroup = new THREE.Group();
+    const skModel = new THREE.Group(); skModel.name = 'ArmatureRoot';
+    skGroup.add(skModel);
+    const skHips = mkBone('Hips', 0, 0.55, skModel);
+    const skSpine = mkBone('Spine', 0, 0.12, skHips);
+    mkBone('Spine1', 0, 0.15, skSpine);
+    const skHead = mkBone('Head', 0, 0.28, skSpine);
+    const skArmL = mkBone('LeftArm', -0.18, 0.3, skSpine);
+    mkBone('LeftForeArm', -0.05, -0.2, skArmL);
+    const skArmR = mkBone('RightArm', 0.18, 0.3, skSpine);
+    mkBone('RightForeArm', 0.05, -0.2, skArmR);
+    const skLegL = mkBone('LeftUpLeg', -0.08, -0.05, skHips);
+    mkBone('LeftLeg', 0, -0.25, skLegL);
+    const skLegR = mkBone('RightUpLeg', 0.08, -0.05, skHips);
+    mkBone('RightLeg', 0, -0.25, skLegR);
+    skGroup.userData = { modelKind: 'heroGltf', model: skModel, hp: new THREE.Mesh(), ring: new THREE.Mesh() };
+    skGroup.position.set(6, 0.05, 6);
+    scene.add(skGroup);
+    skGroup.updateMatrixWorld(true);
+    const skActor = { anim: { ragdoll: { dir: { x: 1, y: 0 }, remaining: 1, from: { x: 6, y: 6 }, to: { x: 8, y: 6 }, obstacle: null, flight: true } }, heightM: 1.72 };
+    check('ragdoll skinned: стартует без исключений',
+      Ragdoll.syncActor(skActor, skGroup, new THREE.Vector3(8, 0.05, 6)) === true);
+    check('ragdoll skinned: bone-риг собран (констрейнты)', Ragdoll.debugWorld.constraints.length >= 5);
+    const skHeadRest = skHead.getWorldPosition(new THREE.Vector3());
+    let skHeadMoved = false;
+    for (let i = 0; i < 30; i++) {
+      Ragdoll.update(1 / 60);
+      if (skHead.getWorldPosition(new THREE.Vector3()).distanceTo(skHeadRest) > 0.05) skHeadMoved = true;
+    }
+    check('ragdoll skinned: кости ведутся физикой', skHeadMoved);
+    check('ragdoll skinned: группа летит к цели', skGroup.position.x > 6.1);
+    for (let i = 0; i < CYCLE; i++) Ragdoll.update(1 / 60);
+    check('ragdoll skinned: завершился', !Ragdoll.activeFor(skActor));
+    check('ragdoll skinned: приземлился в клетку to',
+      Math.abs(skGroup.position.x - 8) < 0.02 && Math.abs(skGroup.position.z - 6) < 0.02);
+    check('ragdoll skinned: кости вернулись в rest',
+      Math.abs(skHips.position.x) < 0.01 && Math.abs(skHips.position.y - 0.55) < 0.01
+      && Math.abs(skHead.position.y - 0.28) < 0.01);
+    check('ragdoll skinned: мир пуст', Ragdoll.debugWorld.constraints.length === 0);
+  }
+
   Ragdoll.clearAll();
 }
 
