@@ -513,6 +513,24 @@ class Game {
   }
 
   async _runEndPlayerTurn() {
+    let restored = false;
+    try {
+      await this._playEnemyPhase();
+      restored = true;
+    } catch (e) {
+      this.ui.addDMMessage('Ход прерван: ' + e.message, 'script');
+    } finally {
+      if (!restored && !this.combat.over && this.hero && !this.hero.isDead) {
+        this.hero.ap = 3;
+        this.combat.busy = false;
+        this.ui.refresh();
+        this.syncUI();
+        this.ui.setDMStatus(this.dm.status);
+      }
+    }
+  }
+
+  async _playEnemyPhase() {
     this.combat.turn += 1;
     this.ui.setDMStatus('thinking');
 

@@ -7,7 +7,6 @@ import { createCreature } from './actors.js';
 import { applySpellToTile, applyStatus, computeDamage, makeField } from './physics.js';
 import { footLift, JUMP_REACH } from './world.js';
 import { MOVE_MS_PER_CELL } from './scale.js';
-import { slamAnimDurationMs } from './ragdoll.js';
 
 export class Combat {
   constructor(world, ui) {
@@ -37,12 +36,14 @@ export class Combat {
     this._actionGen += 1;
     const gen = this._actionGen;
     if (this._actionTimer) clearTimeout(this._actionTimer);
+    const delay = Math.max(0, Math.min(ms, 1200));
     this._actionTimer = setTimeout(() => {
+      // Устаревший таймер не имеет права оставлять busy=true.
       if (gen !== this._actionGen) return;
       this._actionTimer = null;
       this.busy = false;
       this.afterAction(actor);
-    }, ms);
+    }, delay);
     this._actionTimer.unref?.();
   }
 
@@ -253,56 +254,51 @@ export class Combat {
     this.audio?.spellSfx(spell);
     this.selectedSpell = null;
     this.ui?.setTargeting(null);
+    // Логика каста синхронна. busy нельзя держать до конца ragdoll/слэма:
+    // таймер легко теряется, и герой навсегда остаётся без хода, хотя камера
+    // и мастер живут отдельно от combat.busy.
     this.busy = true;
+    try {
+      if (spell.summon) {
+        const summon = createCreature(spell.summon, tx, ty, {
+          team: actor.team,
+          isAlly: actor.isPlayer || actor.isAlly,
+          ownerId: actor.id,
+        });
+        summon.world = this.world;
+        this.world.addActor(summon);
+        this.ui?.castEffect(actor, spell, tx, ty, [this.world.get(tx, ty)]);
+        this.addLog(`${actor.name} призывает: ${summon.name}`, 'spell');
+        this.spendAp(actor, spell.ap);
+        return;
+      }
 
-    if (spell.summon) {
-      const summon = createCreature(spell.summon, tx, ty, {
-        team: actor.team,
-        isAlly: actor.isPlayer || actor.isAlly,
-        ownerId: actor.id,
-      });
-      summon.world = this.world;
-      this.world.addActor(summon);
-      this.ui?.castEffect(actor, spell, tx, ty, [this.world.get(tx, ty)]);
-      this.addLog(`${actor.name} призывает: ${summon.name}`, 'spell');
+      if (spell.element === 'air' && this.world.setWindFromCast) {
+        const wind = this.world.setWindFromCast(actor.x, actor.y, tx, ty);
+        this.addLog(`Ветер сменился: ${wind.name} ${wind.arrow}`, 'effect');
+      }
+
+      const tiles = this.shapeTiles(actor, spell, tx, ty);
+      const applied = this.deliverSpell(actor, spell, tiles, { who: actor.isPlayer ? 'player' : 'enemy' });
+      const totalDmg = applied.totalDmg;
+      try {
+        this.ui?.castEffect(actor, spell, tx, ty, tiles);
+      } catch (err) {
+        console.error(err);
+      }
+      this.resolveDeaths(actor);
+      this.addLog(
+        spell.power > 0
+          ? `${actor.name} применяет ${spell.name}${totalDmg ? ` (${totalDmg})` : ''}`
+          : `${actor.name} применяет ${spell.name}`,
+        'spell',
+      );
       this.spendAp(actor, spell.ap);
-      this._scheduleAfterAction(actor, 260);
-      return;
+    } finally {
+      this.cancelPendingAction();
+      this.busy = false;
+      this.afterAction(actor);
     }
-
-    if (spell.element === 'air' && this.world.setWindFromCast) {
-      const wind = this.world.setWindFromCast(actor.x, actor.y, tx, ty);
-      this.addLog(`Ветер сменился: ${wind.name} ${wind.arrow}`, 'effect');
-    }
-
-    // Собираем клетки по форме заклинания
-    const tiles = this.shapeTiles(actor, spell, tx, ty);
-    const applied = this.deliverSpell(actor, spell, tiles, { who: 'player' });
-    const totalDmg = applied.totalDmg;
-
-    // Анимационные эффекты заклинания
-    this.ui?.castEffect(actor, spell, tx, ty, tiles);
-
-    // Убийства и опыт
-    this.resolveDeaths(actor);
-
-    this.addLog(
-      spell.power > 0
-        ? `${actor.name} применяет ${spell.name}${totalDmg ? ` (${totalDmg})` : ''}`
-        : `${actor.name} применяет ${spell.name}`,
-      'spell'
-    );
-
-    this.spendAp(actor, spell.ap);
-    // Слэм + ragdoll дольше обычного каста: ждём конца визуала, не 540 мс «вслепую».
-    let flight = spell.delivery === 'projectile' ? Math.max(260, tiles.length * 70 + 80) : 260;
-    if (applied.slammed) {
-      const rem = applied.slamRemaining || spell.pushForce || 2;
-      flight = Math.max(flight, slamAnimDurationMs(rem));
-    } else if (applied.movedActors) {
-      flight = Math.max(flight, MOVE_MS_PER_CELL * 2);
-    }
-    this._scheduleAfterAction(actor, flight);
   }
 
   /** Каст NPC (мастер / сценарий): без busy и без таймера — иначе ломается ход героя. */
