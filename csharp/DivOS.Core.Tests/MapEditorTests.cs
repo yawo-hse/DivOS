@@ -59,7 +59,8 @@ public class MapEditorTests
         m.Resize(6, 6); // (8,5) и (7,5) вышли за новый размер
         Assert.Equal(6, m.W);
         Assert.Equal(6, m.H);
-        Assert.Null(m.HeroSpawn);
+        Assert.NotNull(m.HeroSpawn); // (2,2) внутри нового размера — остался
+        Assert.Equal(2, m.HeroSpawn!.X);
         Assert.Empty(m.EnemySpawns);
         Assert.Equal('#', m.GetTile(5, 5)); // рамка
     }
