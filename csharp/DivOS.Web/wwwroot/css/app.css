@@ -326,6 +326,19 @@ a { color: #9ec1ff; }
 
 .dbtn:hover { border-color: #ffd98a; }
 
+.dbtn.sm { padding: 0.25rem 0.5rem; font-size: 0.78rem; flex: none; }
+
+.dgame-btns {
+    display: flex;
+    gap: 0.3rem;
+}
+
+/* ---- Полный экран: спрятать боковую панель и мастера ---- */
+
+.ds-fullscreen .dside { display: none; }
+.ds-fullscreen .ddm { display: none; }
+.ds-fullscreen .dhint { display: none; }
+
 .dlog-wrap {
     flex: 1;
     min-height: 0;
@@ -596,3 +609,39 @@ a { color: #9ec1ff; }
     justify-content: flex-end;
     margin-top: 0.5rem;
 }
+
+/* ---- Модалка выбора модели ---- */
+
+.ds-model-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-bottom: 0.8rem;
+}
+
+.ds-model-card {
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    border-radius: 10px;
+    padding: 0.8rem;
+    width: 140px;
+    cursor: pointer;
+    text-align: center;
+    color: inherit;
+    transition: border-color 0.15s;
+}
+.ds-model-card:hover { border-color: #ffd98a; }
+.ds-model-card .cc-name { font-size: 0.95rem; color: #ffd98a; margin-bottom: 0.3rem; }
+.ds-model-card .cc-desc { color: #9aa3b2; font-size: 0.75rem; line-height: 1.35; }
+
+/* ---- Модалка помощи ---- */
+
+.ds-help-list {
+    padding-left: 1.2rem;
+    color: #c5cdda;
+    font-size: 0.88rem;
+    line-height: 1.6;
+}
+.ds-help-list li { margin-bottom: 0.5rem; }
+.ds-help-list ul { padding-left: 1rem; margin: 0.3rem 0; }
+.ds-help-list ul li { font-size: 0.82rem; color: #9aa3b2; }
