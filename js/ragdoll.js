@@ -335,14 +335,14 @@ function buildHeroRig(group, model, heightM) {
   for (const key of ['armL', 'armR']) {
     if (!bones[key]) continue;
     const pair = makeBodyAtBone(model, bones[key], th * 0.8);
-    pair.body.mass *= 0.4; pair.updateMassProperties();
+    pair.body.mass *= 0.4; pair.body.updateMassProperties();
     pairs.push(pair);
     jointToHips(pair, Math.PI * 0.45, Math.PI / 10);
   }
   for (const key of ['legL', 'legR']) {
     if (!bones[key]) continue;
     const pair = makeBodyAtBone(model, bones[key], th);
-    pair.body.mass *= 0.6; pair.updateMassProperties();
+    pair.body.mass *= 0.6; pair.body.updateMassProperties();
     pairs.push(pair);
     jointToHips(pair, Math.PI * 0.3, Math.PI / 10);
   }
