@@ -4,6 +4,7 @@
 // ============================================================
 
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using static DivOS.Core.Config;
 
@@ -449,6 +450,307 @@ public class World
         return result;
     }
 
+
+    // ---- Живая среда: распространение огня, лавы, воды, льда и яд по ветру.
+    // Прямой перенос js/world.js propagateFields.
+    public List<EnvEvent> PropagateFields()
+    {
+        var events = new List<EnvEvent>();
+        var snapshot = new List<(Cell t, Field f)>();
+        for (int y = 0; y < H; y++)
+        {
+            for (int x = 0; x < W; x++)
+            {
+                var t = Tiles[y][x];
+                if (t.Field != null) snapshot.Add((t, t.Field.Clone()));
+            }
+        }
+
+        var spawned = new HashSet<string>();
+        var poisonMoves = new List<(Cell from, Cell to, Field field)>();
+
+        foreach (var pair in snapshot)
+        {
+            var t = pair.t;
+            var f = pair.f;
+            if (t.Field != null && t.Field.El != f.El) continue; // уже изменено другим правилом
+            bool isLava = f.El == "lava" || f.Lava;
+
+            // 1) Огонь (обычный)
+            if (f.El == "fire" && !isLava)
+            {
+                if (t.Tile == TILES["ICE"])
+                {
+                    SetTileType(t, TILES["WATER"]);
+                    SetField(t, Physics.MakeField("water", 2, 1, new FieldFlags { Obscure = true, FireBoost = true }));
+                    events.Add(new EnvEvent { Kind = "melt", Text = $"Огонь растопил лёд на ({t.X},{t.Y}) в пар", X = t.X, Y = t.Y });
+                    continue;
+                }
+                if (t.Tile == TILES["WATER"])
+                {
+                    SetField(t, Physics.MakeField("water", 2, 1, new FieldFlags { Obscure = true, FireBoost = true }));
+                    continue;
+                }
+                foreach (var n in OrthogonalNeighbors(t.X, t.Y))
+                {
+                    if (spawned.Contains($"{n.X},{n.Y}")) continue;
+                    if (n.Tile == TILES["OIL"] || n.Field?.El == "oil")
+                    {
+                        SetField(n, Physics.MakeField("fire", 3, 1, new FieldFlags { Dot = "burn" }));
+                        spawned.Add($"{n.X},{n.Y}");
+                        events.Add(new EnvEvent { Kind = "ignite", Text = $"Пламя перекинулось на нефть ({n.X},{n.Y})", X = n.X, Y = n.Y });
+                    }
+                    else if (n.Tile?.Flammable == true)
+                    {
+                        string wasFlammable = n.Tile.Name;
+                        DamageTile(n.X, n.Y, 12);
+                        if (n.Tile == TILES["FLOOR"])
+                        {
+                            SetField(n, Physics.MakeField("fire", 3, 1, new FieldFlags { Dot = "burn" }));
+                            spawned.Add($"{n.X},{n.Y}");
+                            events.Add(new EnvEvent { Kind = "burn_obj", Text = $"{wasFlammable} сгорел, оставив огонь", X = n.X, Y = n.Y });
+                        }
+                    }
+                }
+                continue;
+            }
+
+            // 2) Лава (расползается, плавит лёд, выпаривает воду)
+            if (isLava)
+            {
+                if (t.Tile == TILES["ICE"]) SetTileType(t, TILES["WATER"]);
+                bool spreadDone = false;
+                foreach (var n in OrthogonalNeighbors(t.X, t.Y))
+                {
+                    if (n.Tile == TILES["ICE"] || n.Field?.El == "ice")
+                    {
+                        if (n.Tile == TILES["ICE"]) SetTileType(n, TILES["WATER"]);
+                        SetField(n, Physics.MakeField("water", 2, 1));
+                        spawned.Add($"{n.X},{n.Y}");
+                        events.Add(new EnvEvent { Kind = "melt", Text = $"Лава расплавила лёд ({n.X},{n.Y})", X = n.X, Y = n.Y });
+                    }
+                    else if (n.Tile == TILES["WATER"] || (n.Field?.El == "water" && n.Field.Obscure != true))
+                    {
+                        SetField(n, Physics.MakeField("water", 3, 1, new FieldFlags { Obscure = true, FireBoost = true }));
+                        spawned.Add($"{n.X},{n.Y}");
+                        events.Add(new EnvEvent { Kind = "steam", Text = $"Лава выпарила воду в пар ({n.X},{n.Y})", X = n.X, Y = n.Y });
+                    }
+                    else if (!spreadDone && !spawned.Contains($"{n.X},{n.Y}") && n.Field == null && CanWalk(n.X, n.Y) && n.Tile == TILES["FLOOR"] && f.Turns > 1)
+                    {
+                        SetField(n, Physics.MakeField("fire", Math.Max(1, f.Turns - 1), 1, new FieldFlags { Dot = "burn", Lava = true }));
+                        spawned.Add($"{n.X},{n.Y}");
+                        spreadDone = true;
+                    }
+                }
+                continue;
+            }
+
+            // 3) Вода (не пар/туман): тушит слабый огонь, подмывает лёд, стекает по рельефу
+            if (f.El == "water" && f.Obscure != true)
+            {
+                foreach (var n in OrthogonalNeighbors(t.X, t.Y))
+                {
+                    if (n.Field?.El == "fire" && n.Field.Lava != true)
+                    {
+                        n.Field = null;
+                        spawned.Add($"{n.X},{n.Y}");
+                    }
+                    else if (n.Field?.El == "ice" && n.Field.Turns <= 1)
+                    {
+                        SetField(n, Physics.MakeField("water", 2, 1));
+                        spawned.Add($"{n.X},{n.Y}");
+                    }
+                }
+                // Стекание вниз по рельефу (или разовый разлив при spread > 0)
+                var downhill = OrthogonalNeighbors(t.X, t.Y).Where(
+                    n => !spawned.Contains($"{n.X},{n.Y}") && n.Field == null && CanWalk(n.X, n.Y) && n.Elevation < t.Elevation
+                ).ToList();
+                if (downhill.Count > 0)
+                {
+                    var dest = downhill[0];
+                    SetField(dest, Physics.MakeField("water", Math.Max(2, f.Turns), 1));
+                    spawned.Add($"{dest.X},{dest.Y}");
+                }
+                else if (f.Spread > 0)
+                {
+                    var flat = OrthogonalNeighbors(t.X, t.Y).Where(
+                        n => !spawned.Contains($"{n.X},{n.Y}") && n.Field == null && CanWalk(n.X, n.Y) && n.Elevation <= t.Elevation
+                    ).ToList();
+                    if (flat.Count > 0)
+                    {
+                        var dest = flat[0];
+                        SetField(dest, Physics.MakeField("water", Math.Max(2, f.Turns), 1));
+                        spawned.Add($"{dest.X},{dest.Y}");
+                    }
+                }
+                continue;
+            }
+
+            // 4) Лёд: тает от соседнего огня/лавы
+            if (f.El == "ice")
+            {
+                bool hotNear = OrthogonalNeighbors(t.X, t.Y).Any(
+                    n => n.Field?.El == "fire" || n.Field?.El == "lava" || n.Field?.Lava == true);
+                if (hotNear)
+                {
+                    SetField(t, Physics.MakeField("water", 2, 1));
+                    spawned.Add($"{t.X},{t.Y}");
+                }
+                continue;
+            }
+
+            // 5) Ядовитое облако движется по ветру
+            if (f.El == "poison")
+            {
+                int nx = t.X + Wind.Dx;
+                int ny = t.Y + Wind.Dy;
+                var dest = Get(nx, ny);
+                if (dest != null && CanWalk(nx, ny))
+                {
+                    poisonMoves.Add((t, dest, f));
+                }
+            }
+        }
+
+        // Применяем сдвиг ядовитых облаков по ветру одним шагом
+        foreach (var m in poisonMoves)
+        {
+            if (m.from.Field?.El == "poison") m.from.Field = null;
+        }
+        foreach (var m in poisonMoves)
+        {
+            if (m.to.Field?.El == "fire")
+            {
+                // Яд надуло на огонь — вспыхивает токсичное облако
+                SetField(m.to, Physics.MakeField("poison", Math.Max(2, m.field.Turns), 1, new FieldFlags { Dot = "poison" }));
+                events.Add(new EnvEvent { Kind = "poison_wind", Text = $"Ветер сдул ядовитое облако в пламя ({m.to.X},{m.to.Y})", X = m.to.X, Y = m.to.Y });
+            }
+            else
+            {
+                SetField(m.to, Physics.MakeField("poison", m.field.Turns, m.field.Power, new FieldFlags { Dot = m.field.Dot ?? "poison" }));
+            }
+        }
+
+        return events;
+    }
+
+    // ---- Динамическая погода: смена погоды и событие.
+    // Прямой перенос js/world.js tickWeather.
+    public WeatherTickResult TickWeather(string forcedWeather = null)
+    {
+        string current = forcedWeather ?? NextWeather ?? "clear";
+        Weather = current;
+        var others = WEATHER.Keys.Where(k => k != current).ToList();
+        NextWeather = others.Count > 0 ? others[Random.Shared.Next(others.Count)] : "clear";
+
+        var walkable = new List<Cell>();
+        for (int y = 1; y < H - 1; y++)
+        {
+            for (int x = 1; x < W - 1; x++)
+            {
+                var t = Get(x, y);
+                if (t != null && CanWalk(x, y)) walkable.Add(t);
+            }
+        }
+        List<Cell> PickRandom(List<Cell> arr, int count)
+        {
+            var pool = arr.ToList();
+            var res = new List<Cell>();
+            while (pool.Count > 0 && res.Count < count)
+            {
+                int idx = Random.Shared.Next(pool.Count);
+                res.Add(pool[idx]);
+                pool.RemoveAt(idx);
+            }
+            return res;
+        }
+
+        var events = new List<EnvEvent>();
+        if (current == "rain")
+        {
+            var dry = walkable.Where(t => t.Field == null && t.Tile == TILES["FLOOR"]).ToList();
+            foreach (var t in PickRandom(dry, 3))
+            {
+                SetField(t, Physics.MakeField("water", 3, 1));
+                events.Add(new EnvEvent { Kind = "weather_water", X = t.X, Y = t.Y });
+            }
+            var fires = walkable.Where(t => t.Field?.El == "fire" && t.Field.Lava != true).ToList();
+            foreach (var t in PickRandom(fires, 2)) t.Field = null;
+            events.Add(new EnvEvent { Kind = "weather", Text = "Дождь поливает поле и образует лужи воды." });
+        }
+        else if (current == "storm")
+        {
+            var wet = walkable.Where(t => t.Tile == TILES["WATER"] || (t.Field?.El == "water" && t.Field.Obscure != true)).ToList();
+            var occupied = wet.Where(t => ActorsAt(t.X, t.Y).Count > 0).ToList();
+            var targets = occupied.Count > 0 ? PickRandom(occupied, 2) : PickRandom(wet, 2);
+            foreach (var t in targets)
+            {
+                t.Flash = 1;
+                foreach (var a in ActorsAt(t.X, t.Y))
+                {
+                    if (a.IsDead) continue;
+                    int dmg = Math.Max(1, (int)Math.Round(4 * (a.Armor != 0 ? 0.6 : 1), MidpointRounding.AwayFromZero));
+                    a.TakeDamage(dmg, new DamageMeta { El = "electricity", Source = "weather", Name = "Грозовая молния" });
+                    if (!a.IsDead) Physics.ApplyStatus(a, "stun", 1, 1);
+                    events.Add(new EnvEvent { Kind = "weather_hit", Actor = a, Dmg = dmg, X = t.X, Y = t.Y });
+                }
+            }
+            events.Add(new EnvEvent { Kind = "weather", Text = wet.Count > 0 ? "Гроза бьёт молниями по водным лужам!" : "Грозовые тучи гремят над полем боя." });
+        }
+        else if (current == "drought")
+        {
+            var fuels = walkable.Where(t => t.Field?.El == "oil" || t.Tile == TILES["OIL"] || t.Tile == TILES["BUSH"]).ToList();
+            var ignited = PickRandom(fuels, 1);
+            foreach (var t in ignited)
+            {
+                if (t.Tile == TILES["BUSH"]) DamageTile(t.X, t.Y, 99);
+                SetField(t, Physics.MakeField("fire", 3, 1, new FieldFlags { Dot = "burn" }));
+                events.Add(new EnvEvent { Kind = "weather_fire", X = t.X, Y = t.Y });
+            }
+            foreach (var t in walkable)
+            {
+                if (t.Field?.El == "fire") t.Field.Turns = Math.Min(5, t.Field.Turns + 1);
+            }
+            events.Add(new EnvEvent { Kind = "weather", Text = ignited.Count > 0 ? "Палящая жара воспламенила сухие участки поля!" : "Жара усиливает и продлевает огонь на поле." });
+        }
+        else if (current == "fog")
+        {
+            var candidates = walkable.Where(t => t.Field == null).ToList();
+            var picked = PickRandom(candidates, 1);
+            if (picked.Count > 0)
+            {
+                var center = picked[0];
+                foreach (var t in TilesInRadius(center.X, center.Y, 1))
+                {
+                    if (CanWalk(t.X, t.Y) && t.Field == null)
+                    {
+                        SetField(t, Physics.MakeField("water", 3, 1, new FieldFlags { Obscure = true }));
+                    }
+                }
+                events.Add(new EnvEvent { Kind = "weather_fog", X = center.X, Y = center.Y });
+            }
+            events.Add(new EnvEvent { Kind = "weather", Text = "Густой туман опустился на часть поля, скрывая обзор." });
+        }
+        else if (current == "snow")
+        {
+            var wet = walkable.Where(t => t.Tile == TILES["WATER"] || (t.Field?.El == "water" && t.Field.Obscure != true)).ToList();
+            var pool = wet.Count > 0 ? wet : walkable.Where(t => t.Field == null).ToList();
+            var frozen = PickRandom(pool, 2);
+            foreach (var t in frozen)
+            {
+                SetField(t, Physics.MakeField("ice", 3, 1));
+                foreach (var a in ActorsAt(t.X, t.Y))
+                {
+                    if (!a.IsDead) Physics.ApplyStatus(a, "slow", 1, 2);
+                }
+                events.Add(new EnvEvent { Kind = "weather_ice", X = t.X, Y = t.Y });
+            }
+            events.Add(new EnvEvent { Kind = "weather", Text = "Снег и мороз сковывают клетки ледяной коркой." });
+        }
+
+        return new WeatherTickResult { Weather = Weather, NextWeather = NextWeather, Wind = Wind, Events = events };
+    }
+
     public List<Cell> TickFields()
     {
         var decayed = new List<Cell>();
@@ -469,6 +771,9 @@ public class World
                 Physics.ApplyStatus(a, "poison", 1, 1);
             }
         }
+        // 2) Живая среда: распространение стихий перед затуханием
+        LastEnvEvents = PropagateFields();
+        // 3) Спад полей и разрушаемых клеток
         foreach (var row in Tiles)
         {
             foreach (var t in row)
@@ -504,6 +809,14 @@ public class World
     }
 
     public const double STONE_TOP = Scale.STONE_TOP_M;
+}
+
+public class WeatherTickResult
+{
+    public string Weather;
+    public string NextWeather;
+    public WindDir Wind;
+    public List<EnvEvent> Events = new();
 }
 
 public class FieldFlags
