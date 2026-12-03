@@ -4,9 +4,15 @@
 // В headless-режиме setTimeout-колбэки выполняются немедленно —
 // анимации нет, busy всегда false, afterAction идёт сразу.
 // ============================================================
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using static DivOS.Core.Config;
 
-namespace DivOS.Core;
+namespace DivOS.Core
+{
 
 public class Combat
 {
@@ -600,4 +606,5 @@ public class LogEntry
     public string Text;
     public string Kind;
     public int Turn;
+}
 }

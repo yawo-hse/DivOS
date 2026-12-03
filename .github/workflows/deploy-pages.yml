@@ -10,6 +10,13 @@
 #   1) Settings → Pages → Source → «GitHub Actions»;
 #   2) верните триггер on: push: branches: [main] вместо workflow_dispatch.
 # Тогда деплой снова будет gated тестами: упавшие тесты не попадут на сайт.
+#
+# Артефакт один на репозиторий. JS-сайт остаётся в корне (index.html, js/, css/,
+# assets/, audio/). Blazor WASM публикуется в подпапку csharp/:
+# https://yawo-hse.github.io/DivOS/csharp/
+# .nojekyll в корне артефакта обязателен: иначе Pages/Jekyll не отдаст _framework.
+# Корневой 404.html не добавляем — он общий для всего сайта и перехватил бы
+# промахи JS-версии. Заготовка без клиентского роутера открывается по /csharp/.
 name: Deploy to GitHub Pages
 
 on:
@@ -41,11 +48,54 @@ jobs:
       - name: Тесты ядра (комбо, бой, мастер, модели)
         run: node test/run-all.mjs
 
+      # Веб — net10.0 (global.json: 10.0.x). wasm-tools не ставим: для интерпретатора
+      # он необязателен, publish без него проходит.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Публикация Blazor WASM
+        run: dotnet publish csharp/DivOS.Web/DivOS.Web.csproj -c Release -o /tmp/divos-wasm
+
+      # wwwroot кладётся в csharp/ поверх исходников: /csharp/index.html — это
+      # приложение, а исходники рядом на работу сайта не влияют. bin/obj в
+      # артефакт не берём. base href в репозитории «/» (так живёт dotnet run).
+      - name: WASM в подпапку csharp/
+        run: |
+          set -euo pipefail
+          root=/tmp/divos-wasm/wwwroot
+          test -f "$root/index.html"
+          test -f "$root/_framework/blazor.webassembly.js"
+          find "$root/_framework" -name 'DivOS.Core*.wasm' | grep -q .
+          if find "$root" \( -name '*.br' -o -name '*.gz' \) | grep -q .; then
+            echo "В publish остались .br/.gz — Pages не отдаёт для них Content-Encoding."
+            find "$root" \( -name '*.br' -o -name '*.gz' \)
+            exit 1
+          fi
+          cp -a "$root"/. csharp/
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path = Path("csharp/index.html")
+          text = path.read_text(encoding="utf-8")
+          old = '<base href="/" />'
+          new = '<base href="/DivOS/csharp/" />'
+          if old not in text:
+              raise SystemExit("В csharp/index.html нет <base href=\"/\" />")
+          path.write_text(text.replace(old, new, 1), encoding="utf-8")
+          stripped = re.sub(r"<!--.*?-->", "", path.read_text(encoding="utf-8"), flags=re.S)
+          if new not in stripped or old in stripped:
+              raise SystemExit("base href для Pages не подменился")
+          PY
+          find csharp -type d \( -name bin -o -name obj \) -prune -exec rm -rf {} +
+          test -f .nojekyll || : > .nojekyll
+
       - name: Настройка Pages
         uses: actions/configure-pages@v5
 
-      # Сайт — вся статика репозитория (index.html, js/, css/, assets/, audio/).
-      # .nojekyll отключает Jekyll-обработку: раздаём файлы как есть.
+      # Сайт — вся статика репозитория (index.html, js/, css/, assets/, audio/)
+      # плюс опубликованный WASM в csharp/. .nojekyll отключает Jekyll.
       - name: Загрузка артефакта
         uses: actions/upload-pages-artifact@v3
         with:

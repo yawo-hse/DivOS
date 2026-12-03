@@ -3,7 +3,12 @@
 // В коммите порта объявлений не было, из-за этого решение не собиралось.
 // Поля повторяют присваивания в csharp/ и форму клетки из js/world.js.
 // ============================================================
-namespace DivOS.Core;
+
+using System;
+using System.Collections.Generic;
+
+namespace DivOS.Core
+{
 
 public class Point
 {
@@ -157,4 +162,5 @@ public class EnvEvent
     public int Y;
     public Actor Actor;
     public int Dmg;
+}
 }

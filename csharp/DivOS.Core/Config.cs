@@ -3,7 +3,12 @@
 // Прямой перенос js/config.js без рефакторинга.
 // Элементы, комбинации стихий, заклинания, типы ходов, существа.
 // ============================================================
-namespace DivOS.Core;
+
+using System;
+using System.Collections.Generic;
+
+namespace DivOS.Core
+{
 
 public static class Config
 {
@@ -415,4 +420,5 @@ public class CreatureTemplate
     public CreatureOnHitField OnHitField;
     public CreatureOnDeath OnDeath;
     public List<string> Statuses;
+}
 }

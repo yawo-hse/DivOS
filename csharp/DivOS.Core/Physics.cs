@@ -3,9 +3,14 @@
 // Прямой перенос js/physics.js без рефакторинга.
 // Поля, их взаимодействие, комбо, урон по обстоятельствам.
 // ============================================================
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using static DivOS.Core.Config;
 
-namespace DivOS.Core;
+namespace DivOS.Core
+{
 
 // Контекст вызова заклинания / комбо.
 public class SpellCtx
@@ -395,4 +400,5 @@ public static class Physics
 public class SpellApplyOpts
 {
     public bool AllowCombo = true;
+}
 }

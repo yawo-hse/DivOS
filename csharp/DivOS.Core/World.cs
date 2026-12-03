@@ -2,9 +2,13 @@
 // DivOS — мир: карта, клетки, поля, геометрия, поиск пути
 // Прямой перенос js/world.js без рефакторинга (с фиксом coneTiles).
 // ============================================================
+
+using System;
+using System.Collections.Generic;
 using static DivOS.Core.Config;
 
-namespace DivOS.Core;
+namespace DivOS.Core
+{
 
 public class World
 {
@@ -510,4 +514,5 @@ public class FieldFlags
     public string Dot;
     public bool Lava;
     public int Spread;
+}
 }

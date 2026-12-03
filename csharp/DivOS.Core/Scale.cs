@@ -2,7 +2,12 @@
 // DivOS — масштаб мира: 1 клетка = 1 м, вертикаль = метры
 // Прямой перенос js/scale.js без рефакторинга.
 // ============================================================
-namespace DivOS.Core;
+
+using System;
+using System.Collections.Generic;
+
+namespace DivOS.Core
+{
 
 public static class Scale
 {
@@ -62,4 +67,5 @@ public static class Scale
 
     // Deprecated alias для TILE_TOPS["STONE"]
     public const double STONE_TOP_M = 2.8;
+}
 }

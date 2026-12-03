@@ -41,12 +41,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Проекты на net8.0. global.json не даёт CLI уехать на более новый SDK раннера.
+      # Ядро — netstandard2.1, веб и тесты — net10.0. global.json держит SDK в полосе 10.0.x.
       # cache кеширует ~/.nuget/packages по содержимому csproj.
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
           cache: true
           cache-dependency-path: csharp/**/*.csproj
 
@@ -62,3 +62,22 @@ jobs:
 
       - name: Test
         run: dotnet test csharp/DivOS.sln -c Release --no-build --no-restore --verbosity normal
+
+      # Тот же publish, что и в deploy-pages.yml: ловит поломку WASM на PR,
+      # не выкладывая сайт. Сжатые .br/.gz запрещены — Pages их не отдаёт.
+      - name: Publish WASM
+        run: dotnet publish csharp/DivOS.Web/DivOS.Web.csproj -c Release --no-restore -o /tmp/divos-wasm
+
+      - name: Проверка publish WASM
+        run: |
+          set -euo pipefail
+          root=/tmp/divos-wasm/wwwroot
+          test -f "$root/index.html"
+          test -f "$root/_framework/blazor.webassembly.js"
+          # .NET 10 публикует сборки с отпечатком в имени: DivOS.Core.<hash>.wasm
+          find "$root/_framework" -name 'DivOS.Core*.wasm' | grep -q .
+          if find "$root" \( -name '*.br' -o -name '*.gz' \) | grep -q .; then
+            echo "В publish остались .br/.gz — Pages не отдаёт для них Content-Encoding."
+            find "$root" \( -name '*.br' -o -name '*.gz' \)
+            exit 1
+          fi
