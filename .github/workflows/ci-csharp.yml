@@ -41,7 +41,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # global.json нет. Проекты на net8.0 — ставим SDK 8.0.
+      # Проекты на net8.0. global.json не даёт CLI уехать на более новый SDK раннера.
       # cache кеширует ~/.nuget/packages по содержимому csproj.
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -49,6 +49,9 @@ jobs:
           dotnet-version: '8.0.x'
           cache: true
           cache-dependency-path: csharp/**/*.csproj
+
+      - name: Версия SDK
+        run: dotnet --version
 
       - name: Restore
         run: dotnet restore csharp/DivOS.sln
