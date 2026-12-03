@@ -15,7 +15,8 @@ import {
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
 import { Ragdoll } from './ragdoll.js';
-import { decorateHumanoid, decorateSlime } from './enemyAccessories.js';
+import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
+import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
 import { meshTop } from './world.js';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
@@ -152,6 +153,18 @@ export class BoardView {
     this._heroGltf = null;
     this._heroModelId = HERO_DEFAULT_MODEL;
     this.setHeroModel(HERO_DEFAULT_MODEL);
+
+    // Skinned-модели врагов (спеки visual в enemyModels.js): предзагрузка
+    // с кэшем loadHeroGltf. Когда шаблон готов, _actorModelKind начинает
+    // возвращать 'heroGltf' и группа пересобирается сама (проверка kind).
+    this._enemyGltfs = {};
+    for (const spec of Object.values(ENEMY_SPECS)) {
+      const v = spec.visual;
+      if (!v || this._enemyGltfs[v.modelId]) continue;
+      loadHeroGltf(v.modelId).then((t) => {
+        if (t) this._enemyGltfs[v.modelId] = t;
+      });
+    }
 
     this._tryRenderer();
     this.syncCamera();
@@ -2173,6 +2186,12 @@ export class BoardView {
     if (t.includes('elemental')) return 'elemental';
     if (a.isPlayer && getHeroModel(this._heroModelId).procedural) return 'capsule';
     if (a.isPlayer && this._heroGltf) return 'heroGltf';
+    // Враги-гуманоиды со skinned-моделью уровня героя (visual в enemyModels.js):
+    // тот же пайплайн, что у героя; пока шаблон не загружен — процедурный fallback.
+    if (!a.isPlayer) {
+      const vis = getEnemySpec(t)?.visual;
+      if (vis && this._enemyGltfs[vis.modelId]) return 'heroGltf';
+    }
     return 'humanoid';
   }
 
@@ -2186,6 +2205,12 @@ export class BoardView {
   _decorateEnemy(a, group) {
     if (group.userData.isPlayer || group.userData._decorated) return;
     const kind = group.userData.modelKind;
+    if (kind === 'heroGltf') {
+      // Skinned-враг: аксессуар из спека (лук лучника) в ноду-слот/руку.
+      decorateHeroGltfEnemy(group, a.template);
+      group.userData._decorated = true;
+      return;
+    }
     if (kind !== 'humanoid' && kind !== 'slime') return;
     const before = new Set();
     group.traverse((o) => before.add(o));
@@ -2236,21 +2261,47 @@ export class BoardView {
 
   _makeHeroGltfActor(a) {
     const group = new THREE.Group();
-    const cfg = this._heroGltf.config;
-    const model = cloneHeroScene(this._heroGltf);
+    // Игрок — выбранная модель героя; враг со спеком visual — его skinned-модель.
+    const vis = a.isPlayer ? null : (getEnemySpec(a.template)?.visual || null);
+    const tpl = a.isPlayer ? this._heroGltf : this._enemyGltfs[vis?.modelId];
+    if (!tpl) return this._makeHumanoidActor(a); // шаблон ещё не готов — процедурный fallback
+    const cfg = tpl.config;
+    const model = cloneHeroScene(tpl);
     model.traverse((o) => {
       if (o.isCamera || o.isLight) o.visible = false;
+      // Скрыть запечённые ноды из спека (лишние щиты/мечи у врага).
+      if (vis?.hide?.includes(o.name)) o.visible = false;
     });
     const height = actorHeightM(a);
-    model.scale.setScalar((height / cfg.heightM) * cfg.scale);
+    model.scale.setScalar((height / cfg.heightM) * cfg.scale * (vis?.scaleMul ?? 1));
     model.rotation.y = cfg.yaw;
     group.add(model);
+    // Тинт врага: клонируем материалы (шаблон общий!) и умножаем цвет текстуры.
+    if (vis?.tint) {
+      const tint = new THREE.Color(vis.tint);
+      const tintOne = (m) => { const c = m.clone(); if (c.color) c.color.multiply(tint); return c; };
+      model.traverse((o) => {
+        if (o.isMesh && o.material) {
+          o.material = Array.isArray(o.material)
+            ? o.material.map(tintOne)
+            : tintOne(o.material);
+        }
+      });
+    }
     model.updateMatrixWorld(true);
     const footBox = new THREE.Box3().setFromObject(model);
     model.position.y = -footBox.min.y;
 
+    // Рука/слот под аксессуары (лук лучника из enemyAccessories).
+    let handR = null, weaponSlot = null;
+    model.traverse((o) => {
+      const n = (o.name || '').replace(/^mixamorig:/, '').toLowerCase();
+      if (!handR && ['hand.r', 'hand_r', 'palm.r', 'palm_r', 'righthand'].includes(n)) handR = o;
+      if (vis?.weaponSlot && (o.name || '') === vis.weaponSlot) weaponSlot = o;
+    });
+
     const mixer = new THREE.AnimationMixer(model);
-    const anims = this._heroGltf.animations;
+    const anims = tpl.animations;
     const clips = {
       idle: findAnimation(anims, HERO_ANIM_NAMES.idle),
       walk: findAnimation(anims, HERO_ANIM_NAMES.walk),
@@ -2269,7 +2320,7 @@ export class BoardView {
       actions[key] = action;
     }
     if (actions.idle) actions.idle.play();
-    if (typeof console !== 'undefined' && console.debug) {
+    if (a.isPlayer && typeof console !== 'undefined' && console.debug) {
       console.debug('Hero clips:', Object.fromEntries(
         Object.entries(actions).map(([k, a]) => [k, a.getClip().name]),
       ));
@@ -2293,7 +2344,7 @@ export class BoardView {
     group.add(ring);
 
     group.userData.modelKind = 'heroGltf';
-    group.userData.isPlayer = true;
+    group.userData.isPlayer = !!a.isPlayer;
     group.userData.model = model;
     group.userData.mixer = mixer;
     group.userData.animActions = actions;
@@ -2306,6 +2357,9 @@ export class BoardView {
     group.userData.key = a.id ?? `${a.x},${a.y},${a.name}`;
     group.userData.meshes = [];
     model.traverse((o) => { if (o.isMesh) group.userData.meshes.push(o); });
+    group.userData.handR = handR;
+    group.userData.weaponSlot = weaponSlot;
+    group.userData.visualModelId = vis?.modelId ?? null;
     return group;
   }
 

@@ -230,6 +230,25 @@ export function decorateHumanoid(group, template) {
   }
 }
 
+/**
+ * Аксессуар для skinned-врага (модель уровня героя): оружие из спека
+ * крепится в ноду-слот (kaykit 'handslot.r') или кость правой руки.
+ * Остальное у таких моделей запечено (посох волшебника, меч брута).
+ */
+export function decorateHeroGltfEnemy(group, template) {
+  const spec = getEnemySpec(template);
+  if (!spec || !spec.weapon || !spec.weapon.type) return;
+  const slot = group.userData.weaponSlot || group.userData.handR;
+  if (!slot) return;
+  const builder = WEAPON_BUILDERS[spec.weapon.type];
+  if (!builder) return;
+  const weapon = builder(spec);
+  slot.add(weapon);
+  // В ноде-слоте оружие уже отцентровано в кисти; в кости руки — смещаем
+  // вниз по конечности, к кисти.
+  if (!group.userData.weaponSlot) weapon.position.y = -REF * 0.1;
+}
+
 // ---- Slime ---------------------------------------------------
 
 /**

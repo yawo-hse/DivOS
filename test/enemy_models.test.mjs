@@ -6,6 +6,7 @@ import {
   ENEMY_SPECS, ENEMY_TEMPLATES, getEnemySpec, hasEnemySpec,
   validateAllSpecs, validateSpec,
 } from '../js/enemyModels.js';
+import { HERO_MODELS } from '../js/heroModel.js';
 
 let ok = 0, bad = 0;
 function expect(cond, msg) {
@@ -144,6 +145,57 @@ expect(
   let slimeNew = 0;
   slime.traverse((o) => { if (o.isMesh && o !== blob) slimeNew++; });
   expect(slimeNew >= 3, 'у слизня не появились глаза и ядро (' + slimeNew + ' новых мешей)');
+}
+
+// 13. Skinned-модели врагов уровня героя (visual в спеках).
+{
+  const fs = await import('node:fs');
+  const modelIds = new Set(HERO_MODELS.map((m) => m.id));
+  const humanoids = ['goblin', 'archer', 'brute', 'mage_foe'];
+
+  for (const tpl of humanoids) {
+    const spec = getEnemySpec(tpl);
+    const v = spec.visual;
+    expect(v && typeof v === 'object', tpl + ': нет visual (skinned-модель уровня героя)');
+    if (!v) continue;
+    expect(modelIds.has(v.modelId), tpl + ': visual.modelId «' + v.modelId + '» не из HERO_MODELS');
+    expect(typeof v.scaleMul === 'number' && v.scaleMul >= 0.5 && v.scaleMul <= 1.5,
+      tpl + ': scaleMul вне диапазона 0.5–1.5');
+    expect(/^#[0-9a-fA-F]{6}$/.test(v.tint || ''), tpl + ': tint не hex-цвет');
+    expect(!v.hide || (Array.isArray(v.hide) && v.hide.every((h) => typeof h === 'string')),
+      tpl + ': hide должен быть массивом строк');
+  }
+  // Слизень и элементали остаются процедурными.
+  expect(!getEnemySpec('slime').visual, 'slime: не должен иметь visual');
+  expect(!getEnemySpec('fire_elemental').visual, 'fire_elemental: не должен иметь visual');
+
+  expect(getEnemySpec('mage_foe').visual.modelId === 'wizard1',
+    'mage_foe: должен использовать модель Волшебника (wizard1)');
+  expect(getEnemySpec('goblin').visual.scaleMul < 1, 'goblin: мельче базовой модели (scaleMul < 1)');
+  expect(getEnemySpec('brute').visual.scaleMul > 1, 'brute: крупнее базовой модели (scaleMul > 1)');
+  expect(getEnemySpec('archer').visual.weaponSlot === 'handslot.r',
+    'archer: лук крепится в ноду-слот handslot.r');
+  expect((getEnemySpec('archer').visual.hide || []).includes('1H_Sword'),
+    'archer: запечённый меч скрыт');
+
+  // Wiring: view3d подключает skinned-врагов тем же пайплайном, что героя.
+  const fs2 = await import('node:fs');
+  const viewSrc = fs2.readFileSync(new URL('../js/view3d.js', import.meta.url), 'utf8');
+  const accSrc = fs2.readFileSync(new URL('../js/enemyAccessories.js', import.meta.url), 'utf8');
+  expect(viewSrc.includes('this._enemyGltfs'), 'view3d: нет кэша _enemyGltfs');
+  expect(viewSrc.includes('getEnemySpec(t)?.visual') || viewSrc.includes('getEnemySpec(a.template)?.visual'),
+    'view3d: kind/_makeHeroGltfActor не читает visual из спека');
+  expect(viewSrc.includes('vis?.scaleMul ?? 1'), 'view3d: scaleMul из спека не применяется');
+  expect(viewSrc.includes('vis?.tint'), 'view3d: тинт из спека не применяется');
+  expect(viewSrc.includes('vis?.hide?.includes(o.name)'), 'view3d: hide-список не применяется');
+  expect(viewSrc.includes('isPlayer = !!a.isPlayer'),
+    'view3d: isPlayer должен быть фактическим флагом актёра, не true');
+  expect(viewSrc.includes('decorateHeroGltfEnemy(group, a.template)'),
+    'view3d: skinned-враг не декорируется аксессуаром');
+  expect(viewSrc.includes('loadHeroGltf(v.modelId)'),
+    'view3d: нет предзагрузки skinned-моделей врагов');
+  expect(accSrc.includes('export function decorateHeroGltfEnemy'),
+    'enemyAccessories: не экспортирует decorateHeroGltfEnemy');
 }
 
 if (bad === 0) {
