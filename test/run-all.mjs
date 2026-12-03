@@ -6,6 +6,8 @@ import { existsSync } from 'fs';
 import { execFileSync } from 'child_process';
 
 const tests = [
+  // Регрессия: телекинез/слэм не должны запирать ход героя. Гоняется до остальных.
+  'test/telekinesis_turn.test.mjs',
   'test/smoke.mjs',
   'test/audio_master.test.mjs',
   'test/mechanics.test.mjs',

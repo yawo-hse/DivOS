@@ -1991,7 +1991,12 @@ export class BoardView {
       });
       this._ragdoll = Ragdoll;
     }
-    this._ragdoll.update(dt);
+    try {
+      this._ragdoll.update(dt);
+    } catch (err) {
+      console.error(err);
+      this._ragdoll.clearAll();
+    }
 
     const alive = new Set();
     for (const a of actors) {
@@ -2025,7 +2030,14 @@ export class BoardView {
       // интерполированная renderPos: на первом кадре слэма группа ещё стоит
       // в клетке «откуда», и возврат в неё после ragdoll был бы рывком в
       // итоговую клетку на следующем же кадре.
-      if (this._ragdoll.syncActor(a, group, this._actorRestPos(a))) {
+      let ragdollOn = false;
+      try {
+        ragdollOn = this._ragdoll.syncActor(a, group, this._actorRestPos(a));
+      } catch (err) {
+        console.error(err);
+        this._ragdoll.clearAll();
+      }
+      if (ragdollOn) {
         const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
         this._setActorHurtTint(group, hurt, a.color || '#dddddd');
         const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;

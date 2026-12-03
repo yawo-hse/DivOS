@@ -287,8 +287,14 @@ export class UI {
     this.running = true;
     const loop = () => {
       if (!this.running) return;
-      this.update(1 / 60);
-      this.render();
+      try {
+        this.update(1 / 60);
+        this.render();
+      } catch (err) {
+        // Один битый кадр слэма не должен убивать requestAnimationFrame:
+        // иначе камера ещё кликается, а поле замирает.
+        console.error(err);
+      }
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);

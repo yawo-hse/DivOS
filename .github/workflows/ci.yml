@@ -24,4 +24,6 @@ jobs:
           node-version: 20
 
       - name: node test/run-all.mjs
+        # Первым внутри run-all идёт test/telekinesis_turn.test.mjs
+        # (ход героя после телекинеза и слэма).
         run: node test/run-all.mjs

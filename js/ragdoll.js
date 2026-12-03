@@ -364,7 +364,7 @@ function buildTumbleRig(group) {
 
 /** Длительность визуала слэма (физика + blend), мс — для блокировки ввода героя. */
 export function slamAnimDurationMs(remaining = 1) {
-  const rem = Math.max(1, remaining);
+  const rem = Math.max(1, Number.isFinite(remaining) ? remaining : 1);
   const dur = Math.min(1.1, PHYSICS_BASE_S + rem * PHYSICS_PER_REMAINING_S);
   return Math.ceil((dur + BLEND_S) * 1000);
 }
@@ -423,17 +423,35 @@ export const Ragdoll = {
   // Один шаг физики + синхронизация нод. Вызывается раз в кадр из view3d.
   update(dt) {
     if (!state.world || state.actors.size === 0) return;
-    Engine.step(state.world, dt);
-    for (const [actor, st] of state.actors) {
-      // Актёр исчез (смерть/пересборка вида) → мгновенная уборка.
+    // Нулевой/битый dt не должен замораживать слэм навсегда.
+    const stepDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.05) : FIXED_DT;
+    try {
+      Engine.step(state.world, stepDt);
+    } catch (err) {
+      console.error(err);
+      this.clearAll();
+      return;
+    }
+    for (const [actor, st] of [...state.actors]) {
       if (!st.group.parent) { teardown(st); state.actors.delete(actor); continue; }
-      st.t += dt;
-      if (st.phase === 'physics') {
-        syncFromPhysics(st);
-        if (st.t >= st.dur) beginBlend(st);
-      } else {
-        syncBlend(st);
-        if (st.t >= st.dur + st.blendDur) { teardown(st); state.actors.delete(actor); }
+      st.t = (Number.isFinite(st.t) ? st.t : 0) + stepDt;
+      const limit = (Number.isFinite(st.dur) ? st.dur : 0.8) + (st.blendDur || BLEND_S);
+      try {
+        if (st.phase === 'physics') {
+          syncFromPhysics(st);
+          if (st.t >= st.dur) beginBlend(st);
+        } else {
+          syncBlend(st);
+        }
+      } catch (err) {
+        console.error(err);
+        teardown(st);
+        state.actors.delete(actor);
+        continue;
+      }
+      if (st.phase !== 'physics' && st.t >= limit) {
+        teardown(st);
+        state.actors.delete(actor);
       }
     }
   },
@@ -465,7 +483,7 @@ function startSlam(actor, group, payload, restPos) {
   // покрыл дистанцию knockback (from→to). Остаток хода (rem) качает
   // вертикальный подброс и кувыркание; при нулевой дистанции (впечатал
   // в упор) — горизонтальный «панч» на месте от rem.
-  const rem = Math.max(1, payload.remaining ?? 1);
+  const rem = Math.max(1, Number.isFinite(payload.remaining) ? payload.remaining : 1);
   const dir = payload.dir || { x: 0, y: 1 };
   const dl = Math.hypot(dir.x, dir.y) || 1; // нормализация: диагональ не быстрее
 
