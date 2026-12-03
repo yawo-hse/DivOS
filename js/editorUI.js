@@ -168,6 +168,7 @@ export function openMapEditor({ onStart }) {
   }
 
   grid.onpointerdown = (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return; // только ЛКМ
     const c = e.target.closest('.maped-cell');
     if (!c) return;
     painting = true;
@@ -175,10 +176,15 @@ export function openMapEditor({ onStart }) {
     e.preventDefault();
   };
   grid.onpointerover = (e) => {
-    if (!painting) return;
+    // Красим протяжкой ТОЛЬКО при физически зажатой ЛКМ (e.buttons === 1).
+    // Флаг painting сам по себе ненадёжен: pointerup может не дойти до
+    // документа (кнопку отпустили вне окна) — кисть «залипала» и продолжала
+    // красить клетки с отжатой кнопкой.
+    if (e.buttons !== 1) { painting = false; return; }
     const c = e.target.closest('.maped-cell');
     if (c) paintAt(+c.dataset.x, +c.dataset.y);
   };
+  grid.onpointerleave = () => { painting = false; };
   document.addEventListener('pointerup', () => { painting = false; });
 
   function render() {

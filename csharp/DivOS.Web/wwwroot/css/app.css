@@ -645,3 +645,25 @@ a { color: #9ec1ff; }
 .ds-help-list li { margin-bottom: 0.5rem; }
 .ds-help-list ul { padding-left: 1rem; margin: 0.3rem 0; }
 .ds-help-list ul li { font-size: 0.82rem; color: #9aa3b2; }
+
+/* ---- Редактор карты (ds-editor) ---- */
+.ds-editor { display: flex; flex-direction: column; gap: 10px; max-width: 96vw; margin: 0 auto; padding: 14px; background: #1a1e26; border: 1px solid #3a4150; border-radius: 10px; }
+.ds-ed-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ds-ed-head h2 { margin: 0; font-size: 18px; color: #e8e8f0; }
+.ds-ed-hint { font-size: 12px; color: #9aa2b1; }
+.ds-ed-flex { flex: 1; }
+.ds-ed-size { font-size: 12px; color: #9aa2b1; display: flex; align-items: center; gap: 6px; }
+.ds-ed-size input { width: 48px; background: #10131a; color: #e8e8f0; border: 1px solid #3a4150; border-radius: 4px; padding: 3px 5px; }
+.ds-ed-body { display: flex; gap: 12px; min-height: 0; }
+.ds-ed-palette { width: 170px; display: flex; flex-direction: column; gap: 6px; }
+.ds-ed-pal-title { font-size: 11px; color: #9aa2b1; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 4px; }
+.ds-ed-pal-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.ds-ed-swatch { width: 30px; height: 30px; border-radius: 5px; border: 2px solid transparent; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; text-shadow: 0 1px 2px rgba(0,0,0,0.7); }
+.ds-ed-swatch.active { border-color: #fff; box-shadow: 0 0 6px rgba(255,255,255,0.5); }
+.ds-ed-grid-wrap { overflow: auto; max-height: 70vh; background: #10131a; border-radius: 8px; padding: 6px; }
+.ds-ed-grid { display: grid; gap: 1px; cursor: crosshair; user-select: none; width: max-content; }
+.ds-ed-cell { width: 26px; height: 26px; border-radius: 2px; position: relative; }
+.ds-ed-badge { position: absolute; inset: 3px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.8); pointer-events: none; }
+.ds-ed-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ds-ed-errors { font-size: 12px; color: #ff8a7a; font-weight: 600; }
+.ds-ed-ok { font-size: 12px; color: #7fc98a; }

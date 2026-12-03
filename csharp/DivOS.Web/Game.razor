@@ -19,6 +19,7 @@
                     </div>
                     <div class="ds-start-actions">
                         <button class="ds-btn primary" @onclick="GoToClassSelect">Новая игра</button>
+                        <button class="ds-btn" @onclick="OpenEditor">🗺 Редактор карты</button>
                         <button class="ds-btn" @onclick="ShowSettings">Настройки</button>
                     </div>
                     <a class="ds-start-link" href="../">JS-версия →</a>
@@ -45,6 +46,97 @@
                 {
                     <p class="bad">@_error</p>
                 }
+            </div>
+            break;
+
+        case Screen.Editor:
+            <div class="ds-editor">
+                <div class="ds-ed-head">
+                    <h2>Редактор карты</h2>
+                    <span class="ds-ed-hint">ЛКМ — рисовать (с зажатой кнопкой)</span>
+                    <span class="ds-ed-flex"></span>
+                    <label class="ds-ed-size">Ширина <input type="number" min="10" max="30" value="@_edW" @onchange="@((ChangeEventArgs e) => EdApplySize(e, true))" /></label>
+                    <label class="ds-ed-size">Высота <input type="number" min="10" max="30" value="@_edH" @onchange="@((ChangeEventArgs e) => EdApplySize(e, false))" /></label>
+                    <button class="ds-btn" @onclick="EdBack">← Назад</button>
+                </div>
+                <div class="ds-ed-body">
+                    <div class="ds-ed-palette">
+                        <div class="ds-ed-pal-title">Тайлы</div>
+                        <div class="ds-ed-pal-row">
+                            @foreach (var (ch, info) in EdTileInfo)
+                            {
+                                <button class="ds-ed-swatch@(EdIsTileActive(ch) ? " active" : "")"
+                                        style="background:@info.Color" title="@info.Name"
+                                        @onclick="() => EdSelectTile(ch)">@ch</button>
+                            }
+                        </div>
+                        <div class="ds-ed-pal-title">Спавны</div>
+                        <div class="ds-ed-pal-row">
+                            <button class="ds-ed-swatch@(EdIsSpawnTool('hero') ? " active" : "")"
+                                    style="background:#e8c34a" title="Точка героя"
+                                    @onclick="() => EdSelectSpawn('hero')">Г</button>
+                            @foreach (var (tpl, info) in EdEnemyInfo)
+                            {
+                                <button class="ds-ed-swatch@(EdIsSpawnTool(tpl) ? " active" : "")"
+                                        style="background:@info.Color" title="@info.Name"
+                                        @onclick="() => EdSelectSpawn(tpl)">@info.Short</button>
+                            }
+                            <button class="ds-ed-swatch@(EdIsSpawnTool("erase") ? " active" : "")"
+                                    style="background:#444" title="Ластик (убрать спавн)"
+                                    @onclick="() => EdSelectSpawn("erase")">⌫</button>
+                        </div>
+                    </div>
+                    <div class="ds-ed-grid-wrap">
+                        <div class="ds-ed-grid" @onpointerup="EdPaintEnd" @onpointerleave="EdPaintEnd">
+                            @for (int y = 0; y < _ed.H; y++)
+                            {
+                                for (int x = 0; x < _ed.W; x++)
+                                {
+                                    var xi = x; var yi = y;
+                                    var ch = _ed.GetTile(x, y);
+                                    var bg = EdTileInfo.TryGetValue(ch, out var ti) ? ti.Color : "#555";
+                                    var badge = _ed.HeroSpawn is { } hsp && hsp.X == x && hsp.Y == y ? "Г" : "";
+                                    var badgeColor = "#e8c34a";
+                                    if (badge == "")
+                                    {
+                                        var sp = _ed.EnemySpawns.FindLast(s => s.X == x && s.Y == y);
+                                        if (sp != null)
+                                        {
+                                            badge = EdEnemyInfo.TryGetValue(sp.Template, out var ei) ? ei.Short : "?";
+                                            badgeColor = EdEnemyInfo.TryGetValue(sp.Template, out var ei2) ? ei2.Color : "#888";
+                                        }
+                                    }
+                                    <div class="ds-ed-cell" style="background:@bg"
+                                         @onpointerdown="@(PointerEventArgs e => EdPaint(xi, yi, e))"
+                                         @onpointerover="@(PointerEventArgs e => EdPaintOver(xi, yi, e))">
+                                        @if (badge != "")
+                                        {
+                                            <span class="ds-ed-badge" style="background:@badgeColor">@badge</span>
+                                        }
+                                    </div>
+                                }
+                            }
+                        </div>
+                    </div>
+                </div>
+                <div class="ds-ed-foot">
+                    @if (_edErrors is { Count: > 0 })
+                    {
+                        <div class="ds-ed-errors">
+                            @foreach (var err in _edErrors)
+                            {
+                                <div>@err</div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <span class="ds-ed-ok">Карта готова к игре</span>
+                    }
+                    <span class="ds-ed-flex"></span>
+                    <button class="ds-btn" @onclick="EdClear">Очистить</button>
+                    <button class="ds-btn primary" @onclick="EdPlay">▶ Играть на этой карте</button>
+                </div>
             </div>
             break;
 
@@ -138,7 +230,7 @@
 </div>
 
 @code {
-    enum Screen { Start, ClassSelect, Game }
+    enum Screen { Start, ClassSelect, Editor, Game }
 
     private IJSObjectReference? _bridge;
     private DotNetObjectReference<Game>? _dotnetRef;
@@ -150,6 +242,32 @@
     private string? _error;
     private int _turn;
     private SettingsDto _settings = new();
+
+    // ---- Редактор карты ----
+    private EditorMap _ed = new(20, 14);
+    private string _edTool = "tile:. ."; // "tile:<char>" | "spawn:<kind>"
+    private bool _edPainting;
+    private List<string>? _edErrors;
+    private EditorMap? _customMap; // выбранная в редакторе карта для запуска
+    private int _edW = 20;
+    private int _edH = 14;
+
+    private static readonly Dictionary<char, (string Name, string Color)> EdTileInfo = new()
+    {
+        ['.'] = ("Пол", "#6b7a52"), ['#'] = ("Стена", "#6b6f78"), ['~'] = ("Вода", "#1c5fa8"),
+        ['o'] = ("Нефть", "#33333c"), ['c'] = ("Ящик", "#a9793f"), ['b'] = ("Бочка", "#7a5230"),
+        ['*'] = ("Куст", "#3c5a2a"), ['i'] = ("Лёд", "#bfe8ff"), ['='] = ("Мост", "#8a6a3a"),
+        ['^'] = ("Кристалл", "#7a5cc4"),
+    };
+
+    private static readonly Dictionary<string, (string Name, string Short, string Color)> EdEnemyInfo = new()
+    {
+        ["goblin"] = ("Гоблин", "Г", "#7fae4a"),
+        ["archer"] = ("Стрелок", "С", "#b07a3a"),
+        ["brute"] = ("Дикарь", "Д", "#c05050"),
+        ["mage_foe"] = ("Чернокнижник", "Ч", "#a06ad0"),
+        ["slime"] = ("Слизень", "Сл", "#3a8a5a"),
+    };
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -195,6 +313,108 @@
     void BackToStart()
     {
         _screen = Screen.Start;
+    }
+
+    // ---- Редактор карты ----
+
+    void OpenEditor()
+    {
+        _edErrors = null;
+        _screen = Screen.Editor;
+    }
+
+    void EdBack()
+    {
+        _screen = Screen.Start;
+    }
+
+    void EdSelectTile(char ch)
+    {
+        _edTool = $"tile:{ch}";
+    }
+
+    void EdSelectSpawn(string kind)
+    {
+        _edTool = $"spawn:{kind}";
+    }
+
+    bool EdIsTileActive(char ch) => _edTool == $"tile:{ch}";
+    bool EdIsSpawnTool(string kind) => _edTool == $"spawn:{kind}";
+
+    void EdApplySize(ChangeEventArgs e, bool isWidth)
+    {
+        var v = int.TryParse(e.Value?.ToString(), out var n) ? Math.Clamp(n, 10, 30) : 20;
+        if (isWidth) { _edW = v; _edH = Math.Clamp(_edH, 10, 30); }
+        else { _edH = v; _edW = Math.Clamp(_edW, 10, 30); }
+        _ed.Resize(_edW, _edH);
+        _edErrors = null;
+    }
+
+    void EdClear()
+    {
+        _ed = new EditorMap(_ed.W, _ed.H);
+        _edErrors = null;
+    }
+
+    void EdPaint(int x, int y, PointerEventArgs e)
+    {
+        // Красим только левой кнопкой (e.Button 0 = ЛКМ).
+        if (e.PointerType == "mouse" && e.Button != 0) return;
+        _edPainting = true;
+        EdApplyTool(x, y);
+    }
+
+    void EdPaintOver(int x, int y, PointerEventArgs e)
+    {
+        // Протяжка — ТОЛЬКО при физически зажатой ЛКМ (Buttons == 1).
+        // Флаг _edPainting сам по себе ненадёжен: pointerup может не дойти
+        // (кнопку отпустили вне окна) — кисть «залипала».
+        if (e.Buttons != 1) { _edPainting = false; return; }
+        if (!_edPainting) return;
+        EdApplyTool(x, y);
+    }
+
+    void EdPaintEnd()
+    {
+        _edPainting = false;
+    }
+
+    private void EdApplyTool(int x, int y)
+    {
+        var parts = _edTool.Split(':', 2);
+        var kind = parts[0];
+        var val = parts.Length > 1 ? parts[1] : "";
+        if (kind == "tile")
+        {
+            _ed.SetTile(x, y, val[0]);
+        }
+        else if (kind == "spawn")
+        {
+            if (val == "hero") _ed.SetHeroSpawn(x, y);
+            else if (val == "erase")
+            {
+                if (_ed.HeroSpawn is { } hs && hs.X == x && hs.Y == y) _ed.HeroSpawn = null;
+                _ed.EnemySpawns.RemoveAll(s => s.X == x && s.Y == y);
+            }
+            else
+            {
+                _ed.EnemySpawns.RemoveAll(s => s.X == x && s.Y == y);
+                _ed.AddEnemySpawn(val, x, y);
+            }
+        }
+    }
+
+    void EdPlay()
+    {
+        var errors = EditorMapValidator.Validate(_ed);
+        if (errors.Count > 0)
+        {
+            _edErrors = errors;
+            return;
+        }
+        _edErrors = null;
+        _customMap = _ed; // класс выбирается на следующем экране
+        _screen = Screen.ClassSelect;
     }
 
     void ShowSettings()
@@ -252,13 +472,23 @@
         // Статические метаданные один раз: заклинания, цвета стихий, тайлы.
         await _bridge.InvokeVoidAsync("meta", BuildMeta(cls));
         // Настройки из модалки применяются к ядру.
-        _game.StartGame(cls, _settings.ToOptions());
+        if (_customMap != null)
+        {
+            var map = _customMap;
+            _customMap = null;
+            _game.StartGameCustom(map, cls, _settings.ToOptions());
+        }
+        else
+        {
+            _game.StartGame(cls, _settings.ToOptions());
+        }
     }
 
     void Restart()
     {
         _outcome = null;
         _game = null;
+        _customMap = null;
         _screen = Screen.Start;
     }
 
