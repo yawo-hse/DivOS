@@ -119,7 +119,13 @@ public class Combat
             DoAttack(actor, target);
             return;
         }
+        // Лазание по стене (липкие перчатки): только для героя или управляемого актёра.
         int hop = Dist(actor, x, y);
+        if (hop == 1 && World.CanClimb(x, y) && HasStickyGloves(actor))
+        {
+            DoClimb(actor, x, y);
+            return;
+        }
         if (hop >= 1 && hop <= World.JUMP_REACH && World.CanEnter(x, y, "jump"))
         {
             DoJump(actor, x, y);
@@ -129,16 +135,32 @@ public class Combat
         if (inRange) DoMove(actor, x, y);
     }
 
+    /// <summary>Проверяет, есть ли у актёра липкие перчатки.</summary>
+    public static bool HasStickyGloves(Actor actor)
+    {
+        return actor != null && actor.Items.TryGetValue("stickyGloves", out int n) && n > 0;
+    }
+
     public void DoAttack(Actor actor, Actor target)
     {
         actor.Facing = actor.FacingTo(target.X, target.Y);
-        int dmg = Physics.ComputeDamage(actor.Attack + actor.Str, "physical", target, 1);
+        // Высотное преимущество: атакующий выше цели → +50% урона.
+        double heightMul = 1.0;
+        if (actor.Z - target.Z > 0.5)
+        {
+            heightMul = 1.5;
+        }
+        int baseDmg = Physics.ComputeDamage(actor.Attack + actor.Str, "physical", target, 1);
+        int dmg = (int)Math.Round(baseDmg * heightMul, MidpointRounding.AwayFromZero);
         target.TakeDamage(dmg, new DamageMeta { El = "physical", Source = "attack", Name = actor.Name });
         Audio?.Sfx("hit");
         actor.Anim["act"] = 1;
         Ui?.FlashActor(target, "physical");
         Ui?.FloatDamage(target, dmg, "physical");
-        AddLog($"{actor.Name} бьёт {target.Name} — {dmg}", target.IsDead ? "kill" : "hit");
+        if (heightMul > 1.0)
+            AddLog($"{actor.Name} бьёт {target.Name} сверху — {dmg}", target.IsDead ? "kill" : "hit");
+        else
+            AddLog($"{actor.Name} бьёт {target.Name} — {dmg}", target.IsDead ? "kill" : "hit");
         _ApplyOnHitField(actor, target);
         SpendAp(actor, 1);
         ResolveDeaths(actor);
@@ -192,6 +214,19 @@ public class Combat
         SpendAp(actor, 1);
         AddLog($"{actor.Name} запрыгивает", "move");
         _ApplyFieldEffect(actor, World.Get(x, y));
+        ResolveDeaths(null);
+        if (actor.IsDead || Over) return;
+        AfterAction(actor);
+    }
+
+    // ---- Лазание по стене (липкие перчатки) ----
+    // Герой залезает на неразрушимую стену: стоит на её верху,
+    // Z поднимается до MeshTop (камень — 2.8м). Стоит 1 AP.
+    public void DoClimb(Actor actor, int x, int y)
+    {
+        actor.MoveTo(x, y, World, new List<Point> { new Point(actor.X, actor.Y), new Point(x, y) });
+        SpendAp(actor, 1);
+        AddLog($"{actor.Name} лезет по стене", "move");
         ResolveDeaths(null);
         if (actor.IsDead || Over) return;
         AfterAction(actor);
