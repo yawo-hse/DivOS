@@ -267,6 +267,8 @@ export function init(containerId, dotnetRef) {
 
   shadows.clear();
   heroShadow = null;
+  // Размер мира берётся из состояния (Custom maps из редактора могут быть
+  // других размеров). До первого state используем размер стартовой карты.
   shadowWorld = new ShadowWorld(20, 14);
   mirror.log = [];
   mirror.canMove = false;
@@ -427,6 +429,14 @@ export function state(s) {
 }
 
 function applyStateInner(s) {
+  // Размер мира мог измениться (другая карта из редактора): перестроить тень.
+  if (s && s.W && s.H && (shadowWorld.w !== s.W || shadowWorld.h !== s.H)) {
+    shadowWorld = new ShadowWorld(s.W, s.H);
+    shadows.clear();
+    heroShadow = null;
+    shadowWorld.actors.length = 0;
+    ui.setWorld(shadowWorld);
+  }
   const beforeProps = movableOidMap();
   for (const c of s.cells || []) applyCell(c);
   const propPushes = [];

@@ -112,6 +112,8 @@ public sealed class UiInterop : IUi
         var world = game.World;
         var state = new GameStateDto
         {
+            W = world.W,
+            H = world.H,
             Turn = game.Combat.Turn,
             CanMove = game.CanPlayerAct,
             Over = game.Combat.Over,

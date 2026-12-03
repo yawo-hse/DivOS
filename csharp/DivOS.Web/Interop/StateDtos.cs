@@ -138,6 +138,8 @@ public class TileRefDto
 
 public class GameStateDto
 {
+    public int W { get; set; }
+    public int H { get; set; }
     public int Turn { get; set; }
     public bool CanMove { get; set; }
     public bool Over { get; set; }

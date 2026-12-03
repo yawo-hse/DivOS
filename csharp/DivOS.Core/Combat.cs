@@ -292,9 +292,11 @@ public class Combat
             SpendAp(actor, spell.Ap);
             spent = true;
         }
-        catch (Exception)
+        catch (Exception e)
         {
-            // Толчок уже в мире. Ход разблокируется в finally.
+            // Толчок уже в мире. Ход разблокируется в finally. Исключение
+            // не должно уходить молча: это прятало регрессии вроде телекинеза.
+            Console.Error.WriteLine($"DivOS Combat.CastSpell({spell?.Id}): {e}");
         }
         finally
         {
@@ -308,7 +310,7 @@ public class Combat
     void TryCastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles)
     {
         try { Ui?.CastEffect(actor, spell, tx, ty, tiles); }
-        catch (Exception) { }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS Combat.CastEffect({spell?.Id}): {e}"); }
     }
 
     public CastResult DeliverSpell(Actor actor, Spell spell, List<Cell> tiles, string who)
