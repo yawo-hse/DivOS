@@ -116,7 +116,26 @@ public class World
             if (t.Tile == TILES["STONE"]) return false;
             return t.Tile?.Jumpable == true;
         }
+        if (mode == "climb")
+        {
+            return CanClimb(x, y);
+        }
         return false;
+    }
+
+    /// <summary>Можно ли залезть на эту клетку (липкие перчатки).
+    /// Только неразрушимые твёрдые тайлы (камень, кристалл).
+    /// Разрушаемые (ящик, бочка) — нельзя: для них есть прыжок.</summary>
+    public bool CanClimb(int x, int y)
+    {
+        var t = Get(x, y);
+        if (t == null || t.Destroyed) return false;
+        if (ActorAt(x, y) != null) return false;
+        var tile = t.Tile;
+        if (tile == null) return false;
+        if (tile.Solid != true) return false;
+        if (tile.Destructible) return false;
+        return true;
     }
 
     public List<Point> WalkableNeighbors(int x, int y)
