@@ -6,7 +6,6 @@ import { applyStatus, makeField } from './physics.js';
 import { ensurePropId, isMovableProp, transferPropId } from './props.js';
 import { FLOOR_TOP_M, STONE_TOP_M } from './scale.js';
 
-// Верх клетки в метрах (BoardView.cellPos lift). meshTop / footLift — единственное место формулы.
 export { STONE_TOP_M as STONE_TOP };
 
 export function meshTop(t) {
@@ -18,7 +17,6 @@ export function meshTop(t) {
   return FLOOR_TOP_M;
 }
 
-// Куда ставить ноги. Пол, вода, куст — 0. Ящик, бочка, стена — верх меша.
 export const JUMP_REACH = 2;
 
 export function footLift(t) {
@@ -31,16 +29,11 @@ export function footLift(t) {
 
 export class World {
   constructor(map) {
-    // Размер — из карты (редактор умеет другие размеры); MAP_W/H — дефолт.
-    this.w = (Array.isArray(map) && map[0]?.length) || MAP_W;
-    this.h = (Array.isArray(map) && map.length) || MAP_H;
-    this.tiles = []; // [y][x] -> { id, x, y, field, hp, destroyed, elevation }
-    this.actors = [];
-    this.effects = []; // визуальные эффекты (взрывы, удары)
+    this.w = MAP_W; this.h = MAP_H;
+    this.tiles = []; this.actors = []; this.effects = [];
     this._pathCache = null;
     this.wind = { ...WIND_DIRS[0] };
-    this.weather = 'clear';
-    this.nextWeather = 'rain';
+    this.weather = 'clear'; this.nextWeather = 'rain';
     this._nextPropId = 1;
     this.load(map);
   }
@@ -54,22 +47,12 @@ export class World {
         const id = CHAR_TILE[ch] ?? 0;
         const tileKey = Object.keys(TILES).find((k) => TILES[k].id === id);
         const tile = TILES[tileKey];
-        // Простая карта высот: края/северная терраса чуть выше, водоёмы и центр — ниже.
         let elevation = 0;
         if (tile?.solid && !tile?.destructible) elevation = 2;
         else if (tile !== TILES.WATER && tile !== TILES.OIL && tile !== TILES.ICE && tile !== TILES.BRIDGE) {
           elevation = (y <= 4 || x <= 2 || x >= this.w - 3) ? 1 : 0;
         }
-        const cell = {
-          x, y,
-          id,
-          tile,
-          field: null,
-          hp: tile?.hp ?? 0,
-          destroyed: false,
-          flash: 0,
-          elevation,
-        };
+        const cell = { x, y, id, tile, field: null, hp: tile?.hp ?? 0, destroyed: false, flash: 0, elevation };
         ensurePropId(this, cell);
         row.push(cell);
       }
@@ -82,22 +65,9 @@ export class World {
     return this.tiles[y][x];
   }
 
-  // Проходимость: камень/ящик/бочка непроходимы, вода/нефть/лед — проходимы
-  isSolid(x, y) {
-    const t = this.get(x, y);
-    if (!t || t.destroyed) return true;
-    return !!t.tile?.solid;
-  }
+  isSolid(x, y) { const t = this.get(x, y); if (!t || t.destroyed) return true; return !!t.tile?.solid; }
+  canWalk(x, y) { const t = this.get(x, y); if (!t || t.destroyed) return false; return !t.tile?.solid; }
 
-  canWalk(x, y) {
-    const t = this.get(x, y);
-    if (!t || t.destroyed) return false;
-    return !t.tile?.solid;
-  }
-
-  // Единая проверка «можно ли занять клетку». Ходьба, поиск пути и враги
-  // зовут mode 'walk'. Прыжок — новый mode здесь, не ослабление canWalk.
-  // Неизвестный mode возвращает false.
   canEnter(x, y, mode = 'walk') {
     if (mode === 'walk') return this.canWalk(x, y);
     if (mode === 'jump') {
@@ -109,8 +79,6 @@ export class World {
     return false;
   }
 
-  // Перемещение актора с проверкой столкновений и принудительным событием
-  // (возвращает список ячеек пути)
   walkableNeighbors(x, y) {
     const out = [];
     const ortho = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -124,24 +92,16 @@ export class World {
     for (const [dx, dy] of diag) {
       const nx = x + dx, ny = y + dy;
       if (!open(nx, ny)) continue;
-      // Угол стены или существа не прорезаем.
       if (!open(x + dx, y) || !open(x, y + dy)) continue;
       out.push({ x: nx, y: ny });
     }
     return out;
   }
 
-  actorAt(x, y) {
-    return this.actors.find((a) => !a.isDead && a.x === x && a.y === y);
-  }
-
-  actorsAt(x, y) {
-    return this.actors.filter((a) => !a.isDead && a.x === x && a.y === y);
-  }
-
+  actorAt(x, y) { return this.actors.find((a) => !a.isDead && a.x === x && a.y === y); }
+  actorsAt(x, y) { return this.actors.filter((a) => !a.isDead && a.x === x && a.y === y); }
   allActors() { return this.actors.filter((a) => !a.isDead); }
 
-  // Поиск ближайшего актора с фильтром
   nearestActor(x, y, filter, maxR = 12) {
     let best = null, bestD = maxR;
     for (const a of this.actors) {
@@ -155,37 +115,24 @@ export class World {
   addActor(a) { this.actors.push(a); return a; }
   removeActor(a) { a.isDead = true; this.actors = this.actors.filter((x) => x !== a); }
 
-  // Поля
-  setField(tile, field) {
-    tile.field = field;
-  }
+  setField(tile, field) { tile.field = field; }
 
-  /** Сдвигает ящик/бочку/куст на до `steps` клеток по направлению (телекинез). */
   pushDestructible(x, y, dx, dy, steps = 1) {
     const src = this.get(x, y);
     if (!src || !src.tile?.solid || !src.tile?.destructible) return null;
     if (!dx && !dy) return null;
-    let cx = x; let cy = y;
-    let moved = 0;
+    let cx = x; let cy = y; let moved = 0;
     const path = [{ x, y }];
     for (let i = 0; i < steps; i++) {
       const nx = cx + dx; const ny = cy + dy;
       if (!this.canWalk(nx, ny) || this.actorAt(nx, ny)) break;
       if (!this._relocateDestructible(cx, cy, nx, ny)) break;
-      cx = nx; cy = ny;
-      path.push({ x: cx, y: cy });
-      moved += 1;
+      cx = nx; cy = ny; path.push({ x: cx, y: cy }); moved += 1;
     }
     if (moved <= 0) return null;
     const dest = this.get(cx, cy);
     const oid = isMovableProp(dest) ? ensurePropId(this, dest) : null;
-    return {
-      from: { x, y },
-      to: { x: cx, y: cy },
-      steps: moved,
-      path,
-      oid,
-    };
+    return { from: { x, y }, to: { x: cx, y: cy }, steps: moved, path, oid };
   }
 
   _relocateDestructible(fx, fy, tx, ty) {
@@ -194,39 +141,24 @@ export class World {
     if (!from || !to || !from.tile?.destructible) return false;
     if (!this.canWalk(tx, ty) || this.actorAt(tx, ty)) return false;
     const snap = { id: from.id, tile: from.tile, hp: from.hp, field: from.field };
-    from.id = TILES.FLOOR.id;
-    from.tile = TILES.FLOOR;
-    from.hp = 0;
-    from.field = null;
-    to.id = snap.id;
-    to.tile = snap.tile;
-    to.hp = snap.hp;
-    to.field = snap.field;
+    from.id = TILES.FLOOR.id; from.tile = TILES.FLOOR; from.hp = 0; from.field = null;
+    to.id = snap.id; to.tile = snap.tile; to.hp = snap.hp; to.field = snap.field;
     if (isMovableProp(to)) transferPropId(from, to);
     return true;
   }
 
-  // Повреждение разрушаемой клетки (ящик/бочка/мост). При нуле HP — превращается в землю.
   damageTile(x, y, amount) {
     const t = this.get(x, y);
     if (!t || !t.tile?.destructible || t.hp <= 0) return false;
     t.hp -= amount;
     if (t.hp <= 0) {
-      // Бочка с explodes — взрыв: урон по области + разлив нефти
-      if (t.tile?.explodes) {
-        this._explode(x, y);
-      }
-      // Превращаем в обычную землю
-      t.id = 0;
-      t.tile = TILES.FLOOR;
-      t.hp = 0;
-      t.field = null;
+      if (t.tile?.explodes) this._explode(x, y);
+      t.id = 0; t.tile = TILES.FLOOR; t.hp = 0; t.field = null;
       return true;
     }
     return true;
   }
 
-  // Взрыв при разрушении бочки (explodes): урон по актёрам в радиусе 1 + нефть на соседи
   _explode(x, y) {
     const blast = this.tilesInRadius(x, y, 1);
     for (const t of blast) {
@@ -235,12 +167,11 @@ export class World {
         const dmg = Math.max(1, Math.round(8 * (a.armor ? 0.5 : 1)));
         a.takeDamage(dmg, { el: 'fire', source: 'barrel', name: 'Взрыв бочки' });
       }
-      if (t.x === x && t.y === y) continue; // сама бочка не разливается
+      if (t.x === x && t.y === y) continue;
       if (this.canWalk(t.x, t.y)) this.setField(t, { el: 'oil', turns: 4, power: 1 });
     }
   }
 
-  // Клетки в радиусе (диаманты Chebyshev/Manhattan — берём квадрат по косым)
   tilesInRadius(x, y, r) {
     const out = [];
     for (let dy = -r; dy <= r; dy++) {
@@ -253,7 +184,23 @@ export class World {
     return out;
   }
 
-  // Клетки прямой (Брезенхем) между двумя точками
+  // Клетки в радиусе r от дробной точки поля (уровень 2 «невидимой сетки»):
+  // зоны таргетируются в точку внутри клетки, а не только в центр.
+  // Chebyshev от точки: клик в центр клетки даёт ровно старый ромб.
+  tilesInRadiusAt(px, py, r) {
+    const out = [];
+    const x0 = Math.floor(px - r), x1 = Math.ceil(px + r);
+    const y0 = Math.floor(py - r), y1 = Math.ceil(py + r);
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if (Math.max(Math.abs(x - px), Math.abs(y - py)) > r) continue;
+        const t = this.get(x, y);
+        if (t) out.push(t);
+      }
+    }
+    return out;
+  }
+
   lineTiles(x0, y0, x1, y1) {
     const out = [];
     const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
@@ -271,12 +218,9 @@ export class World {
     return out;
   }
 
-  // Клетки конуса (угол в градусах, направление от caster)
   coneTiles(x, y, dir, angleDeg, range) {
     const out = [];
     const dirs = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
-    // dir — октант 0..7 (0=север). В этой таблице dirs север = atan2(-1,0) = 270°.
-    // Старая формула ((dir+4)%8)/45*45 округлялась в ноль для любого dir — конус всегда смотрел на север.
     const dirIdx = ((((Math.round(dir) % 8) + 8) % 8) * 45 + 270) % 360;
     const half = angleDeg / 2;
     for (const [dx, dy] of dirs) {
@@ -290,17 +234,14 @@ export class World {
         const t = this.get(nx, ny);
         if (!t) break;
         out.push(t);
-        if (this.isSolid(nx, ny) && !t.tile?.destructible) break; // стена преграждает
+        if (this.isSolid(nx, ny) && !t.tile?.destructible) break;
       }
     }
     return out;
   }
 
-  // Эвклидово расстояние
   dist(ax, ay, bx, by) { return Math.hypot(ax - bx, ay - by); }
 
-  // Клетки, куда можно дойти не больше чем за maxSteps шагов (включая диагональ).
-  // Подсветка хода и клик используют один и тот же набор. Диагональ стоит 1 шаг.
   reachable(x, y, maxSteps) {
     const out = [];
     if (maxSteps <= 0) return out;
@@ -320,8 +261,6 @@ export class World {
     return out;
   }
 
-  // Простой A* для ИИ врагов (маленькие карты — достаточно быстро)
-  // Путь включает старт (индекс 0) и цель (последний элемент).
   findPath(sx, sy, tx, ty) {
     if (this.isSolid(tx, ty)) return null;
     const key = (x, y) => x * 100 + y;
@@ -336,7 +275,7 @@ export class World {
       heap.sort((a, b) => a.f - b.f);
       const cur = heap.shift();
       if (cur.x === tx && cur.y === ty) {
-        const path = [{ x: tx, y: ty }]; // цель включена
+        const path = [{ x: tx, y: ty }];
         let k = key(cur.x, cur.y);
         while (came.has(k)) {
           const prev = came.get(k);
@@ -346,7 +285,6 @@ export class World {
         return path;
       }
       const neighbors = this.walkableNeighbors(cur.x, cur.y);
-      // Цель добавляется явно — враг подходит к игроку, стоящему на цели.
       const adx = Math.abs(cur.x - tx);
       const ady = Math.abs(cur.y - ty);
       const beside = Math.max(adx, ady) === 1;
@@ -376,9 +314,8 @@ export class World {
     const sy = dy > 0 ? 1 : dy < 0 ? -1 : 0;
     if (sx === 0 && sy === 0) return this.wind;
     const match = WIND_DIRS.find((w) => w.dx === sx && w.dy === sy);
-    if (match) {
-      this.wind = { ...match };
-    } else {
+    if (match) { this.wind = { ...match }; }
+    else {
       const arrow = sx > 0 ? (sy > 0 ? '↘' : '↗') : (sy > 0 ? '↙' : '↖');
       this.wind = { dx: sx, dy: sy, name: 'Порыв', arrow };
     }
@@ -393,12 +330,7 @@ export class World {
     return this.setWind(0, dy > 0 ? 1 : -1);
   }
 
-  setTileType(t, tileDef) {
-    if (!t || !tileDef) return;
-    t.id = tileDef.id;
-    t.tile = tileDef;
-    t.hp = tileDef.hp ?? 0;
-  }
+  setTileType(t, tileDef) { if (!t || !tileDef) return; t.id = tileDef.id; t.tile = tileDef; t.hp = tileDef.hp ?? 0; }
 
   orthogonalNeighbors(x, y) {
     const out = [];
@@ -409,7 +341,6 @@ export class World {
     return out;
   }
 
-  // Живая среда: распространение огня, лавы, воды, льда и движение яда по ветру.
   propagateFields() {
     const events = [];
     const snapshot = [];
@@ -419,16 +350,12 @@ export class World {
         if (t.field) snapshot.push({ t, f: { ...t.field } });
       }
     }
-
-    const spawned = new Set(); // клетки, уже затронутые распространением в этом тике
+    const spawned = new Set();
     const keyOf = (t) => `${t.x},${t.y}`;
     const poisonMoves = [];
-
     for (const { t, f } of snapshot) {
-      if (t.field !== null && t.field.el !== f.el) continue; // уже изменено другим правилом
+      if (t.field !== null && t.field.el !== f.el) continue;
       const isLava = f.el === 'lava' || !!f.lava;
-
-      // 1) Огонь (обычный)
       if (f.el === 'fire' && !isLava) {
         if (t.tile === TILES.ICE) {
           this.setTileType(t, TILES.WATER);
@@ -436,10 +363,7 @@ export class World {
           events.push({ kind: 'melt', text: `Огонь растопил лёд на (${t.x},${t.y}) в пар`, x: t.x, y: t.y });
           continue;
         }
-        if (t.tile === TILES.WATER) {
-          this.setField(t, makeField('water', 2, 1, { obscure: true, fireBoost: true }));
-          continue;
-        }
+        if (t.tile === TILES.WATER) { this.setField(t, makeField('water', 2, 1, { obscure: true, fireBoost: true })); continue; }
         for (const n of this.orthogonalNeighbors(t.x, t.y)) {
           if (spawned.has(keyOf(n))) continue;
           if (n.tile === TILES.OIL || n.field?.el === 'oil') {
@@ -458,8 +382,6 @@ export class World {
         }
         continue;
       }
-
-      // 2) Лава (расползается, плавит лёд, выпаривает воду)
       if (isLava) {
         if (t.tile === TILES.ICE) this.setTileType(t, TILES.WATER);
         let spreadDone = false;
@@ -481,30 +403,18 @@ export class World {
         }
         continue;
       }
-
-      // 3) Вода (не пар/туман): тушит слабый огонь, подмывает лёд и стекает по рельефу
       if (f.el === 'water' && !f.obscure) {
         for (const n of this.orthogonalNeighbors(t.x, t.y)) {
-          if (n.field?.el === 'fire' && !n.field.lava) {
-            n.field = null;
-            spawned.add(keyOf(n));
-          } else if (n.field?.el === 'ice' && n.field.turns <= 1) {
-            this.setField(n, makeField('water', 2, 1));
-            spawned.add(keyOf(n));
-          }
+          if (n.field?.el === 'fire' && !n.field.lava) { n.field = null; spawned.add(keyOf(n)); }
+          else if (n.field?.el === 'ice' && n.field.turns <= 1) { this.setField(n, makeField('water', 2, 1)); spawned.add(keyOf(n)); }
         }
-        // Стекание вниз по рельефу (или разовый разлив, если установлен spread > 0)
-        const downhill = this.orthogonalNeighbors(t.x, t.y).filter(
-          (n) => !spawned.has(keyOf(n)) && !n.field && this.canWalk(n.x, n.y) && n.elevation < t.elevation
-        );
+        const downhill = this.orthogonalNeighbors(t.x, t.y).filter((n) => !spawned.has(keyOf(n)) && !n.field && this.canWalk(n.x, n.y) && n.elevation < t.elevation);
         if (downhill.length) {
           const dest = downhill[0];
           this.setField(dest, makeField('water', Math.max(2, f.turns), 1));
           spawned.add(keyOf(dest));
         } else if (f.spread > 0) {
-          const flat = this.orthogonalNeighbors(t.x, t.y).filter(
-            (n) => !spawned.has(keyOf(n)) && !n.field && this.canWalk(n.x, n.y) && n.elevation <= t.elevation
-          );
+          const flat = this.orthogonalNeighbors(t.x, t.y).filter((n) => !spawned.has(keyOf(n)) && !n.field && this.canWalk(n.x, n.y) && n.elevation <= t.elevation);
           if (flat.length) {
             const dest = flat[0];
             this.setField(dest, makeField('water', Math.max(2, f.turns), 1));
@@ -513,52 +423,32 @@ export class World {
         }
         continue;
       }
-
-      // 4) Лёд: тает от соседнего огня/лавы
       if (f.el === 'ice') {
-        const hotNear = this.orthogonalNeighbors(t.x, t.y).some((n) => n.field?.el === 'fire' || n.field?.el === 'lava' || n.field?.lava);
-        if (hotNear) {
-          this.setField(t, makeField('water', 2, 1));
-          spawned.add(keyOf(t));
-        }
+        const hotNear = this.orthogonalNeighbors(t.x, t.y).some((n) => n.field?.el === 'fire' || n.field?.el === 'lava' || n.field.lava);
+        if (hotNear) { this.setField(t, makeField('water', 2, 1)); spawned.add(keyOf(t)); }
         continue;
       }
-
-      // 5) Ядовитое облако движется по ветру
       if (f.el === 'poison') {
         const nx = t.x + this.wind.dx;
         const ny = t.y + this.wind.dy;
         const dest = this.get(nx, ny);
-        if (dest && this.canWalk(nx, ny)) {
-          poisonMoves.push({ from: t, to: dest, field: f });
-        }
+        if (dest && this.canWalk(nx, ny)) { poisonMoves.push({ from: t, to: dest, field: f }); }
       }
     }
-
-    // Применяем сдвиг ядовитых облаков по ветру одним шагом
-    for (const m of poisonMoves) {
-      if (m.from.field?.el === 'poison') m.from.field = null;
-    }
+    for (const m of poisonMoves) { if (m.from.field?.el === 'poison') m.from.field = null; }
     for (const m of poisonMoves) {
       if (m.to.field?.el === 'fire') {
-        // Яд надуло на огонь — вспыхивает токсичное облако
         this.setField(m.to, makeField('poison', Math.max(2, m.field.turns), 1, { dot: 'poison' }));
         events.push({ kind: 'poison_wind', text: `Ветер сдул ядовитое облако в пламя (${m.to.x},${m.to.y})`, x: m.to.x, y: m.to.y });
       } else {
         this.setField(m.to, makeField('poison', m.field.turns, m.field.power, { dot: m.field.dot || 'poison' }));
       }
     }
-
     return events;
   }
 
-  // Сброс полей и разрушаемых клеток между раундами.
-  // ВАЖНО: урон для актёров, стоящих на опасных полях, наносится ДО спада
-  // полей — иначе короткие поля (turns=1) удаляются раньше урона и актёр
-  // получает урон только при входе, а не во время пребывания в зоне.
   tickFields() {
     const decayed = [];
-    // 1) Поле действует сам по себе: урон/DoT для актёров, стоящих на огне/яде
     for (const a of this.actors) {
       if (a.isDead) continue;
       const t = this.get(a.x, a.y);
@@ -572,9 +462,7 @@ export class World {
         applyStatus?.(a, 'poison', 1, 1);
       }
     }
-    // 2) Живая среда: распространение стихий перед затуханием
     this.lastEnvEvents = this.propagateFields();
-    // 3) Спад полей и разрушаемых клеток
     for (const row of this.tiles) {
       for (const t of row) {
         if (t.field) {
@@ -587,14 +475,12 @@ export class World {
     return decayed;
   }
 
-  // Динамическая погода: сменяет текущую погоду на прогнозную и применяет событие
   tickWeather(forcedWeather = null) {
     const current = forcedWeather || this.nextWeather || 'clear';
     this.weather = current;
     const keys = Object.keys(WEATHER);
     const others = keys.filter((k) => k !== current);
     this.nextWeather = others[Math.floor(Math.random() * others.length)] || 'clear';
-
     const walkable = [];
     for (let y = 1; y < this.h - 1; y++) {
       for (let x = 1; x < this.w - 1; x++) {
@@ -605,20 +491,13 @@ export class World {
     const pickRandom = (arr, count) => {
       const pool = [...arr];
       const res = [];
-      while (pool.length && res.length < count) {
-        const idx = Math.floor(Math.random() * pool.length);
-        res.push(pool.splice(idx, 1)[0]);
-      }
+      while (pool.length && res.length < count) { const idx = Math.floor(Math.random() * pool.length); res.push(pool.splice(idx, 1)[0]); }
       return res;
     };
-
     const events = [];
     if (current === 'rain') {
       const dry = walkable.filter((t) => !t.field && t.tile === TILES.FLOOR);
-      for (const t of pickRandom(dry, 3)) {
-        this.setField(t, makeField('water', 3, 1));
-        events.push({ kind: 'weather_water', x: t.x, y: t.y });
-      }
+      for (const t of pickRandom(dry, 3)) { this.setField(t, makeField('water', 3, 1)); events.push({ kind: 'weather_water', x: t.x, y: t.y }); }
       const fires = walkable.filter((t) => t.field?.el === 'fire' && !t.field.lava);
       for (const t of pickRandom(fires, 2)) t.field = null;
       events.push({ kind: 'weather', text: 'Дождь поливает поле и образует лужи воды.' });
@@ -645,18 +524,14 @@ export class World {
         this.setField(t, makeField('fire', 3, 1, { dot: 'burn' }));
         events.push({ kind: 'weather_fire', x: t.x, y: t.y });
       }
-      for (const t of walkable) {
-        if (t.field?.el === 'fire') t.field.turns = Math.min(5, t.field.turns + 1);
-      }
+      for (const t of walkable) { if (t.field?.el === 'fire') t.field.turns = Math.min(5, t.field.turns + 1); }
       events.push({ kind: 'weather', text: ignited.length ? 'Палящая жара воспламенила сухие участки поля!' : 'Жара усиливает и продлевает огонь на поле.' });
     } else if (current === 'fog') {
       const candidates = walkable.filter((t) => !t.field);
       const center = pickRandom(candidates, 1)[0];
       if (center) {
         for (const t of this.tilesInRadius(center.x, center.y, 1)) {
-          if (this.canWalk(t.x, t.y) && !t.field) {
-            this.setField(t, makeField('water', 3, 1, { obscure: true }));
-          }
+          if (this.canWalk(t.x, t.y) && !t.field) { this.setField(t, makeField('water', 3, 1, { obscure: true })); }
         }
         events.push({ kind: 'weather_fog', x: center.x, y: center.y });
       }
@@ -666,27 +541,16 @@ export class World {
       const frozen = pickRandom(wet.length ? wet : walkable.filter((t) => !t.field), 2);
       for (const t of frozen) {
         this.setField(t, makeField('ice', 3, 1));
-        for (const a of this.actorsAt(t.x, t.y)) {
-          if (!a.isDead) applyStatus(a, 'slow', 1, 2);
-        }
+        for (const a of this.actorsAt(t.x, t.y)) { if (!a.isDead) applyStatus(a, 'slow', 1, 2); }
         events.push({ kind: 'weather_ice', x: t.x, y: t.y });
       }
       events.push({ kind: 'weather', text: 'Снег и мороз сковывают клетки ледяной коркой.' });
     }
-
     return { weather: this.weather, nextWeather: this.nextWeather, wind: this.wind, events };
   }
 }
 
 const CHAR_TILE = {
-  '.': 0, '0': 0, // земля
-  '#': 1, '1': 1, // камень
-  '~': 2, '2': 2, // вода
-  'o': 3, '3': 3, // нефть
-  'c': 4, '4': 4, // ящик
-  'b': 5, '5': 5, // бочка
-  '*': 6, '6': 6, // куст
-  'i': 7, '7': 7, // лед
-  '=': 8, '8': 8, // мост
-  '^': 9, '9': 9, // кристалл
+  '.': 0, '0': 0, '#': 1, '1': 1, '~': 2, '2': 2, 'o': 3, '3': 3,
+  'c': 4, '4': 4, 'b': 5, '5': 5, '*': 6, '6': 6, 'i': 7, '7': 7, '=': 8, '8': 8, '^': 9, '9': 9,
 };

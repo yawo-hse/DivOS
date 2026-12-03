@@ -1,7 +1,5 @@
 // ============================================================
 // DivOS — снимок игрового состояния для отката хода (god-режим).
-// Сохраняет позиции, HP, MP, AP, статусы всех актёров и клетки мира.
-// Восстановление возвращает игру к состоянию на момент снимка.
 // ============================================================
 using System.Collections.Generic;
 
@@ -22,6 +20,7 @@ public class GameSnapshot
     {
         public Actor Actor;
         public int X, Y;
+        public int Mx, My; // микро-позиция (уровень 2)
         public double Z;
         public int Hp, MaxHp, Mp, MaxMp, Ap;
         public int Facing;
