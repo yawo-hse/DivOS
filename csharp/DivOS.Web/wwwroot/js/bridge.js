@@ -333,6 +333,36 @@ export function meta(m) {
 
 // ---- Состояние игры (каждый SyncUi) -------------------------
 
+function movableOidMap() {
+  const map = new Map();
+  if (!shadowWorld?.tiles) return map;
+  for (let y = 0; y < shadowWorld.h; y++) {
+    const row = shadowWorld.tiles[y];
+    if (!row) continue;
+    for (let x = 0; x < row.length; x++) {
+      const oid = row[x]?.oid;
+      if (oid != null) map.set(oid, { x, y });
+    }
+  }
+  return map;
+}
+
+// Отрезок толчка ящика или бочки: мост узнаёт о сдвиге только по новым
+// клеткам, поэтому путь собирается здесь, а не в ядре.
+function propPushPath(from, to) {
+  const path = [{ x: from.x, y: from.y }];
+  const sx = Math.sign(to.x - from.x);
+  const sy = Math.sign(to.y - from.y);
+  let x = from.x;
+  let y = from.y;
+  for (let n = 0; n < 8 && (x !== to.x || y !== to.y); n++) {
+    if (x !== to.x) x += sx;
+    if (y !== to.y) y += sy;
+    path.push({ x, y });
+  }
+  return path;
+}
+
 function applyCell(c) {
   let cell = shadowWorld.tiles[c.y][c.x];
   const tileMeta = mirror.tiles[c.id] || { id: c.id, name: '?', color: '#5d6b47', solid: false, topM: 0.05 };
@@ -397,7 +427,17 @@ export function state(s) {
 }
 
 function applyStateInner(s) {
+  const beforeProps = movableOidMap();
   for (const c of s.cells || []) applyCell(c);
+  const propPushes = [];
+  if (beforeProps.size) {
+    for (const [oid, to] of movableOidMap()) {
+      const from = beforeProps.get(oid);
+      if (from && (from.x !== to.x || from.y !== to.y)) {
+        propPushes.push({ oid, path: propPushPath(from, to) });
+      }
+    }
+  }
 
   const seen = new Set();
   for (const dto of s.actors || []) {
@@ -433,6 +473,7 @@ function applyStateInner(s) {
     ui.renderSpells(heroShadow);
   }
   ui.renderWeather(shadowWorld);
+  for (const pushed of propPushes) ui.view?.startPropPush?.(pushed);
   ui.refresh();
 }
 

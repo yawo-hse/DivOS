@@ -98,8 +98,8 @@ public class GameLoop
     public void HandleClick(int x, int y)
     {
         if (_roundRunning || Combat.Over) return;
-        Combat.HandleClick(x, y);
-        SyncUi();
+        try { Combat.HandleClick(x, y); }
+        finally { SyncUi(); }
     }
 
     public void ToggleSpell(string id)

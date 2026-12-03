@@ -246,48 +246,69 @@ public class Combat
         SelectedSpell = null;
         Ui?.SetTargeting(null);
         Busy = true;
-
-        if (spell.Summon != null)
+        // Эффект каста (телекинез без стихии, слэм) не должен оставлять Busy
+        // и несписанные действия: иначе следующий клик только показывает
+        // уже сдвинутый объект, а ход так и остаётся чужим.
+        bool spent = false;
+        try
         {
-            var summon = ActorFactory.CreateCreature(spell.Summon, tx, ty, new CreatureOpts
+            if (spell.Summon != null)
             {
-                Team = actor.Team,
-                IsAlly = actor.IsPlayer || actor.IsAlly,
-                OwnerId = actor.Id,
-            });
-            summon.World = World;
-            World.AddActor(summon);
-            Ui?.CastEffect(actor, spell, tx, ty, new List<Cell> { World.Get(tx, ty) });
-            AddLog($"{actor.Name} призывает: {summon.Name}", "spell");
+                var summon = ActorFactory.CreateCreature(spell.Summon, tx, ty, new CreatureOpts
+                {
+                    Team = actor.Team,
+                    IsAlly = actor.IsPlayer || actor.IsAlly,
+                    OwnerId = actor.Id,
+                });
+                summon.World = World;
+                World.AddActor(summon);
+                TryCastEffect(actor, spell, tx, ty, new List<Cell> { World.Get(tx, ty) });
+                AddLog($"{actor.Name} призывает: {summon.Name}", "spell");
+                SpendAp(actor, spell.Ap);
+                spent = true;
+                return;
+            }
+
+            if (spell.Element == "air")
+            {
+                var wind = World.SetWindFromCast(actor.X, actor.Y, tx, ty);
+                AddLog($"Ветер сменился: {wind.Name} {wind.Arrow}", "effect");
+            }
+
+            var tiles = ShapeTiles(actor, spell, tx, ty);
+            var applied = DeliverSpell(actor, spell, tiles, "player");
+            int totalDmg = applied.TotalDmg;
+
+            TryCastEffect(actor, spell, tx, ty, tiles);
+            ResolveDeaths(actor);
+
+            AddLog(
+                spell.Power > 0
+                    ? $"{actor.Name} применяет {spell.Name}{(totalDmg > 0 ? $" ({totalDmg})" : "")}"
+                    : $"{actor.Name} применяет {spell.Name}",
+                "spell"
+            );
+
             SpendAp(actor, spell.Ap);
+            spent = true;
+        }
+        catch (Exception)
+        {
+            // Толчок уже в мире. Ход разблокируется в finally.
+        }
+        finally
+        {
+            if (!spent) SpendAp(actor, spell.Ap);
             Busy = false;
             AfterAction(actor);
-            return;
         }
+    }
 
-        if (spell.Element == "air")
-        {
-            var wind = World.SetWindFromCast(actor.X, actor.Y, tx, ty);
-            AddLog($"Ветер сменился: {wind.Name} {wind.Arrow}", "effect");
-        }
-
-        var tiles = ShapeTiles(actor, spell, tx, ty);
-        var applied = DeliverSpell(actor, spell, tiles, "player");
-        int totalDmg = applied.TotalDmg;
-
-        Ui?.CastEffect(actor, spell, tx, ty, tiles);
-        ResolveDeaths(actor);
-
-        AddLog(
-            spell.Power > 0
-                ? $"{actor.Name} применяет {spell.Name}{(totalDmg > 0 ? $" ({totalDmg})" : "")}"
-                : $"{actor.Name} применяет {spell.Name}",
-            "spell"
-        );
-
-        SpendAp(actor, spell.Ap);
-        Busy = false;
-        AfterAction(actor);
+    // Сбой отрисовки вспышки не откатывает каст и не держит Busy.
+    void TryCastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles)
+    {
+        try { Ui?.CastEffect(actor, spell, tx, ty, tiles); }
+        catch (Exception) { }
     }
 
     public CastResult DeliverSpell(Actor actor, Spell spell, List<Cell> tiles, string who)

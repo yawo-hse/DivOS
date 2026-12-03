@@ -349,4 +349,74 @@ public class GameLoopTests
         Assert.Equal(1, payload.DirX);
         Assert.Equal(0, payload.DirY);
     }
+
+    // Регрессия: CastEffect бросает (телекинез без стихии → ElementColor(null)
+    // в веб-мосте). Раньше исключение вылетало после толчка, до SpendAp и
+    // SyncUi: картинка молчала до следующего клика, объект телепортировался,
+    // счётчик действий замирал, ход оставался заперт (Busy).
+    [Fact]
+    public void Telekinesis_Throwing_CastEffect_Does_Not_Lock_Turn()
+    {
+        var ui = new NoopUi { ThrowOnCastEffect = true };
+        var game = new GameLoop(ui, new NoopAudio(), _ => Task.CompletedTask);
+        game.StartGame("warrior");
+        var foe = ActorFactory.CreateCreature("goblin", 12, 12);
+        foe.World = game.World;
+        game.World.AddActor(foe);
+        game.Hero.Mp = game.Hero.MaxMp;
+
+        game.ToggleSpell("telekinesis");
+        int paints = ui.RefreshCount;
+        int ap = game.Hero.Ap;
+        game.HandleClick(12, 12);
+
+        Assert.Equal(14, foe.X);
+        Assert.Equal(12, foe.Y);
+        Assert.Equal(ap - 1, game.Hero.Ap);
+        Assert.False(game.Combat.Busy);
+        Assert.Null(game.Combat.SelectedSpell);
+        Assert.True(game.CanPlayerAct);
+        Assert.True(ui.RefreshCount > paints);
+
+        int x = game.Hero.X;
+        game.HandleClick(x - 1, game.Hero.Y);
+        Assert.Equal(x - 1, game.Hero.X);
+        Assert.Equal(ap - 2, game.Hero.Ap);
+        Assert.False(game.Combat.Busy);
+        Assert.True(game.CanPlayerAct);
+    }
+
+    [Fact]
+    public void Telekinesis_Crate_Throwing_CastEffect_Does_Not_Lock_Turn()
+    {
+        var ui = new NoopUi { ThrowOnCastEffect = true };
+        var w = new World(STARTER_MAP);
+        var combat = new Combat(w, ui);
+        var hero = ActorFactory.CreateHero("warrior", 6, 1);
+        hero.Ap = 3;
+        hero.Mp = hero.MaxMp;
+        hero.World = w;
+        w.AddActor(hero);
+        var proto = w.Get(3, 2);
+        var cell = w.Get(8, 1);
+        cell.Id = proto.Id;
+        cell.Tile = proto.Tile;
+        cell.Hp = proto.Hp;
+
+        combat.SelectSpell("telekinesis");
+        int paints = ui.RefreshCount;
+        combat.HandleClick(8, 1);
+
+        Assert.NotEqual(proto.Id, w.Get(8, 1).Id);
+        Assert.Equal(proto.Id, w.Get(10, 1).Id);
+        Assert.Equal(2, hero.Ap);
+        Assert.False(combat.Busy);
+        Assert.Null(combat.SelectedSpell);
+        Assert.True(ui.RefreshCount > paints);
+
+        combat.HandleClick(5, 1);
+        Assert.Equal(5, hero.X);
+        Assert.Equal(1, hero.Ap);
+        Assert.False(combat.Busy);
+    }
 }

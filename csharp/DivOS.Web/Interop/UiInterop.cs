@@ -293,6 +293,11 @@ public sealed class UiInterop : IUi
 
     internal static string ElementColor(string el)
     {
+        // Телекинез и другие приёмы без стихии передают null.
+        // Dictionary.GetValueOrDefault(null) бросает ArgumentNullException
+        // уже после толчка и до SpendAp — кадр не уходит в браузер, Busy
+        // остаётся true, счётчик действий замирает.
+        if (string.IsNullOrEmpty(el)) return "#ffffff";
         return ELEMENTS.GetValueOrDefault(el)?.Color ?? "#ffffff";
     }
 
