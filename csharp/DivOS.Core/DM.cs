@@ -5,10 +5,16 @@
 // всегда возвращается "offline", и работает встроенный сценарный мастер.
 // Когда появится Blazor-хост, LLM-часть можно подключить через HttpClient.
 // ============================================================
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using static DivOS.Core.Config;
 
-namespace DivOS.Core;
+namespace DivOS.Core
+{
 
 public class DM
 {
@@ -455,4 +461,5 @@ public class RoundResult
     public int Executed;
     public int Skipped;
     public string Voice;
+}
 }

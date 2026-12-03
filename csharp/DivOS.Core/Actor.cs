@@ -3,10 +3,15 @@
 // Прямой перенос js/actors.js без рефакторинга.
 // Свойства, станы, урон, отбрасывание, опыт и уровень.
 // ============================================================
+
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using static DivOS.Core.Config;
 
-namespace DivOS.Core;
+namespace DivOS.Core
+{
 
 public class Actor
 {
@@ -443,4 +448,5 @@ public class CreatureOpts
     public string Team;
     public bool? IsAlly;
     public int? OwnerId;
+}
 }

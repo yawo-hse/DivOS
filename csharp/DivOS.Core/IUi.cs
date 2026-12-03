@@ -3,7 +3,12 @@
 // В браузерной версии JS они реализованы в js/ui.js и js/sound.js;
 // здесь — только то, что нужно логике боя для обратных вызовов.
 // ============================================================
-namespace DivOS.Core;
+
+using System;
+using System.Collections.Generic;
+
+namespace DivOS.Core
+{
 
 public interface IUi
 {
@@ -65,4 +70,5 @@ public class NoopAudio : IAudio
     public void Sfx(string name) { }
     public void SpellSfx(Spell spell) { }
     public void Voice(string name) { }
+}
 }

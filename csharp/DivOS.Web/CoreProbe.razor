@@ -1,0 +1,68 @@
+@if (_error is not null)
+{
+    <p id="core-error" class="bad">@_error</p>
+}
+else if (_snap is null)
+{
+    <p class="loading">Сборка состояния…</p>
+}
+else
+{
+    <article id="core-ready">
+        <h1>DivOS — ядро C# в браузере</h1>
+        <p class="lead">Заготовка Blazor WebAssembly. Сетка и сводка собраны публичным API <code>DivOS.Core</code>, без рендера игры.</p>
+        <dl>
+            <dt>Сборка DivOS.Web</dt>
+            <dd id="web-version">@_snap.WebVersion</dd>
+            <dt>Сборка DivOS.Core</dt>
+            <dd id="core-version">@_snap.CoreVersion</dd>
+            <dt>Рантайм</dt>
+            <dd id="runtime">@_snap.Runtime</dd>
+            <dt>Карта</dt>
+            <dd id="map-line">@_snap.MapLine</dd>
+            <dt>Погода</dt>
+            <dd id="weather-line">@_snap.WeatherLine</dd>
+            <dt>Герой</dt>
+            <dd id="hero-line">@_snap.HeroLine</dd>
+            <dt>Враг</dt>
+            <dd id="enemy-line">@_snap.EnemyLine</dd>
+        </dl>
+        <p id="core-proof" class="@(_snap.ProofOk ? "ok" : "bad")">@_snap.ProofLine</p>
+        <ul id="combat-log">
+            @foreach (var line in _snap.Log)
+            {
+                <li>@line</li>
+            }
+        </ul>
+        <div class="grid" role="grid" aria-label="Стартовая карта">
+            @foreach (var row in _snap.Rows)
+            {
+                <div class="row" role="row">
+                    @foreach (var cell in row)
+                    {
+                        <span class="cell" role="gridcell" title="@cell.Title" style="@($"background:{cell.Background}")">@cell.Mark</span>
+                    }
+                </div>
+            }
+        </div>
+        <p class="legend">@@ герой, Г гоблин, # камень, · земля, ~ вода, o нефть, c ящик, b бочка, * куст, i лёд, = мост, ^ кристалл. Цвет клетки — поле стихии, если оно есть, иначе тип тайла.</p>
+        <p><a href="../">JS-версия игры</a></p>
+    </article>
+}
+
+@code {
+    CoreSnapshot? _snap;
+    string? _error;
+
+    protected override void OnInitialized()
+    {
+        try
+        {
+            _snap = CoreSnapshot.Capture();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.ToString();
+        }
+    }
+}
