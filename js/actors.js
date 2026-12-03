@@ -193,10 +193,12 @@ export class Actor {
       return { x: this.x, y: this.y, z: this.z || 0 };
     }
     const n = path.length - 1;
-    const t = u * n;
+    // Easing на весь путь (разгон → круиз → торможение): послегментный
+    // smoothstep давал «остановку» в каждой клетке — движение читалось шагами.
+    const ue = u * u * (3 - 2 * u);
+    const t = ue * n;
     const i = Math.min(n - 1, Math.floor(t));
-    let f = t - i;
-    f = f * f * (3 - 2 * f);
+    const f = t - i;
     const a = path[i];
     const b = path[i + 1];
     return {

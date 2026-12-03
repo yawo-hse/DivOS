@@ -427,6 +427,32 @@ console.log('6c) Ragdoll');
     Math.abs(g2.position.x) < 0.02 && Math.abs(g2.position.y - 0.05) < 0.02);
   check('ragdoll: мир пуст после всех слэмов', Ragdoll.debugWorld.constraints.length === 0);
 
+  // 3b) Стояночный офсет («невидимая сетка», уровень 1): детерминированный
+  //     визуальный сдвиг моделей от центров клеток.
+  {
+    const { BoardView } = await import('../js/view3d.js');
+    const view = Object.create(BoardView.prototype);
+    const probe = { id: 1, x: 0, y: 0, name: 'goblin' };
+    const o1 = view._actorVisualOffset(probe);
+    check('сетка: офсет детерминирован (не зависит от текущей клетки)',
+      o1.equals(view._actorVisualOffset({ ...probe, x: 9, y: 9 })));
+    check('сетка: офсет ограничен (< 0.25 м, не вылезает из клетки)',
+      Math.hypot(o1.x, o1.z) < 0.25);
+    let distinct = 0;
+    for (let i = 0; i < 10; i++) {
+      if (!view._actorVisualOffset({ id: i + 2, x: 0, y: 0, name: 'x' }).equals(o1)) distinct++;
+    }
+    check('сетка: офсеты разных актёров различаются', distinct >= 8);
+    // ragdoll-rest включает офсет: rest = cellPos + offset
+    view.world = null;
+    const a2 = { id: 7, x: 2, y: 3, z: 0, name: 'goblin' };
+    const rest = view._actorRestPos(a2);
+    const off2 = view._actorVisualOffset(a2);
+    view.cellPos = Object.getPrototypeOf(view).cellPos;
+    check('сетка: ragdoll-rest = клетка + офсет',
+      rest.equals(view.cellPos(2, 3, 0.05).add(off2)));
+  }
+
   // 4) Интеграция с view3d._syncActors — реальный клей вида (фейковый this
   //    через прототип, без WebGL/WebGL-конструктора). Rest для ragdoll должна
   //    быть ЛОГИЧЕСКАЯ клетка актёра (итог толчка), а не интерполированная
@@ -466,9 +492,13 @@ console.log('6c) Ragdoll');
       view._syncActors([goblin], 0, [], 1 / 60);
     };
     try {
-      frame(); // кадр до толчка: группа стоит в клетке from
+      frame(); // кадр до толчка: группа стоит в клетке from (+стояночный офсет)
       const group = [...view._actors.values()][0];
-      const from = view.cellPos(3, 5, 0.05), to = view.cellPos(5, 5, 0.05);
+      // Стояночный офсет (визуальный, детерминированный) входит и в ожидания,
+      // и в ragdoll-rest: стык физики и обычной синхронизации без рывка.
+      const off = view._actorVisualOffset(goblin);
+      const from = view.cellPos(3, 5, 0.05).add(off);
+      const to = view.cellPos(5, 5, 0.05).add(off);
       check('view+ragdoll: до толчка группа в клетке from', group.position.distanceTo(from) < 0.02);
 
       // Толчок (3,5)→(5,5) на 3 клетки, удар о стену (6,5) → слэм → ragdoll-пайлоад
