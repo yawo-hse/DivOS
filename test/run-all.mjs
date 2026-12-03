@@ -12,6 +12,7 @@ const tests = [
   'test/audio_master.test.mjs',
   'test/mechanics.test.mjs',
   'test/hero_model.test.mjs',
+  'test/enemy_models.test.mjs',
 ];
 
 let failed = 0;
