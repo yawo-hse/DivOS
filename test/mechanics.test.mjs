@@ -282,6 +282,26 @@ console.log('6b) Слэм при отбрасывании');
   check('телекинез в стену: флаг slammed', tkRes.slammed === true);
   check('телекинез в стену: стан', foe.statuses.has('stun'));
 
+  // Свободный полёт (препятствий нет): сбит с ног — ragdoll-полёт в новую
+  // клетку, но без урона и стана (весь импульс ушел в полёт).
+  const flyFoe = createCreature('goblin', 8, 5); flyFoe.world = w; w.addActor(flyFoe);
+  flyFoe.hp = 50; flyFoe.maxHp = 50;
+  const flyRes = applySpellToTile(
+    { world: w, combat: c, origin: { x: 7, y: 5 }, originFacing: 2 },
+    SPELLS.telekinesis, w.get(8, 5), null, 0,
+  );
+  const flyPayload = flyFoe.anim?.ragdoll;
+  check('телекинез в пустоту: враг переехал на 2 клетки', flyFoe.x === 10 && flyFoe.y === 5);
+  check('телекинез в пустоту: ragdoll-пайлоад flight', flyPayload?.flight === true);
+  check('телекинез в пустоту: to — клетка приземления',
+    flyPayload?.to?.x === 10 && flyPayload?.to?.y === 5);
+  check('телекинез в пустоту: препятствия нет', flyPayload?.obstacle === null);
+  check('телекинез в пустоту: без урона', flyFoe.hp === 50);
+  check('телекинез в пустоту: без стана', !flyFoe.statuses.has('stun'));
+  check('телекинез в пустоту: slammed false', flyRes.slammed === false);
+  check('телекинез в пустоту: попал в список pushed',
+    flyRes.pushed.includes(flyFoe));
+
   // Интеграция: взрыв (fire+oil) отбрасывает в стену → слэм
   h.x = 10; h.y = 12; // вернуть героя-кастера подальше от зоны
   setWall(3, 5);

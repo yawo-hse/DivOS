@@ -88,7 +88,25 @@ export function computeDamage(base, el, target, mul = 1) {
 //  - жёсткий слэм (остаток импульса >= STUN_MIN_REMAINING) накладывает стан —
 //    превращает слэм в тактику контроля, а не только в урон.
 export function resolveSlam(ctx, actor, result) {
-  if (!result || !result.blockedBy) return [];
+  if (!result) return [];
+  // Свободный полёт (препятствий на пути не было): актёра должно сбивать
+  // с ног и перекатывать в новую клетку. Урона нет — весь импульс ушел
+  // в полёт; рагдолл отыгрывает взлёт/кувырок/приземление (view3d).
+  if (!result.blockedBy) {
+    if (result.moved && actor.anim && !actor.isDead && !actor.godMode) {
+      const kd = result.dir || { x: 0, y: 0 };
+      const hasDir = kd.x !== 0 || kd.y !== 0;
+      actor.anim.ragdoll = {
+        dir: hasDir ? { x: kd.x, y: kd.y } : { x: 0, y: 1 },
+        remaining: Math.max(1, (result.requested ?? 1) - (result.steps ?? 0)),
+        from: { x: result.from?.x ?? actor.x, y: result.from?.y ?? actor.y },
+        to: { x: result.to?.x ?? actor.x, y: result.to?.y ?? actor.y },
+        obstacle: null,
+        flight: true, // полёт без препятствия: дуга повыше, кувырок мягче
+      };
+    }
+    return [];
+  }
   const world = ctx.world;
   const remaining = Math.max(1, result.requested - result.steps); // неиспользованный импульс
   const base = remaining * SLAM.DMG_PER_CELL;

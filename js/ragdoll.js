@@ -498,17 +498,21 @@ function startSlam(actor, group, payload, restPos) {
   // Время физической фазы известно заранее — из него и считаем скорость:
   // v0 = dist/T с компенсацией линейного демпфера (~1.3 эмпирически).
   const dur = Math.min(1.1, PHYSICS_BASE_S + rem * PHYSICS_PER_REMAINING_S);
+  const flight = !!payload.flight; // полёт без препятствия: сбить с ног
   const speed = travel > 0.15
     ? Math.max(1.2, Math.min(5.5, (travel / dur) * 2.6))
     : 1.0 + rem * 0.9; // панч на месте
-  const vy = travel > 0.15 ? 1.0 + rem * 0.6 : 1.5 + rem * 1.1;
+  // Полёт — чистая дуга (повыше), слэм — прижимистый подброс.
+  const vy = travel > 0.15 ? (flight ? 1.8 + rem * 0.5 : 1.0 + rem * 0.6) : 1.5 + rem * 1.1;
   const follow = built.follow;
   Engine.setVelocity(follow.body, {
     x: (dir.x / dl) * speed,
     y: vy,
     z: (dir.y / dl) * speed,
   });
-  const tumble = travel > 0.15 ? 2 + rem * 1.2 : 3 + rem * 2.2;
+  const tumble = travel > 0.15
+    ? (flight ? 2.2 : 2 + rem * 1.2)
+    : 3 + rem * 2.2;
   Engine.setAngularVelocity(follow.body, {
     x: (Math.random() - 0.5) * tumble * 2,
     y: (Math.random() - 0.5) * tumble,
