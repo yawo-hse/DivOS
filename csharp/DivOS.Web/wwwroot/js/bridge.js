@@ -11,6 +11,7 @@
 import { UI } from '../js/ui.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
+import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 
 let ui = null;
 let audio = null;
@@ -506,6 +507,21 @@ function applyStateInner(s) {
   ui.renderWeather(shadowWorld);
   for (const pushed of propPushes) ui.view?.startPropPush?.(pushed);
   ui.refresh();
+
+  // Украшаем новых актёров-врагов аксессуарами (оружие, одежда, глаза).
+  // Декорация одноразовая: флаг _decorated не даёт повторно навешивать
+  // меши на уже собранную модель.
+  const actorMap = ui.view?._actors;
+  if (actorMap) {
+    for (const [id, group] of actorMap) {
+      if (group.userData._decorated || group.userData.isPlayer) continue;
+      const actor = shadows.get(id);
+      if (!actor) continue;
+      if (group.userData.modelKind === 'humanoid') decorateHumanoid(group, actor.template);
+      else if (group.userData.modelKind === 'slime') decorateSlime(group, group.userData.blob);
+      group.userData._decorated = true;
+    }
+  }
 }
 
 // ---- Одноразовые события ------------------------------------
