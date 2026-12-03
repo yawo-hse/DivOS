@@ -1,15 +1,13 @@
-# Ручной деплой DivOS на GitHub Pages через Actions (actions/deploy-pages).
+# Деплой DivOS на GitHub Pages через Actions (actions/deploy-pages).
 #
-# ВАЖНО: сейчас сайт работает в классическом режиме Pages («Deploy from a
-# branch», source: main / root) — он собирает и публикует сайт сам при каждом
-# пуше в main (workflow «pages-build-deployment»). В этом режиме этот workflow
-# запускать НЕ нужно: actions/deploy-pages требует, чтобы Pages был переключён
-# на «GitHub Actions» (build_type: workflow).
+# Источник Pages — «GitHub Actions» (build_type: workflow). Режим «Deploy from
+# a branch» (main / корень, workflow pages-build-deployment) больше не
+# используем: он публикует сырой репозиторий без собранного WASM, а
+# actions/deploy-pages в этом режиме артефакт не выкладывает.
 #
-# Если захотите переехать на этот способ:
-#   1) Settings → Pages → Source → «GitHub Actions»;
-#   2) верните триггер on: push: branches: [main] вместо workflow_dispatch.
-# Тогда деплой снова будет gated тестами: упавшие тесты не попадут на сайт.
+# Пуш в main запускает этот workflow сам. JS-тесты и publish WASM идут до
+# upload-pages-artifact: упавший шаг на сайт не попадает. workflow_dispatch
+# оставлен для ручного повтора.
 #
 # Артефакт один на репозиторий. JS-сайт остаётся в корне (index.html, js/, css/,
 # assets/, audio/). Blazor WASM публикуется в подпапку csharp/:
@@ -20,6 +18,8 @@
 name: Deploy to GitHub Pages
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
