@@ -125,8 +125,7 @@ public class GameLoop
         Hero.Heal((int)Math.Round(Hero.MaxHp * 0.3, MidpointRounding.AwayFromZero));
         Combat.SpendAp(Hero, 1);
         Combat.AddLog($"{Hero.Name} отдыхает", "move");
-        SyncUi();
-        if (Hero.Ap <= 0) _ = EndPlayerTurnAsync();
+        MaybeEndPlayerTurn();
     }
 
     public void UsePotion()
@@ -141,6 +140,13 @@ public class GameLoop
         Hero.Heal((int)Math.Round(Hero.MaxHp * 0.35, MidpointRounding.AwayFromZero));
         Combat.SpendAp(Hero, 1);
         Combat.AddLog($"{Hero.Name} использует зелье", "heal");
+        MaybeEndPlayerTurn();
+    }
+
+    // Общий хвост Rest/UsePotion/ввода: перерисовать панели и, если АП
+    // кончились, отдать ход раунду. Запускается fire-and-forget — как в JS.
+    void MaybeEndPlayerTurn()
+    {
         SyncUi();
         if (Hero.Ap <= 0) _ = EndPlayerTurnAsync();
     }
