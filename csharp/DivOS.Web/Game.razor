@@ -376,6 +376,36 @@
         return Task.FromResult(_settings);
     }
 
+    // ---- Кнопки из шапки (порт JS main.js bindPanel) ----
+
+    [JSInvokable]
+    public Task ToggleGodMode()
+    {
+        try { _game?.ToggleGodMode(); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS ToggleGodMode: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    // Открыть модалку настроек из игры (кнопка «Настройки» / «LLM» / «Звук»).
+    [JSInvokable]
+    public Task ShowSettingsInGame()
+    {
+        _showSettings = true;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    // Перезапуск: вернуть на стартовый экран.
+    [JSInvokable]
+    public Task RestartGame()
+    {
+        _outcome = null;
+        _game = null;
+        _screen = Screen.Start;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
     private async Task SafeAsync(Func<Task> action)
     {
         try { await action(); }
