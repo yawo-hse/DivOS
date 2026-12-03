@@ -15,6 +15,7 @@ import {
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
 import { Ragdoll } from './ragdoll.js';
+import { decorateHumanoid, decorateSlime } from './enemyAccessories.js';
 import { meshTop } from './world.js';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
@@ -2014,6 +2015,7 @@ export class BoardView {
         group = this._makeActor(a);
         this.board.add(group);
         this._actors.set(key, group);
+        this._decorateEnemy(a, group); // детальные аксессуары врагов (оружие/одежда/глаза)
       }
       const pos = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
       const phase = a.anim?.bob || 0;
@@ -2172,6 +2174,27 @@ export class BoardView {
     if (a.isPlayer && getHeroModel(this._heroModelId).procedural) return 'capsule';
     if (a.isPlayer && this._heroGltf) return 'heroGltf';
     return 'humanoid';
+  }
+
+  /**
+   * Детальные аксессуары врагов (оружие, одежда, глаза — спеки из
+   * enemyModels.js). Вызывается один раз при создании группы, поэтому
+   * работает и в чистом JS-режиме, и под Blazor: bridge.js проверяет тот же
+   * флаг _decorated и пропускает уже декорированные группы. Новые меши
+   * помечаются _accessory — ragdoll не включает их в физический bbox.
+   */
+  _decorateEnemy(a, group) {
+    if (group.userData.isPlayer || group.userData._decorated) return;
+    const kind = group.userData.modelKind;
+    if (kind !== 'humanoid' && kind !== 'slime') return;
+    const before = new Set();
+    group.traverse((o) => before.add(o));
+    if (kind === 'humanoid') decorateHumanoid(group, a.template);
+    else if (group.userData.blob) decorateSlime(group, group.userData.blob);
+    group.traverse((o) => {
+      if (!before.has(o) && o.isMesh) o.userData._accessory = true;
+    });
+    group.userData._decorated = true;
   }
 
   _makeActor(a) {

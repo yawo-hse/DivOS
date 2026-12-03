@@ -147,7 +147,7 @@ function localBox(node, directOnly = false, exclude = null) {
   const tmp = new THREE.Vector3();
   const visit = (o, isDirect) => {
     if (o !== node && o.isMesh && o.geometry && (!directOnly || isDirect)
-        && (!exclude || !exclude.has(o))) {
+        && (!exclude || !exclude.has(o)) && !o.userData?._accessory) {
       const geo = o.geometry;
       if (!geo.boundingBox) geo.computeBoundingBox();
       const c = geo.boundingBox;
