@@ -56,6 +56,7 @@ public class RagdollDto
     public int ToY { get; set; }
     public int? ObstacleX { get; set; }
     public int? ObstacleY { get; set; }
+    public bool Flight { get; set; }
 }
 
 public class AnimDto

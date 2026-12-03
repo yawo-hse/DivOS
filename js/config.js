@@ -345,7 +345,7 @@ export const CREATURES = {
     spells: [], heightM: ACTOR_HEIGHT.GOBLIN,
   },
   archer: {
-    name: 'Стрелка', hp: 18, mp: 6, str: 2, dex: 4, int: 2,
+    name: 'Стрелок', hp: 18, mp: 6, str: 2, dex: 4, int: 2,
     ai: 'ranged', xp: 14, attack: 4, reach: 4, color: '#b07a3a',
     spells: [], heightM: ACTOR_HEIGHT.HUMAN,
   },

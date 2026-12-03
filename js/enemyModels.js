@@ -35,12 +35,8 @@ export const ENEMY_SPECS = {
     weapon: { type: 'bow', color: '#8a6a3a' },
     features: ['quiver', 'hood'],
     proportions: {},
-    // Skinned-модель: kaykit без запечённого оружия, лук в handslot.l.
-    visual: {
-      modelId: 'kaykit', scaleMul: 0.94, tint: '#c9a06a',
-      hide: ['1H_Sword', '2H_Sword', '1H_Sword_Offhand', 'Badge_Shield', 'Rectangle_Shield', 'Round_Shield', 'Spike_Shield'],
-      weaponSlot: 'handslot.r',
-    },
+    // Процедурная модель: skinned-моделей под лучника пока нет, лук вешается
+    // аксессуаром в руку через decorateHumanoid.
   },
   brute: {
     bodyType: 'humanoid',

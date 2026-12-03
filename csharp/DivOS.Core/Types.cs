@@ -196,4 +196,5 @@ public class RagdollPayload
     public int ToY;
     public int? ObstacleX;
     public int? ObstacleY;
+    public bool Flight;
 }

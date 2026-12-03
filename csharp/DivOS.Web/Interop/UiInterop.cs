@@ -269,6 +269,7 @@ public sealed class UiInterop : IUi
                 ToY = rp.ToY,
                 ObstacleX = rp.ObstacleX,
                 ObstacleY = rp.ObstacleY,
+                Flight = rp.Flight,
             };
         }
         return dto;

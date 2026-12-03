@@ -436,7 +436,22 @@ function applyActor(dto) {
     if (dto.anim.act > 0) a.anim.act = dto.anim.act;
     if (dto.anim.hurt > 0) a.anim.hurt = dto.anim.hurt;
     if (dto.anim.slam > 0) a.anim.slam = dto.anim.slam;
-    if (dto.anim.ragdoll) a.anim.ragdoll = dto.anim.ragdoll;
+    if (dto.anim.ragdoll) {
+      // DTO из C# (camelCase) -> формат js/ragdoll.js: dir/from/to — точки,
+      // obstacle — клетка статик-препятствия или null, flight — свободный полёт.
+      const r = dto.anim.ragdoll;
+      a.anim.ragdoll = {
+        dir: { x: r.dirX || 0, y: r.dirY || 0 },
+        remaining: r.remaining ?? 1,
+        from: { x: r.fromX ?? a.x, y: r.fromY ?? a.y },
+        to: { x: r.toX ?? a.x, y: r.toY ?? a.y },
+        obstacle: (r.obstacleX != null && r.obstacleY != null)
+          ? { x: r.obstacleX, y: r.obstacleY }
+          : null,
+        flight: !!r.flight,
+      };
+      if (a.anim.ragdoll.dir.x === 0 && a.anim.ragdoll.dir.y === 0) a.anim.ragdoll.dir.y = 1;
+    }
   }
   return a;
 }
