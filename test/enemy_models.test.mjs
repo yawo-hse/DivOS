@@ -72,6 +72,80 @@ expect(
   `ENEMY_TEMPLATES не совпадает с CREATURES: ${JSON.stringify(creaturesKeys)} vs ${JSON.stringify(templatesList)}`,
 );
 
+// 12. Декорация врагов подключена к отрисовке в JS-режиме (view3d),
+//     а не только в Blazor-обёртке (bridge.js).
+{
+  const fs = await import('node:fs');
+  const THREE = await import('../js/vendor/three.module.js');
+  const { BoardView } = await import('../js/view3d.js');
+  const viewSrc = fs.readFileSync(new URL('../js/view3d.js', import.meta.url), 'utf8');
+  const ragSrc = fs.readFileSync(new URL('../js/ragdoll.js', import.meta.url), 'utf8');
+
+  expect(viewSrc.includes("from './enemyAccessories.js'"),
+    'view3d.js не импортирует enemyAccessories.js');
+  expect(viewSrc.includes('this._decorateEnemy(a, group)'),
+    'view3d._syncActors не вызывает _decorateEnemy при создании группы');
+  expect(ragSrc.includes('_accessory'),
+    'ragdoll не исключает аксессуары (_accessory) из физического bbox');
+
+  // Реальный вызов декорации на прототипе BoardView (headless, без canvas).
+  const mkMesh = (g) => new THREE.Mesh(g);
+  function mkHumanoidGroup() {
+    const group = new THREE.Group();
+    const torso = new THREE.Group(); torso.position.y = 0.5;
+    torso.add(mkMesh(new THREE.CapsuleGeometry(0.11, 0.28, 4, 8)));
+    const head = new THREE.Group(); head.position.y = 0.42;
+    head.add(mkMesh(new THREE.SphereGeometry(0.09, 12, 10)));
+    torso.add(head);
+    const shL = new THREE.Group(); shL.position.set(-0.15, 0.3, 0);
+    shL.add(mkMesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 6)));
+    const shR = new THREE.Group(); shR.position.set(0.15, 0.3, 0);
+    shR.add(mkMesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 6)));
+    torso.add(shL, shR);
+    const hipL = new THREE.Group(); hipL.position.set(-0.07, 0.35, 0);
+    hipL.add(mkMesh(new THREE.CylinderGeometry(0.025, 0.02, 0.35, 6)));
+    const hipR = new THREE.Group(); hipR.position.set(0.07, 0.35, 0);
+    hipR.add(mkMesh(new THREE.CylinderGeometry(0.025, 0.02, 0.35, 6)));
+    group.add(hipL, hipR, torso);
+    group.userData = { modelKind: 'humanoid', torso, head, arms: [shL, shR], legs: [hipL, hipR] };
+    return group;
+  }
+
+  const goblin = mkHumanoidGroup();
+  const countMeshes = (g) => { let n = 0; g.traverse((o) => { if (o.isMesh) n++; }); return n; };
+  const meshesBefore = countMeshes(goblin);
+  BoardView.prototype._decorateEnemy.call({}, { template: 'goblin' }, goblin);
+  const meshesAfter = countMeshes(goblin);
+  expect(meshesAfter > meshesBefore, 'у гоблина не появились аксессуары после декорации');
+  expect(goblin.userData._decorated === true, 'флаг _decorated не установлен');
+
+  const tagged = (() => { let n = 0; goblin.traverse((o) => { if (o.isMesh && o.userData._accessory) n++; }); return n; })();
+  expect(tagged === meshesAfter - meshesBefore,
+    'помечено _accessory: ' + tagged + ' из ' + (meshesAfter - meshesBefore) + ' новых мешей');
+
+  // Идемпотентность: повторный вызов не дублирует аксессуары.
+  BoardView.prototype._decorateEnemy.call({}, { template: 'goblin' }, goblin);
+  expect(countMeshes(goblin) === meshesAfter, 'повторная декорация дублирует меши');
+
+  // Игрок не декорируется.
+  const hero = mkHumanoidGroup();
+  hero.userData.isPlayer = true;
+  const heroBefore = countMeshes(hero);
+  BoardView.prototype._decorateEnemy.call({}, { template: 'goblin', isPlayer: true }, hero);
+  expect(countMeshes(hero) === heroBefore, 'декорация затронула игрока');
+
+  // Слизень получает глаза/ядро.
+  const slime = new THREE.Group();
+  const blob = mkMesh(new THREE.SphereGeometry(0.3, 10, 8));
+  slime.add(blob);
+  slime.userData = { modelKind: 'slime', blob };
+  BoardView.prototype._decorateEnemy.call({}, { template: 'slime' }, slime);
+  expect(slime.userData._decorated === true, 'слизень не декорирован');
+  let slimeNew = 0;
+  slime.traverse((o) => { if (o.isMesh && o !== blob) slimeNew++; });
+  expect(slimeNew >= 3, 'у слизня не появились глаза и ядро (' + slimeNew + ' новых мешей)');
+}
+
 if (bad === 0) {
   console.log(`  OK  enemyModels: ${ok} проверок, все спеки валидны`);
   console.log('ТЕСТЫ МОДЕЛЕЙ ВРАГОВ ПРОЙДЕНЫ ✔');
