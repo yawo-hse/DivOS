@@ -72,18 +72,18 @@
                         </div>
                         <div class="ds-ed-pal-title">Спавны</div>
                         <div class="ds-ed-pal-row">
-                            <button class="ds-ed-swatch@(EdIsSpawnTool('hero') ? " active" : "")"
+                            <button class="ds-ed-swatch@(EdIsHeroTool() ? " active" : "")"
                                     style="background:#e8c34a" title="Точка героя"
-                                    @onclick="() => EdSelectSpawn('hero')">Г</button>
+                                    @onclick="EdSelectHero">Г</button>
                             @foreach (var (tpl, info) in EdEnemyInfo)
                             {
                                 <button class="ds-ed-swatch@(EdIsSpawnTool(tpl) ? " active" : "")"
                                         style="background:@info.Color" title="@info.Name"
                                         @onclick="() => EdSelectSpawn(tpl)">@info.Short</button>
                             }
-                            <button class="ds-ed-swatch@(EdIsSpawnTool("erase") ? " active" : "")"
+                            <button class="ds-ed-swatch@(EdIsEraseTool() ? " active" : "")"
                                     style="background:#444" title="Ластик (убрать спавн)"
-                                    @onclick="() => EdSelectSpawn("erase")">⌫</button>
+                                    @onclick="EdSelectErase">⌫</button>
                         </div>
                     </div>
                     <div class="ds-ed-grid-wrap">
@@ -107,8 +107,8 @@
                                         }
                                     }
                                     <div class="ds-ed-cell" style="background:@bg"
-                                         @onpointerdown="@(PointerEventArgs e => EdPaint(xi, yi, e))"
-                                         @onpointerover="@(PointerEventArgs e => EdPaintOver(xi, yi, e))">
+                                         @onpointerdown="@(e => EdPaint(xi, yi, e))"
+                                         @onpointerover="@(e => EdPaintOver(xi, yi, e))">
                                         @if (badge != "")
                                         {
                                             <span class="ds-ed-badge" style="background:@badgeColor">@badge</span>
@@ -340,6 +340,10 @@
 
     bool EdIsTileActive(char ch) => _edTool == $"tile:{ch}";
     bool EdIsSpawnTool(string kind) => _edTool == $"spawn:{kind}";
+    void EdSelectHero() { _edTool = "spawn:hero"; }
+    void EdSelectErase() { _edTool = "spawn:erase"; }
+    bool EdIsHeroTool() => _edTool == "spawn:hero";
+    bool EdIsEraseTool() => _edTool == "spawn:erase";
 
     void EdApplySize(ChangeEventArgs e, bool isWidth)
     {
