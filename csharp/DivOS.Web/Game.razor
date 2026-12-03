@@ -406,6 +406,48 @@
         return Task.CompletedTask;
     }
 
+    // ---- Расширенный бог-режим: откат, спавн, управление ----
+
+    [JSInvokable]
+    public Task GodRewind(int turns)
+    {
+        try { _game?.GodRewind(turns); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS GodRewind: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task GodSpawnEnemy(string template, int x, int y)
+    {
+        try { _game?.GodSpawnEnemy(template, x, y); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS GodSpawnEnemy: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task GodRemoveEnemy(int actorId)
+    {
+        try { _game?.GodRemoveEnemy(actorId); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS GodRemoveEnemy: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task GodControlEnemy(int actorId)
+    {
+        try { _game?.GodControlEnemy(actorId); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS GodControlEnemy: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task EndControl()
+    {
+        try { _game?.EndControl(); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS EndControl: {e}"); }
+        return Task.CompletedTask;
+    }
+
     private async Task SafeAsync(Func<Task> action)
     {
         try { await action(); }
