@@ -48,6 +48,10 @@ public class NoopUi : IUi
 {
     public List<object> Effects { get; } = new();
     public object View => null;
+    // Сколько раз ядро попросило перерисовать кадр (ход телекинеза не должен
+    // пропускать эту отрисовку, даже если CastEffect бросает исключение).
+    public int RefreshCount;
+    public bool ThrowOnCastEffect;
 
     public void Toast(string msg) { }
     public void AddDMMessage(string text, string source) { }
@@ -56,10 +60,13 @@ public class NoopUi : IUi
     public void FloatDamage(Actor actor, int dmg, string el) { }
     public void FlashCombo(int x, int y, string color) { }
     public void FlashStatus(Actor actor, string status) { }
-    public void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles) { }
+    public void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles)
+    {
+        if (ThrowOnCastEffect) throw new InvalidOperationException("эффект каста");
+    }
     public void OnActorDeath(Actor actor) { }
     public void SetTargeting(Spell spell) { }
-    public void Refresh() { }
+    public void Refresh() { RefreshCount++; }
     public void RenderLog() { }
     public void RenderHero() { }
     public void RenderSpells() { }

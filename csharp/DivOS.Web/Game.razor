@@ -171,14 +171,16 @@
     [JSInvokable]
     public Task OnClick(int x, int y)
     {
-        _game?.HandleClick(x, y);
+        try { _game?.HandleClick(x, y); }
+        catch (Exception) { }
         return Task.CompletedTask;
     }
 
     [JSInvokable]
     public Task OnSpell(string id)
     {
-        _game?.ToggleSpell(id);
+        try { _game?.ToggleSpell(id); }
+        catch (Exception) { }
         return Task.CompletedTask;
     }
 
