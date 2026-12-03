@@ -10,6 +10,7 @@
 
 import { UI } from '../js/ui.js';
 import { SoundEngine } from '../js/sound.js';
+import { HERO_MODELS } from '../js/heroModel.js';
 
 let ui = null;
 let audio = null;
@@ -224,6 +225,14 @@ export function init(containerId, dotnetRef) {
     <div class="dgame">
       <div class="dgame-top">
         <span id="weatherBadge" class="dweather" title=""></span>
+        <div class="dgame-btns">
+          <button id="btnGod" class="dbtn sm" title="Бог-режим (G)">Бог</button>
+          <button id="btnModel" class="dbtn sm" title="Модель героя (M)">🗡</button>
+          <button id="btnFull" class="dbtn sm" title="Полный экран (F)">⛶</button>
+          <button id="btnSettings" class="dbtn sm" title="Настройки">⚙</button>
+          <button id="btnHelp" class="dbtn sm" title="Как играть">?</button>
+          <button id="btnRestart" class="dbtn sm" title="Заново">↻</button>
+        </div>
         <span class="dhint">Правая кнопка — облёт · Shift+правая/WASD — сдвиг · колесо — зум · Q/E — поворот · V — вид · 1–9 — заклинания · Пробел — отдых</span>
         <div id="toast" class="toast"></div>
       </div>
@@ -304,6 +313,14 @@ export function init(containerId, dotnetRef) {
   });
   host.querySelector('#btnAsk').addEventListener('click', ask);
 
+  // ---- Кнопки шапки (порт JS main.js bindPanel) ----
+  host.querySelector('#btnGod').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleGodMode'));
+  host.querySelector('#btnModel').addEventListener('click', () => showModelSelect());
+  host.querySelector('#btnFull').addEventListener('click', () => toggleFullscreen());
+  host.querySelector('#btnSettings').addEventListener('click', () => dotnet.invokeMethodAsync('ShowSettingsInGame'));
+  host.querySelector('#btnHelp').addEventListener('click', () => showHelp());
+  host.querySelector('#btnRestart').addEventListener('click', () => dotnet.invokeMethodAsync('RestartGame'));
+
   // Отладочный хэндл: состояние моста в консоли браузера.
   window.__divos = {
     get ui() { return ui; },
@@ -318,6 +335,9 @@ export function init(containerId, dotnetRef) {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
     if (e.key === ' ') { e.preventDefault(); dotnet.invokeMethodAsync('Rest'); return; }
     if (e.key === 'Escape') { dotnet.invokeMethodAsync('CancelSpell'); return; }
+    if (e.code === 'KeyG' && !e.repeat) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleGodMode'); return; }
+    if (e.code === 'KeyM' && !e.repeat) { e.preventDefault(); showModelSelect(); return; }
+    if (e.code === 'KeyF' && !e.repeat) { e.preventDefault(); toggleFullscreen(); return; }
     const n = parseInt(e.key, 10);
     if (n >= 1 && n <= 9 && heroShadow?.spells?.[n - 1]) {
       dotnet.invokeMethodAsync('OnSpell', heroShadow.spells[n - 1]);
@@ -566,6 +586,91 @@ export function voice(name) { audio?.voice?.(name); }
 
 export function playMaster(voiceKey) {
   audio?.playMaster?.({ voice: voiceKey });
+}
+
+// ---- Кнопки шапки: модалки и полный экран -------------------
+// Модель и помощь — JS-модалки (данные в браузере, ядро не участвует).
+// Полный экран — CSS-класс на .dgame: прячет боковую панель и мастера.
+
+let fullscreen = false;
+
+function toggleFullscreen() {
+  fullscreen = !fullscreen;
+  const dgame = document.querySelector('.dgame');
+  if (dgame) dgame.classList.toggle('ds-fullscreen', fullscreen);
+  ui?.resize?.();
+}
+
+function showModelSelect() {
+  let modal = document.getElementById('dsModelModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'dsModelModal';
+    modal.className = 'ds-modal-overlay';
+    const grid = HERO_MODELS.map((m) =>
+      `<button class="ds-model-card" data-id="${m.id}">
+        <div class="cc-name">${m.name}</div>
+        <div class="cc-desc">${m.desc || ''}</div>
+      </button>`
+    ).join('');
+    modal.innerHTML = `
+      <div class="ds-modal-card">
+        <h2>Модель героя</h2>
+        <p class="ds-set-hint">Выберите внешность персонажа. Можно менять в любой момент.</p>
+        <div class="ds-model-grid">${grid}</div>
+        <div class="ds-modal-actions">
+          <button class="ds-btn" data-close="1">Закрыть</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal || e.target.dataset.close) modal.classList.remove('show');
+      const card = e.target.closest('.ds-model-card');
+      if (card) {
+        ui.view?.setHeroModel?.(card.dataset.id);
+        modal.classList.remove('show');
+        ui.toast?.(`Модель: ${HERO_MODELS.find((m) => m.id === card.dataset.id)?.name || card.dataset.id}`);
+      }
+    });
+  }
+  modal.classList.add('show');
+}
+
+function showHelp() {
+  let modal = document.getElementById('dsHelpModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'dsHelpModal';
+    modal.className = 'ds-modal-overlay';
+    modal.innerHTML = `
+      <div class="ds-modal-card">
+        <h2>Как играть</h2>
+        <ul class="ds-help-list">
+          <li><b>Ход:</b> у героя 3 действия (АП). Перемещение — 1 АП, атака — 1 АП, заклинание — 1–2 АП. Клик по соседнему ящику или бочке — прыжок на крышку.</li>
+          <li><b>Комбинации стихий</b> — суть игры. Нанесите один элемент, потом второй на ту же клетку:
+            <ul>
+              <li>Огонь + Вода = <b>Пар</b> (обзор падает, огонь бьёт сильнее)</li>
+              <li>Огонь + Нефть = <b>Взрыв</b> (урон и отбрасывание)</li>
+              <li>Вода + Электричество = <b>Молния</b> (цепь по врагам)</li>
+              <li>Огонь + Яд = <b>Токсичное облако</b></li>
+              <li>Вода + Земля = <b>Грязь</b> (замедление)</li>
+            </ul>
+          </li>
+          <li><b>Управление:</b> клик по клетке, цифры 1–9 — заклинания, Esc — отмена, Пробел — отдых.</li>
+          <li><b>Камера:</b> правая кнопка — облёт, Shift+правая/WASD — сдвиг, колесо — зум, Q/E — поворот, V — вид.</li>
+          <li><b>G</b> — бог-режим, <b>F</b> — полный экран, <b>M</b> — выбор модели героя.</li>
+          <li><b>Дружественный огонь:</b> зоны заклинаний и комбо бьют всех в зоне, включая союзников.</li>
+        </ul>
+        <div class="ds-modal-actions">
+          <button class="ds-btn" data-close="1">Понятно</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal || e.target.dataset.close) modal.classList.remove('show');
+    });
+  }
+  modal.classList.add('show');
 }
 
 // ---- Настройки (localStorage) --------------------------------

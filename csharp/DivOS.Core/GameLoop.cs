@@ -169,6 +169,17 @@ public class GameLoop
         if (Hero.Ap <= 0) _ = EndPlayerTurnAsync();
     }
 
+    // ---- Бог-режим (порт Game.toggleGodMode) ----
+    // Герой не получает урон; при включении лечится до полного HP.
+    public void ToggleGodMode()
+    {
+        if (Hero == null) return;
+        Hero.GodMode = !Hero.GodMode;
+        if (Hero.GodMode) Hero.Hp = Hero.MaxHp;
+        Ui.Toast(Hero.GodMode ? "Бог-режим: включён" : "Бог-режим: выключен");
+        SyncUi();
+    }
+
     // ---- Вопрос мастеру (порт Game.askDM) ----
     public async Task AskDM(string text)
     {
