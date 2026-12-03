@@ -8,6 +8,8 @@
 // В режиме разработчика игрок может нарисовать свою карту
 // в редакторе и запустить на ней игру.
 // =============================================================
+import { World } from './world.js';
+import { createCreature } from './actors.js';
 
 /** Валидные символы тайлов. */
 export const TILE_CHARS = '.#~ocb*i=^';
@@ -152,4 +154,68 @@ export function mapFromString(rows) {
   const map = new MapData(w, h);
   map.rows = [...rows];
   return map;
+}
+
+// ---- Запуск игры на карте из редактора ---------------------
+
+/**
+ * Валидация карты перед стартом: спавны на проходимых клетках,
+ * герой один, враги есть. Возвращает { ok, errors: string[] }.
+ * Проходимость проверяется настоящей World.canWalk (учитывает solid).
+ */
+export function validateMap(map) {
+  const errors = [];
+  if (!map.heroSpawn) errors.push('Не поставлена точка героя');
+  if (!(map.enemySpawns || []).length) errors.push('Не поставлен ни один враг');
+  // Прямоугольность строк
+  for (let y = 0; y < map.h; y++) {
+    if (map.rows[y].length !== map.w) errors.push('Строка ' + y + ': длина не равна ширине карты');
+  }
+  let world = null;
+  try {
+    world = new World(map.toMapRows());
+  } catch (e) {
+    errors.push('Карта не собирается: ' + (e?.message || e));
+    return { ok: false, errors };
+  }
+  if (map.heroSpawn && !world.canWalk(map.heroSpawn.x, map.heroSpawn.y)) {
+    errors.push('Герой стоит на непроходимой клетке (' + map.heroSpawn.x + ',' + map.heroSpawn.y + ')');
+  }
+  const seen = new Set();
+  for (const s of map.enemySpawns || []) {
+    const key = s.x + ',' + s.y;
+    if (seen.has(key)) errors.push('Два врага в одной клетке (' + key + ')');
+    seen.add(key);
+    if (map.heroSpawn && s.x === map.heroSpawn.x && s.y === map.heroSpawn.y) {
+      errors.push('Враг и герой в одной клетке (' + key + ')');
+    }
+    if (!world.canWalk(s.x, s.y)) {
+      errors.push('Враг «' + s.template + '» на непроходимой клетке (' + s.x + ',' + s.y + ')');
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+/**
+ * Собирает World из карты редактора и расставляет актёров.
+ * heroClass — класс героя; makeHero(mapClass, x, y) — фабрика героя.
+ * Возвращает { world, hero, enemies }. Клетки, ставшие непроходимыми,
+ * пропускаются (спавн не размещается) — validateMap обычно ловит это раньше.
+ */
+export function buildWorldFromMap(map, heroClass = 'warrior', makeHero) {
+  const world = new World(map.toMapRows());
+  const hs = map.heroSpawn || { x: 1, y: 1 };
+  const hero = makeHero
+    ? makeHero(heroClass, hs.x, hs.y)
+    : null;
+  const enemies = [];
+  for (const s of map.enemySpawns || []) {
+    if (!world.canWalk(s.x, s.y)) continue;
+    const c = createCreature(s.template, s.x, s.y);
+    c.world = world;
+    world.addActor(c);
+    enemies.push(c);
+  }
+  for (const a of world.actors) a.world = world;
+  return { world, hero, enemies };
 }

@@ -9,6 +9,7 @@ import { SoundEngine } from './sound.js';
 import { createHero, createCreature } from './actors.js';
 import { SPELLS, CLASSES, ELEMENTS, STARTER_MAP } from './config.js';
 import { HERO_MODELS, getHeroModel } from './heroModel.js';
+import { openMapEditor, loadSavedCustomMap } from './editorUI.js';
 
 class Game {
   constructor() {
@@ -123,36 +124,79 @@ class Game {
   }
 
   // ---- Запуск игры -------------------------------------
-  startGame() {
-    this.world = new World(STARTER_MAP);
-    this.ui.setWorld(this.world);
-    this.combat.world = this.world;
-    this.dm.world = this.world;
+  // customMap — MapData из редактора (или null: стандартная карта).
+  startGame(customMap = null) {
+    if (customMap) {
+      // Мир по строкам карты, герой/враги — по спавнам редактора.
+      this.world = new World(customMap.toMapRows());
+      this.ui.setWorld(this.world);
+      this.combat.world = this.world;
+      this.dm.world = this.world;
 
-    // Герой
-    this.hero = createHero(this.heroClass, 10, 12);
-    this.hero.ap = 3;
-    this.hero.godMode = this.godMode; // сохранить бог-режим после перезапуска
-    this.world.addActor(this.hero);
-
-    // Враги
-    const spawns = [
-      ['goblin', 2, 3], ['goblin', 5, 3], ['archer', 16, 3],
-      ['slime', 7, 9], ['brute', 16, 10], ['mage_foe', 14, 6],
-    ];
-    for (const [tpl, x, y] of spawns) {
-      if (this.world.canWalk(x, y) && !this.world.actorAt(x, y)) {
-        const c = createCreature(tpl, x, y);
-        c.world = this.world;
-        this.world.addActor(c);
+      const hs = customMap.heroSpawn || { x: 10, y: 12 };
+      let hx = hs.x, hy = hs.y;
+      if (!this.world.canWalk(hx, hy)) {
+        // Спавн оказался непроходимым (валидация пропущена) — первая свободная клетка.
+        outer: for (let y = 1; y < this.world.h - 1; y++) {
+          for (let x = 1; x < this.world.w - 1; x++) {
+            if (this.world.canWalk(x, y) && !this.world.actorAt(x, y)) { hx = x; hy = y; break outer; }
+          }
+        }
       }
-    }
-    // Привязать world ко всем актёрам (для отбрасывания)
-    for (const a of this.world.actors) a.world = this.world;
+      this.hero = createHero(this.heroClass, hx, hy);
+      this.hero.ap = 3;
+      this.hero.godMode = this.godMode; // сохранить бог-режим после перезапуска
+      this.world.addActor(this.hero);
 
+      for (const s of customMap.enemySpawns || []) {
+        if (this.world.canWalk(s.x, s.y) && !this.world.actorAt(s.x, s.y)) {
+          const c = createCreature(s.template, s.x, s.y);
+          c.world = this.world;
+          this.world.addActor(c);
+        }
+      }
+      // Привязать world ко всем актёрам (для отбрасывания)
+      for (const a of this.world.actors) a.world = this.world;
+    } else {
+      this.world = new World(STARTER_MAP);
+      this.ui.setWorld(this.world);
+      this.combat.world = this.world;
+      this.dm.world = this.world;
+
+      // Герой
+      this.hero = createHero(this.heroClass, 10, 12);
+      this.hero.ap = 3;
+      this.hero.godMode = this.godMode; // сохранить бог-режим после перезапуска
+      this.world.addActor(this.hero);
+
+      // Враги
+      const spawns = [
+        ['goblin', 2, 3], ['goblin', 5, 3], ['archer', 16, 3],
+        ['slime', 7, 9], ['brute', 16, 10], ['mage_foe', 14, 6],
+      ];
+      for (const [tpl, x, y] of spawns) {
+        if (this.world.canWalk(x, y) && !this.world.actorAt(x, y)) {
+          const c = createCreature(tpl, x, y);
+          c.world = this.world;
+          this.world.addActor(c);
+        }
+      }
+      // Привязать world ко всем актёрам (для отбрасывания)
+      for (const a of this.world.actors) a.world = this.world;
+    }
     this.combat.turn = 0;
     this.combat.over = false;
     this._beginGame(false);
+  }
+
+  /** Открыть редактор карты; «Играть» стартует партию на нарисованной карте. */
+  openMapEditor() {
+    openMapEditor({
+      onStart: (mapData) => {
+        try { localStorage.setItem('divos_custom_map_used', '1'); } catch { /* приватный режим */ }
+        this.startGame(mapData);
+      },
+    });
   }
 
   // Продолжить: мир/героя/врагов уже востановил loadGame().
@@ -327,6 +371,7 @@ class Game {
     document.getElementById('btnRestart').onclick = () => location.reload();
     document.getElementById('btnHelp').onclick = () => this.showHelp();
     document.getElementById('btnAudio').onclick = () => this.showAudioSettings();
+    document.getElementById('btnMap').onclick = () => this.openMapEditor();
     document.getElementById('btnGod').onclick = () => this.toggleGodMode();
     document.getElementById('btnModel').onclick = () => this.showModelSelect();
     document.getElementById('btnFull').onclick = () => this.toggleFullscreen();

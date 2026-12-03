@@ -31,8 +31,9 @@ export function footLift(t) {
 
 export class World {
   constructor(map) {
-    this.w = MAP_W;
-    this.h = MAP_H;
+    // Размер — из карты (редактор умеет другие размеры); MAP_W/H — дефолт.
+    this.w = (Array.isArray(map) && map[0]?.length) || MAP_W;
+    this.h = (Array.isArray(map) && map.length) || MAP_H;
     this.tiles = []; // [y][x] -> { id, x, y, field, hp, destroyed, elevation }
     this.actors = [];
     this.effects = []; // визуальные эффекты (взрывы, удары)

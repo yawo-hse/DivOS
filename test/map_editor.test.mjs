@@ -1,6 +1,9 @@
 // Тесты редактора карты (mapEditor.js).
 // Проверяет: создание, set/get тайлов, resize, спавны, сериализация.
-import { MapData, mapFromString, TILE_CHARS, ENEMY_TEMPLATES } from '../js/mapEditor.js';
+import {
+  MapData, mapFromString, TILE_CHARS, ENEMY_TEMPLATES, validateMap, buildWorldFromMap,
+} from '../js/mapEditor.js';
+import { createHero } from '../js/actors.js';
 
 let ok = 0, bad = 0;
 function expect(cond, msg) {
@@ -87,6 +90,56 @@ expect(rows[0] === '########', 'toMapRows: первая строка');
 // 11. Все шаблоны врагов валидны.
 for (const tpl of ENEMY_TEMPLATES) {
   expect(map3.addEnemySpawn(tpl, 4, 4), `addEnemySpawn ${tpl} должен пройти`);
+}
+
+// 12. validateMap: ошибки и успех.
+{
+  const m1 = new MapData(12, 10); // нет спавнов
+  const v1 = validateMap(m1);
+  expect(!v1.ok, 'validateMap: карта без спавнов невалидна');
+  expect(v1.errors.length >= 2, 'validateMap: две ошибки (герой, враги)');
+
+  const m2 = new MapData(12, 10);
+  expect(m2.setHeroSpawn(2, 2), 'setHeroSpawn (2,2)');
+  expect(m2.addEnemySpawn('goblin', 5, 5), 'addEnemySpawn (5,5)');
+  const v2 = validateMap(m2);
+  expect(v2.ok, 'validateMap: карта с корректными спавнами валидна: ' + JSON.stringify(v2.errors));
+
+  // Спавн на стене
+  m2.setHeroSpawn(1, 1); // (1,1) — рамка-камень? нет: рамка 0 и w-1; (1,1) — пол.
+  const m3 = new MapData(12, 10);
+  m3.setTile(3, 3, '#');
+  m3.setHeroSpawn(3, 3);
+  m3.addEnemySpawn('goblin', 5, 5);
+  const v3 = validateMap(m3);
+  expect(!v3.ok && v3.errors.some((e) => e.includes('Герой')), 'validateMap: герой на стене — ошибка');
+}
+
+// 13. buildWorldFromMap: мир собирается, актёры на местах.
+{
+  const m = new MapData(14, 12);
+  m.setHeroSpawn(2, 2);
+  m.addEnemySpawn('goblin', 5, 5);
+  m.addEnemySpawn('brute', 8, 6);
+  const { world, hero, enemies } = buildWorldFromMap(m, 'mage', createHero);
+  expect(world.w === 14 && world.h === 12, 'buildWorldFromMap: размер мира из карты');
+  expect(hero != null && hero.x === 2 && hero.y === 2 && hero.isPlayer, 'buildWorldFromMap: герой на спавне');
+  expect(enemies.length === 2, 'buildWorldFromMap: два врага');
+  expect(world.actorAt(5, 5)?.template === 'goblin', 'buildWorldFromMap: гоблин в (5,5)');
+  expect(world.actorAt(8, 6)?.template === 'brute', 'buildWorldFromMap: дикарь в (8,6)');
+  for (const a of world.actors) {
+    expect(a.world === world, 'buildWorldFromMap: world привязан ко всем актёрам');
+  }
+}
+
+// 14. buildWorldFromMap: враг на стене пропускается (валидация не вызывалась).
+{
+  const m = new MapData(14, 12);
+  m.setTile(5, 5, '#');
+  m.setHeroSpawn(2, 2);
+  m.addEnemySpawn('goblin', 5, 5);
+  const { enemies } = buildWorldFromMap(m, 'warrior', createHero);
+  expect(enemies.length === 0, 'buildWorldFromMap: спавн на стене пропущен');
 }
 
 if (bad === 0) {
