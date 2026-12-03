@@ -8,149 +8,55 @@ import { BoardView } from './view3d.js';
 
 export class UI {
   constructor(canvas, els, callbacks) {
-    this.canvas = canvas;
-    this.els = els;
-    this.cb = callbacks;
+    this.canvas = canvas; this.els = els; this.cb = callbacks;
     this.view = new BoardView(canvas);
-
-    this.zoom = 1;
-    this.rot = 0;
-    this.camMode = 'tactical';
-    this.camX = 0;
-    this.camY = 0;
+    this.zoom = 1; this.rot = 0; this.camMode = 'tactical';
+    this.camX = 0; this.camY = 0;
     this.dpr = Math.min((globalThis.window && window.devicePixelRatio) || 1, 2);
-    this.w = canvas?.clientWidth || 800;
-    this.h = canvas?.clientHeight || 600;
-
-    this.hover = null;
-    this.targeting = null;
-    this.moveTiles = [];
-    this.spellTiles = [];
-    this.aoeTiles = [];
-    this.effects = [];
-    this.floats = [];
-    this.comboFlash = [];
-    this._floatSeq = 0;
-    this.time = 0;
+    this.w = canvas?.clientWidth || 800; this.h = canvas?.clientHeight || 600;
+    this.hover = null; this.targeting = null;
+    this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
+    this.effects = []; this.floats = []; this.comboFlash = [];
+    this._floatSeq = 0; this.time = 0;
     this.lastMouse = { x: 0, y: 0 };
-    this.running = false;
-    this.dragging = false;
-    this.dragMode = null;
-    this._panStart = null;
-    this._keys = new Set();
+    this.running = false; this.dragging = false; this.dragMode = null;
+    this._panStart = null; this._keys = new Set();
   }
 
-  resize() {
-    const w = this.canvas?.clientWidth || 1088;
-    const h = this.canvas?.clientHeight || 720;
-    this.w = w;
-    this.h = h;
-    this.view.resize(w, h, this.dpr);
-  }
+  resize() { const w = this.canvas?.clientWidth || 1088; const h = this.canvas?.clientHeight || 720; this.w = w; this.h = h; this.view.resize(w, h, this.dpr); }
+  setWorld(world) { this.world = world; this.view.setWorld(world); }
+  computeOffset() { this.view.syncCamera(); }
 
-  setWorld(world) {
-    this.world = world;
-    this.view.setWorld(world);
-  }
-
-  computeOffset() {
-    this.view.syncCamera();
-  }
-
-  syncCamera() {
-    // rot/zoom — view является источником истины, ui лишь зеркалит через
-    // _pullCamera(). Переписывать view.rot/view.zoom здесь нельзя: если
-    // ui.rot/ui.zoom устареют, это «сбросит» ориентацию камеры. Поэтому
-    // пишем только mode/follow и пересчитаем позицию.
-    this.view.mode = this.camMode;
-    this.view.follow = this.cb.getPlayer?.() || this.view.follow;
-    this.view.syncCamera();
-  }
-
-  setCamMode(mode) {
-    this.camMode = mode === 'first' || mode === 'third' ? mode : 'tactical';
-    this.view.follow = this.cb.getPlayer?.() || this.view.follow;
-    this.view.setMode(this.camMode);
-    this._syncCamChrome();
-  }
-
-  cycleCamMode() {
-    const order = ['tactical', 'third', 'first'];
-    const i = order.indexOf(this.camMode);
-    this.setCamMode(order[(i + 1) % order.length]);
-  }
+  syncCamera() { this.view.mode = this.camMode; this.view.follow = this.cb.getPlayer?.() || this.view.follow; this.view.syncCamera(); }
+  setCamMode(mode) { this.camMode = mode === 'first' || mode === 'third' ? mode : 'tactical'; this.view.follow = this.cb.getPlayer?.() || this.view.follow; this.view.setMode(this.camMode); this._syncCamChrome(); }
+  cycleCamMode() { const order = ['tactical', 'third', 'first']; const i = order.indexOf(this.camMode); this.setCamMode(order[(i + 1) % order.length]); }
 
   _syncCamChrome() {
     if (typeof document === 'undefined') return;
-    const text = {
-      tactical: 'Тактика: правая кнопка — облёт · Shift+правая и WASD — сдвиг · колесо — зум · Q/E — на 90° · V — вид',
-      third: 'От третьего лица: мышь и WASD — взгляд · колесо — дистанция · Q/E — на 90° · клик — ход · V — вид',
-      first: 'От первого лица: мышь и WASD — взгляд · колесо — угол обзора · клик — ход · V — вид',
-    }[this.camMode];
+    const text = { tactical: 'Тактика: правая кнопка — облёт · Shift+правая и WASD — сдвиг · колесо — зум · Q/E — на 90° · V — вид', third: 'От третьего лица: мышь и WASD — взгляд · колесо — дистанция · Q/E — на 90° · клик — ход · V — вид', first: 'От первого лица: мышь и WASD — взгляд · колесо — угол обзора · клик — ход · V — вид' }[this.camMode];
     const label = { tactical: 'Тактика', third: '3-е лицо', first: '1-е лицо' }[this.camMode];
-    const hint = document.getElementById('camHintText');
-    if (hint) hint.textContent = text;
-    const btn = document.getElementById('btnCamMode');
-    if (btn) btn.textContent = label;
-    const cross = document.getElementById('crosshair');
-    if (cross) cross.hidden = this.camMode === 'tactical';
+    const hint = document.getElementById('camHintText'); if (hint) hint.textContent = text;
+    const btn = document.getElementById('btnCamMode'); if (btn) btn.textContent = label;
+    const cross = document.getElementById('crosshair'); if (cross) cross.hidden = this.camMode === 'tactical';
   }
 
-  panBy(dx, dy) {
-    this.syncCamera();
-    this.view.panBy(dx, dy);
-    this._pullCamera();
-  }
+  panBy(dx, dy) { this.syncCamera(); this.view.panBy(dx, dy); this._pullCamera(); }
+  zoomBy(factor, sx, sy) { this.syncCamera(); this.view.zoomBy(factor, sx, sy); this._pullCamera(); }
+  orbitBy(dx, dy) { this.view.orbitBy(dx, dy); this._pullCamera(); }
+  rotateBy(dir) { this.syncCamera(); this.view.rotateSteps(dir < 0 ? -1 : 1); this._pullCamera(); this.refresh(); }
+  resetCamera() { this.view.reset(); this._pullCamera(); this.refresh(); }
+  clampCamera() { this.view.zoom = this.zoom; this.view.clampTarget(); this.view.syncCamera(); this._pullCamera(); }
+  _pullCamera() { this.zoom = this.view.zoom; this.rot = this.view.rot; }
+  baseGridToScreen(x, y, z = 0) { this.syncCamera(); return this.view.project(x, y, z); }
+  gridToScreen(x, y, z = 0) { return this.baseGridToScreen(x, y, z); }
 
-  zoomBy(factor, sx, sy) {
-    this.syncCamera();
-    this.view.zoomBy(factor, sx, sy);
-    this._pullCamera();
-  }
-
-  orbitBy(dx, dy) {
-    this.view.orbitBy(dx, dy);
-    this._pullCamera();
-  }
-
-  rotateBy(dir) {
-    this.syncCamera();
-    this.view.rotateSteps(dir < 0 ? -1 : 1);
-    this._pullCamera();
-    this.refresh();
-  }
-
-  resetCamera() {
-    this.view.reset();
-    this._pullCamera();
-    this.refresh();
-  }
-
-  clampCamera() {
-    this.view.zoom = this.zoom;
-    this.view.clampTarget();
-    this.view.syncCamera();
-    this._pullCamera();
-  }
-
-  _pullCamera() {
-    this.zoom = this.view.zoom;
-    this.rot = this.view.rot;
-  }
-
-  baseGridToScreen(x, y, z = 0) {
-    this.syncCamera();
-    return this.view.project(x, y, z);
-  }
-
-  gridToScreen(x, y, z = 0) {
-    return this.baseGridToScreen(x, y, z);
-  }
-
+  // Клетка под курсором + ДРОБНАЯ точка поля (fx, fy, в клетках, м).
+  // Уровень 2: клик и подсветка прицела работают с точкой, а не только клеткой.
   screenToGrid(sx, sy) {
     this.syncCamera();
     const guess = this.view.pick(sx, sy) || { x: 0, y: 0 };
-    if (!this.world) return guess;
+    const pt = this.view.pickPoint?.(sx, sy);
+    if (!this.world) return { x: guess.x, y: guess.y, fx: pt?.fx ?? guess.x, fy: pt?.fy ?? guess.y };
     let best = { x: guess.x, y: guess.y, d: Infinity };
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -161,19 +67,18 @@ export class UI {
         if (d < best.d) best = { x: nx, y: ny, d };
       }
     }
-    return best;
+    let fx = pt?.fx ?? best.x;
+    let fy = pt?.fy ?? best.y;
+    fx = Math.max(best.x - 1, Math.min(best.x + 1, fx));
+    fy = Math.max(best.y - 1, Math.min(best.y + 1, fy));
+    return { x: best.x, y: best.y, fx, fy };
   }
 
   highlightMove(actor) {
-    this.moveTiles = [];
-    this.spellTiles = [];
-    this.aoeTiles = [];
+    this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
     if (!actor || !this.world) return;
-    // Чужой ход, конец действий или стан: зелёную зону шага и прыжка не рисуем.
     if (this.cb.canMove && !this.cb.canMove(actor)) return;
-    this.moveTiles = this.world.reachable(actor.x, actor.y, actor.movePerAp)
-      .map((c) => this.world.get(c.x, c.y))
-      .filter(Boolean);
+    this.moveTiles = this.world.reachable(actor.x, actor.y, actor.movePerAp).map((c) => this.world.get(c.x, c.y)).filter(Boolean);
     for (let y = 0; y < this.world.h; y++) {
       for (let x = 0; x < this.world.w; x++) {
         const d = Math.max(Math.abs(x - actor.x), Math.abs(y - actor.y));
@@ -185,137 +90,73 @@ export class UI {
     }
   }
 
+  // Якорная клетка актёра (уровень 2): JS-ядро держит x/y — клетки,
+  // Blazor-тени — дробные координаты покоя + целые cellX/cellY.
+  anchorOf(actor) { if (!actor) return { x: 0, y: 0 }; return { x: actor.cellX ?? actor.x, y: actor.cellY ?? actor.y }; }
+
   setTargeting(spell) {
-    this.targeting = spell;
-    this.moveTiles = [];
-    this.spellTiles = [];
-    this.aoeTiles = [];
+    this.targeting = spell; this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
     const actor = this.cb.getPlayer();
     if (!spell || !actor) { this.refresh(); return; }
     const range = spell.range ?? 4;
+    const anc = this.anchorOf(actor);
     for (let y = 0; y < this.world.h; y++) {
       for (let x = 0; x < this.world.w; x++) {
         const t = this.world.get(x, y);
         if (!t) continue;
-        const d = Math.max(Math.abs(x - actor.x), Math.abs(y - actor.y));
+        const d = Math.max(Math.abs(x - anc.x), Math.abs(y - anc.y));
         if (d === 0 && spell.shape !== 'self') continue;
         if (d > range) continue;
         if (spell.shape === 'self') { if (d === 0) this.spellTiles.push(t); continue; }
         if (spell.shape === 'point' || spell.shape === 'zone') { this.spellTiles.push(t); continue; }
-        if (spell.shape === 'line') {
-          if (this.inLine(actor, t, spell.length ?? 99)) this.spellTiles.push(t);
-        } else if (spell.shape === 'cone') {
-          const ang = this.angleBetween(actor, t);
-          if (Math.abs(ang) <= (spell.angle ?? 90) / 2) this.spellTiles.push(t);
-        }
+        if (spell.shape === 'line') { if (this.inLine(actor, t, spell.length ?? 99)) this.spellTiles.push(t); }
+        else if (spell.shape === 'cone') { const ang = this.angleBetween(actor, t); if (Math.abs(ang) <= (spell.angle ?? 90) / 2) this.spellTiles.push(t); }
       }
     }
     this.refresh();
   }
 
-  inLine(a, t, maxLen) {
-    const tiles = this.world.lineTiles(a.x, a.y, t.x, t.y);
-    return tiles.length <= maxLen + 1 && tiles.some((x) => x.x === t.x && x.y === t.y);
-  }
+  inLine(a, t, maxLen) { const anc = this.anchorOf(a); const tiles = this.world.lineTiles(anc.x, anc.y, t.x, t.y); return tiles.length <= maxLen + 1 && tiles.some((x) => x.x === t.x && x.y === t.y); }
+  angleBetween(a, t) { const anc = this.anchorOf(a); const dx = t.x - anc.x, dy = t.y - anc.y; let deg = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360; if (deg > 180) deg -= 360; return deg; }
 
-  angleBetween(a, t) {
-    const dx = t.x - a.x, dy = t.y - a.y;
-    let deg = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
-    if (deg > 180) deg -= 360;
-    return deg;
-  }
+  refresh() { const actor = this.cb.getPlayer?.(); if (!this.targeting && actor) this.highlightMove(actor); if (actor) this.renderSpells(actor); }
+  clearTargeting() { this.targeting = null; this.spellTiles = []; this.refresh(); }
 
-  refresh() {
-    const actor = this.cb.getPlayer?.();
-    if (!this.targeting && actor) this.highlightMove(actor);
-    if (actor) this.renderSpells(actor);
-  }
-
-  clearTargeting() {
-    this.targeting = null;
-    this.spellTiles = [];
-    this.refresh();
-  }
-
-  floatDamage(actor, dmg, el) {
-    this.floats.push({
-      id: ++this._floatSeq,
-      x: actor.x, y: actor.y, rise: 0.15,
-      text: String(dmg), el: el || 'physical', life: 1,
-    });
-  }
-
-  flashActor(actor, el) {
-    this.effects.push({ kind: 'flash', actor, x: actor.x, y: actor.y, el: el || 'physical', life: 1 });
-  }
-
-  flashStatus(actor, status) {
-    this.effects.push({ kind: 'status', actor, x: actor.x, y: actor.y, el: status, life: 1 });
-  }
-
-  flashCombo(x, y, color) {
-    this.comboFlash.push({ x, y, color, life: 1 });
-    this.effects.push({ kind: 'boom', x, y, color, life: 1 });
-  }
-
-  // Снаряд. x/y могут быть дробными. hold: true — не гасить, пока летит
-  // (см. docs/game-logic.md). Без hold вспышка живёт меньше секунды.
-  shot(x, y, color, z = 0.55) {
-    this.effects.push({ kind: 'shot', x, y, z, color, life: 1 });
-  }
+  floatDamage(actor, dmg, el) { this.floats.push({ id: ++this._floatSeq, x: actor.x, y: actor.y, rise: 0.15, text: String(dmg), el: el || 'physical', life: 1 }); }
+  flashActor(actor, el) { this.effects.push({ kind: 'flash', actor, x: actor.x, y: actor.y, el: el || 'physical', life: 1 }); }
+  flashStatus(actor, status) { this.effects.push({ kind: 'status', actor, x: actor.x, y: actor.y, el: status, life: 1 }); }
+  flashCombo(x, y, color) { this.comboFlash.push({ x, y, color, life: 1 }); this.effects.push({ kind: 'boom', x, y, color, life: 1 }); }
+  shot(x, y, color, z = 0.55) { this.effects.push({ kind: 'shot', x, y, z, color, life: 1 }); }
 
   castEffect(actor, spell, tx, ty) {
     if (spell.delivery === 'projectile') return;
     const el = spell.element;
     const color = ELEMENTS[el]?.color || '#fff';
-    if (spell.shape === 'line') {
-      this.effects.push({ kind: 'beam', x: actor.x, y: actor.y, tx, ty, color, life: 1, el });
-    } else {
-      this.effects.push({
-        kind: 'burst', x: tx, y: ty, color, life: 1,
-        radius: spell.shape === 'zone' ? (spell.radius ?? 2) : 1, el,
-      });
-    }
+    if (spell.shape === 'line') { this.effects.push({ kind: 'beam', x: actor.x, y: actor.y, tx, ty, color, life: 1, el }); }
+    else { this.effects.push({ kind: 'burst', x: tx, y: ty, color, life: 1, radius: spell.shape === 'zone' ? (spell.radius ?? 2) : 1, el }); }
   }
 
-  onActorDeath(a) {
-    this.effects.push({ kind: 'death', x: a.x, y: a.y, color: a.color, life: 1 });
-  }
+  onActorDeath(a) { this.effects.push({ kind: 'death', x: a.x, y: a.y, color: a.color, life: 1 }); }
 
   start() {
     if (this.running) return;
     this.running = true;
     const loop = () => {
       if (!this.running) return;
-      try {
-        this.update(1 / 60);
-        this.render();
-      } catch (err) {
-        // Один битый кадр слэма не должен убивать requestAnimationFrame:
-        // иначе камера ещё кликается, а поле замирает.
-        console.error(err);
-      }
+      try { this.update(1 / 60); this.render(); } catch (err) { console.error(err); }
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
   }
 
   update(dt) {
-    this._frameDt = dt;
-    this.time += dt;
+    this._frameDt = dt; this.time += dt;
     if (this._keys.size && this.world) {
       let dx = 0, dy = 0;
-      const KEY_DIR = {
-        KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0],
-        ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
-      };
-      for (const k of this._keys) {
-        const [kx, ky] = KEY_DIR[k] || [0, 0];
-        dx += kx; dy += ky;
-      }
+      const KEY_DIR = { KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+      for (const k of this._keys) { const [kx, ky] = KEY_DIR[k] || [0, 0]; dx += kx; dy += ky; }
       if (dx || dy) this.panBy(dx * this._panSpeed * dt, dy * this._panSpeed * dt);
     }
-    // Затухание анимаций атаки/урона/слэма (view3d читает anim.act / anim.hurt / anim.slam).
     for (const a of this.world?.allActors?.() || []) {
       if (!a.anim) continue;
       if (a.anim.act > 0) a.anim.act = Math.max(0, a.anim.act - dt * 3.5);
@@ -336,37 +177,23 @@ export class UI {
     this.syncCamera();
     const hoverTile = this.hover && this.world.get(this.hover.x, this.hover.y);
     this.view.sync({
-      time: this.time,
-      dt: this._frameDt || 0.016,
-      weather: this.world.weather || 'clear',
-      moveTiles: this.moveTiles,
-      spellTiles: this.spellTiles,
-      aoeTiles: this.aoeTiles,
-      aimColor: this.targeting ? this.targetingColor() : '#ffffff',
-      hover: this.hover,
-      actors: this.world.allActors?.() || [],
-      effects: this.effects,
-      floats: this.floats,
-      comboFlash: this.comboFlash,
-      flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),
+      time: this.time, dt: this._frameDt || 0.016, weather: this.world.weather || 'clear',
+      moveTiles: this.moveTiles, spellTiles: this.spellTiles, aoeTiles: this.aoeTiles,
+      aimColor: this.targeting ? this.targetingColor() : '#ffffff', hover: this.hover,
+      actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
+      comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),
       label: hoverTile ? this.cellLabel(hoverTile) : '',
     });
   }
 
-  // Совместимость со старым вызовом: поля обновляются в render/sync.
   drawFields() {
     if (!this.world) return;
     if (this.view.world !== this.world) this.view.setWorld(this.world);
     this.view._rebuildSlabs();
-    for (let y = 0; y < this.world.h; y++) {
-      for (let x = 0; x < this.world.w; x++) this.view._ensureTile(x, y, false);
-    }
+    for (let y = 0; y < this.world.h; y++) for (let x = 0; x < this.world.w; x++) this.view._ensureTile(x, y, false);
   }
 
-  targetingColor() {
-    const el = this.targeting?.element;
-    return ELEMENTS[el]?.glow || '#ffffff';
-  }
+  targetingColor() { const el = this.targeting?.element; return ELEMENTS[el]?.glow || '#ffffff'; }
 
   cellLabel(t) {
     const parts = [];
@@ -384,8 +211,7 @@ export class UI {
 
   renderWeather(world) {
     if (typeof document === 'undefined' || !world) return;
-    const el = document.getElementById('weatherBadge');
-    if (!el) return;
+    const el = document.getElementById('weatherBadge'); if (!el) return;
     const cur = WEATHER[world.weather] || WEATHER.clear;
     const next = WEATHER[world.nextWeather] || WEATHER.clear;
     const wind = world.wind ? `${world.wind.arrow}` : '→';
@@ -398,27 +224,23 @@ export class UI {
     const spell = this.targeting;
     const actor = this.cb.getPlayer?.();
     if (!spell || !actor || !this.hover || !this.world) return;
-    const d = Math.max(Math.abs(this.hover.x - actor.x), Math.abs(this.hover.y - actor.y));
+    const anc = this.anchorOf(actor);
+    const d = Math.max(Math.abs(this.hover.x - anc.x), Math.abs(this.hover.y - anc.y));
     if (d > (spell.range ?? 99)) return;
     if (d === 0 && spell.shape !== 'self') return;
-    this.aoeTiles = this.cb.previewTiles?.(this.hover.x, this.hover.y) || [];
+    // Уровень 2: прицел — в точку внутри клетки, не только в центр.
+    this.aoeTiles = this.cb.previewTiles?.(this.hover.x, this.hover.y, this.hover.fx, this.hover.fy) || [];
   }
 
   bind() {
-    const rectOf = (e) => {
-      const r = this.canvas.getBoundingClientRect();
-      return { x: e.clientX - r.left, y: e.clientY - r.top };
-    };
+    const rectOf = (e) => { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     this.canvas.addEventListener('mousemove', (e) => {
       const { x: sx, y: sy } = rectOf(e);
       this.lastMouse = { x: sx, y: sy };
       if (this.dragging && this._panStart) {
-        const dx = sx - this._panStart.x;
-        const dy = sy - this._panStart.y;
-        if (this.dragMode === 'pan') this.panBy(dx, dy);
-        else this.orbitBy(dx, dy);
-        this._panStart = { x: sx, y: sy };
-        return;
+        const dx = sx - this._panStart.x; const dy = sy - this._panStart.y;
+        if (this.dragMode === 'pan') this.panBy(dx, dy); else this.orbitBy(dx, dy);
+        this._panStart = { x: sx, y: sy }; return;
       }
       const g = this.screenToGrid(sx, sy);
       this.hover = this.world?.get(g.x, g.y) ? g : null;
@@ -435,9 +257,7 @@ export class UI {
     });
     window.addEventListener('mouseup', (e) => {
       if (e.button !== 2 && e.button !== 1) return;
-      this.dragging = false;
-      this._panStart = null;
-      this.dragMode = null;
+      this.dragging = false; this._panStart = null; this.dragMode = null;
       if (this.canvas) this.canvas.style.cursor = '';
     });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -445,7 +265,8 @@ export class UI {
       if (e.button !== 0) return;
       const { x, y } = rectOf(e);
       const g = this.screenToGrid(x, y);
-      if (g) this.cb.onClick(g.x, g.y);
+      // Уровень 2: клик несёт и точку внутри клетки (fx, fy).
+      if (g) this.cb.onClick(g.x, g.y, g.fx, g.fy);
     });
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -454,111 +275,44 @@ export class UI {
       this.zoomBy(factor, sx, sy);
     }, { passive: false });
     const isText = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
-    // WASD и стрелки — по физическим клавишам (e.code), чтобы работали
-    // независимо от раскладки. Q/E/V/R — тоже по e.code.
-    const PAN_KEYS = {
-      KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0],
-      ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
-    };
+    const PAN_KEYS = { KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
     this._panSpeed = 220;
     window.addEventListener('keydown', (e) => {
       if (isText(document.activeElement)) return;
-      if (PAN_KEYS[e.code]) {
-        e.preventDefault();
-        this._keys.add(e.code);
-      } else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) {
-        e.preventDefault();
-        this.rotateBy(e.code === 'KeyE' ? 1 : -1);
-      } else if (!e.repeat && e.code === 'KeyV') {
-        e.preventDefault();
-        this.cycleCamMode();
-      } else if (e.code === 'KeyR') {
-        this.resetCamera();
-      }
+      if (PAN_KEYS[e.code]) { e.preventDefault(); this._keys.add(e.code); }
+      else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) { e.preventDefault(); this.rotateBy(e.code === 'KeyE' ? 1 : -1); }
+      else if (!e.repeat && e.code === 'KeyV') { e.preventDefault(); this.cycleCamMode(); }
+      else if (e.code === 'KeyR') { this.resetCamera(); }
     });
     document.getElementById('btnRotL')?.addEventListener('click', () => this.rotateBy(-1));
     document.getElementById('btnRotR')?.addEventListener('click', () => this.rotateBy(1));
     document.getElementById('btnCamMode')?.addEventListener('click', () => this.cycleCamMode());
-    window.addEventListener('keyup', (e) => {
-      this._keys.delete(e.code);
-    });
+    window.addEventListener('keyup', (e) => { this._keys.delete(e.code); });
     window.addEventListener('resize', () => { this.resize(); });
   }
 
-  toast(msg) {
-    const el = this.els.toast;
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.add('show');
-    clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
-  }
-
-  renderLog() {
-    const el = this.els.log;
-    if (!el) return;
-    const items = this.cb.getLog().slice(-40).reverse();
-    el.innerHTML = items.map((l) => `<div class="log-line log-${l.kind}">${this.esc(l.text)}</div>`).join('');
-  }
+  toast(msg) { const el = this.els.toast; if (!el) return; el.textContent = msg; el.classList.add('show'); clearTimeout(this._toastTimer); this._toastTimer = setTimeout(() => el.classList.remove('show'), 1800); }
+  renderLog() { const el = this.els.log; if (!el) return; const items = this.cb.getLog().slice(-40).reverse(); el.innerHTML = items.map((l) => `<div class="log-line log-${l.kind}">${this.esc(l.text)}</div>`).join(''); }
 
   renderHero(hero) {
-    const el = this.els.hero;
-    if (!el || !hero) return;
+    const el = this.els.hero; if (!el || !hero) return;
     const cls = this.cb.getClassName();
-    el.innerHTML = `
-      <div class="hero-name">${this.esc(hero.name)} <span class="lv">Lv ${hero.level}</span>${hero.godMode ? ' <span class="god-badge">⚚ Бог</span>' : ''}</div>
-      <div class="bar"><div class="bar-fill hp" style="width:${(hero.hp / hero.maxHp) * 100}%">${hero.hp}/${hero.maxHp}</div></div>
-      <div class="bar"><div class="bar-fill mp" style="width:${hero.maxMp ? (hero.mp / hero.maxMp) * 100 : 0}%">${hero.mp}/${hero.maxMp}</div></div>
-      <div class="bar"><div class="bar-fill xp" style="width:${(hero.xp / hero.xpToNext()) * 100}%">Опыт ${hero.xp}/${hero.xpToNext()}</div></div>
-      <div class="stats">
-        <span>Сила ${hero.str}</span><span>Ловк ${hero.dex}</span><span>Инт ${hero.int}</span>
-        <span>Броня ${hero.armor}</span>
-      </div>
-      <div class="ap">Действия: ${hero.ap}/3</div>
-      <div class="class-tag">${this.esc(cls)}</div>
-    `;
+    el.innerHTML = `<div class="hero-name">${this.esc(hero.name)} <span class="lv">Lv ${hero.level}</span>${hero.godMode ? ' <span class="god-badge">∞ Бог</span>' : ''}</div><div class="bar"><div class="bar-fill hp" style="width:${(hero.hp / hero.maxHp) * 100}%">${hero.hp}/${hero.maxHp}</div></div><div class="bar"><div class="bar-fill mp" style="width:${hero.maxMp ? (hero.mp / hero.maxMp) * 100 : 0}%">${hero.mp}/${hero.maxMp}</div></div><div class="bar"><div class="bar-fill xp" style="width:${(hero.xp / hero.xpToNext()) * 100}%">Опыт ${hero.xp}/${hero.xpToNext()}</div></div><div class="stats"><span>Сила ${hero.str}</span><span>Ловк ${hero.dex}</span><span>Инт ${hero.int}</span><span>Броня ${hero.armor}</span></div><div class="ap">Действия: ${hero.ap}/3</div><div class="class-tag">${this.esc(cls)}</div>`;
   }
 
   renderSpells(hero) {
-    const el = this.els.spells;
-    if (!el || !hero) return;
+    const el = this.els.spells; if (!el || !hero) return;
     const items = hero.spells.map((id) => {
       const s = this.cb.getSpell(id);
       const active = this.cb.getSelectedSpell() === id;
       const dis = hero.mp < s.mp;
-      return `<button class="spell ${active ? 'active' : ''} ${dis ? 'dis' : ''}" data-spell="${id}" title="${this.esc(s.desc)}">
-        <span class="spell-dot" style="background:${this.cb.elementColor(s.element)}"></span>
-        <span class="spell-name">${this.esc(s.name)}</span>
-        <span class="spell-cost">${s.ap}АП/${s.mp}М</span>
-      </button>`;
+      return `<button class="spell ${active ? 'active' : ''} ${dis ? 'dis' : ''}" data-spell="${id}" title="${this.esc(s.desc)}"><span class="spell-dot" style="background:${this.cb.elementColor(s.element)}"></span><span class="spell-name">${this.esc(s.name)}</span><span class="spell-cost">${s.ap}АП/${s.mp}М</span></button>`;
     }).join('');
     el.innerHTML = items || '<div class="empty">Нет заклинаний</div>';
-    el.querySelectorAll('button[data-spell]').forEach((b) => {
-      b.addEventListener('click', () => this.cb.onSpell(b.dataset.spell));
-    });
+    el.querySelectorAll('button[data-spell]').forEach((b) => { b.addEventListener('click', () => this.cb.onSpell(b.dataset.spell)); });
   }
 
-  setDMStatus(status) {
-    const el = this.els.dmStatus;
-    if (!el) return;
-    const map = {
-      idle: 'ожидание', thinking: 'думает…', online: 'LLM', offline: 'сценарный', scripted: 'сценарный',
-    };
-    el.textContent = `Мастер: ${map[status] || status}`;
-    el.className = `dm-status ${status}`;
-  }
-
-  addDMMessage(text, source) {
-    const el = this.els.dmChat;
-    if (!el) return;
-    const div = document.createElement('div');
-    div.className = `dm-msg dm-${source}`;
-    div.textContent = text;
-    el.appendChild(div);
-    el.scrollTop = el.scrollHeight;
-  }
-
-  esc(s) {
-    return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  }
+  setDMStatus(status) { const el = this.els.dmStatus; if (!el) return; const map = { idle: 'ожидание', thinking: 'думает…', online: 'LLM', offline: 'сценарный', scripted: 'сценарный' }; el.textContent = `Мастер: ${map[status] || status}`; el.className = `dm-status ${status}`; }
+  addDMMessage(text, source) { const el = this.els.dmChat; if (!el) return; const div = document.createElement('div'); div.className = `dm-msg dm-${source}`; div.textContent = text; el.appendChild(div); el.scrollTop = el.scrollHeight; }
+  esc(s) { return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
 }
