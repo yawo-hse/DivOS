@@ -1,0 +1,201 @@
+// =============================================================
+// DivOS.Web — DTO для моста C# → JS. Только данные для рендера:
+// клетки, актёры, события, панели. Логики тут нет.
+// =============================================================
+
+namespace DivOS.Web
+{
+
+public class TileMetaDto
+{
+    public int Id { get; set; }
+    public string Name { get; set; }
+    public string Color { get; set; }
+    public bool Solid { get; set; }
+    public double TopM { get; set; }
+    public double? StandM { get; set; }
+    public bool Jumpable { get; set; }
+    public bool Destructible { get; set; }
+    public bool Flammable { get; set; }
+    public bool Explodes { get; set; }
+    public bool Meltable { get; set; }
+    public string Element { get; set; }
+}
+
+public class FieldDto
+{
+    public string El { get; set; }
+    public int Turns { get; set; }
+    public double Power { get; set; }
+    public bool Obscure { get; set; }
+    public bool FireBoost { get; set; }
+    public bool Slow { get; set; }
+    public string Dot { get; set; }
+    public bool Lava { get; set; }
+}
+
+public class CellDto
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Id { get; set; }
+    public int Hp { get; set; }
+    public bool Destroyed { get; set; }
+    public int Oid { get; set; }
+    public FieldDto Field { get; set; }
+}
+
+public class RagdollDto
+{
+    public int DirX { get; set; }
+    public int DirY { get; set; }
+    public int Remaining { get; set; }
+    public int FromX { get; set; }
+    public int FromY { get; set; }
+    public int ToX { get; set; }
+    public int ToY { get; set; }
+    public int? ObstacleX { get; set; }
+    public int? ObstacleY { get; set; }
+}
+
+public class AnimDto
+{
+    public double Act { get; set; }
+    public double Hurt { get; set; }
+    public double Slam { get; set; }
+    public RagdollDto Ragdoll { get; set; }
+}
+
+public class ActorDto
+{
+    public int Id { get; set; }
+    public string Name { get; set; }
+    public int X { get; set; }
+    public int Y { get; set; }
+    public double Z { get; set; }
+    public int Facing { get; set; }
+    public bool IsPlayer { get; set; }
+    public bool IsAlly { get; set; }
+    public bool IsSummon { get; set; }
+    public string Team { get; set; }
+    public string Template { get; set; }
+    public string Color { get; set; }
+    public int Hp { get; set; }
+    public int MaxHp { get; set; }
+    public int Mp { get; set; }
+    public int MaxMp { get; set; }
+    public int Level { get; set; }
+    public int Xp { get; set; }
+    public int Str { get; set; }
+    public int Dex { get; set; }
+    public int Int { get; set; }
+    public int Armor { get; set; }
+    public int Ap { get; set; }
+    public int MovePerAp { get; set; }
+    public bool GodMode { get; set; }
+    public double HeightM { get; set; }
+    public List<string> Spells { get; set; } = new();
+    public List<string> Statuses { get; set; } = new();
+    public List<double[]> MovePath { get; set; } = new();
+    public int MoveMs { get; set; }
+    public int MoveStamp { get; set; }
+    public AnimDto Anim { get; set; } = new();
+}
+
+public class SpellDto
+{
+    public string Id { get; set; }
+    public string Name { get; set; }
+    public string Desc { get; set; }
+    public string Element { get; set; }
+    public string Shape { get; set; }
+    public string Delivery { get; set; }
+    public int Ap { get; set; }
+    public int Mp { get; set; }
+    public int Range { get; set; }
+    public int Radius { get; set; }
+    public int Length { get; set; }
+    public int Angle { get; set; }
+}
+
+public class ElementDto
+{
+    public string Color { get; set; }
+    public string Glow { get; set; }
+}
+
+public class LogDto
+{
+    public string Text { get; set; }
+    public string Kind { get; set; }
+}
+
+public class TileRefDto
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+}
+
+public class GameStateDto
+{
+    public int Turn { get; set; }
+    public bool CanMove { get; set; }
+    public bool Over { get; set; }
+    public string Outcome { get; set; }
+    public string Weather { get; set; }
+    public string NextWeather { get; set; }
+    public int[] Wind { get; set; }
+    public string HeroClass { get; set; }
+    public int HeroId { get; set; }
+    public string SelectedSpell { get; set; }
+    public string DmStatus { get; set; }
+    public List<CellDto> Cells { get; set; } = new();
+    public List<ActorDto> Actors { get; set; } = new();
+    public List<LogDto> Log { get; set; } = new();
+    public List<TileRefDto> MoveTiles { get; set; } = new();
+    public List<TileRefDto> SpellTiles { get; set; } = new();
+    public Dictionary<string, List<TileRefDto>> ShapePreview { get; set; } = new();
+}
+
+public class MetaDto
+{
+    public string ClassName { get; set; }
+    public Dictionary<string, SpellDto> Spells { get; set; } = new();
+    public Dictionary<string, ElementDto> Elements { get; set; } = new();
+    public Dictionary<int, TileMetaDto> Tiles { get; set; } = new();
+}
+
+// ---- Одноразовые события (мгновенный пуш в JS) ----
+
+public class FxDto
+{
+    public string Kind;   // flash | status | beam | burst | death | boom
+    public int ActorId { get; set; }
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Tx { get; set; }
+    public int Ty { get; set; }
+    public int Radius { get; set; }
+    public string Color { get; set; }
+    public string El { get; set; }
+    public double Life { get; set; } = 1;
+}
+
+public class FloatDto
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public string Text { get; set; }
+    public string El { get; set; }
+    public double Rise { get; set; } = 0.15;
+}
+
+public class ShotDto
+{
+    public int FromX { get; set; }
+    public int FromY { get; set; }
+    public int ToX { get; set; }
+    public int ToY { get; set; }
+    public string Color { get; set; }
+}
+}

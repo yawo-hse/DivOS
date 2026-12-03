@@ -564,6 +564,61 @@ public class Combat
         return new CastResult { TotalDmg = totalDmg, Combo = combo, Slammed = slammed };
     }
 
+    // ---- Прицеливание: клетки в дальности заклинания ----------------
+    // Порт логики ui.setTargeting из js/ui.js: какую зону подсвечивать
+    // при выбранном заклинании. Правила формы — те же, что у ShapeTiles.
+    public List<Cell> SpellRangeTiles(Actor actor, Spell spell)
+    {
+        var result = new List<Cell>();
+        if (actor == null || spell == null || World == null) return result;
+        int range = spell.Range != 0 ? spell.Range : 4;
+        int maxLen = spell.Length != 0 ? spell.Length : 99;
+        for (int y = 0; y < World.H; y++)
+        {
+            for (int x = 0; x < World.W; x++)
+            {
+                var t = World.Get(x, y);
+                if (t == null) continue;
+                int d = Math.Max(Math.Abs(x - actor.X), Math.Abs(y - actor.Y));
+                if (d == 0 && spell.Shape != "self") continue;
+                if (d > range) continue;
+                if (spell.Shape == "self")
+                {
+                    if (d == 0) result.Add(t);
+                    continue;
+                }
+                if (spell.Shape == "point" || spell.Shape == "zone")
+                {
+                    result.Add(t);
+                    continue;
+                }
+                if (spell.Shape == "line")
+                {
+                    if (InLine(actor, t, maxLen)) result.Add(t);
+                }
+                else if (spell.Shape == "cone")
+                {
+                    if (Math.Abs(AngleBetween(actor, t)) <= (spell.Angle != 0 ? spell.Angle : 90) / 2) result.Add(t);
+                }
+            }
+        }
+        return result;
+    }
+
+    bool InLine(Actor a, Cell t, int maxLen)
+    {
+        var tiles = World.LineTiles(a.X, a.Y, t.X, t.Y);
+        return tiles.Count <= maxLen + 1 && tiles.Any(x => x.X == t.X && x.Y == t.Y);
+    }
+
+    double AngleBetween(Actor a, Cell t)
+    {
+        int dx = t.X - a.X, dy = t.Y - a.Y;
+        double deg = (Math.Atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+        if (deg > 180) deg -= 360;
+        return deg;
+    }
+
     public Point StepTowards(Actor actor, Actor target)
     {
         var path = World.FindPath(actor.X, actor.Y, target.X, target.Y);
@@ -598,7 +653,7 @@ public class Combat
         return hasBest ? best : null;
     }
 
-    public Task Wait(int ms) { return Task.Delay(ms); }
+    public virtual Task Wait(int ms) { return Task.Delay(ms); }
 }
 
 public class LogEntry
