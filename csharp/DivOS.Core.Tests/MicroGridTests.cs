@@ -1,0 +1,408 @@
+// ============================================================
+// Тесты микро-сетки 3×3 («невидимая сетка», уровень 2):
+// примитивы, конвертации, квантование точки, расстояния в метрах,
+// микро-позиции актёров, движение и сериализация.
+// ============================================================
+using System;
+using System.Reflection;
+using Xunit;
+using static DivOS.Core.Config;
+using static DivOS.Core.MicroGrid;
+
+namespace DivOS.Core.Tests
+{
+
+public class MicroGridTests
+{
+    static bool Near(double a, double b) => Math.Abs(a - b) < 1e-9;
+
+    // Обнуляет путь анимации: renderPos сразу возвращает позицию покоя.
+    static void AtRest(Actor a)
+    {
+        typeof(Actor).GetField("_movePath", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(a, null);
+    }
+
+    [Fact]
+    public void MicroConstantIs3()
+    {
+        Assert.Equal(3, MICRO);
+        Assert.True(Near(MICRO_STEP_M, 1.0 / 3.0));
+    }
+
+    [Fact]
+    public void ToMicro_IsCellTimes3PlusCenter()
+    {
+        var (mx, my) = ToMicro(2, 3);
+        Assert.Equal(7, mx);
+        Assert.Equal(10, my);
+        var zero = ToMicro(0, 0);
+        Assert.Equal(1, zero.Mx);
+        Assert.Equal(1, zero.My);
+    }
+
+    [Fact]
+    public void MicroAt_ClampsIndices()
+    {
+        var n = MicroAt(5, 5, -4, 9);
+        Assert.Equal(15, n.Mx); // ix=0
+        Assert.Equal(17, n.My); // iy=2
+    }
+
+    [Fact]
+    public void CellOfMicro_Boundaries()
+    {
+        Assert.Equal(2, CellOfMicro(7));
+        Assert.Equal(2, CellOfMicro(8));
+        Assert.Equal(3, CellOfMicro(9));
+        Assert.Equal(-1, CellOfMicro(-1));
+    }
+
+    [Fact]
+    public void InCellIndex_Is0To2()
+    {
+        Assert.Equal(0, InCellIndex(9));
+        Assert.Equal(1, InCellIndex(10));
+        Assert.Equal(2, InCellIndex(11));
+        Assert.Equal(2, InCellIndex(-1));
+    }
+
+    [Fact]
+    public void MicroToBoard_MapsCenterAndEdges()
+    {
+        Assert.True(Near(MicroToBoard(7), 2));
+        Assert.True(Near(MicroToBoard(6), 2 - 1.0 / 3.0));
+        Assert.True(Near(MicroToBoard(8), 2 + 1.0 / 3.0));
+    }
+
+    [Fact]
+    public void Quantize_PointToNodeInsideCell()
+    {
+        var center = QuantizeMicroInCell(5, 5, 5, 5);
+        Assert.Equal((16, 16), center);
+
+        var east = QuantizeMicroInCell(5, 5, 5.4, 5);
+        Assert.Equal(17, east.Mx);
+
+        var west = QuantizeMicroInCell(5, 5, 4.8, 5);
+        Assert.Equal(15, west.Mx);
+
+        // Точка за границей клетки клампится в край клетки.
+        var clamped = QuantizeMicroInCell(5, 5, 6.2, 3.7);
+        Assert.Equal(17, clamped.Mx);
+        Assert.Equal(15, clamped.My);
+    }
+
+    [Fact]
+    public void Quantize_RoundTripNodePointNode()
+    {
+        for (int ix = 0; ix < MICRO; ix++)
+            for (int iy = 0; iy < MICRO; iy++)
+            {
+                var n = MicroAt(4, 4, ix, iy);
+                var back = QuantizeMicroInCell(4, 4, MicroToBoard(n.Mx), MicroToBoard(n.My));
+                Assert.Equal((n.Mx, n.My), back);
+            }
+    }
+
+    [Fact]
+    public void DistMeters_CellCentersAndEdges()
+    {
+        Assert.True(Near(DistMeters(7, 7, 10, 7), 1));                 // соседние клетки = 1 м
+        Assert.True(Near(DistMeters(7, 7, 10, 10), Math.Sqrt(2)));      // диагональ = √2 м
+        Assert.True(Near(DistMeters(8, 8, 9, 8), 1.0 / 3.0));           // крайние узлы = 1/3 м
+        Assert.True(Near(DistMicro(7, 7, 10, 7), 3));                    // микрошаги
+    }
+
+    [Fact]
+    public void DistMeters_MaxInsideCell()
+    {
+        // Противоположные углы одной клетки: 2·√2/3 м
+        Assert.True(Near(DistMeters(9, 9, 11, 11), 2 * Math.Sqrt(2) / 3.0));
+    }
+
+    // ---- Микро-позиции актёров ----
+
+    static (World world, Actor hero) MakeGame()
+    {
+        var world = new World(STARTER_MAP);
+        var hero = world.AddActor(ActorFactory.CreateHero("mage", 10, 12));
+        hero.World = world;
+        return (world, hero);
+    }
+
+    [Fact]
+    public void Actor_SpawnsAtCenterNode()
+    {
+        var (_, hero) = MakeGame();
+        Assert.Equal(10 * MICRO + 1, hero.Mx);
+        Assert.Equal(12 * MICRO + 1, hero.My);
+        Assert.Equal(10, MicroGrid.CellOfMicro(hero.Mx));
+        Assert.Equal(12, MicroGrid.CellOfMicro(hero.My));
+    }
+
+    [Fact]
+    public void Actor_MoveToMicroInsideCell_KeepsAnchor()
+    {
+        var (world, hero) = MakeGame();
+        hero.MoveToMicro(10 * MICRO + 2, 12 * MICRO + 1, world, null); // узел к востоку от центра
+        Assert.Equal(10, hero.X);
+        Assert.Equal(12, hero.Y);
+        Assert.Equal(10 * MICRO + 2, hero.Mx);
+        Assert.Equal(12 * MICRO + 1, hero.My);
+        // renderPos в покое — дробная позиция узла
+        AtRest(hero);
+        var p = hero.RenderPos();
+        Assert.True(Near(p.X, 10 + 1.0 / 3.0));
+        Assert.True(Near(p.Y, 12));
+    }
+
+    [Fact]
+    public void Actor_MoveTo_LandsAtCenterNode()
+    {
+        var (world, hero) = MakeGame();
+        hero.MoveTo(11, 12, world, null);
+        Assert.Equal(11, hero.X);
+        Assert.Equal(12, hero.Y);
+        Assert.Equal(11 * MICRO + 1, hero.Mx);
+        Assert.Equal(12 * MICRO + 1, hero.My);
+        AtRest(hero);
+        var p = hero.RenderPos();
+        Assert.True(Near(p.X, 11));
+        Assert.True(Near(p.Y, 12));
+    }
+
+    [Fact]
+    public void Actor_Serialize_HasMicroPosition()
+    {
+        var (world, hero) = MakeGame();
+        hero.MoveToMicro(11 * MICRO, 12 * MICRO + 2, world, null); // угол клетки
+        var s = hero.Serialize();
+        Assert.Equal(11 * MICRO + 0, s["mx"]);
+        Assert.Equal(12 * MICRO + 2, s["my"]);
+    }
+
+    [Fact]
+    public void Occupancy_ByAnchorCell_StillWorks()
+    {
+        var (world, hero) = MakeGame();
+        var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 13, 12));
+        foe.World = world;
+        hero.MoveToMicro(10 * MICRO + 2, 12 * MICRO + 1, world, null); // сдвиг внутри клетки
+        Assert.Same(foe, world.ActorAt(13, 12));
+        Assert.Same(hero, world.ActorAt(10, 12)); // герой в своей клетке — по якорю
+        // герой сдвинут к востоку, враг в центре: 9−⅓ = 8⅔ м
+        Assert.True(Near(MicroGrid.DistMeters(hero.Mx, hero.My, foe.Mx, foe.My), 3 - 1.0 / 3.0));
+    }
+
+    // ---- Движение в точку: клик → микро-узел ----
+
+    static (World world, Actor hero, Combat combat) MakeCombat()
+    {
+        var world = new World(STARTER_MAP);
+        var hero = world.AddActor(ActorFactory.CreateHero("mage", 10, 12));
+        hero.World = world;
+        var combat = new Combat(world, new NoopUi());
+        return (world, hero, combat);
+    }
+
+    [Fact]
+    public void DoMove_WithPoint_LandsOnNode()
+    {
+        var (_, hero, combat) = MakeCombat();
+        hero.Ap = 3;
+        combat.DoMove(hero, 9, 12, 8.63, 12.4); // клик к СЗ углу клетки (9,12)
+        Assert.Equal(9, hero.X);
+        Assert.Equal(12, hero.Y);
+        Assert.Equal(9 * MICRO + 0, hero.Mx);
+        Assert.Equal(12 * MICRO + 2, hero.My);
+        Assert.Equal(2, hero.Ap); // 1 AP за ход
+    }
+
+    [Fact]
+    public void DoMove_WithoutPoint_LandsAtCenter()
+    {
+        var (_, hero, combat) = MakeCombat();
+        hero.Ap = 3;
+        combat.DoMove(hero, 10, 12); // ИИ/внутренний вызов без точки
+        Assert.Equal(10, hero.X);
+        Assert.Equal(12, hero.Y);
+        Assert.Equal(10 * MICRO + 1, hero.Mx);
+        Assert.Equal(12 * MICRO + 1, hero.My);
+    }
+
+    [Fact]
+    public void DoMove_MicroShiftInsideCell_Costs1Ap_NoOpOnSameNode()
+    {
+        var (_, hero, combat) = MakeCombat();
+        hero.Ap = 2;
+        combat.DoMove(hero, 10, 12, 10.3, 12); // клик в свою же клетку, восточнее центра
+        Assert.Equal(10, hero.X); // якорь не меняется
+        Assert.Equal(12, hero.Y);
+        Assert.Equal(10 * MICRO + 2, hero.Mx);
+        Assert.Equal(12 * MICRO + 1, hero.My);
+        Assert.Equal(1, hero.Ap); // 1 AP за микро-сдвиг
+        // Тот же узел — нет хода и без траты AP.
+        combat.DoMove(hero, 10, 12, 10.3, 12);
+        Assert.Equal(1, hero.Ap);
+    }
+
+    // ---- Зоны заклинаний в точку ----
+
+    [Fact]
+    public void TilesInRadiusAt_ParityAtCenter_AndTrimOffCenter()
+    {
+        var (world, _, _) = MakeCombat();
+        var @old = world.TilesInRadius(10, 12, 1).Select(t => (t.X, t.Y)).OrderBy(p => p).ToList();
+        var atCenter = world.TilesInRadiusAt(10, 12, 1).Select(t => (t.X, t.Y)).OrderBy(p => p).ToList();
+        Assert.Equal(@old, atCenter); // клик в центр клетки = старый ромб
+
+        var east = world.TilesInRadiusAt(10.4, 12, 1);
+        Assert.Equal(6, east.Count); // западный край срезан
+        Assert.DoesNotContain(east, t => t.X == 9);
+        Assert.Contains(east, t => t.X == 10 && t.Y == 12);
+        Assert.Contains(east, t => t.X == 11 && t.Y == 13);
+    }
+
+    [Fact]
+    public void ShapeTiles_ZoneFromPoint()
+    {
+        var (_, hero, combat) = MakeCombat();
+        var spell = new Spell { Id = "test_zone", Name = "Тест-зона", Shape = "zone", Radius = 1 };
+        Assert.Equal(6, combat.ShapeTiles(hero, spell, 10, 12, 10.4, 12).Count);
+        Assert.Equal(9, combat.ShapeTiles(hero, spell, 10, 12).Count); // без точки — старое поведение
+    }
+
+    // ---- Отбрасывание: непрерывный полёт микрошагами ----
+
+    static (World world, Actor gob) MakeKbWorld(int x, int y, (int x, int y)[] walls = null)
+    {
+        var world = new World(STARTER_MAP);
+        if (walls != null)
+        {
+            foreach (var (wx, wy) in walls)
+            {
+                var t = world.Get(wx, wy);
+                t.Tile = TILES["STONE"]; t.Id = TILES["STONE"].Id; t.Destroyed = false; t.Hp = 0;
+            }
+        }
+        var gob = world.AddActor(ActorFactory.CreateCreature("goblin", x, y));
+        gob.World = world;
+        return (world, gob);
+    }
+
+    [Fact]
+    public void Knockback_FreeFlight_IsContinuousInMicroSteps()
+    {
+        var (_, gob) = MakeKbWorld(2, 1);
+        var r = gob.KnockbackResult(1, 0, 2);
+        Assert.True(r.Moved);
+        Assert.Null(r.BlockedBy);
+        Assert.Equal(2, r.Steps);          // 6 микрошагов = 2 клетки
+        Assert.Equal(6, r.StepsMicro);
+        Assert.Equal(0, r.Impact);          // весь импульс — в полёт
+        Assert.True(Near(r.From.X, 2));     // центры клеток в метрах
+        Assert.True(Near(r.To.X, 4));
+    }
+
+    [Fact]
+    public void Knockback_Wall_PressesAgainstBoundary_ImpulsePreserved()
+    {
+        var (world, gob) = MakeKbWorld(6, 3, new[] { (7, 3) });
+        var r = gob.KnockbackResult(1, 0, 2);
+        Assert.Equal("wall", r.BlockedBy);
+        Assert.Equal(6, gob.X);                        // якорная клетка не сменилась
+        Assert.True(Near(r.To.X, 6 + 1.0 / 3.0));       // прижат к границе стены
+        Assert.True(Near(r.Steps, 1.0 / 3.0));          // скользит ⅓ м внутри клетки
+        Assert.Equal(2, r.Impact);                      // импульс не сожжён — тюнинг прежний
+    }
+
+    [Fact]
+    public void Knockback_PartialFlight_ImpactOne()
+    {
+        var (_, gob) = MakeKbWorld(3, 5, new[] { (6, 5) });
+        var r = gob.KnockbackResult(1, 0, 3);
+        Assert.True(Near(r.To.X, 5 + 1.0 / 3.0));       // прижат к стене на 5⅓ м
+        Assert.True(Near(r.Steps, 7.0 / 3.0));
+        Assert.Equal(1, r.Impact);                      // как старое remaining
+    }
+
+    [Fact]
+    public void Knockback_ActorObstacle_BlocksAtBoundary()
+    {
+        var (world, gob) = MakeKbWorld(8, 5);
+        var blocker = world.AddActor(ActorFactory.CreateCreature("goblin", 10, 5));
+        blocker.World = world;
+        var r = gob.KnockbackResult(1, 0, 3);
+        Assert.Equal("actor", r.BlockedBy);
+        Assert.Same(blocker, r.Obstacle.Actor);
+        Assert.True(Near(r.Steps, 4.0 / 3.0));
+        Assert.Equal(2, r.Impact);
+    }
+
+    [Fact]
+    public void Knockback_ResyncsStaleXYToMicro()
+    {
+        var (_, gob) = MakeKbWorld(2, 11);
+        gob.X = 4; gob.Y = 11; // прямой сдвиг клетки без микро-позиции
+        var r = gob.KnockbackResult(1, 0, 1);
+        Assert.True(Near(r.From.X, 4)); // полёт от центра фактической клетки
+        Assert.True(Near(r.To.X, 5));
+    }
+
+    [Fact]
+    public void ResolveSlam_PayloadContinuous_ImpulseTuningPreserved()
+    {
+        var (world, gob) = MakeKbWorld(3, 9, new[] { (6, 9) });
+        var r = gob.KnockbackResult(1, 0, 3);
+        var ctx = new SpellCtx { World = world };
+        Physics.ResolveSlam(ctx, gob, r);
+        var payload = (RagdollPayload)gob.Anim["ragdoll"];
+        Assert.True(Near(payload.FromX, 3));            // непрерывный полёт в метрах
+        Assert.True(Near(payload.ToX, 5 + 1.0 / 3.0));
+        Assert.Equal(1, payload.Remaining);              // тюнинг прежний
+        Assert.Equal(1, payload.DirX);
+    }
+
+    [Fact]
+    public void ResolveSlam_HardWallImpact_StunPreserved()
+    {
+        var (world, gob) = MakeKbWorld(5, 12, new[] { (6, 12) });
+        var ctx = new SpellCtx { World = world };
+        Physics.ResolveSlam(ctx, gob, gob.KnockbackResult(1, 0, 2));
+        Assert.True(gob.Statuses.ContainsKey("stun")); // impact=2 ≥ STUN_MIN_REMAINING
+    }
+
+    // ---- Снимки бог-режима: микро-позиции —
+
+    class FastCombat : Combat
+    {
+        public FastCombat(World w, IUi ui) : base(w, ui) { }
+        public override Task Wait(int ms) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public void GodRewind_RestoresMicroPosition()
+    {
+        var game = new GameLoop(
+            new NoopUi(),
+            new NoopAudio(),
+            delay: _ => Task.CompletedTask,
+            combatFactory: (w, ui) => new FastCombat(w, ui));
+        game.StartGame("warrior");
+        var hero = game.Hero;
+        // Сдвиг героя на микро-узел внутри своей клетки (уровень 2).
+        hero.MoveToMicro(hero.X * MICRO + 2, hero.Y * MICRO, game.World, null);
+        int mx0 = hero.Mx, my0 = hero.My;
+        Assert.NotEqual(hero.X * MICRO + 1, hero.Mx); // узел точно не центр
+        game.CaptureSnapshot();
+        // Обычный ход затирает микро-позицию центром целевой клетки.
+        hero.MoveTo(hero.X + 1, hero.Y, game.World, null);
+        Assert.Equal(hero.X * MICRO + 1, hero.Mx); // посадка в центр — узел потерян
+        game.GodRewind(1);
+        Assert.Equal(mx0, hero.Mx); // микро-позиция восстановлена
+        Assert.Equal(my0, hero.My);
+        Assert.Equal(MicroGrid.CellOfMicro(mx0), hero.X); // якорь синхронен
+    }
+}
+
+}
