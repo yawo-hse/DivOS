@@ -7,6 +7,7 @@ import { createCreature } from './actors.js';
 import { applySpellToTile, applyStatus, computeDamage, makeField } from './physics.js';
 import { footLift, JUMP_REACH } from './world.js';
 import { MOVE_MS_PER_CELL } from './scale.js';
+import { slamAnimDurationMs } from './ragdoll.js';
 
 export class Combat {
   constructor(world, ui) {
@@ -19,6 +20,30 @@ export class Combat {
     this.over = false;
     this.outcome = null;
     this.audio = null; // звуковой engine (AudioEngine)
+    this._actionGen = 0;
+    this._actionTimer = null;
+  }
+
+  /** Сброс отложенного unlock после каста (чтобы таймер врага не дернул ход героя). */
+  cancelPendingAction() {
+    this._actionGen += 1;
+    if (this._actionTimer) {
+      clearTimeout(this._actionTimer);
+      this._actionTimer = null;
+    }
+  }
+
+  _scheduleAfterAction(actor, ms) {
+    this._actionGen += 1;
+    const gen = this._actionGen;
+    if (this._actionTimer) clearTimeout(this._actionTimer);
+    this._actionTimer = setTimeout(() => {
+      if (gen !== this._actionGen) return;
+      this._actionTimer = null;
+      this.busy = false;
+      this.afterAction(actor);
+    }, ms);
+    this._actionTimer.unref?.();
   }
 
   addLog(text, kind = '') {
@@ -162,10 +187,7 @@ export class Combat {
     if (actor.isDead || this.over) return;
     // Логика уже на новой клетке, спрайт догоняет по пути.
     this.busy = true;
-    setTimeout(() => {
-      this.busy = false;
-      this.afterAction(actor);
-    }, actor._moveMs || MOVE_MS_PER_CELL);
+    this._scheduleAfterAction(actor, actor._moveMs || MOVE_MS_PER_CELL);
   }
 
   // Прыжок на ящик, бочку или кристалл в радиусе JUMP_REACH. Стена замка — нет.
@@ -184,10 +206,7 @@ export class Combat {
     this.resolveDeaths(null);
     if (actor.isDead || this.over) return;
     this.busy = true;
-    setTimeout(() => {
-      this.busy = false;
-      this.afterAction(actor);
-    }, actor._moveMs || MOVE_MS_PER_CELL);
+    this._scheduleAfterAction(actor, actor._moveMs || MOVE_MS_PER_CELL);
   }
 
   // Поле действует сам по себе при входе: огонь/лава — урон+горение,
@@ -247,7 +266,7 @@ export class Combat {
       this.ui?.castEffect(actor, spell, tx, ty, [this.world.get(tx, ty)]);
       this.addLog(`${actor.name} призывает: ${summon.name}`, 'spell');
       this.spendAp(actor, spell.ap);
-      setTimeout(() => { this.busy = false; this.afterAction(actor); }, 260);
+      this._scheduleAfterAction(actor, 260);
       return;
     }
 
@@ -275,10 +294,34 @@ export class Combat {
     );
 
     this.spendAp(actor, spell.ap);
-    // Слэм длиннее обычного каста: даём анимации «впечатал → упал» дойти.
+    // Слэм + ragdoll дольше обычного каста: ждём конца визуала, не 540 мс «вслепую».
     let flight = spell.delivery === 'projectile' ? Math.max(260, tiles.length * 70 + 80) : 260;
-    if (applied.slammed) flight = Math.max(flight, 540);
-    setTimeout(() => { this.busy = false; this.afterAction(actor); }, flight);
+    if (applied.slammed) {
+      const rem = applied.slamRemaining || spell.pushForce || 2;
+      flight = Math.max(flight, slamAnimDurationMs(rem));
+    } else if (applied.movedActors) {
+      flight = Math.max(flight, MOVE_MS_PER_CELL * 2);
+    }
+    this._scheduleAfterAction(actor, flight);
+  }
+
+  /** Каст NPC (мастер / сценарий): без busy и без таймера — иначе ломается ход героя. */
+  applyNpcSpell(actor, spell, tx, ty) {
+    const tiles = this.shapeTiles(actor, spell, tx, ty);
+    actor.mp = Math.max(0, actor.mp - spell.mp);
+    actor.facing = actor.facingTo(tx, ty);
+    actor.anim.act = 1;
+    this.audio?.spellSfx(spell);
+    const applied = this.deliverSpell(actor, spell, tiles, { who: 'enemy' });
+    this.ui?.castEffect(actor, spell, tx, ty, tiles);
+    this.resolveDeaths(actor);
+    const totalDmg = applied.totalDmg;
+    this.addLog(
+      spell.power > 0
+        ? `${actor.name} применяет ${spell.name}${totalDmg ? ` (${totalDmg})` : ''}`
+        : `${actor.name} применяет ${spell.name}`,
+      'spell',
+    );
   }
 
   // Как заклинание доезжает до клеток. Обычный удар — сразу.
@@ -353,6 +396,11 @@ export class Combat {
     // При применении действий от LLM-мастера / ходе врагов конец хода не завершаем
     if (this.suppressTurnEnd) return;
     if (this.busy) return;
+    // Таймер от castSpell врага не должен завершать ход игрока.
+    if (!actor?.isPlayer) {
+      this.ui?.refresh?.();
+      return;
+    }
     if (actor.ap <= 0 || actor.skipTurn) {
       actor.skipTurn = false;
       this.ui?.endPlayerTurn?.();
@@ -532,6 +580,8 @@ export class Combat {
     let comboUsed = false;
     let sceneObjectsDirty = false;
     let slammed = false;
+    let slamRemaining = 0;
+    let movedActors = false;
     for (const t of tiles) {
       if (!t) continue;
       if (spell.shape === 'line' && t.field?.obscure && !spell.pierceObscure) break;
@@ -559,12 +609,14 @@ export class Combat {
       for (const hit of res.damage) this.ui?.floatDamage(hit.actor, hit.dmg, hit.el);
       res.statuses.forEach((s) => this.ui?.flashStatus(s.actor, s.status));
       if (res.slammed) slammed = true;
+      if (res.slamRemaining) slamRemaining = Math.max(slamRemaining, res.slamRemaining);
+      if (res.pushed?.length) movedActors = true;
       t.flash = 1;
       if (res.pushedTile?.oid) this.ui?.view?.startPropPush?.(res.pushedTile);
       else if (res.pushedTile || res.brokenTile) sceneObjectsDirty = true;
     }
     if (sceneObjectsDirty) this.ui?.view?._rebuildObjects?.();
-    return { totalDmg, combo, slammed };
+    return { totalDmg, combo, slammed, slamRemaining, movedActors };
   }
 
   stepTowards(actor, target) {
