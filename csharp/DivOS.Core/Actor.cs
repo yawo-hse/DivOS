@@ -59,7 +59,7 @@ public class Actor
     public Action OnDeathCallback;  // в JS: пустая стрелка если у шаблона есть onDeath, иначе undefined
     public bool GodMode;
 
-    public Dictionary<string, double> Anim = new();
+    public Dictionary<string, object> Anim = new();
     public string LastAction = "";
     public bool SkipTurn;
     public bool JustDied;
@@ -68,6 +68,12 @@ public class Actor
     private List<PointZ> _movePath;
     private long _moveStart;
     private int _moveMs;
+
+    // Доступ для рендера (Blazor-мост пушит путь анимации в JS-тень актёра).
+    public IReadOnlyList<PointZ> MovePath => _movePath;
+    public int MoveMs => _moveMs;
+    // Номер перемещения: мост запускает JS-анимацию шага только когда штамп сменился.
+    public int MoveStamp;
 
     public int Ap;
 
@@ -243,6 +249,7 @@ public class Actor
         X = x;
         Y = y;
         Z = toZ;
+        MoveStamp++;
         Anim["act"] = 1;
     }
 

@@ -13,7 +13,7 @@ namespace DivOS.Core
 public interface IUi
 {
     void Toast(string msg);
-    void AddDMMessage(string text);
+    void AddDMMessage(string text, string source);
     void SetDMStatus(string status);
     void FlashActor(Actor actor, string el);
     void FloatDamage(Actor actor, int dmg, string el);
@@ -39,6 +39,8 @@ public interface IAudio
     void Sfx(string name);
     void SpellSfx(Spell spell);
     void Voice(string name);
+    // Реплика мастера по явной подсказке (RoundResult.Voice) или цикличный talk-клип.
+    void PlayMaster(string voiceKey);
 }
 
 // Зомби-UI: принимает все вызовы и ничего не делает (как в test/smoke.mjs)
@@ -48,7 +50,7 @@ public class NoopUi : IUi
     public object View => null;
 
     public void Toast(string msg) { }
-    public void AddDMMessage(string text) { }
+    public void AddDMMessage(string text, string source) { }
     public void SetDMStatus(string status) { }
     public void FlashActor(Actor actor, string el) { }
     public void FloatDamage(Actor actor, int dmg, string el) { }
@@ -70,5 +72,6 @@ public class NoopAudio : IAudio
     public void Sfx(string name) { }
     public void SpellSfx(Spell spell) { }
     public void Voice(string name) { }
+    public void PlayMaster(string voiceKey) { }
 }
 }
