@@ -122,6 +122,25 @@ public static class Physics
 
         slamActor(actor);
 
+        // Ragdoll-пайлоад для view3d (гибрид C «hit-react»): импульс из
+        // дистанции отбрасывания, rest — логическая клетка. Прямой перенос
+        // js/physics.js resolveSlam.
+        var kd = result.Dir ?? new Point(0, 0);
+        bool hasDir = kd.X != 0 || kd.Y != 0;
+        var ragOb = result.Obstacle;
+        actor.Anim["ragdoll"] = new RagdollPayload
+        {
+            DirX = hasDir ? kd.X : 0,
+            DirY = hasDir ? kd.Y : 1,
+            Remaining = remaining,
+            FromX = result.From?.X ?? actor.X,
+            FromY = result.From?.Y ?? actor.Y,
+            ToX = result.To?.X ?? actor.X,
+            ToY = result.To?.Y ?? actor.Y,
+            ObstacleX = (ragOb != null && ragOb.Actor == null) ? ragOb.X : (int?)null,
+            ObstacleY = (ragOb != null && ragOb.Actor == null) ? ragOb.Y : (int?)null,
+        };
+
         var ob = result.Obstacle;
         if (ob?.Actor != null && ob.Actor != actor)
         {
