@@ -58,20 +58,10 @@ jobs:
 
       # normal печатает предупреждения компилятора в лог, но не валит сборку из-за них.
       - name: Build
-        run: set -o pipefail && dotnet build csharp/DivOS.sln -c Release --no-restore --verbosity normal 2>&1 | tee /tmp/build.log
-
-      # ВРЕМЕННО (диагностика): ошибки сборки как ::error::-аннотации.
-      - name: Build errors to annotations
-        if: failure()
-        run: grep -nE "error" /tmp/build.log | sed 's/^/::error::/' | head -40
+        run: dotnet build csharp/DivOS.sln -c Release --no-restore --verbosity normal
 
       - name: Test
-        run: set -o pipefail && dotnet test csharp/DivOS.sln -c Release --no-build --no-restore --verbosity normal 2>&1 | tee /tmp/test.log
-
-      # ВРЕМЕННО (диагностика): ошибки тестов как ::error::-аннотации.
-      - name: Test failures to annotations
-        if: failure()
-        run: grep -nE "Failed|error|Assert|Expected|Actual|Сообщение" /tmp/test.log | sed 's/^/::error::/' | head -40
+        run: dotnet test csharp/DivOS.sln -c Release --no-build --no-restore --verbosity normal
 
       # Тот же publish, что и в deploy-pages.yml: ловит поломку WASM на PR,
       # не выкладывая сайт. Сжатые .br/.gz запрещены — Pages их не отдаёт.
