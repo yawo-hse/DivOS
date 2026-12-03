@@ -112,7 +112,7 @@ public class DM
 - {{""type"":""heal"",""amount"":20}}
 
 Верни ОДНОЙ строкой строгий JSON без пояснений:
-{{""narration"":""..."",""actions":[...],""event":{{...}},""voice"":""round1|round2|round3|round4|combo|explosion|victory|defeat|talk1|talk2|talk3|talk4|talk5|talk6|intro""}}
+{{""narration"":""..."",""actions"":[...],""event"":{{...}},""voice"":""round1|round2|round3|round4|combo|explosion|victory|defeat|talk1|talk2|talk3|talk4|talk5|talk6|intro""}}
 Где voice — какую озвучку озвучить реплику.";
 
         string user = playerText != null

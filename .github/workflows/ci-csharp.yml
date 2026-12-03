@@ -1,14 +1,64 @@
+# CI ядра DivOS на C#: сборка и xUnit на каждый пуш в main и каждый PR в main.
+# Запускается только если менялись C#-проекты или этот workflow.
+# Сайт и Node-тесты здесь не трогаем: их ведут ci.yml и deploy-pages.yml.
 name: CI (C#)
+
 on:
   push:
     branches: [main]
+    paths:
+      - 'csharp/**'
+      - '**/*.cs'
+      - '**/*.csproj'
+      - '**/*.sln'
+      - '**/global.json'
+      - '**/nuget.config'
+      - '**/Directory.Build.props'
+      - '**/Directory.Build.targets'
+      - '**/Directory.Packages.props'
+      - '.github/workflows/ci-csharp.yml'
   pull_request:
+    branches: [main]
+    paths:
+      - 'csharp/**'
+      - '**/*.cs'
+      - '**/*.csproj'
+      - '**/*.sln'
+      - '**/global.json'
+      - '**/nuget.config'
+      - '**/Directory.Build.props'
+      - '**/Directory.Build.targets'
+      - '**/Directory.Packages.props'
+      - '.github/workflows/ci-csharp.yml'
+
+permissions:
+  contents: read
+
 jobs:
   csharp-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Проекты на net8.0. global.json не даёт CLI уехать на более новый SDK раннера.
+      # cache кеширует ~/.nuget/packages по содержимому csproj.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - run: dotnet test csharp/DivOS.sln --configuration Release --logger trx
+          cache: true
+          cache-dependency-path: csharp/**/*.csproj
+
+      - name: Версия SDK
+        run: dotnet --version
+
+      - name: Restore
+        run: dotnet restore csharp/DivOS.sln
+
+      # normal печатает предупреждения компилятора в лог, но не валит сборку из-за них.
+      - name: Build
+        run: dotnet build csharp/DivOS.sln -c Release --no-restore --verbosity normal
+
+      - name: Test
+        run: dotnet test csharp/DivOS.sln -c Release --no-build --no-restore --verbosity normal
