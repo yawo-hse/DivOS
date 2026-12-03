@@ -429,3 +429,50 @@ html, body {
   border: none;
   border-radius: 0;
 }
+
+
+/* ---- Редактор карты (maped-оверлей) ---------------------- */
+.maped-overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  background: rgba(10, 12, 16, 0.86);
+  display: flex; align-items: center; justify-content: center;
+}
+.maped-panel {
+  background: #1a1e26; border: 1px solid #3a4150; border-radius: 10px;
+  padding: 14px 16px; box-shadow: 0 12px 48px rgba(0,0,0,0.6);
+  max-width: 96vw; max-height: 94vh; display: flex; flex-direction: column; gap: 10px;
+}
+.maped-head { display: flex; align-items: center; gap: 12px; }
+.maped-title { font-weight: 700; font-size: 16px; color: #e8e8f0; }
+.maped-hint { font-size: 12px; color: #9aa2b1; display: flex; align-items: center; gap: 6px; }
+.maped-hint input { width: 46px; background: #10131a; color: #e8e8f0; border: 1px solid #3a4150; border-radius: 4px; padding: 2px 4px; }
+.maped-flex { flex: 1; }
+.maped-btn {
+  background: #2a3040; color: #e8e8f0; border: 1px solid #3a4150;
+  border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 13px;
+}
+.maped-btn:hover { background: #353c4e; }
+.maped-btn.primary { background: #2f7a46; border-color: #3a9a56; font-weight: 600; }
+.maped-btn.primary:hover { background: #389453; }
+.maped-body { display: flex; gap: 12px; min-height: 0; }
+.maped-palette { width: 150px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+.maped-pal-title { font-size: 11px; color: #9aa2b1; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 4px; }
+.maped-pal-tiles, .maped-pal-spawns { display: flex; flex-wrap: wrap; gap: 4px; }
+.maped-swatch {
+  width: 30px; height: 30px; border-radius: 5px; border: 2px solid transparent;
+  color: #fff; font-size: 13px; font-weight: 700; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; text-shadow: 0 1px 2px rgba(0,0,0,0.7);
+}
+.maped-swatch.active { border-color: #fff; box-shadow: 0 0 6px rgba(255,255,255,0.5); }
+.maped-grid-wrap { overflow: auto; max-height: 70vh; background: #10131a; border-radius: 8px; padding: 6px; }
+.maped-grid { display: grid; gap: 1px; cursor: crosshair; user-select: none; }
+.maped-cell { border-radius: 2px; position: relative; }
+.maped-badge {
+  position: absolute; inset: 3px; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+  pointer-events: none;
+}
+.maped-foot { display: flex; align-items: center; gap: 10px; }
+.maped-errors { font-size: 12px; color: #9aa2b1; }
+.maped-errors.bad { color: #ff8a7a; font-weight: 600; }

@@ -28,8 +28,9 @@ public class World
 
     public World(string[] map)
     {
-        W = MAP_W;
-        H = MAP_H;
+        // Размер — из карты (редактор умеет другие размеры); MAP_W/H — дефолт.
+        W = (map != null && map.Length > 0 && map[0] != null && map[0].Length > 0) ? map[0].Length : MAP_W;
+        H = (map != null && map.Length > 0) ? map.Length : MAP_H;
         Wind = new WindDir { Dx = WIND_DIRS[0].Dx, Dy = WIND_DIRS[0].Dy, Name = WIND_DIRS[0].Name, Arrow = WIND_DIRS[0].Arrow };
         Load(map);
     }
