@@ -24,6 +24,7 @@ public class GameLoop
     public IUi Ui;
     public IAudio Audio;
     public GameOptions Options;
+    public Actor ControlledActor;
 
     public bool Finished;
     public string Outcome; // "victory" | "defeat"
@@ -34,6 +35,11 @@ public class GameLoop
 
     readonly Func<int, Task> _delay;
     bool _roundRunning;
+
+    // Снимки для отката хода (god-режим). Кольцевой буфер на MAX_SNAPSHOTS.
+    readonly List<GameSnapshot> _snapshots = new();
+    const int MAX_SNAPSHOTS = 10;
+    public int SnapshotCount => _snapshots.Count;
 
     // Итог боя: "victory" | "defeat". Веб показывает оверлей.
     public event Action<string> OutcomeReached;
@@ -110,6 +116,7 @@ public class GameLoop
         Ui.AddDMMessage("Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.", "script");
         Audio.Voice("intro");
         SyncUi();
+        CaptureSnapshot(); // начальное состояние для отката
     }
 
     // ---- Ввод игрока (порт Game.onClick / Game.onSpell) ----
@@ -178,6 +185,150 @@ public class GameLoop
         if (Hero.GodMode) Hero.Hp = Hero.MaxHp;
         Ui.Toast(Hero.GodMode ? "Бог-режим: включён" : "Бог-режим: выключен");
         SyncUi();
+    }
+
+    // ---- Расширенный бог-режим: откат, спавн, управление ----
+
+    /// <summary>Сохраняет снимок состояния для отката. Вызывается в начале хода героя.</summary>
+    public void CaptureSnapshot()
+    {
+        if (World == null) return;
+        var snap = new GameSnapshot
+        {
+            Turn = Combat.Turn,
+            Weather = World.Weather,
+            NextWeather = World.NextWeather,
+            WindDx = World.Wind?.Dx ?? 1,
+            WindDy = World.Wind?.Dy ?? 0,
+        };
+        foreach (var a in World.Actors)
+        {
+            snap.Actors.Add(new GameSnapshot.ActorSnap
+            {
+                Actor = a,
+                X = a.X, Y = a.Y, Z = a.Z,
+                Hp = a.Hp, MaxHp = a.MaxHp,
+                Mp = a.Mp, MaxMp = a.MaxMp,
+                Ap = a.Ap, Facing = a.Facing,
+                IsDead = a.IsDead,
+                Statuses = new Dictionary<string, StatusInstance>(a.Statuses),
+            });
+            if (!a.IsDead) snap.AliveActorIds.Add(a.Id);
+        }
+        for (int y = 0; y < World.H; y++)
+            for (int x = 0; x < World.W; x++)
+            {
+                var c = World.Get(x, y);
+                if (c == null) continue;
+                snap.Cells.Add(new GameSnapshot.CellSnap
+                {
+                    X = x, Y = y, Id = c.Id, Hp = c.Hp,
+                    Field = c.Field?.Clone(), Oid = c.Oid, Destroyed = c.Destroyed,
+                });
+            }
+        _snapshots.Add(snap);
+        if (_snapshots.Count > MAX_SNAPSHOTS) _snapshots.RemoveAt(0);
+    }
+
+    /// <summary>Отматывает состояние на turns ходов назад. Возвращает false если недостаточно снимков.</summary>
+    public bool GodRewind(int turns)
+    {
+        if (turns < 1 || turns > _snapshots.Count) { Ui.Toast("Недостаточно снимков для отката"); return false; }
+        var snap = _snapshots[_snapshots.Count - turns];
+
+        // Клетки
+        foreach (var cs in snap.Cells)
+        {
+            var c = World.Get(cs.X, cs.Y);
+            if (c == null) continue;
+            c.Id = cs.Id; c.Hp = cs.Hp;
+            c.Field = cs.Field; c.Oid = cs.Oid; c.Destroyed = cs.Destroyed;
+        }
+        // Убираем актёров, которых не было в снимке (призванные после)
+        var aliveIds = snap.AliveActorIds;
+        World.Actors.RemoveAll(a => !aliveIds.Contains(a.Id) && !a.IsPlayer);
+        // Восстанавливаем актёров
+        foreach (var asnap in snap.Actors)
+        {
+            var a = asnap.Actor;
+            a.X = asnap.X; a.Y = asnap.Y; a.Z = asnap.Z;
+            a.Hp = asnap.Hp; a.MaxHp = asnap.MaxHp;
+            a.Mp = asnap.Mp; a.MaxMp = asnap.MaxMp;
+            a.Ap = asnap.Ap; a.Facing = asnap.Facing;
+            a.IsDead = asnap.IsDead; a.JustDied = false;
+            a.Statuses = new Dictionary<string, StatusInstance>(asnap.Statuses);
+            if (!asnap.IsDead && !World.Actors.Contains(a)) World.Actors.Add(a);
+        }
+        // Состояние игры
+        Combat.Turn = snap.Turn;
+        World.Weather = snap.Weather;
+        World.NextWeather = snap.NextWeather;
+        if (World.Wind != null) { World.Wind.Dx = snap.WindDx; World.Wind.Dy = snap.WindDy; }
+        Combat.Over = false; Combat.Busy = false;
+        Combat.SelectedSpell = null;
+        Finished = false; Outcome = null;
+        _roundRunning = false;
+        ControlledActor = null;
+        Combat.PlayerActorOverride = null;
+        if (Hero != null && !Hero.IsDead) Hero.Ap = 3;
+        _snapshots.RemoveRange(_snapshots.Count - turns, turns);
+        Ui.Toast($"Отмотано на {turns} ход(а/ов)");
+        SyncUi();
+        return true;
+    }
+
+    /// <summary>Создаёт врага шаблона template в клетке (x,y).</summary>
+    public bool GodSpawnEnemy(string template, int x, int y)
+    {
+        if (World == null) return false;
+        if (!World.CanWalk(x, y) || World.ActorAt(x, y) != null)
+        { Ui.Toast("Клетка занята или непроходима"); return false; }
+        var c = ActorFactory.CreateCreature(template, x, y);
+        c.World = World;
+        World.AddActor(c);
+        Ui.Toast($"Создан: {c.Name} в ({x},{y})");
+        SyncUi();
+        return true;
+    }
+
+    /// <summary>Убирает актёра по id (не героя).</summary>
+    public bool GodRemoveEnemy(int actorId)
+    {
+        if (World == null) return false;
+        var a = World.Actors.Find(x => x.Id == actorId);
+        if (a == null || a.IsPlayer) { Ui.Toast("Нельзя убрать: не найден или герой"); return false; }
+        var name = a.Name;
+        World.RemoveActor(a);
+        Ui.Toast($"Убран: {name}");
+        SyncUi();
+        return true;
+    }
+
+    /// <summary>Берёт под управление врага: клики двигают его вместо героя.</summary>
+    public bool GodControlEnemy(int actorId)
+    {
+        if (World == null) return false;
+        var a = World.Actors.Find(x => x.Id == actorId);
+        if (a == null || a.IsPlayer || a.IsDead) { Ui.Toast("Нельзя управлять: не найден, герой или мёртв"); return false; }
+        ControlledActor = a;
+        Combat.PlayerActorOverride = a;
+        a.Ap = 3;
+        Ui.Toast($"Управление: {a.Name}");
+        SyncUi();
+        return true;
+    }
+
+    /// <summary>Отпускает управление врагом — возврат к герою.</summary>
+    public void EndControl()
+    {
+        if (ControlledActor != null)
+        {
+            var name = ControlledActor.Name;
+            ControlledActor = null;
+            Combat.PlayerActorOverride = null;
+            Ui.Toast($"Управление отпущено: {name}");
+            SyncUi();
+        }
     }
 
     // ---- Вопрос мастеру (порт Game.askDM) ----
@@ -278,6 +429,7 @@ public class GameLoop
             {
                 Combat.StartTurn(Hero);
                 if (!Combat.Over) Hero.Ap = 3;
+                CaptureSnapshot(); // снимок для отката этого хода
             }
         }
         finally

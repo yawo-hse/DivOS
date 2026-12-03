@@ -27,6 +27,7 @@ public class Combat
     public string Outcome = null;
     public bool SuppressTurnEnd = false;
     private bool _mpReset = false;
+    public Actor PlayerActorOverride; // god-режим: управляемый враг (null = герой)
 
     public Action<string> OnOutcome;
 
@@ -73,7 +74,7 @@ public class Combat
     public void SelectSpell(string id)
     {
         if (Busy || Over) return;
-        var actor = World.Actors.Find(a => a.IsPlayer);
+        var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer);
         if (actor == null) return;
         if (!actor.KnowsSpell(id)) return;
         var spell = SPELLS[id];
@@ -91,7 +92,7 @@ public class Combat
     public void HandleClick(int x, int y)
     {
         if (World == null || Busy || Over) return;
-        var actor = World.Actors.Find(a => a.IsPlayer);
+        var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer);
         if (actor == null) return;
         var tile = World.Get(x, y);
         if (tile == null) return;
