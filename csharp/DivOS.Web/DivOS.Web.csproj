@@ -24,4 +24,15 @@
     <ProjectReference Include="..\DivOS.Core\DivOS.Core.csproj" />
   </ItemGroup>
 
+  <!-- JS-модули, ассеты и звук из корня репозитория копируются в wwwroot
+       при сборке и публикации. На GitHub Pages bridge.js всё равно берёт
+       модули по ../js/… из корня сайта (переиспользование без копий),
+       здесь копия нужна для локального dotnet run / dotnet serve.
+       main.js исключён: он самостоятельно стартует JS-версию игры. -->
+  <ItemGroup>
+    <Content Include="..\..\js\**\*.*" Exclude="..\..\js\main.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="wwwroot\js\%(RecursiveDir)%(Filename)%(Extension)" Visible="false" />
+    <Content Include="..\..\assets\**\*.*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="wwwroot\assets\%(RecursiveDir)%(Filename)%(Extension)" Visible="false" />
+    <Content Include="..\..\audio\**\*.*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="wwwroot\audio\%(RecursiveDir)%(Filename)%(Extension)" Visible="false" />
+  </ItemGroup>
+
 </Project>

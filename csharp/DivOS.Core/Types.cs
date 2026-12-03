@@ -71,6 +71,23 @@ public class Field
     public string Dot;
     public bool Lava;
     public int Spread;
+
+    // Снимок поля для propagateFields (в JS это { ...t.field }).
+    public Field Clone()
+    {
+        return new Field
+        {
+            El = El,
+            Turns = Turns,
+            Power = Power,
+            Obscure = Obscure,
+            FireBoost = FireBoost,
+            Slow = Slow,
+            Dot = Dot,
+            Lava = Lava,
+            Spread = Spread,
+        };
+    }
 }
 
 public class DamageMeta
@@ -163,4 +180,20 @@ public class EnvEvent
     public Actor Actor;
     public int Dmg;
 }
+}
+
+// Пайлоад слэма для ragdoll-анимации в view3d (js/ragdoll.js).
+// Хранится в Actor.Anim["ragdoll"] как one-shot импульс: рендер применяет
+// его один раз, js/ragdoll.js после старта сам удаляет ключ.
+public class RagdollPayload
+{
+    public int DirX;
+    public int DirY;
+    public int Remaining;
+    public int FromX;
+    public int FromY;
+    public int ToX;
+    public int ToY;
+    public int? ObstacleX;
+    public int? ObstacleY;
 }

@@ -1,0 +1,517 @@
+// =============================================================
+// DivOS.Web — мост Blazor WASM → существующие JS-модули.
+// C#-ядро (DivOS.Core) ведёт бой и пушит состояние; здесь строятся
+// «тени» мира и актёров, которые рисуют js/ui.js + js/view3d.js без
+// изменений. Звук — js/sound.js. Игровых правил в этом файле нет:
+// только доставка данных и JS-анимации (шаг, снаряд).
+// Модули грузятся по ../js/… — на GitHub Pages это исходный корень
+// сайта (без копирования), локально — копия в wwwroot/js.
+// =============================================================
+
+import { UI } from '../js/ui.js';
+import { SoundEngine } from '../js/sound.js';
+
+let ui = null;
+let audio = null;
+let dotnet = null;
+let shadowWorld = null;
+let heroShadow = null;
+const shadows = new Map();
+
+const mirror = {
+  spells: {},
+  elements: {},
+  tiles: {},
+  className: '',
+  log: [],
+  canMove: false,
+  selectedSpell: null,
+  shapePreview: {},
+  turn: 0,
+};
+
+// ---- Тени мира и актёров ----------------------------------
+
+class ShadowActor {
+  constructor(dto) {
+    this.id = dto.id;
+    this.anim = { bob: Math.random() * Math.PI * 2, act: 0, hurt: 0, slam: 0 };
+    this._movePath = null;
+    this._moveStart = 0;
+    this._moveMs = 300;
+    this._moveStamp = -1;
+    this.apply(dto);
+  }
+
+  apply(dto) {
+    this.name = dto.name;
+    this.x = dto.x;
+    this.y = dto.y;
+    this.z = dto.z || 0;
+    this.facing = dto.facing || 0;
+    this.isPlayer = !!dto.isPlayer;
+    this.isAlly = !!dto.isAlly;
+    this.isSummon = !!dto.isSummon;
+    this.team = dto.team;
+    this.template = dto.template || '';
+    this.color = dto.color || '#8a8a8a';
+    this.hp = dto.hp;
+    this.maxHp = dto.maxHp;
+    this.mp = dto.mp;
+    this.maxMp = dto.maxMp;
+    this.level = dto.level;
+    this.xp = dto.xp;
+    this.str = dto.str;
+    this.dex = dto.dex;
+    this.int = dto.int;
+    this.armor = dto.armor;
+    this.ap = dto.ap;
+    this.movePerAp = dto.movePerAp;
+    this.godMode = !!dto.godMode;
+    this.heightM = dto.heightM;
+    this.spells = dto.spells || [];
+  }
+
+  // Порт Actor.renderPos из js/actors.js: интерполяция по пути.
+  renderPos() {
+    const path = this._movePath;
+    if (!path || path.length < 2) return { x: this.x, y: this.y, z: this.z || 0 };
+    const u = Math.min(1, (Date.now() - this._moveStart) / this._moveMs);
+    if (u >= 1) {
+      this._movePath = null;
+      return { x: this.x, y: this.y, z: this.z || 0 };
+    }
+    const n = path.length - 1;
+    const t = u * n;
+    const i = Math.min(n - 1, Math.floor(t));
+    let f = t - i;
+    f = f * f * (3 - 2 * f);
+    const a = path[i];
+    const b = path[i + 1];
+    return {
+      x: a.x + (b.x - a.x) * f,
+      y: a.y + (b.y - a.y) * f,
+      z: (a.z || 0) + ((b.z || 0) - (a.z || 0)) * f,
+    };
+  }
+
+  xpToNext() { return 20 + this.level * 18; }
+}
+
+class ShadowWorld {
+  constructor(w, h) {
+    this.w = w;
+    this.h = h;
+    this.tiles = [];
+    for (let y = 0; y < h; y++) {
+      const row = [];
+      for (let x = 0; x < w; x++) row.push(null);
+      this.tiles.push(row);
+    }
+    this.actors = [];
+    this.weather = 'clear';
+    this.nextWeather = 'rain';
+    this.wind = { dx: 1, dy: 0, name: 'Восток', arrow: '→' };
+    this.lastEnvEvents = [];
+  }
+
+  get(x, y) {
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) return null;
+    return this.tiles[y][x];
+  }
+
+  isSolid(x, y) {
+    const t = this.get(x, y);
+    if (!t || t.destroyed) return true;
+    return !!t.tile?.solid;
+  }
+
+  canWalk(x, y) {
+    const t = this.get(x, y);
+    if (!t || t.destroyed) return false;
+    return !t.tile?.solid;
+  }
+
+  // Порт World.canEnter: ходьба и прыжок.
+  canEnter(x, y, mode = 'walk') {
+    if (mode === 'walk') return this.canWalk(x, y);
+    if (mode === 'jump') {
+      const t = this.get(x, y);
+      if (!t || t.destroyed || this.actorAt(x, y)) return false;
+      return !!t.tile?.jumpable;
+    }
+    return false;
+  }
+
+  actorAt(x, y) {
+    return this.actors.find((a) => a.x === x && a.y === y) || null;
+  }
+
+  actorsAt(x, y) {
+    return this.actors.filter((a) => a.x === x && a.y === y);
+  }
+
+  allActors() {
+    return this.actors.slice();
+  }
+
+  walkableNeighbors(x, y) {
+    const out = [];
+    const ortho = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const diag = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const open = (nx, ny) => this.canEnter(nx, ny, 'walk') && !this.actorAt(nx, ny);
+    for (const [dx, dy] of ortho) {
+      const nx = x + dx, ny = y + dy;
+      if (open(nx, ny)) out.push({ x: nx, y: ny });
+    }
+    for (const [dx, dy] of diag) {
+      const nx = x + dx, ny = y + dy;
+      if (!open(nx, ny)) continue;
+      if (!open(x + dx, y) || !open(x, y + dy)) continue;
+      out.push({ x: nx, y: ny });
+    }
+    return out;
+  }
+
+  // Порт World.reachable (BFS) — только для подсветки хода.
+  reachable(x, y, maxSteps) {
+    const out = [];
+    if (maxSteps <= 0) return out;
+    const seen = new Set([`${x},${y}`]);
+    const queue = [{ x, y, d: 0 }];
+    while (queue.length) {
+      const cur = queue.shift();
+      if (cur.d > 0) out.push(cur);
+      if (cur.d >= maxSteps) continue;
+      for (const n of this.walkableNeighbors(cur.x, cur.y)) {
+        const k = `${n.x},${n.y}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        queue.push({ x: n.x, y: n.y, d: cur.d + 1 });
+      }
+    }
+    return out;
+  }
+}
+
+// ---- Callbacks для ui.js -----------------------------------
+
+const cb = {
+  getPlayer: () => heroShadow,
+  canMove: () => mirror.canMove,
+  onClick: (x, y) => dotnet?.invokeMethodAsync('OnClick', x, y),
+  onSpell: (id) => dotnet?.invokeMethodAsync('OnSpell', id),
+  getLog: () => mirror.log,
+  getClassName: () => mirror.className || '',
+  getSpell: (id) => mirror.spells[id],
+  getSelectedSpell: () => mirror.selectedSpell,
+  elementColor: (el) => (mirror.elements[el] || {}).glow || '#fff',
+  previewTiles: (x, y) => mirror.shapePreview[`${x},${y}`] || [],
+};
+
+const WIND_ARROWS = { '1,0': '→', '0,1': '↓', '-1,0': '←', '0,-1': '↑' };
+const WIND_NAMES = { '1,0': 'Восток', '0,1': 'Юг', '-1,0': 'Запад', '0,-1': 'Север' };
+
+function windKey(w) { return `${w[0]},${w[1]}`; }
+
+// ---- Инициализация -----------------------------------------
+
+export function init(containerId, dotnetRef) {
+  dotnet = dotnetRef;
+  const host = document.getElementById(containerId);
+  if (!host) throw new Error(`Нет контейнера #${containerId}`);
+  host.innerHTML = `
+    <div class="dgame">
+      <div class="dgame-top">
+        <span id="weatherBadge" class="dweather" title=""></span>
+        <span class="dhint">Правая кнопка — облёт · Shift+правая/WASD — сдвиг · колесо — зум · Q/E — поворот · V — вид · 1–9 — заклинания · Пробел — отдых</span>
+        <div id="toast" class="toast"></div>
+      </div>
+      <div class="dgame-main">
+        <canvas id="game"></canvas>
+        <aside class="dside">
+          <div id="hero" class="dhero"></div>
+          <div id="spells" class="dspells"></div>
+          <div class="dbuttons">
+            <button id="btnRest" class="dbtn">Отдых</button>
+            <button id="btnPotion" class="dbtn">Зелье</button>
+          </div>
+          <div class="dlog-wrap">
+            <div id="log" class="dlog"></div>
+          </div>
+        </aside>
+      </div>
+      <div class="ddm">
+        <div class="ddm-head">
+          <span id="dmStatus" class="dm-status">Мастер: ожидание</span>
+          <a class="dback" href="../">JS-версия</a>
+        </div>
+        <div id="dmChat" class="ddm-chat"></div>
+        <div class="ddm-input">
+          <input id="dmInput" placeholder="Спросить мастера…" />
+          <button id="btnAsk" class="dbtn">→</button>
+        </div>
+      </div>
+    </div>`;
+
+  const canvas = host.querySelector('#game');
+  const els = {
+    toast: host.querySelector('#toast'),
+    log: host.querySelector('#log'),
+    hero: host.querySelector('#hero'),
+    spells: host.querySelector('#spells'),
+    dmChat: host.querySelector('#dmChat'),
+    dmStatus: host.querySelector('#dmStatus'),
+    canvas,
+  };
+
+  shadows.clear();
+  heroShadow = null;
+  shadowWorld = new ShadowWorld(20, 14);
+  mirror.log = [];
+  mirror.canMove = false;
+  mirror.selectedSpell = null;
+  mirror.shapePreview = {};
+
+  audio = new SoundEngine();
+  ui = new UI(canvas, els, cb);
+  ui.setWorld(shadowWorld);
+  ui.resize();
+  ui.start();
+  // Ввод с канваса: клики, орбита камеры, WASD-панорама (как в js/main.js).
+  ui.bind();
+
+  // Звук требует жеста пользователя (как в js/main.js).
+  const unlock = () => audio.unlock();
+  document.addEventListener('pointerdown', unlock);
+  document.addEventListener('keydown', unlock);
+
+  // Кнопки и ввод мастера
+  host.querySelector('#btnRest').addEventListener('click', () => dotnet.invokeMethodAsync('Rest'));
+  host.querySelector('#btnPotion').addEventListener('click', () => dotnet.invokeMethodAsync('UsePotion'));
+  const dmInput = host.querySelector('#dmInput');
+  const ask = () => {
+    const text = dmInput.value.trim();
+    if (!text) return;
+    dmInput.value = '';
+    dotnet.invokeMethodAsync('AskDM', text);
+  };
+  dmInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); ask(); }
+  });
+  host.querySelector('#btnAsk').addEventListener('click', ask);
+
+  // Отладочный хэндл: состояние моста в консоли браузера.
+  window.__divos = {
+    get ui() { return ui; },
+    get mirror() { return mirror; },
+    get shadows() { return shadows; },
+    get world() { return shadowWorld; },
+  };
+
+  // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
+  window.addEventListener('keydown', (e) => {
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+    if (e.key === ' ') { e.preventDefault(); dotnet.invokeMethodAsync('Rest'); return; }
+    if (e.key === 'Escape') { dotnet.invokeMethodAsync('CancelSpell'); return; }
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= 9 && heroShadow?.spells?.[n - 1]) {
+      dotnet.invokeMethodAsync('OnSpell', heroShadow.spells[n - 1]);
+    }
+  });
+}
+
+// ---- Метаданные (один раз после init) -----------------------
+
+export function meta(m) {
+  mirror.spells = m.spells || {};
+  mirror.elements = m.elements || {};
+  mirror.tiles = m.tiles || {};
+  mirror.className = m.className || '';
+}
+
+// ---- Состояние игры (каждый SyncUi) -------------------------
+
+function applyCell(c) {
+  let cell = shadowWorld.tiles[c.y][c.x];
+  const tileMeta = mirror.tiles[c.id] || { id: c.id, name: '?', color: '#5d6b47', solid: false, topM: 0.05 };
+  if (!cell) {
+    cell = { x: c.x, y: c.y, flash: 0, elevation: 0 };
+    shadowWorld.tiles[c.y][c.x] = cell;
+  }
+  cell.id = c.id;
+  cell.tile = tileMeta;
+  cell.hp = c.hp;
+  cell.destroyed = c.destroyed;
+  cell.oid = c.oid || undefined;
+  cell.field = c.field ? {
+    el: c.field.el,
+    turns: c.field.turns,
+    power: c.field.power,
+    obscure: c.field.obscure,
+    fireBoost: c.field.fireBoost,
+    slow: c.field.slow,
+    dot: c.field.dot,
+    lava: c.field.lava,
+  } : null;
+}
+
+function applyActor(dto) {
+  let a = shadows.get(dto.id);
+  if (!a) {
+    a = new ShadowActor(dto);
+    shadows.set(dto.id, a);
+    shadowWorld.actors.push(a);
+  } else {
+    a.apply(dto);
+  }
+  // Анимация шага: штамп сменился — запускаем интерполяцию заново.
+  if (dto.moveStamp !== a._moveStamp) {
+    a._moveStamp = dto.moveStamp;
+    if (dto.movePath && dto.movePath.length >= 2) {
+      a._movePath = dto.movePath.map((p) => ({ x: p[0], y: p[1], z: p[2] || 0 }));
+      a._moveStart = Date.now();
+      a._moveMs = dto.moveMs || 300;
+    } else {
+      a._movePath = null;
+    }
+  }
+  // Импульсы анимации (one-shot из C#: ядро сбрасывает их после пуша).
+  if (dto.anim) {
+    if (dto.anim.act > 0) a.anim.act = dto.anim.act;
+    if (dto.anim.hurt > 0) a.anim.hurt = dto.anim.hurt;
+    if (dto.anim.slam > 0) a.anim.slam = dto.anim.slam;
+    if (dto.anim.ragdoll) a.anim.ragdoll = dto.anim.ragdoll;
+  }
+  return a;
+}
+
+export function state(s) {
+  if (!ui || !shadowWorld) { console.error('DivOS state: bridge не инициализирован'); return; }
+  try {
+    applyStateInner(s);
+  } catch (e) {
+    console.error('DivOS state: ошибка применения состояния', e, s);
+  }
+}
+
+function applyStateInner(s) {
+  for (const c of s.cells || []) applyCell(c);
+
+  const seen = new Set();
+  for (const dto of s.actors || []) {
+    applyActor(dto);
+    seen.add(dto.id);
+  }
+  shadowWorld.actors = shadowWorld.actors.filter((a) => seen.has(a.id));
+  heroShadow = s.heroId ? shadows.get(s.heroId) || null : null;
+
+  mirror.log = s.log || [];
+  mirror.canMove = !!s.canMove;
+  mirror.selectedSpell = s.selectedSpell;
+  mirror.shapePreview = s.shapePreview || {};
+  mirror.turn = s.turn;
+
+  shadowWorld.weather = s.weather || 'clear';
+  shadowWorld.nextWeather = s.nextWeather || 'rain';
+  const wk = windKey(s.wind || [1, 0]);
+  shadowWorld.wind = { dx: s.wind[0], dy: s.wind[1], name: WIND_NAMES[wk] || 'Восток', arrow: WIND_ARROWS[wk] || '→' };
+
+  ui.targeting = s.selectedSpell ? (mirror.spells[s.selectedSpell] || null) : null;
+  ui.spellTiles = (s.spellTiles || []).map((t) => ({ x: t.x, y: t.y }));
+  ui.aoeTiles = [];
+  if (s.selectedSpell) {
+    ui.moveTiles = [];
+  } else {
+    ui.moveTiles = (s.moveTiles || []).map((t) => ({ x: t.x, y: t.y }));
+  }
+
+  ui.renderLog();
+  if (heroShadow) {
+    ui.renderHero(heroShadow);
+    ui.renderSpells(heroShadow);
+  }
+  ui.renderWeather(shadowWorld);
+  ui.refresh();
+}
+
+// ---- Одноразовые события ------------------------------------
+
+export function fx(f) {
+  if (!ui) return;
+  const life = f.life ?? 1;
+  if (f.kind === 'flash' || f.kind === 'status') {
+    const actor = shadows.get(f.actorId);
+    if (!actor) return;
+    ui.effects.push({ kind: f.kind, actor, x: actor.x, y: actor.y, el: f.el || 'physical', life });
+  } else if (f.kind === 'beam') {
+    ui.effects.push({ kind: 'beam', x: f.x, y: f.y, tx: f.tx, ty: f.ty, color: f.color || '#fff', life });
+  } else if (f.kind === 'burst') {
+    ui.effects.push({ kind: 'burst', x: f.x, y: f.y, color: f.color || '#fff', radius: f.radius || 1, life });
+  } else if (f.kind === 'death') {
+    ui.effects.push({ kind: 'death', x: f.x, y: f.y, color: f.color || '#fff', life });
+  }
+}
+
+export function combo(x, y, color) {
+  if (!ui) return;
+  ui.comboFlash.push({ x, y, color: color || '#fff', life: 1 });
+  ui.effects.push({ kind: 'boom', x, y, color: color || '#fff', life: 1 });
+}
+
+export function float(f) {
+  if (!ui) return;
+  ui.floats.push({
+    id: ++ui._floatSeq,
+    x: f.x, y: f.y, rise: f.rise ?? 0.15,
+    text: f.text, el: f.el || 'physical', life: 1,
+  });
+}
+
+// Снаряд (метательный нож): летит по отрезку, потом гаснет.
+// Урон уже применён в C# — это чистая анимация.
+export function shot(s) {
+  if (!ui) return;
+  const fxObj = {
+    kind: 'shot', x: s.fromX, y: s.fromY, z: 0.55,
+    color: s.color || '#e8e8e8', life: 1, hold: true,
+    tx: s.toX, ty: s.toY,
+  };
+  ui.effects.push(fxObj);
+  const steps = 6;
+  let i = 0;
+  const timer = setInterval(() => {
+    i += 1;
+    fxObj.x = s.fromX + (s.toX - s.fromX) * (i / steps);
+    fxObj.y = s.fromY + (s.toY - s.fromY) * (i / steps);
+    if (i >= steps) {
+      fxObj.hold = false;
+      clearInterval(timer);
+    }
+  }, 60);
+}
+
+// Конец хода героя: ядро (Combat.AfterAction) сообщает, что АП кончились —
+// мост возвращает управление в Blazor-компонент, тот запускает раунд.
+export function endPlayerTurn() { dotnet?.invokeMethodAsync('EndPlayerTurn'); }
+
+export function toast(msg) { ui?.toast?.(msg); }
+
+export function dmMessage(text, source) { ui?.addDMMessage?.(text, source); }
+
+export function dmStatus(status) { ui?.setDMStatus?.(status); }
+
+// ---- Звук ----------------------------------------------------
+
+export function sfx(name) { audio?.sfx?.(name); }
+
+export function spellSfx(id, element) {
+  audio?.spellSfx?.({ id, element });
+}
+
+export function voice(name) { audio?.voice?.(name); }
+
+export function playMaster(voiceKey) {
+  audio?.playMaster?.({ voice: voiceKey });
+}

@@ -1,0 +1,238 @@
+@using static DivOS.Core.Config
+@using DivOS.Core
+@inject IJSRuntime JS
+@implements IDisposable
+
+<div class="csharp-root">
+    @if (!_started)
+    {
+        <div class="class-select">
+            <h1>DivOS — C#-версия</h1>
+            <p class="lead">
+                Логика боя — ядро <code>DivOS.Core</code> (C#, WASM). Картинка —
+                <code>js/view3d.js</code>, звук — <code>js/sound.js</code>: переиспользуются
+                из JS-версии без копирования на Pages (по относительному URL <code>../js/…</code>).
+            </p>
+            <div class="class-cards">
+                @foreach (var kv in Config.CLASSES)
+                {
+                    <button class="class-card" @onclick="() => ChooseClass(kv.Key)">
+                        <div class="cc-name">@kv.Value.Name</div>
+                        <div class="cc-desc">@kv.Value.Desc</div>
+                        <div class="cc-tags">Играть за @kv.Value.Name</div>
+                    </button>
+                }
+            </div>
+            @if (_error != null)
+            {
+                <p class="bad">@_error</p>
+            }
+        </div>
+    }
+    else
+    {
+        <div id="game-host"></div>
+        @if (_outcome != null)
+        {
+            <div class="over-overlay show">
+                <div class="over-box">
+                    <div class="over-title">@(_outcome == "victory" ? "Победа!" : "Ты погиб.")</div>
+                    <div class="over-text">Раунд: @_turn</div>
+                    <button class="over-btn" @onclick="Restart">Играть снова</button>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private IJSObjectReference? _bridge;
+    private DotNetObjectReference<Game>? _dotnetRef;
+    private GameLoop? _game;
+    private bool _started;
+    private string? _pendingClass;
+    private string? _outcome;
+    private string? _error;
+    private int _turn;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_pendingClass != null && _bridge == null)
+        {
+            var cls = _pendingClass;
+            _pendingClass = null;
+            try
+            {
+                await StartAsync(cls);
+            }
+            catch (Exception ex)
+            {
+                _error = "Не удалось запустить игру: " + ex.Message;
+                _started = false;
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task ChooseClass(string cls)
+    {
+        _outcome = null;
+        _error = null;
+        _pendingClass = cls;
+        _started = true;
+        StateHasChanged();
+        // Инициализация моста произойдёт в OnAfterRenderAsync, когда #game-host попадёт в DOM.
+        await Task.CompletedTask;
+    }
+
+    private async Task StartAsync(string cls)
+    {
+        _dotnetRef = DotNetObjectReference.Create(this);
+        _bridge = await JS.InvokeAsync<IJSObjectReference>("import", "./js/bridge.js");
+        await _bridge.InvokeVoidAsync("init", "game-host", _dotnetRef);
+
+        var audio = new AudioInterop(_bridge);
+        var ui = new UiInterop(_bridge, () => _game!);
+        _game = new GameLoop(ui, audio);
+        _game.OutcomeReached += outcome =>
+        {
+            _outcome = outcome;
+            _turn = _game.Combat.Turn;
+            _ = InvokeAsync(StateHasChanged);
+        };
+
+        // Статические метаданные один раз: заклинания, цвета стихий, тайлы.
+        await _bridge.InvokeVoidAsync("meta", BuildMeta(cls));
+        _game.StartGame(cls);
+    }
+
+    private async Task Restart()
+    {
+        _outcome = null;
+        _started = false;
+        _game = null;
+        StateHasChanged();
+        await Task.CompletedTask;
+    }
+
+    private static MetaDto BuildMeta(string heroClass)
+    {
+        var meta = new MetaDto
+        {
+            ClassName = Config.CLASSES.GetValueOrDefault(heroClass)?.Name ?? heroClass,
+        };
+        foreach (var kv in Config.SPELLS)
+        {
+            var s = kv.Value;
+            meta.Spells[kv.Key] = new SpellDto
+            {
+                Id = s.Id,
+                Name = s.Name,
+                Desc = s.Desc,
+                Element = s.Element,
+                Shape = s.Shape,
+                Delivery = s.Delivery,
+                Ap = s.Ap,
+                Mp = s.Mp,
+                Range = s.Range,
+                Radius = s.Radius,
+                Length = s.Length,
+                Angle = s.Angle,
+            };
+        }
+        foreach (var kv in Config.ELEMENTS)
+        {
+            meta.Elements[kv.Key] = new ElementDto { Color = kv.Value.Color, Glow = kv.Value.Glow };
+        }
+        foreach (var kv in Config.TILES)
+        {
+            var t = kv.Value;
+            meta.Tiles[t.Id] = new TileMetaDto
+            {
+                Id = t.Id,
+                Name = t.Name,
+                Color = t.Color,
+                Solid = t.Solid,
+                TopM = t.TopM,
+                StandM = t.StandM,
+                Jumpable = t.Jumpable,
+                Destructible = t.Destructible,
+                Flammable = t.Flammable,
+                Explodes = t.Explodes,
+                Meltable = t.Meltable,
+                Element = t.Element,
+            };
+        }
+        return meta;
+    }
+
+    // ---- Вызовы из bridge.js ----
+
+    [JSInvokable]
+    public Task OnClick(int x, int y)
+    {
+        _game?.HandleClick(x, y);
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task OnSpell(string id)
+    {
+        _game?.ToggleSpell(id);
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task CancelSpell()
+    {
+        _game?.CancelSpell();
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task Rest()
+    {
+        _game?.Rest();
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task UsePotion()
+    {
+        _game?.UsePotion();
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task AskDM(string text)
+    {
+        if (_game == null) return Task.CompletedTask;
+        return SafeAsync(() => _game.AskDM(text));
+    }
+
+    // Конец хода героя: мост дёргает когда АП кончились (Combat.AfterAction).
+    [JSInvokable]
+    public Task EndPlayerTurn()
+    {
+        if (_game == null) return Task.CompletedTask;
+        return SafeAsync(async () => await _game.EndPlayerTurnAsync());
+    }
+
+    private async Task SafeAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("DivOS: ошибка игрового цикла: " + ex);
+        }
+    }
+
+    public void Dispose()
+    {
+        _dotnetRef?.Dispose();
+        _dotnetRef = null;
+    }
+}
