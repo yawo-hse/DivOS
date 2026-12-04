@@ -20,6 +20,7 @@ import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
 import { meshTop, walkRibbonHeight } from './world.js';
+import { platformSurfaceM } from './propFootprint.js';
 import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js';
 import {
   holeField, holeForTile, platformFillContour, platformLoop, platformSpec,
@@ -2140,7 +2141,8 @@ export class BoardView {
         color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false,
       });
     }
-    const ribbonLift = 0.06;
+    const fillLift = 0.015;
+    const ribbonLift = 0.035;
     const seen = new Set();
     for (const key of keys) {
       if (seen.has(key)) continue;
@@ -2153,10 +2155,8 @@ export class BoardView {
       if (!shouldHighlightPlatform(key, t.tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
       const isClimb = (this._moveClimbKeys || []).includes(key);
       const spec = platformSpec(t.tile);
-      const stand = isClimb
-        ? (t.tile.standM ?? t.tile.topM ?? TILE_TOPS.STONE)
-        : (t.tile.standM ?? t.tile.topM ?? FLOOR_TOP_M);
-      const topY = stand + ribbonLift;
+      const surfaceY = platformSurfaceM(t.tile);
+      const topY = surfaceY + fillLift;
       const fillContour = platformFillContour(x, y, spec).map((p) => new THREE.Vector2(p[0], p[1]));
       const tris = THREE.ShapeUtils.triangulateShape(fillContour, []);
       const fpos = [];
@@ -2576,7 +2576,7 @@ export class BoardView {
         climbKeys: this._moveClimbKeys,
       });
       const standY = placement.onPlatform
-        ? (tile.standM ?? tile.topM ?? FLOOR_TOP_M)
+        ? platformSurfaceM(tile)
         : walkRibbonHeight(ht);
       const hero = (state.actors || []).find((a) => a.isPlayer);
       const p = this.cellPos(placement.hx, placement.hy, standY + 0.1);
