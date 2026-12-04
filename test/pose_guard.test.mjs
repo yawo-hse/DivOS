@@ -108,6 +108,26 @@ const { BoardView } = await import('../js/view3d.js');
   check('страж пишет лог', lines.length === 1 && lines[0].includes('Слизень'));
 }
 
+{
+  const canvas = { clientWidth: 800, clientHeight: 600, addEventListener() {}, style: {} };
+  const view = new BoardView(canvas);
+  view.world = { w: 8, h: 8, get() { return { tile: { solid: false }, destroyed: false }; } };
+  view.poseGuardEnabled = false;
+  view.poseLog = [];
+  const actor = {
+    id: 'slime-off', name: 'Слизень', template: 'slime', x: 3, y: 3, z: 0,
+    facing: 2, isPlayer: false, color: '#6abf8a', hp: 10, maxHp: 10, heightM: 0.55,
+    anim: { bob: 0, act: 0, hurt: 0, slam: 0 },
+    renderPos() { return { x: this.x, y: this.y, z: 0 }; },
+  };
+  view._syncActors([actor], 0, [], 1 / 60);
+  const group = [...view._actors.values()][0];
+  group.rotation.z = Math.PI;
+  view._keepActorPose(actor, group);
+  check('выключенный guard не правит позу', Math.abs(group.rotation.z - Math.PI) < 1e-6);
+  check('выключенный guard не пишет в лог', (view.poseLog || []).length === 0);
+}
+
 if (failed) {
   console.log(`Ошибок: ${failed}`);
   process.exit(1);

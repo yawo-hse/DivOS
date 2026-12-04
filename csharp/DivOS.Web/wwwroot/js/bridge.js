@@ -378,6 +378,7 @@ export function init(containerId, dotnetRef) {
   ui.setWorld(shadowWorld);
   ui.resize();
   ui.start();
+  applyViewSettings(savedSettings || loadSettings());
   // Ввод с канваса: клики, орбита камеры, WASD-панорама (как в js/main.js).
   ui.bind();
 
@@ -857,6 +858,14 @@ export function saveSettings(s) {
   try {
     localStorage.setItem('divos_settings', JSON.stringify(s));
   } catch {}
+  applyViewSettings(s);
+}
+
+/** Клиентские настройки сцены (не ядро C#). */
+export function applyViewSettings(s) {
+  if (s) savedSettings = { ...(savedSettings || {}), ...s };
+  const on = savedSettings?.poseGuard ?? savedSettings?.PoseGuard ?? true;
+  if (ui?.view) ui.view.poseGuardEnabled = !!on;
 }
 
 export function applyAudio(s) {

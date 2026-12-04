@@ -12,6 +12,8 @@ namespace DivOS.Web
         public string Difficulty { get; set; } = "normal";
         public bool DynamicWeather { get; set; } = true;
         public bool StickyGloves { get; set; } = true;
+        /// <summary>Страж позы на клиенте (js/poseGuard.js): выровнять актёра, если сломана поза.</summary>
+        public bool PoseGuard { get; set; } = true;
 
         // Мастер (LLM)
         public bool LlmEnabled { get; set; } = false;
