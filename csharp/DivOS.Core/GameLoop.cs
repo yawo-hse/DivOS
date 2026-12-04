@@ -187,12 +187,11 @@ public class GameLoop
         foreach (var asnap in snap.Actors)
         {
             var a = asnap.Actor;
-            a.X = asnap.X; a.Y = asnap.Y; a.Mx = asnap.Mx; a.My = asnap.My; a.Z = asnap.Z;
+            a.RestoreBoard(asnap.X, asnap.Y, asnap.Mx, asnap.My); a.Z = asnap.Z;
             a.Hp = asnap.Hp; a.MaxHp = asnap.MaxHp; a.Mp = asnap.Mp; a.MaxMp = asnap.MaxMp;
             a.Ap = asnap.Ap; a.Facing = asnap.Facing; a.IsDead = asnap.IsDead; a.JustDied = false;
             a.Statuses = new Dictionary<string, StatusInstance>(asnap.Statuses);
             if (!asnap.IsDead && !World.Actors.Contains(a)) World.Actors.Add(a);
-            a.EnsureMicroAnchor();
         }
         World.BumpNavVersion();
         Combat.Turn = snap.Turn; World.Weather = snap.Weather; World.NextWeather = snap.NextWeather;

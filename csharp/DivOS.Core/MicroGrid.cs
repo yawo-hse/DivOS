@@ -61,6 +61,16 @@ public static class MicroGrid
     /// <summary>Синоним MicroToBoard — единая точка конверсии (шаг 3 nav-refactor-plan).</summary>
     public static double BoardFromMicro(double m) => MicroToBoard(m);
 
+    /// <summary>Точка поля → непрерывная микро-позиция (обратна BoardFromMicro).</summary>
+    public static double MicroFromBoard(double board) => board * MICRO + 1.0;
+
+    /// <summary>Ближайший целый микро-узел точки поля (дискретизация графа, не позиция актёра).
+    /// Половина — вверх, как JS Math.round на неотрицательных координатах.</summary>
+    public static int NodeFromBoard(double board)
+    {
+        return (int)System.Math.Floor(MicroFromBoard(board) + 0.5);
+    }
+
     /// <summary>Якорная клетка для точки поля (fx, fy) в координатах board.</summary>
     public static (int Cx, int Cy) AnchorCellFromBoard(double fx, double fy)
     {

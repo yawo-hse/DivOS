@@ -18,32 +18,56 @@ public class Actor
 
     public int Id;
     public string Name;
-    public int X;
-    public int Y;
-    // Микро-позиция (уровень 2+2.1 «невидимой сетки»): непрерывная величина,
-    // board через MicroGrid.BoardFromMicro; якорь X = floor(board). Спавн/ИИ — в
-    // центрах клеток (Mx = 3*X+1); клик героя садит в точку клика.
-    // Хранилище непрерывной микро-позиции; координаты поля (board) — только
-    // через MicroGrid.BoardFromMicro / StandingBoard (nav-refactor шаг 3).
-    public double Mx;
-    public double My;
 
-    /// <summary>Точка стояния в координатах поля (клетки = метры по осям).</summary>
-    public (double Fx, double Fy) StandingBoard() => (MicroGrid.BoardFromMicro(Mx), MicroGrid.BoardFromMicro(My));
+    // Единственная правда позиции — дробные метры поля (центр клетки c = c.0).
+    // Клетка-якорь и микро-координата производные; писать их напрямую нельзя.
+    double _fx;
+    double _fy;
 
-    public double BoardFx => MicroGrid.BoardFromMicro(Mx);
-    public double BoardFy => MicroGrid.BoardFromMicro(My);
+    /// <summary>Точка стояния в метрах поля.</summary>
+    public double PosFx => _fx;
+    public double PosFy => _fy;
 
-    /// <summary>Микро-позиция обязана сидеть в якорной клетке X/Y. После
-    /// прямых телепортов (тесты, загрузка карты, rest) Mx/My могут остаться
-    /// от старой клетки — перед построением зоны хода якорим заново.</summary>
-    public void EnsureMicroAnchor()
+    public int X
     {
-        if (MicroGrid.CellOfMicro(Mx) != X || MicroGrid.CellOfMicro(My) != Y)
+        get => (int)Math.Floor(_fx);
+        set
         {
-            Mx = X * MicroGrid.MICRO + 1;
-            My = Y * MicroGrid.MICRO + 1;
+            if (value == X) return;
+            _fx = value;
+            World?.BumpNavVersion();
         }
+    }
+
+    public int Y
+    {
+        get => (int)Math.Floor(_fy);
+        set
+        {
+            if (value == Y) return;
+            _fy = value;
+            World?.BumpNavVersion();
+        }
+    }
+
+    public double Mx => MicroGrid.MicroFromBoard(_fx);
+    public double My => MicroGrid.MicroFromBoard(_fy);
+
+    public (double Fx, double Fy) StandingBoard() => (_fx, _fy);
+    public double BoardFx => _fx;
+    public double BoardFy => _fy;
+
+    /// <summary>Якорь всегда floor(PosF*). Метод оставлен: knockback и откат
+    /// вызывали его, когда клетка и микро писались раздельно.</summary>
+    public void EnsureMicroAnchor() { }
+
+    /// <summary>Восстановление снимка. Микро — правда, если она в сохранённой
+    /// клетке; иначе центр клетки (старый EnsureMicroAnchor).</summary>
+    public void RestoreBoard(int cellX, int cellY, double mx, double my)
+    {
+        _fx = MicroGrid.BoardFromMicro(mx);
+        _fy = MicroGrid.BoardFromMicro(my);
+        if (X != cellX || Y != cellY) { _fx = cellX; _fy = cellY; }
     }
     public bool IsPlayer;
     public string Team;
@@ -87,10 +111,8 @@ public class Actor
     {
         Id = ++_id;
         Name = opts.Name;
-        X = opts.X;
-        Y = opts.Y;
-        Mx = opts.X * MicroGrid.MICRO + 1.0;
-        My = opts.Y * MicroGrid.MICRO + 1.0;
+        _fx = opts.X;
+        _fy = opts.Y;
         IsPlayer = opts.IsPlayer;
         Team = opts.Team ?? (IsPlayer ? "player" : "enemy");
         IsAlly = opts.IsAlly || (Team == "player" && !IsPlayer);
@@ -189,25 +211,33 @@ public class Actor
     // Точечная посадка (клик в место внутри клетки) — через SetBoardPos / MoveToMicro.
     public void MoveTo(int x, int y, World world, List<Point> path)
     {
-        var (cx, cy) = MicroGrid.ToMicro(x, y);
-        MoveToMicro(cx, cy, world, path);
+        SetPos(x, y, world, path);
     }
 
-    /// <summary>Единая посадка в точку поля (fx, fy); якорь и Mx/My синхронны.</summary>
+    /// <summary>Единая посадка в точку поля (метры). Ход, телепорт, knockback.</summary>
+    public void SetPos(double fx, double fy, World world, List<Point> path = null)
+    {
+        CommitBoard(fx, fy, world, path);
+    }
+
+    /// <summary>Посадка в точку клика: точка зажимается в якорную клетку.</summary>
     public void SetBoardPos(double fx, double fy, World world, List<Point> path = null)
     {
         var (cx, cy) = MicroGrid.AnchorCellFromBoard(fx, fy);
         var (mx, my) = MicroGrid.ClampMicroInCell(cx, cy, fx, fy);
-        MoveToMicro(mx, my, world, path);
+        SetPos(MicroGrid.BoardFromMicro(mx), MicroGrid.BoardFromMicro(my), world, path);
     }
 
-    // Перемещение на микро-узел (mtx, mty): якорная клетка = клетка узла.
-    // path — клетки маршрута (для анимации); последняя точка пути — сам узел.
+    // Перемещение на микро-координату: в метры и в общий коммит.
     public void MoveToMicro(double mtx, double mty, World world, List<Point> path)
     {
-        // Якорная клетка — по дробной позиции на поле (визуально-верно, 2.1).
-        int x = MicroGrid.CellOfMicro(mtx);
-        int y = MicroGrid.CellOfMicro(mty);
+        SetPos(MicroGrid.BoardFromMicro(mtx), MicroGrid.BoardFromMicro(mty), world, path);
+    }
+
+    void CommitBoard(double nfx, double nfy, World world, List<Point> path)
+    {
+        int x = (int)Math.Floor(nfx);
+        int y = (int)Math.Floor(nfy);
         // Инвариант ядра (шаг 0 плана docs/nav-refactor-plan.md): актёр не
         // приземляется в клетку, занятую другим живым актёром. Охрана на самом
         // низком уровне — шаг, knockback, слэм и посадка из Combat проходят
@@ -219,7 +249,7 @@ public class Actor
             if (occ != null && !ReferenceEquals(occ, this)) return;
         }
         double toZ = world != null ? World.FootLift(world.Get(x, y)) : (Z);
-        if (mtx != Mx || mty != My)
+        if (nfx != _fx || nfy != _fy)
         {
             var route = (path != null && path.Count >= 2)
                 ? path
@@ -229,15 +259,15 @@ public class Actor
             {
                 var p = route[i];
                 bool last = i == route.Count - 1;
-                double fx = last ? MicroGrid.MicroToBoard(mtx) : p.X;
-                double fy = last ? MicroGrid.MicroToBoard(mty) : p.Y;
+                double fx = last ? nfx : p.X;
+                double fy = last ? nfy : p.Y;
                 double z = world != null ? World.FootLift(world.Get(p.X, p.Y)) : toZ;
                 points.Add(new PointF(fx, fy, z));
             }
             PlayMove(points);
             Facing = FacingTo(x, y);
         }
-        X = x; Y = y; Mx = mtx; My = mty; Z = toZ;
+        _fx = nfx; _fy = nfy; Z = toZ;
         MoveStamp++;
         Anim["act"] = 1;
         // Позиция изменилась → зона хода (и кеш зон мира) больше не действительна:
@@ -256,7 +286,7 @@ public class Actor
 
     public PointF RenderPos()
     {
-        var rest = new PointF(MicroGrid.MicroToBoard(Mx), MicroGrid.MicroToBoard(My), Z);
+        var rest = new PointF(_fx, _fy, Z);
         if (_movePath == null || _movePath.Count < 2) return rest;
         double u = Math.Min(1, (double)(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _moveStart) / _moveMs);
         if (u >= 1) { _movePath = null; return rest; }
