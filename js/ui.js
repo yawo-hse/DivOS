@@ -4,7 +4,7 @@
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
 import { JUMP_REACH } from './world.js';
-import { BoardView } from './view3d.js?v=m109';
+import { BoardView } from './view3d.js?v=dev';
 
 export class UI {
   constructor(canvas, els, callbacks) {

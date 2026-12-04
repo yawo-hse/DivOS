@@ -15,8 +15,8 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=m109';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m109';
+import { Ragdoll } from './ragdoll.js?v=dev';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
 import { meshTop } from './world.js';

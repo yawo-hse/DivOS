@@ -3,12 +3,15 @@ using System.Reflection;
 namespace DivOS.Web;
 
 /// <summary>
-/// Идентификатор публикации (короткий SHA в InformationalVersion после «+»).
-/// Для cache-bust bridge.js и сверки с build.json на Pages.
+/// Публичный номер сборки: <c>m{N}</c> — номер PR, смерженного в main (ставит CI).
+/// Локально — <c>dev</c>. Идёт в cache-bust bridge.js и сверку с build.json на Pages.
 /// </summary>
 public static class WebBuild
 {
     public static string Id { get; } = ReadId();
+
+    /// <summary>Тот же идентификатор для UI («сборка m111»).</summary>
+    public static string Label => Id;
 
     static string ReadId()
     {
