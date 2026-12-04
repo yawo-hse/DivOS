@@ -448,10 +448,6 @@ public class MicroGridTests
         Assert.Equal(5, gob.X); // якорь следующей клетки
         Assert.True(Near(gob.Mx, 14.2 + 3));
     }
-}
-
-}
-
     [Fact]
     public void ReachableMeters_MetricsEnemyDetour_AndZoneShape()
     {
@@ -483,3 +479,6 @@ public class MicroGridTests
         combat2.ClickMoveOrAttack(hero2, 10, 7, 10, 7); // 3 м ≤ 4.5
         Assert.Equal(10, hero2.X); Assert.Equal(7, hero2.Y); Assert.Equal(2, hero2.Ap);
     }
+}
+
+}
