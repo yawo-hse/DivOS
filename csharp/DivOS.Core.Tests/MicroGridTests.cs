@@ -465,8 +465,8 @@ public class MicroGridTests
         var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 8, 7));
         foe.World = world;
         var d2 = world.ReachableMeters(7, 7, 4);
-        Assert.True(Near(d2[(9, 7)], 2 + Math.Sqrt(2)), $"обход: {d2[(9, 7)]}");
-        Assert.False(d2.ContainsKey((10, 7)), "обход 4.83 > 4");
+        Assert.True(Near(d2[(9, 7)], 4), $"обход: {d2[(9, 7)]}"); // диагонали через угол врага режутся
+        Assert.False(d2.ContainsKey((10, 7)), "обход 5 > 4");
         Assert.Equal("cells", world.MoveZone(7, 7, 4, 7, 7).Type);
         // Валидация клика = визуал (круг): вне — отказ, внутри — ход
         var world2 = new World(open);

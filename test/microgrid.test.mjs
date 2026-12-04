@@ -225,14 +225,6 @@ check('слэм о стену: стан сохраняется при impact≥2
   return hard.statuses.has('stun');
 })());
 
-if (failed === 0) {
-  console.log('ТЕСТЫ МИКРО-СЕТКИ ПРОЙДЕНЫ ✔');
-  process.exit(0);
-} else {
-  console.error(`ОШИБКА: ${failed} проверок не прошли`);
-  process.exit(1);
-}
-
 
 // ---- Зона хода в метрах пути (2.2) ----
 {
@@ -250,7 +242,7 @@ if (failed === 0) {
   const foe = w.addActor(createCreature('goblin', 8, 7));
   foe.world = w;
   const res2 = w.reachableMeters(7, 7, 4);
-  check('враг: (9,7) обходом = 2+√2 вместо 2', Math.abs(res2.dist.get('9,7') - (2 + Math.SQRT2)) < 1e-6);
+  check('враг: (9,7) обходом = 4 м (диагональ через угол врага режется)', Math.abs(res2.dist.get('9,7') - 4) < 1e-6);
   check('враг: (10,7) больше не достижим за 4 м', !res2.dist.has('10,7'));
   check('враг рядом → контур (cells)', w.moveZone(7, 7, 4, 7, 7).type === 'cells');
   // Валидация клика = визуал (круг): вне — отказ с тостом, внутри — ход
@@ -266,4 +258,11 @@ if (failed === 0) {
   check('клик вне круга: герой стоит, тост «Слишком далеко»', hero2.x === 7 && hero2.y === 7 && toasts === 1 && !hero2._movePath);
   combat.clickMoveOrAttack(hero2, 10, 7, 10, 7); // 3 м ≤ 4.5
   check('клик в круге: герой идёт (путь есть)', !!hero2._movePath);
+}
+if (failed === 0) {
+  console.log('ТЕСТЫ МИКРО-СЕТКИ ПРОЙДЕНЫ ✔');
+  process.exit(0);
+} else {
+  console.error(`ОШИБКА: ${failed} проверок не прошли`);
+  process.exit(1);
 }
