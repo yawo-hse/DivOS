@@ -80,7 +80,8 @@ public class Combat
         // (учтено в Pad, тем же, который обещает нарисованная линия).
         double pfx = double.IsNaN(fx) ? x : fx, pfy = double.IsNaN(fy) ? y : fy;
         actor.EnsureMicroAnchor();
-        var zone = World.MoveZoneMicro((actor.Mx - 1) / 3.0, (actor.My - 1) / 3.0, actor.MovePerAp, actor, withLoops: false);
+        var (sbx, sby) = actor.StandingBoard();
+        var zone = World.MoveZoneMicro(sbx, sby, actor.MovePerAp, actor, withLoops: false);
         if (zone.CanLand(pfx, pfy, World, actor)) DoMove(actor, x, y, fx, fy);
         else Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Слишком далеко");
     }

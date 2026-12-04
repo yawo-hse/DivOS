@@ -21,10 +21,18 @@ public class Actor
     public int X;
     public int Y;
     // Микро-позиция (уровень 2+2.1 «невидимой сетки»): непрерывная величина,
-    // board = (Mx-1)/MICRO, якорная клетка X = floor(board). Спавн/ИИ — в
+    // board через MicroGrid.BoardFromMicro; якорь X = floor(board). Спавн/ИИ — в
     // центрах клеток (Mx = 3*X+1); клик героя садит в точку клика.
+    // Хранилище непрерывной микро-позиции; координаты поля (board) — только
+    // через MicroGrid.BoardFromMicro / StandingBoard (nav-refactor шаг 3).
     public double Mx;
     public double My;
+
+    /// <summary>Точка стояния в координатах поля (клетки = метры по осям).</summary>
+    public (double Fx, double Fy) StandingBoard() => (MicroGrid.BoardFromMicro(Mx), MicroGrid.BoardFromMicro(My));
+
+    public double BoardFx => MicroGrid.BoardFromMicro(Mx);
+    public double BoardFy => MicroGrid.BoardFromMicro(My);
 
     /// <summary>Микро-позиция обязана сидеть в якорной клетке X/Y. После
     /// прямых телепортов (тесты, загрузка карты, rest) Mx/My могут остаться
@@ -178,10 +186,19 @@ public class Actor
 
     // ---- Движение и отбрасывание --------------------------
     // MoveTo садит актёра в ЦЕНТРАЛЬНЫЙ узел клетки (ИИ, прыжок, лазание).
-    // Точечная посадка (клик в место внутри клетки) — через MoveToMicro.
+    // Точечная посадка (клик в место внутри клетки) — через SetBoardPos / MoveToMicro.
     public void MoveTo(int x, int y, World world, List<Point> path)
     {
-        MoveToMicro(x * MicroGrid.MICRO + 1.0, y * MicroGrid.MICRO + 1.0, world, path);
+        var (cx, cy) = MicroGrid.ToMicro(x, y);
+        MoveToMicro(cx, cy, world, path);
+    }
+
+    /// <summary>Единая посадка в точку поля (fx, fy); якорь и Mx/My синхронны.</summary>
+    public void SetBoardPos(double fx, double fy, World world, List<Point> path = null)
+    {
+        var (cx, cy) = MicroGrid.AnchorCellFromBoard(fx, fy);
+        var (mx, my) = MicroGrid.ClampMicroInCell(cx, cy, fx, fy);
+        MoveToMicro(mx, my, world, path);
     }
 
     // Перемещение на микро-узел (mtx, mty): якорная клетка = клетка узла.
@@ -269,11 +286,7 @@ public class Actor
     public KnockbackResult KnockbackResult(int dx, int dy, int steps = 1)
     {
         var world = World;
-        if (MicroGrid.CellOfMicro(Mx) != X || MicroGrid.CellOfMicro(My) != Y)
-        {
-            Mx = X * MicroGrid.MICRO + 1;
-            My = Y * MicroGrid.MICRO + 1;
-        }
+        EnsureMicroAnchor();
         double fmx = Mx, fmy = My;
         if (dx == 0 && dy == 0)
             return KbResult(false, 0, 0, steps, 0, null, null, fmx, fmy, fmx, fmy, dx, dy);

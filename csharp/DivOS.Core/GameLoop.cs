@@ -192,7 +192,9 @@ public class GameLoop
             a.Ap = asnap.Ap; a.Facing = asnap.Facing; a.IsDead = asnap.IsDead; a.JustDied = false;
             a.Statuses = new Dictionary<string, StatusInstance>(asnap.Statuses);
             if (!asnap.IsDead && !World.Actors.Contains(a)) World.Actors.Add(a);
+            a.EnsureMicroAnchor();
         }
+        World.BumpNavVersion();
         Combat.Turn = snap.Turn; World.Weather = snap.Weather; World.NextWeather = snap.NextWeather;
         if (World.Wind != null) { World.Wind.Dx = snap.WindDx; World.Wind.Dy = snap.WindDy; }
         Combat.Over = false; Combat.Busy = false; Combat.SelectedSpell = null;
