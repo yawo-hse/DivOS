@@ -99,6 +99,19 @@ public static class MicroGrid
     {
         return DistMicro(ax, ay, bx, by) * MICRO_STEP_M;
     }
+
+    /// <summary>Расстояние между НЕПРЕРЫВНЫМИ микро-позициями (2.1) в микрошагах.</summary>
+    public static double DistMicro(double ax, double ay, double bx, double by)
+    {
+        double dx = ax - bx, dy = ay - by;
+        return System.Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// <summary>Расстояние между непрерывными микро-позициями (2.1) в метрах.</summary>
+    public static double DistMeters(double ax, double ay, double bx, double by)
+    {
+        return DistMicro(ax, ay, bx, by) * MICRO_STEP_M;
+    }
 }
 
 }
