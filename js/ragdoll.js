@@ -28,7 +28,8 @@ import * as CANNON from './vendor/cannon-es.js';
 
 // Виден в HUD. Меняется вместе с правкой ragdoll: если в игре старая строка,
 // браузер держит закэшированный js/ragdoll.js.
-export const RAGDOLL_BUILD = 'm109';
+/** Плейсхолдер в репозитории; на Pages CI подставляет m{номер PR}. */
+export const RAGDOLL_BUILD = 'dev';
 
 const PHYSICS_BASE_S = 0.55;
 const PHYSICS_PER_REMAINING_S = 0.12;

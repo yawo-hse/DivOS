@@ -118,7 +118,7 @@ function throwActor(view, actor, { flight, obstacle }) {
   return { group, worstUp, worstMin };
 }
 
-check('штамп m109', Ragdoll.build === 'm109');
+check('штамп dev в исходниках', Ragdoll.build === 'dev');
 
 {
   const view = makeView();

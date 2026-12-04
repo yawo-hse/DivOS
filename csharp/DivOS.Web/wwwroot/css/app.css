@@ -497,7 +497,14 @@ a { color: #9ec1ff; }
     margin-bottom: 1.5rem;
 }
 
-.ds-start-link { color: #6b7280; font-size: 0.85rem; text-decoration: none; }
+.ds-start-build {
+    margin-top: 1.1rem;
+    font-size: 0.78rem;
+    color: #5c6573;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    letter-spacing: 0.02em;
+}
+.ds-start-link { color: #6b7280; font-size: 0.85rem; text-decoration: none; margin-top: 0.65rem; display: inline-block; }
 .ds-start-link:hover { color: #9aa3b2; }
 
 /* ---- Кнопки ---- */
