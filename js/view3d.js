@@ -19,8 +19,7 @@ import { Ragdoll } from './ragdoll.js?v=dev';
 import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { meshTop, walkRibbonHeight } from './world.js';
-import { platformSurfaceM } from './propFootprint.js';
+import { meshTop, walkRibbonHeight, platformSurfaceM } from './world.js';
 import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js';
 import {
   holeField, holeForTile, platformFillContour, platformLoop, platformSpec,

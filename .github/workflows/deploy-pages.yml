@@ -50,15 +50,15 @@ jobs:
         with:
           node-version: 20
 
-      - name: Тесты ядра (комбо, бой, мастер, модели)
-        run: node test/run-all.mjs
-
       # Веб — net10.0 (global.json: 10.0.x). wasm-tools не ставим: для интерпретатора
       # он необязателен, publish без него проходит.
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+
+      - name: Тесты ядра (node + xUnit)
+        run: node test/run-all.mjs
 
       # Публичный номер сборки = m{номер PR}. Совпадает с подписью на стартовом экране.
       - name: Номер сборки из слияния (PR)

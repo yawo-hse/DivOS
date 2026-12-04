@@ -29,6 +29,31 @@ export function walkRibbonHeight(t) {
   return FLOOR_TOP_M;
 }
 
+/**
+ * Высота «крыши» предмета (м) для подсветки прыжка и ног на площадке.
+ * Совпадает с верхом меша в view3d.js (_makeCrate / _makeBarrel / …).
+ * По tile.id — plain-объекты из Blazor-mirror без ссылок на TILES.*.
+ */
+export function platformSurfaceM(tile) {
+  if (!tile) return FLOOR_TOP_M;
+  const id = tile.id;
+  if (id === TILES.CRATE.id) {
+    return FLOOR_TOP_M + (tile.topM ?? TILE_TOPS.CRATE) * 0.9;
+  }
+  if (id === TILES.BARREL.id) {
+    return FLOOR_TOP_M + (tile.topM ?? TILE_TOPS.BARREL);
+  }
+  if (id === TILES.CRYSTAL.id) {
+    return tile.standM ?? tile.topM ?? TILE_TOPS.CRYSTAL;
+  }
+  if (id === TILES.STONE.id) {
+    return tile.standM ?? tile.topM ?? TILE_TOPS.STONE;
+  }
+  if (tile.standM != null) return tile.standM;
+  if (tile.topM != null) return tile.topM;
+  return FLOOR_TOP_M;
+}
+
 export const JUMP_REACH = 2;
 
 export function footLift(t) {
