@@ -1933,17 +1933,28 @@ export class BoardView {
     // (углы правил-квадратов выпадали). 0.06 даёт ошибку ≤ 0.05 м; пересчёт
     // только при смене зоны (~30 мс на клик).
     const STEP = 0.06, HALF_W = 0.05;
-    const set = zone.res.dist;
-    // ДИСКИ ПРИХОДЯТ ИЗ moveZone — те же, по которым работает ПРАВИЛО
-    // (contains): правило = визуал бит-в-бит.
+    // ДИСКИ ПРИХОДЯТ ИЗ moveZone. Внешний контур = ЧИСТАЯ огибающая дисков
+    // (гладкая кривая «в N метрах от героя с учётом препятствий»; клип поля
+    // по клеткам прижимал дуги к граням клеток = лестница из метровых
+    // отрезков). Препятствия (стены/враги) — «минус-диски» R=0.62 вокруг
+    // центров: F = min(огибающая, −дырочное поле) — дырки тоже гладкие дуги;
+    // углы ходибельных квадратов у стены (0.715 от центра) не съедаются.
     const disks = zone.disks || [];
-    // Поле отсекается по клеткам правила (зона хода + прыжковые): F>0 ровно
-    // там, где игра разрешает встать (плюс гладкие выпуклости дисков).
-    const jumpSet = new Set((zone.jumpCells || []).map((j) => `${j.x},${j.y}`));
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const d of disks) {
       if (d.x - d.r - 1 < minX) minX = d.x - d.r - 1; if (d.y - d.r - 1 < minY) minY = d.y - d.r - 1;
       if (d.x + d.r + 1 > maxX) maxX = d.x + d.r + 1; if (d.y + d.r + 1 > maxY) maxY = d.y + d.r + 1;
+    }
+    const HOLE_R = 0.62;
+    const holes = [];
+    for (let by = Math.max(0, Math.floor(minY)); by <= Math.min(this.world.h - 1, Math.ceil(maxY)); by++) {
+      for (let bx = Math.max(0, Math.floor(minX)); bx <= Math.min(this.world.w - 1, Math.ceil(maxX)); bx++) {
+        const t = this.world.get(bx, by);
+        const occ = this.world.actorAt(bx, by);
+        // Герой — НЕ дырка: он ходит внутри своей зоны (иначе его клетка
+        // вырезалась из его же зоны).
+        if (!t || !this.world.canEnter(bx, by, 'walk') || (occ && !occ.isPlayer)) holes.push({ x: bx + 0.5, y: by + 0.5 });
+      }
     }
     if (!disks.length) return null;
     const nx = Math.ceil((maxX - minX) / STEP) + 1;
@@ -1953,17 +1964,18 @@ export class BoardView {
       const py = minY + iy * STEP;
       for (let ix = 0; ix < nx; ix++) {
         const px = minX + ix * STEP;
-        const cxx = Math.floor(px), cyy = Math.floor(py);
-        let v = -1;
-        if (set.has(`${cxx},${cyy}`) || jumpSet.has(`${cxx},${cyy}`)) {
-          let m = -Infinity;
-          for (const d of disks) {
-            const dd = d.r - Math.hypot(px - d.x, py - d.y);
-            if (dd > m) m = dd;
-          }
-          v = m;
+        let m = -Infinity;
+        for (const d of disks) {
+          const dd = d.r - Math.hypot(px - d.x, py - d.y);
+          if (dd > m) m = dd;
         }
-        F[iy * nx + ix] = v;
+        let h = -Infinity;
+        for (const b of holes) {
+          const hd = HOLE_R - Math.hypot(px - b.x, py - b.y);
+          if (hd > h) h = hd;
+        }
+        // внутри дырки −holeField < 0 → F < 0; снаружи −holeField велик → F = огибающая дисков
+        F[iy * nx + ix] = Math.min(m, -h);
       }
     }
     // marching squares: сегменты изолинии F=0
