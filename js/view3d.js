@@ -2027,8 +2027,14 @@ export class BoardView {
   _actorRestPos(a) {
     // Rest для ragdoll включает стояночный офсет: возврат из физики попадает
     // ровно в ту же точку, куда обычная синхронизация ставит группу — стык без рывка.
-    return this.cellPos(a.x, a.y, actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 }))
-      .add(this._actorVisualOffset(a));
+    // Уровень 2 (микро-сетка): rest — логическая точка посадки слэма (payload.to,
+    // дробные метры). Не центр якорной клетки (рывок ⅓ м на стыке) и не renderPos:
+    // в первый кадр слэма путь только начался, renderPos ≈ from — тела получили
+    // rest = from, кламп пускал их на ±0.25 м и весь перелёт ломался.
+    const pl = a.anim?.ragdoll;
+    const rp = (pl && pl.to) ? pl.to : (a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 });
+    const lift = actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 });
+    return this.cellPos(rp.x, rp.y, lift).add(this._actorVisualOffset(a));
   }
 
   _syncActors(actors, time, flashes, dt = 0.016) {
