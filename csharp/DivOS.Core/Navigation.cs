@@ -65,6 +65,10 @@ namespace DivOS.Core
             /// <summary>Контур зоны: замкнутые полилинии в координатах поля (внешний контур + дырки).</summary>
             public List<List<(double X, double Y)>> Loops = new List<List<(double X, double Y)>>();
 
+            /// <summary>Контур построен (для circle — всегда true, строить нечего;
+            /// для poly — после BuildOutline). Мир достраивает лениво при withLoops.</summary>
+            public bool LoopsBuilt;
+
             /// <summary>Дырки поля (центры): стены, враги, недостижимые клетки рядом.</summary>
             public List<(double X, double Y)> Holes = new List<(double X, double Y)>();
 
@@ -254,6 +258,7 @@ namespace DivOS.Core
                 // Открытая площадка: чистая окружность (правило = евклид от точки стояния)
                 z.Type = "circle";
                 z.Disks.Add((sfx, sfy, budget + Pad));
+                z.LoopsBuilt = true; // строить нечего
                 return z;
             }
 
@@ -265,7 +270,7 @@ namespace DivOS.Core
             }
             foreach (var j in z.JumpCells) z.Disks.Add((j.X + 0.5, j.Y + 0.5, Pad));
             z.Holes = holes;
-            if (withLoops) z.Loops = BuildOutline(z.Disks, holes, sfx, sfy);
+            if (withLoops) { z.Loops = BuildOutline(z.Disks, holes, sfx, sfy); z.LoopsBuilt = true; }
             return z;
         }
 

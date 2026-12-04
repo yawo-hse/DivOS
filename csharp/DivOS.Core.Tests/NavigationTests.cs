@@ -246,6 +246,86 @@ namespace DivOS.Core.Tests
             Assert.Equal(2, hero.Ap);
         }
 
+        // ---- Шаг 2 плана nav-refactor-plan.md: кеш зоны (фикс зависания) ----
+
+        [Fact]
+        public void ZoneCache_SameInstance_WhileWorldUnchanged()
+        {
+            var world = new World(Wall14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var v0 = world.NavVersion;
+            var z1 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
+            var z2 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: true);
+            // кеш возвращает ТОТ ЖЕ объект: контур достроен лениво, не пересобран
+            Assert.Same(z1, z2);
+            Assert.True(z1.LoopsBuilt, "полигон достроен лениво");
+            Assert.True(z1.Loops.Count > 0, "на карте Wall14 зона — полигон");
+            var loopsRef = z1.Loops;
+            var z3 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: true);
+            Assert.Same(z1, z3);
+            Assert.Same(loopsRef, z3.Loops); // растр не пересобирается
+            Assert.Equal(v0, world.NavVersion); // чтения зоны мир не мутируют
+        }
+
+        [Fact]
+        public void ZoneCache_Invalidated_ByHeroMove()
+        {
+            var world = new World(Open14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var z1 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            hero.MoveToMicro(8 * MicroGrid.MICRO + 1, 7 * MicroGrid.MICRO + 1, world, null);
+            Assert.True(world.NavVersion > 1, "движение бампает версию навигации");
+            var z2 = world.MoveZoneMicro((hero.Mx - 1) / 3.0, (hero.My - 1) / 3.0, 4.0, hero);
+            Assert.NotSame(z1, z2);
+            Assert.True(Near(z2.Cx, (hero.Mx - 1) / 3.0), "новая зона от новой точки стояния");
+        }
+
+        [Fact]
+        public void ZoneCache_Invalidated_ByEnemyMove()
+        {
+            var world = new World(Wall14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
+            foe.World = world;
+            var z1 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            foe.MoveToMicro(9 * MicroGrid.MICRO + 1, 7 * MicroGrid.MICRO + 1, world, null); // враг шагнул — дырки поехали
+            var z2 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            Assert.NotSame(z1, z2);
+            Assert.False(z2.CanLand(9.98, 7.98, world, hero), "новая клетка врага — занята");
+        }
+
+        [Fact]
+        public void ZoneCache_Invalidated_ByTileDestruction()
+        {
+            var world = new World(STARTER_MAP);
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 4, 4));
+            hero.World = world;
+            var z1 = world.MoveZoneMicro(4.0, 4.0, 4.0, hero);
+            // ящик (3,2) — в радиусе зоны; разрушение меняет проходимость и дырки
+            Assert.True(world.DamageTile(3, 2, 999), "ящик разрушен");
+            var z2 = world.MoveZoneMicro(4.0, 4.0, 4.0, hero);
+            Assert.NotSame(z1, z2);
+        }
+
+        [Fact]
+        public void ZoneCache_Invalidated_ByActorRemoval()
+        {
+            var world = new World(Wall14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
+            foe.World = world;
+            var z1 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            Assert.False(z1.CanLand(9.98, 6.98, world, hero), "враг стоит");
+            world.RemoveActor(foe);
+            var z2 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            Assert.NotSame(z1, z2);
+            Assert.True(z2.CanLand(9.98, 6.98, world, hero), "враг умер — клетка свободна");
+        }
+
         private static bool Near(double a, double b, double eps = 1e-6) => Math.Abs(a - b) < eps;
     }
 }
