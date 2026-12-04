@@ -31,7 +31,8 @@ namespace DivOS.Core
             if (leakCell) return Circle(bx, by, Navigation.HoleR);
             var tile = cell?.Tile;
             if (tile == Config.TILES["BARREL"]) return Circle(bx, by, 0.38);
-            if (tile == Config.TILES["CRATE"]) return RoundRect(bx, by, 0.43, 0.43, 0.06);
+            // Основание ящика ~1×1 м на клетке (_makeCrate 0.86 + обод 0.88).
+            if (tile == Config.TILES["CRATE"]) return RoundRect(bx, by, 0.49, 0.49, 0.04);
             if (tile == Config.TILES["CRYSTAL"]) return RoundRect(bx, by, 0.34, 0.34, 0.08);
             if (tile == Config.TILES["STONE"]) return RoundRect(bx, by, 0.48, 0.48, 0.03);
             return Circle(bx, by, Navigation.HoleR);
