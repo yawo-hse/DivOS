@@ -1863,11 +1863,12 @@ export class BoardView {
     this._moveHlKey = '';
   }
 
-  _syncMoveHighlight(zone, hoverKeys) {
+  _syncMoveHighlight(zone, hoverKeys, jumpKeys) {
     const key = !zone ? '' : (zone.type === 'circle'
       ? `c:${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r.toFixed(3)}`
       : `k:${[...zone.res.dist.keys()].sort().join(';')}`);
     this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
+    this._moveJumpKeys = jumpKeys || [];
     if (key === this._moveHlKey) return;
     try {
       this._rebuildMoveHighlight(zone, key);
@@ -1906,34 +1907,166 @@ export class BoardView {
       const p = this.cellPos(zone.cx, zone.cy, tileHeight(hc) + 0.12);
       geo.translate(p.x, p.y, p.z);
     } else {
-      // Сложный контур: лента по границам зоны (ребро «клетка зоны — сосед
-      // вне зоны»: стены, пустота, враги, не хватило метров) — сама огибает
-      // препятствия. Каждый сегмент — плоская лента 1.04 × 0.09 м.
-      const set = zone.res.dist;
-      const geos = [];
-      for (const k of set.keys()) {
-        const [x, y] = k.split(',').map(Number);
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          if (set.has(`${x + dx},${y + dy}`)) continue;
-          const a = this.world.get(x, y), b = this.world.get(x + dx, y + dy);
-          const top = Math.max(tileHeight(a), b ? tileHeight(b) : 0) + 0.12;
-          const g = new THREE.PlaneGeometry(1.04, 0.09);
-          g.rotateX(-Math.PI / 2);
-          if (dx !== 0) g.rotateY(Math.PI / 2);
-          const p = this.cellPos(x + dx * 0.5, y + dy * 0.5, top);
-          g.translate(p.x, p.y, p.z);
-          geos.push(g);
-        }
-      }
-      if (!geos.length) return;
-      geo = geos.length > 1 ? mergeGeometries(geos, false) : geos[0];
-      if (geos.length > 1) for (const g of geos) g.dispose();
+      geo = this._buildSmoothZoneOutline(zone);
     }
     if (!geo) return;
     const mesh = new THREE.Mesh(geo, this._moveHlMat);
     mesh.renderOrder = 6;
     mesh.raycast = () => {};
     this._moveHl.add(mesh);
+  }
+
+  /**
+   * Гладкая граница области достижимости (зона «cells»).
+   * Поле F(p): внутри клеток зоны — максимум «запаса» дисков
+   * (центр — клетка зоны, радиус = budget − метры + 0.72, чтобы каждая
+   * клетка зоны была ПОЛНОСТЬЮ внутри белой линии, включая углы; диск
+   * вокруг каждой прыжковой клетки — тоже), вне зоны — −1. Контур F=0
+   * снимается marching squares (шаг 0.2), сглаживается Chaikin (×2) и
+   * превращается в ленту ~0.1 м. Препятствия (враги/стены) — «дырки»,
+   * контур сам обтекает их плавно — куча скруглений, никаких прямых
+   * углов, как у hover-курсора.
+   */
+  _buildSmoothZoneOutline(zone) {
+    // Шаг 0.06: поле разрывно на границах клеток (in-set → диски, иначе −1);
+    // на грубой сетке линейная интерполяция «съедает» до 0.15 м внутри клетки
+    // (углы правил-квадратов выпадали). 0.06 даёт ошибку ≤ 0.05 м; пересчёт
+    // только при смене зоны (~30 мс на клик).
+    const STEP = 0.06, HALF_W = 0.05;
+    const set = zone.res.dist;
+    // ДИСКИ ПРИХОДЯТ ИЗ moveZone — те же, по которым работает ПРАВИЛО
+    // (contains): правило = визуал бит-в-бит.
+    const disks = zone.disks || [];
+    // Поле отсекается по клеткам правила (зона хода + прыжковые): F>0 ровно
+    // там, где игра разрешает встать (плюс гладкие выпуклости дисков).
+    const jumpSet = new Set((zone.jumpCells || []).map((j) => `${j.x},${j.y}`));
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const d of disks) {
+      if (d.x - d.r - 1 < minX) minX = d.x - d.r - 1; if (d.y - d.r - 1 < minY) minY = d.y - d.r - 1;
+      if (d.x + d.r + 1 > maxX) maxX = d.x + d.r + 1; if (d.y + d.r + 1 > maxY) maxY = d.y + d.r + 1;
+    }
+    if (!disks.length) return null;
+    const nx = Math.ceil((maxX - minX) / STEP) + 1;
+    const ny = Math.ceil((maxY - minY) / STEP) + 1;
+    const F = new Float32Array(nx * ny);
+    for (let iy = 0; iy < ny; iy++) {
+      const py = minY + iy * STEP;
+      for (let ix = 0; ix < nx; ix++) {
+        const px = minX + ix * STEP;
+        const cxx = Math.floor(px), cyy = Math.floor(py);
+        let v = -1;
+        if (set.has(`${cxx},${cyy}`) || jumpSet.has(`${cxx},${cyy}`)) {
+          let m = -Infinity;
+          for (const d of disks) {
+            const dd = d.r - Math.hypot(px - d.x, py - d.y);
+            if (dd > m) m = dd;
+          }
+          v = m;
+        }
+        F[iy * nx + ix] = v;
+      }
+    }
+    // marching squares: сегменты изолинии F=0
+    const segs = [];
+    for (let iy = 0; iy < ny - 1; iy++) {
+      for (let ix = 0; ix < nx - 1; ix++) {
+        const a = F[iy * nx + ix], b = F[iy * nx + ix + 1];
+        const c = F[(iy + 1) * nx + ix + 1], d = F[(iy + 1) * nx + ix];
+        const idx = (a > 0 ? 1 : 0) | (b > 0 ? 2 : 0) | (c > 0 ? 4 : 0) | (d > 0 ? 8 : 0);
+        if (idx === 0 || idx === 15) continue;
+        const x0 = minX + ix * STEP, y0 = minY + iy * STEP;
+        const top = [x0 + STEP * (a / (a - b)), y0];
+        const right = [x0 + STEP, y0 + STEP * (b / (b - c))];
+        const bottom = [x0 + STEP * (d / (d - c)), y0 + STEP];
+        const left = [x0, y0 + STEP * (a / (a - d))];
+        const add = (p, q) => segs.push([p, q]);
+        // Седла (диагонально противоположные знаки): пары сегментов выбираем
+        // по знаку поля в ЦЕНТРЕ клетки — иначе контур «перескакивает» между
+        // внешней границей и дыркой (дырки терялись).
+        const centerIn = (a + b + c + d) / 4 > 0;
+        switch (idx) {
+          case 1: case 14: add(left, top); break;
+          case 2: case 13: add(top, right); break;
+          case 3: case 12: add(left, right); break;
+          case 4: case 11: add(right, bottom); break;
+          case 6: case 9: add(top, bottom); break;
+          case 7: case 8: add(left, bottom); break;
+          case 5: if (centerIn) { add(top, right); add(left, bottom); } else { add(left, top); add(right, bottom); } break;
+          case 10: if (centerIn) { add(left, top); add(right, bottom); } else { add(top, right); add(left, bottom); } break;
+        }
+      }
+    }
+    // сборка сегментов в замкнутые полилинии: сегменты ориентированы
+    // произвольно, поэтому ищем продолжение и по началу, и по концу.
+    const keyOf = (p) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
+    const starts = new Map(), ends = new Map();
+    segs.forEach(([p, q], si) => {
+      const kp = keyOf(p), kq = keyOf(q);
+      let a = starts.get(kp); if (!a) { a = []; starts.set(kp, a); } a.push(si);
+      let b = ends.get(kq); if (!b) { b = []; ends.set(kq, b); } b.push(si);
+    });
+    const pickUnused = (map, k) => {
+      for (const si of map.get(k) || []) if (!used.has(si)) return si;
+      return -1;
+    };
+    const used = new Set();
+    const loops = [];
+    for (let si = 0; si < segs.length; si++) {
+      if (used.has(si)) continue;
+      used.add(si);
+      const startKey = keyOf(segs[si][0]);
+      const poly = [segs[si][0], segs[si][1]];
+      let ok = false;
+      for (let g = 0; g < 30000; g++) {
+        const endKey = keyOf(poly[poly.length - 1]);
+        if (poly.length > 2 && endKey === startKey) { poly.pop(); ok = true; break; }
+        let nsi = pickUnused(starts, endKey);
+        let pt = null;
+        if (nsi >= 0) pt = segs[nsi][1];
+        else { nsi = pickUnused(ends, endKey); if (nsi >= 0) pt = segs[nsi][0]; }
+        if (nsi < 0) break;
+        used.add(nsi);
+        poly.push(pt);
+      }
+      if (ok && poly.length >= 6) loops.push(poly);
+    }
+    if (!loops.length) return null;
+    // Chaikin ×2 — скругления всех углов
+    const chaikin = (pts) => {
+      for (let it = 0; it < 2; it++) {
+        const out = [];
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i], b = pts[(i + 1) % pts.length];
+          out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+          out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+        }
+        pts = out;
+      }
+      return pts;
+    };
+    this._moveHlLoops = loops.map(chaikin);
+    // лента ~0.1 м вдоль контура (высота — по клетке под вершиной)
+    const pos = [];
+    const push = (p) => {
+      const t = this.world.get(Math.floor(p[0]), Math.floor(p[1]));
+      const c = this.cellPos(p[0], p[1], (t ? tileHeight(t) : 0) + 0.12);
+      pos.push(c.x, c.y, c.z);
+    };
+    for (const pts of this._moveHlLoops) {
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const a = pts[i], b = pts[(i + 1) % n];
+        let dx = b[0] - a[0], dy = b[1] - a[1];
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len; dy /= len;
+        const ox = -dy * HALF_W, oy = dx * HALF_W;
+        push([a[0] + ox, a[1] + oy]); push([b[0] + ox, b[1] + oy]); push([b[0] - ox, b[1] - oy]);
+        push([a[0] + ox, a[1] + oy]); push([b[0] - ox, b[1] - oy]); push([a[0] - ox, a[1] - oy]);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    return geo;
   }
 
 
@@ -2007,7 +2140,7 @@ export class BoardView {
       this._skyMat.color.set(tint);
     }
     this._paintInstances(this._moveInst, [], 0.05, '#5dff9a');
-    this._syncMoveHighlight(state.moveZone, state.moveHoverKeys);
+    this._syncMoveHighlight(state.moveZone, state.moveHoverKeys, state.moveJumpKeys);
     this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aimColor || '#ffb347');
 

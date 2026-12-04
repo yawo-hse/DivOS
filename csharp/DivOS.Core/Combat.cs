@@ -53,6 +53,14 @@ public class Combat
         CastSpell(actor, spell, x, y, fx, fy);
     }
 
+    // Поле дисков зоны: максимум (r − евклид) > 0 — точка внутри белой линии.
+    public static bool ZoneFieldAllows(List<(double X, double Y, double R)> disks, double px, double py)
+    {
+        double m = double.NegativeInfinity;
+        foreach (var d in disks) { double v = d.R - Math.Sqrt(Math.Pow(px - d.X, 2) + Math.Pow(py - d.Y, 2)); if (v > m) m = v; }
+        return m > 0;
+    }
+
     public int Dist(Actor a, int bx, int by) { return Math.Max(Math.Abs(a.X - bx), Math.Abs(a.Y - by)); }
     public int Dist(Actor a, Actor b) { return Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y)); }
 
@@ -64,8 +72,8 @@ public class Combat
         if (hop == 1 && World.CanClimb(x, y) && HasStickyGloves(actor)) { DoClimb(actor, x, y); return; }
         if (hop >= 1 && hop <= World.JUMP_REACH && World.CanEnter(x, y, "jump")) { DoJump(actor, x, y); return; }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
-        // Зона хода (2.2): правило = то, что нарисовано. Круг — евклид от
-        // точки стояния; контур — клетка в метрах пути (Дейкстра).
+        // Зона хода (2.2): правило = клетка в метрах пути (Дейкстра); круг —
+        // евклид от точки стояния. Прыжки ловятся веткой выше.
         double pfx = double.IsNaN(fx) ? x : fx, pfy = double.IsNaN(fy) ? y : fy;
         var zone = World.MoveZone(actor.X, actor.Y, actor.MovePerAp, (actor.Mx - 1) / 3.0, (actor.My - 1) / 3.0);
         bool inZone = zone.Type == "circle"

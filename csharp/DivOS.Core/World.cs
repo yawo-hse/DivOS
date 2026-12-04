@@ -212,8 +212,9 @@ public class World
     }
 
     // Круг (препятствий нет; правило = евклид от точки стояния) или клетки
-    // (правило = метры пути). R = budget + 0.5 — до внешних граней клеток.
-    public (string Type, double Cx, double Cy, double R, Dictionary<(int X, int Y), double> Dist) MoveZone(int sx, int sy, double budget, double sfx, double sfy)
+    // (правило = поле дисков). ДИСКИ — общий источник правила и визуала
+    // (bridge.js рисует их контур): правило = визуал бит-в-бит.
+    public (string Type, double Cx, double Cy, double R, Dictionary<(int X, int Y), double> Dist, List<(double X, double Y, double R)> Disks) MoveZone(int sx, int sy, double budget, double sfx, double sfy)
     {
         var dist = ReachableMeters(sx, sy, budget);
         bool circle = true;
@@ -227,7 +228,19 @@ public class World
                 var t = Get(x, y);
                 if (t == null || !CanEnter(x, y, "walk") || ActorsAt(x, y).Count > 0 || !dist.ContainsKey((x, y))) { circle = false; break; }
             }
-        return (circle ? "circle" : "cells", sfx, sfy, circle ? budget + 0.5 : 0, dist);
+        const double PAD = 0.85;
+        var disks = new List<(double X, double Y, double R)>();
+        // БАЗИС ПРАВИЛА: клетка точки = floor(bx) — борд [x, x+1) → центры (x+0.5).
+        foreach (var kv in dist) disks.Add((kv.Key.X + 0.5, kv.Key.Y + 0.5, budget - kv.Value + PAD));
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                int d = Math.Max(Math.Abs(x - sx), Math.Abs(y - sy));
+                if (d < 1 || d > JUMP_REACH) continue;
+                if (!CanEnter(x, y, "jump")) continue;
+                disks.Add((x + 0.5, y + 0.5, PAD));
+            }
+        return (circle ? "circle" : "cells", sfx, sfy, circle ? budget + 0.72 : 0, dist, disks);
     }
 
     public List<Point> Reachable(int x, int y, int maxSteps)

@@ -461,7 +461,7 @@ public class MicroGridTests
         Assert.False(d.ContainsKey((11, 8)), "√17 ≈ 4.12 > 4");
         var z1 = world.MoveZone(7, 7, 4, 7, 7);
         Assert.Equal("circle", z1.Type);
-        Assert.True(Near(z1.R, 4.5), $"R = {z1.R}");
+        Assert.True(Near(z1.R, 4.72), $"R = {z1.R}");
         var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 8, 7));
         foe.World = world;
         var d2 = world.ReachableMeters(7, 7, 4);
@@ -474,7 +474,7 @@ public class MicroGridTests
         hero2.World = world2;
         var combat2 = new Combat(world2, new NoopUi());
         hero2.Ap = 3;
-        combat2.ClickMoveOrAttack(hero2, 12, 7, 12, 7); // 5 м > R=4.5
+        combat2.ClickMoveOrAttack(hero2, 12, 7, 12, 7); // 5 м > R=4.72
         Assert.Equal(7, hero2.X); Assert.Equal(7, hero2.Y); Assert.Equal(3, hero2.Ap);
         combat2.ClickMoveOrAttack(hero2, 10, 7, 10, 7); // 3 м ≤ 4.5
         Assert.Equal(10, hero2.X); Assert.Equal(7, hero2.Y); Assert.Equal(2, hero2.Ap);
