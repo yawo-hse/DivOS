@@ -603,6 +603,27 @@ function applyStateInner(s) {
   for (const pushed of propPushes) ui.view?.startPropPush?.(pushed);
   ui.refresh();
 
+  // Зона хода уровня 3.0: контур считается в Core и приходит готовым
+  // полигоном. Ставится ПОСЛЕ ui.refresh() (иначе локальный highlightMove
+  // замороженного JS-пути перезапишет). Правило хода — C# (Combat),
+  // рендер только рисует ленту по этим точкам.
+  if (s.moveZoneType && !s.selectedSpell) {
+    ui._externalZone = true;
+    ui.moveZone = s.moveZoneType === 'circle'
+      ? { type: 'circle', cx: s.moveZoneCx, cy: s.moveZoneCy, r: s.moveZoneR, budget: s.moveZoneBudget,
+          loops: [], jumpKeys: (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`) }
+      : { type: 'poly', budget: s.moveZoneBudget,
+          loops: (s.moveZoneLoops || []).map((lp) => lp.map((p) => [p.x, p.y])),
+          jumpKeys: (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`) };
+    ui.moveHoverKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
+    ui.moveJumpKeys = ui.moveZone.jumpKeys;
+  } else {
+    ui._externalZone = false;
+    ui.moveZone = null;
+    ui.moveHoverKeys = [];
+    ui.moveJumpKeys = [];
+  }
+
   // Украшаем новых актёров-врагов аксессуарами (оружие, одежда, глаза).
   // Декорация одноразовая: флаг _decorated не даёт повторно навешивать
   // меши на уже собранную модель.

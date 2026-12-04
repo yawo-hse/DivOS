@@ -67,11 +67,20 @@ jobs:
       # Диагностика НЕ удаляется: без неё разбор падений через API занимает
       # полчаса (steps[] пуст, аннотаций нет, логи EOF). Шаг сам раскладывает
       # ошибки в аннотации ::error:: — видно прямо в UI рана.
+      # GitHub режет аннотации до 10 на шаг: grep даёт быстрые строки в UI,
+      # полный test.log кладётся артефактом (читается через API по zip).
       - name: Errors to annotations
         if: failure()
         run: |
-          grep -nE "error CS|Failed [A-Z]|Expected|Actual|Message:" /tmp/build.log /tmp/test.log | sed 's/^/::error::/' | head -20 || true
-          sed -n '60,105p' /tmp/test.log | sed 's/^/::error::T:/' || true
+          grep -nE "error CS|Failed [A-Z]|Expected|Actual|Message:|контуров|незамкнут|дырка|вне поля|внутри круга|вне круга|внутри зоны|R = |за стеной|перед стеной|точек" /tmp/build.log /tmp/test.log | sed 's/^/::error::/' | head -10 || true
+
+      - name: Test log artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log-${{ github.run_id }}
+          path: /tmp/test.log
+          retention-days: 7
 
       # Тот же publish, что и в deploy-pages.yml: ловит поломку WASM на PR,
       # не выкладывая сайт. Сжатые .br/.gz запрещены — Pages их не отдаёт.

@@ -25,6 +25,18 @@ public class Actor
     // центрах клеток (Mx = 3*X+1); клик героя садит в точку клика.
     public double Mx;
     public double My;
+
+    /// <summary>Микро-позиция обязана сидеть в якорной клетке X/Y. После
+    /// прямых телепортов (тесты, загрузка карты, rest) Mx/My могут остаться
+    /// от старой клетки — перед построением зоны хода якорим заново.</summary>
+    public void EnsureMicroAnchor()
+    {
+        if (MicroGrid.CellOfMicro(Mx) != X || MicroGrid.CellOfMicro(My) != Y)
+        {
+            Mx = X * MicroGrid.MICRO + 1;
+            My = Y * MicroGrid.MICRO + 1;
+        }
+    }
     public bool IsPlayer;
     public string Team;
     public bool IsAlly;

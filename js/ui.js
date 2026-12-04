@@ -89,6 +89,8 @@ export class UI {
   highlightMove(actor) {
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = [];
+    // Зона приходит из Core (Blazor-мост) — локальный пересчёт не нужен.
+    if (this._externalZone) return;
     if (!actor || !this.world) return;
     if (this.cb.canMove && !this.cb.canMove(actor)) return;
     // Зона хода в метрах пути (2.2): Дейкстра от клетки героя; враги/стены
