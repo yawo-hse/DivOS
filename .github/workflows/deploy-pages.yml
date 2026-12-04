@@ -28,10 +28,13 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  # deploy-pages v4+ читает артефакт workflow run через API Actions
+  actions: read
 
+# Быстрые мерджи подряд: не обрывать upload→deploy (иначе артефакт есть, деплой — нет).
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -144,7 +147,7 @@ jobs:
       # Сайт — вся статика репозитория (index.html, js/, css/, assets/, audio/)
       # плюс опубликованный WASM в csharp/. .nojekyll отключает Jekyll.
       - name: Загрузка артефакта
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: .
 
