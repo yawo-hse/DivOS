@@ -4,7 +4,7 @@
 import { MAP_W, MAP_H, TILES, WEATHER, WIND_DIRS } from './config.js';
 import { applyStatus, makeField } from './physics.js';
 import { ensurePropId, isMovableProp, transferPropId } from './props.js';
-import { FLOOR_TOP_M, STONE_TOP_M } from './scale.js';
+import { FLOOR_TOP_M, STONE_TOP_M, TILE_TOPS } from './scale.js';
 
 export { STONE_TOP_M as STONE_TOP };
 
@@ -14,6 +14,18 @@ export function meshTop(t) {
   if (!tile) return FLOOR_TOP_M;
   if (tile.topM != null) return tile.topM;
   if (tile.solid) return STONE_TOP_M;
+  return FLOOR_TOP_M;
+}
+
+/** Высота белой ленты контура зоны хода: пол у дна предметов/куста/врага; настил моста; «уступ» у стены. */
+export function walkRibbonHeight(t) {
+  if (!t || t.destroyed) return FLOOR_TOP_M;
+  const tile = t.tile;
+  if (!tile) return FLOOR_TOP_M;
+  if (tile === TILES.BRIDGE) return tile.topM ?? TILE_TOPS.BRIDGE;
+  if (tile === TILES.STONE && tile.solid) {
+    return tile.standM != null ? tile.standM : FLOOR_TOP_M + 0.12;
+  }
   return FLOOR_TOP_M;
 }
 
