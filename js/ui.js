@@ -16,6 +16,7 @@ export class UI {
     this.w = canvas?.clientWidth || 800; this.h = canvas?.clientHeight || 600;
     this.hover = null; this.targeting = null;
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
+    this.moveZone = null; this.moveHoverKeys = [];
     this.effects = []; this.floats = []; this.comboFlash = [];
     this._floatSeq = 0; this.time = 0;
     this.lastMouse = { x: 0, y: 0 };
@@ -87,9 +88,21 @@ export class UI {
 
   highlightMove(actor) {
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
+    this.moveZone = null; this.moveHoverKeys = [];
     if (!actor || !this.world) return;
     if (this.cb.canMove && !this.cb.canMove(actor)) return;
-    this.moveTiles = this.world.reachable(actor.x, actor.y, actor.movePerAp).map((c) => this.world.get(c.x, c.y)).filter(Boolean);
+    // Зона хода в метрах пути (2.2): Дейкстра от клетки героя; враги/стены
+    // обходятся. Круг (открытая площадка) или контур-лента (препятствия).
+    const sp = actor.standPoint || { x: actor.x, y: actor.y };
+    const zone = this.world.moveZone(actor.x, actor.y, actor.movePerAp, sp.x, sp.y);
+    this.moveZone = zone;
+    const hoverKeys = [];
+    for (const c of zone.res.cells) {
+      const t = this.world.get(c.x, c.y);
+      if (!t) continue;
+      this.moveTiles.push(t);
+      hoverKeys.push(`${c.x},${c.y}`);
+    }
     for (let y = 0; y < this.world.h; y++) {
       for (let x = 0; x < this.world.w; x++) {
         const d = Math.max(Math.abs(x - actor.x), Math.abs(y - actor.y));
@@ -97,8 +110,10 @@ export class UI {
         if (!this.world.canEnter(x, y, 'jump')) continue;
         const t = this.world.get(x, y);
         if (t) this.moveTiles.push(t);
+        hoverKeys.push(`${x},${y}`);
       }
     }
+    this.moveHoverKeys = hoverKeys;
   }
 
   // Якорная клетка актёра (уровень 2): JS-ядро держит x/y — клетки,
@@ -106,7 +121,7 @@ export class UI {
   anchorOf(actor) { if (!actor) return { x: 0, y: 0 }; return { x: actor.cellX ?? actor.x, y: actor.cellY ?? actor.y }; }
 
   setTargeting(spell) {
-    this.targeting = spell; this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
+    this.targeting = spell; this.moveTiles = []; this.spellTiles = []; this.aoeTiles = []; this.moveZone = null; this.moveHoverKeys = [];
     const actor = this.cb.getPlayer();
     if (!spell || !actor) { this.refresh(); return; }
     const range = spell.range ?? 4;
@@ -190,6 +205,7 @@ export class UI {
     this.view.sync({
       time: this.time, dt: this._frameDt || 0.016, weather: this.world.weather || 'clear',
       moveTiles: this.moveTiles, spellTiles: this.spellTiles, aoeTiles: this.aoeTiles,
+      moveZone: this.moveZone, moveHoverKeys: this.moveHoverKeys,
       aimColor: this.targeting ? this.targetingColor() : '#ffffff', hover: this.hover,
       actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
       comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),

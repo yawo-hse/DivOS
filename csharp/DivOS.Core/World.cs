@@ -187,6 +187,49 @@ public class World
 
     public double Dist(int ax, int ay, int bx, int by) { return Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)); }
 
+    // Зона хода в метрах пути (2.2): Дейкстра, вес ребра = евклид между
+    // центрами клеток; враги/стены обходятся (WalkableNeighbors не пускает).
+    public Dictionary<(int X, int Y), double> ReachableMeters(int sx, int sy, double maxMeters)
+    {
+        var dist = new Dictionary<(int X, int Y), double>();
+        if (Get(sx, sy) == null || maxMeters <= 0) return dist;
+        dist[(sx, sy)] = 0;
+        var pq = new List<(int X, int Y, double D)> { (sx, sy, 0) };
+        while (pq.Count > 0)
+        {
+            int bi = 0;
+            for (int i = 1; i < pq.Count; i++) if (pq[i].D < pq[bi].D) bi = i;
+            var cur = pq[bi]; pq.RemoveAt(bi);
+            if (cur.D > dist[(cur.X, cur.Y)] + 1e-9) continue;
+            foreach (var n in WalkableNeighbors(cur.X, cur.Y))
+            {
+                double nd = cur.D + Math.Sqrt(Math.Pow(n.X - cur.X, 2) + Math.Pow(n.Y - cur.Y, 2));
+                if (nd > maxMeters + 1e-9) continue;
+                if (!dist.TryGetValue((n.X, n.Y), out var old) || nd < old - 1e-9) { dist[(n.X, n.Y)] = nd; pq.Add((n.X, n.Y, nd)); }
+            }
+        }
+        return dist;
+    }
+
+    // Круг (препятствий нет; правило = евклид от точки стояния) или клетки
+    // (правило = метры пути). R = budget + 0.5 — до внешних граней клеток.
+    public (string Type, double Cx, double Cy, double R, Dictionary<(int X, int Y), double> Dist) MoveZone(int sx, int sy, double budget, double sfx, double sfy)
+    {
+        var dist = ReachableMeters(sx, sy, budget);
+        bool circle = true;
+        int rad = (int)Math.Ceiling(budget + 1);
+        for (int dy = -rad; dy <= rad && circle; dy++)
+            for (int dx = -rad; dx <= rad; dx++)
+            {
+                if (Math.Sqrt(dx * (double)dx + dy * (double)dy) > budget + 1e-9) continue;
+                if (dx == 0 && dy == 0) continue;
+                int x = sx + dx, y = sy + dy;
+                var t = Get(x, y);
+                if (t == null || !CanEnter(x, y, "walk") || ActorsAt(x, y).Count > 0 || !dist.ContainsKey((x, y))) { circle = false; break; }
+            }
+        return (circle ? "circle" : "cells", sfx, sfy, circle ? budget + 0.5 : 0, dist);
+    }
+
     public List<Point> Reachable(int x, int y, int maxSteps)
     {
         var result = new List<Point>(); if (maxSteps <= 0) return result;

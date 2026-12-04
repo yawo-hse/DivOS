@@ -232,3 +232,38 @@ if (failed === 0) {
   console.error(`ОШИБКА: ${failed} проверок не прошли`);
   process.exit(1);
 }
+
+
+// ---- Зона хода в метрах пути (2.2) ----
+{
+  const OPEN = Array.from({ length: 14 }, (_, y) => (y === 0 || y === 13) ? '1'.repeat(14) : '1' + '.'.repeat(12) + '1');
+  const w = new World(OPEN);
+  const hero = w.addActor(createHero('mage', 7, 7));
+  hero.world = w;
+  check('зона 2.2: бюджет героя = movePerAp метров', hero.movePerAp === 4);
+  const res = w.reachableMeters(7, 7, 4);
+  check('метры: (11,7) = 4 м — в зоне', Math.abs(res.dist.get('11,7') - 4) < 1e-6);
+  check('метры: (10,9) = 2√2+1 ≈ 3.83 — в зоне', Math.abs(res.dist.get('10,9') - (2 * Math.SQRT2 + 1)) < 1e-6);
+  check('метры: (11,8) = √17 ≈ 4.12 — НЕ в зоне', !res.dist.has('11,8'));
+  const zone = w.moveZone(7, 7, 4, 7, 7);
+  check('круг: открытая площадка → circle, r = 4.5', zone.type === 'circle' && Math.abs(zone.r - 4.5) < 1e-9);
+  const foe = w.addActor(createCreature('goblin', 8, 7));
+  foe.world = w;
+  const res2 = w.reachableMeters(7, 7, 4);
+  check('враг: (9,7) обходом = 2+√2 вместо 2', Math.abs(res2.dist.get('9,7') - (2 + Math.SQRT2)) < 1e-6);
+  check('враг: (10,7) больше не достижим за 4 м', !res2.dist.has('10,7'));
+  check('враг рядом → контур (cells)', w.moveZone(7, 7, 4, 7, 7).type === 'cells');
+  // Валидация клика = визуал (круг): вне — отказ с тостом, внутри — ход
+  const w2 = new World(OPEN);
+  const hero2 = w2.addActor(createHero('mage', 7, 7));
+  hero2.world = w2;
+  let toasts = 0;
+  const uiStub2 = { toast: () => toasts++, addLog() {}, refresh() {}, renderLog() {}, floatDamage() {}, flashActor() {}, castEffect() {}, onActorDeath() {}, setTargeting() {}, endPlayerTurn: async () => {} };
+  const combat = new Combat(w2, uiStub2);
+  combat.suppressTurnEnd = true;
+  hero2.ap = 3;
+  combat.clickMoveOrAttack(hero2, 12, 7, 12, 7); // 5 м > r=4.5
+  check('клик вне круга: герой стоит, тост «Слишком далеко»', hero2.x === 7 && hero2.y === 7 && toasts === 1 && !hero2._movePath);
+  combat.clickMoveOrAttack(hero2, 10, 7, 10, 7); // 3 м ≤ 4.5
+  check('клик в круге: герой идёт (путь есть)', !!hero2._movePath);
+}
