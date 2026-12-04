@@ -10,6 +10,7 @@ const tests = [
   'test/telekinesis_turn.test.mjs',
   'test/microgrid.test.mjs',
   'test/smoke.mjs',
+  'test/bridge_syntax.test.mjs',
   'test/audio_master.test.mjs',
   'test/mechanics.test.mjs',
   'test/ragdoll_floor.test.mjs',
