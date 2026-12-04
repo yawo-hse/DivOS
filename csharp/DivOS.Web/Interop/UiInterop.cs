@@ -86,6 +86,7 @@ public sealed class UiInterop : IUi
         // клетки узлов зоны (совместимость) + прыжковые клетки.
         if (game.CanPlayerAct && game.Hero != null)
         {
+            game.Hero.EnsureMicroAnchor();
             var zone = world.MoveZoneMicro((game.Hero.Mx - 1) / 3.0, (game.Hero.My - 1) / 3.0, game.Hero.MovePerAp, game.Hero);
             state.MoveZoneType = zone.Type;
             state.MoveZoneCx = zone.Cx;

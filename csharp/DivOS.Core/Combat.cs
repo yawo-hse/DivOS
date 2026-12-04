@@ -75,6 +75,7 @@ public class Combat
         // Зона хода (3.0): правило = то, что нарисовано (микро-граф, метры
         // пути от точки стояния; дискретность = PointInZone той же зоны).
         double pfx = double.IsNaN(fx) ? x : fx, pfy = double.IsNaN(fy) ? y : fy;
+        actor.EnsureMicroAnchor();
         var zone = World.MoveZoneMicro((actor.Mx - 1) / 3.0, (actor.My - 1) / 3.0, actor.MovePerAp, actor, withLoops: false);
         if (zone.PointInZone(pfx, pfy)) DoMove(actor, x, y, fx, fy);
         else Ui?.Toast("Слишком далеко");

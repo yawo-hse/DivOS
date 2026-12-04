@@ -171,7 +171,7 @@ namespace DivOS.Core
             // (budget, budget+Pad] — диски огибающей достают именно туда, и без
             // slack эти клетки казались бы «недостижимыми» дырками в открытом
             // поле. Cost — только узлы в пределах бюджета.
-            var slack = Dijkstra(world, self, sfx, sfy, budget + Pad);
+            var slack = Dijkstra(world, self, sfx, sfy, budget + Pad + 0.3); // +0.3: узел решётки может быть на ~0.24 дальше клетки
             z.Cost = slack.Where(kv => kv.Value <= budget)
                 .ToDictionary(kv => kv.Key, kv => kv.Value);
             z.R = budget + 0.72;
