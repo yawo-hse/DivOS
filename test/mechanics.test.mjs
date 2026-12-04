@@ -372,13 +372,18 @@ console.log('6c) Ragdoll');
     dir: { x: 1, y: 0 }, remaining: 1, from: { x: 0, y: 0 }, to: { x: 2, y: 0 }, obstacle: null,
   } }, heightM: 1.35 };
   check('ragdoll перелёт: стартует', Ragdoll.syncActor(flightActor, fl.group, new THREE.Vector3(2, 0.05, 0)) === true);
-  let maxX = -99, maxFlHead = 0;
+  let maxX = -99, maxFlHead = 0, minFeet = Infinity;
+  const feetBox = new THREE.Box3();
   for (let i = 0; i < 50; i++) {
     Ragdoll.update(1 / 60);
     maxX = Math.max(maxX, fl.group.position.x);
     maxFlHead = Math.max(maxFlHead, wDist(fl.head, fl.torso));
+    fl.group.updateMatrixWorld(true);
+    feetBox.setFromObject(fl.group, true);
+    if (!feetBox.isEmpty()) minFeet = Math.min(minFeet, feetBox.min.y);
   }
   check('ragdoll перелёт: сила толчка несёт модель к цели', maxX > 1.2);
+  check('ragdoll перелёт: модель не уходит под пол', minFeet >= 0.05 - 0.02);
   check('ragdoll перелёт: конечности не отрываются', maxFlHead < flHead0 + 0.3);
   for (let i = 0; i < CYCLE; i++) Ragdoll.update(1 / 60);
   check('ragdoll перелёт: завершился', !Ragdoll.activeFor(flightActor));
@@ -576,14 +581,25 @@ console.log('6c) Ragdoll');
       Ragdoll.syncActor(skActor, skGroup, new THREE.Vector3(8, 0.05, 6)) === true);
     check('ragdoll skinned: bone-риг собран (констрейнты)', Ragdoll.debugWorld.constraints.length >= 5);
     const skHeadRest = skHead.getWorldPosition(new THREE.Vector3());
+    const skBones = [];
+    skModel.traverse((o) => { if (o.isBone) skBones.push(o); });
     let skHeadMoved = false;
+    let skMinY = Infinity;
+    const sampleBones = () => {
+      for (const b of skBones) skMinY = Math.min(skMinY, b.getWorldPosition(new THREE.Vector3()).y);
+    };
     for (let i = 0; i < 30; i++) {
       Ragdoll.update(1 / 60);
       if (skHead.getWorldPosition(new THREE.Vector3()).distanceTo(skHeadRest) > 0.05) skHeadMoved = true;
+      sampleBones();
     }
     check('ragdoll skinned: кости ведутся физикой', skHeadMoved);
     check('ragdoll skinned: группа летит к цели', skGroup.position.x > 6.1);
-    for (let i = 0; i < CYCLE; i++) Ragdoll.update(1 / 60);
+    for (let i = 0; i < CYCLE; i++) {
+      Ragdoll.update(1 / 60);
+      if (Ragdoll.activeFor(skActor)) sampleBones();
+    }
+    check('ragdoll skinned: кости не уходят под пол', skMinY >= 0.05);
     check('ragdoll skinned: завершился', !Ragdoll.activeFor(skActor));
     check('ragdoll skinned: приземлился в клетку to',
       Math.abs(skGroup.position.x - 8) < 0.02 && Math.abs(skGroup.position.z - 6) < 0.02);

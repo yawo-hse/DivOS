@@ -528,6 +528,7 @@ function startSlam(actor, group, payload, restPos) {
     body: p.body,
     restLocalPos: p.node.position.clone(),
     restLocalQuat: p.node.quaternion.clone(),
+    restWorldY: p.body.position.y,
   }));
   const followRestPos = new THREE.Vector3(
     follow.body.position.x - group.position.x + restPos.x,
@@ -540,6 +541,9 @@ function startSlam(actor, group, payload, restPos) {
     pairs,
     follow: {
       body: follow.body,
+      // Tumble: тело = сама группа. Гуманоид/glTF: тело = торс или таз,
+      // кватернион группы им крутить нельзя — ось у ног, модель уходит под пол.
+      node: follow.node,
       restPos: followRestPos,
       restGroupPos: restPos.clone(),
       // Стартовое смещение тела от rest (клетка from относительно to):
@@ -569,6 +573,7 @@ const _qParent = new THREE.Quaternion();
 const _mq = new THREE.Matrix4();
 
 function syncFromPhysics(st) {
+  clampBodiesAboveRest(st);
   const { group, follow } = st;
   const bp = follow.body.position, rest = follow.restPos;
   const bq = follow.body.quaternion;
@@ -588,9 +593,25 @@ function syncFromPhysics(st) {
     Math.max(follow.restGroupPos.y - 0.15, follow.restGroupPos.y + (bp.y - rest.y)),
     follow.restGroupPos.z + dz,
   );
-  group.quaternion.set(bq.x, bq.y, bq.z, bq.w);
+  if (follow.node === group) {
+    group.quaternion.set(bq.x, bq.y, bq.z, bq.w);
+  } else if (st.restGroupQuat) {
+    group.quaternion.copy(st.restGroupQuat);
+  }
   group.updateMatrixWorld(true);
   syncPairs(st);
+}
+
+// Общая плоскость пола стоит на высоте ступней. Таз и торс иначе падают
+// на неё, и скин ног (ниже сустава) уходит под пол. По дуге толчка тела
+// поднимаются свободно; ниже позы стоя — нет.
+function clampBodiesAboveRest(st) {
+  for (const p of st.pairs) {
+    const floor = p.restWorldY;
+    if (floor == null || p.body.position.y >= floor) continue;
+    p.body.position.y = floor;
+    if (p.body.velocity.y < 0) p.body.velocity.y = 0;
+  }
 }
 
 function syncPairs(st) {
@@ -644,6 +665,17 @@ function syncBlend(st) {
 // --- уборка -------------------------------------------------------------------
 
 function teardown(st) {
+  // Кости возвращаем в позу до слэма: обрыв физики (ошибка, clearAll)
+  // иначе оставляет скелет там, куда его уронило — под полом.
+  if (st.pairs && st.group) {
+    for (const p of st.pairs) {
+      if (p.node === st.group || !p.restLocalPos) continue;
+      p.node.position.copy(p.restLocalPos);
+      p.node.quaternion.copy(p.restLocalQuat);
+    }
+    if (st.restGroupQuat) st.group.quaternion.copy(st.restGroupQuat);
+    if (st.follow?.restGroupPos) st.group.position.copy(st.follow.restGroupPos);
+  }
   // Сначала констрейнты (ссылаются на тела), потом тела, потом статик-боксы.
   if (st.joints) for (const c of st.joints) Engine.removeConstraint(state.world, c);
   for (const p of st.pairs) Engine.removeBody(state.world, p.body);
