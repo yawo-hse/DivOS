@@ -421,6 +421,8 @@ public class MicroGridTests
             var n = MicroAt(cx, cy, ix, iy);
             var back = QuantizeMicroInCell(cx, cy, BoardFromMicro(n.Mx), BoardFromMicro(n.My));
             Assert.Equal((n.Mx, n.My), back);
+            Assert.Equal(n.Mx, NodeFromBoard(BoardFromMicro(n.Mx)));
+            Assert.Equal(n.My, NodeFromBoard(BoardFromMicro(n.My)));
         }
     }
 
@@ -436,6 +438,25 @@ public class MicroGridTests
         Assert.True(Near(hero.BoardFx, 1.35) && Near(hero.BoardFy, 1.72));
         hero.EnsureMicroAnchor();
         Assert.True(Near(hero.Mx, 1.35 * MICRO + 1));
+        Assert.Equal(hero.PosFx, hero.BoardFx);
+    }
+
+    [Fact]
+    public void SetPos_StoresMeters_CellAndMicroFollow()
+    {
+        var world = new World(new string[] { "....", "....", "....", "...." });
+        var hero = world.AddActor(ActorFactory.CreateHero("warrior", 1, 1));
+        hero.World = world;
+        hero.SetPos(1.35, 1.72, world);
+        Assert.Equal(1.35, hero.PosFx);
+        Assert.Equal(1.72, hero.PosFy);
+        Assert.Equal(1, hero.X);
+        Assert.Equal(1, hero.Y);
+        Assert.True(Near(hero.Mx, MicroGrid.MicroFromBoard(1.35)));
+        hero.X = 3;
+        Assert.Equal(3, hero.PosFx);
+        Assert.Equal(1.72, hero.PosFy);
+        Assert.True(Near(hero.Mx, 3 * MICRO + 1));
     }
 
     // ---- Уровень 2.1: непрерывная посадка ----

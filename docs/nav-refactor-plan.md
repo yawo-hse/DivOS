@@ -209,15 +209,15 @@ exp-вычислений) строится заново каждый раз. К�
 
 ## Шаг 3. Единая геометрия: метры — первичны, микро — дискретизация
 
-**Статус: ВЫПОЛНЕН (2026-12-05).** Хранилище позиции остаётся `Mx/My` (DTO и
-снапшоты без ломающей миграции); координаты поля — только через
-`MicroGrid.BoardFromMicro` / `Actor.StandingBoard()`, посадка в точку поля —
-`SetBoardPos` → `MoveToMicro`. Inline `(Mx−1)/3.0` в Core/Web удалены;
-вес рёбер — `MicroGrid.EdgeMeters`. После `GodRewind` — `EnsureMicroAnchor` +
-`BumpNavVersion`. Тесты: `AllMicroNodes_BoardRoundTrip_OnOpenMap`,
-`SetBoardPos_LandsAtClickPoint`, `NavRefactor_NoInline_MxMinusOne_OutsideMicroGrid`
-(CI-греп). Отложено на дорожную карту: переименование полей в `PosFx/PosFy` как
-единственную правду (косметика API, не поведение).
+**Статус: ВЫПОЛНЕН (2026-12-04).** Единственное хранилище — метры поля
+`Actor.PosFx/PosFy`. Клетка `X/Y` и микро `Mx/My` только читаются
+(`X` = floor метров; присвоение `X`/`Y` сажает ось в центр клетки).
+Посадка — `SetPos` / `SetBoardPos` / `MoveToMicro` → `CommitBoard`.
+`MicroGrid.MicroFromBoard` и `NodeFromBoard` — обратные конверсии.
+Inline `(Mx−1)/3.0` в Core/Web нет. Снимок god-режима восстанавливается
+через `RestoreBoard` (микро, если оно в сохранённой клетке, иначе центр).
+Тесты: `SetPos_StoresMeters_CellAndMicroFollow`, round-trip узлов,
+`NavRefactor_NoInline_MxMinusOne_OutsideMicroGrid`.
 
 ### В чём долг
 
