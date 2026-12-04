@@ -71,7 +71,7 @@ jobs:
         if: failure()
         run: |
           grep -nE "error CS|Failed [A-Z]|Expected|Actual|Message:" /tmp/build.log /tmp/test.log | sed 's/^/::error::/' | head -20 || true
-          sed -n '55,175p' /tmp/test.log | sed 's/^/::error::T:/' || true
+          sed -n '55,400p' /tmp/test.log | sed 's/^/::error::T:/' || true
 
       # Тот же publish, что и в deploy-pages.yml: ловит поломку WASM на PR,
       # не выкладывая сайт. Сжатые .br/.gz запрещены — Pages их не отдаёт.

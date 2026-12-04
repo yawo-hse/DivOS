@@ -207,7 +207,11 @@ namespace DivOS.Core
                         // ЗА БЮДЖЕТОМ в открытом направлении дыркой не станут —
                         // дуга бюджета остаётся гладкой.
                         bool reachable = anchors.Contains((bx, by)) || jumpSet.Contains((bx, by));
-                        if (!reachable && eu <= budget + 1.5)
+                        // Порог = budget+Pad: диски огибающей достают максимум до
+                        // budget+Pad (путь ≥ евклида), дальше клетка в любом
+                        // случае вне зоны — дырка не нужна (иначе в открытом
+                        // поле дальние клетки ложно ломали круг).
+                        if (!reachable && eu <= budget + Pad)
                         {
                             holes.Add((bx + 0.5, by + 0.5));
                             circle = false;
