@@ -17,7 +17,7 @@ export class UI {
     this.w = canvas?.clientWidth || 800; this.h = canvas?.clientHeight || 600;
     this.hover = null; this.targeting = null;
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
-    this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = [];
+    this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
     this.effects = []; this.floats = []; this.comboFlash = [];
     this._floatSeq = 0; this.time = 0;
     this.lastMouse = { x: 0, y: 0 };
@@ -89,7 +89,7 @@ export class UI {
 
   highlightMove(actor) {
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
-    this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = [];
+    this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
     // Зона приходит из Core (Blazor-мост) — локальный пересчёт не нужен.
     if (this._externalZone) return;
     if (!actor || !this.world) return;
@@ -212,6 +212,7 @@ export class UI {
       time: this.time, dt: this._frameDt || 0.016, weather: this.world.weather || 'clear',
       moveTiles: this.moveTiles, spellTiles: this.spellTiles, aoeTiles: this.aoeTiles,
       moveZone: this.moveZone, moveHoverKeys: this.moveHoverKeys, moveJumpKeys: this.moveJumpKeys,
+      moveClimbKeys: this.moveClimbKeys,
       aimColor: this.targeting ? this.targetingColor() : '#ffffff', hover: this.hover,
       actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
       comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),

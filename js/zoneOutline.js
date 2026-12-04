@@ -17,11 +17,13 @@
 // Игровой логики здесь нет: только геометрия и зеркало правила.
 // =============================================================
 
+import { DEFAULT_BLOCK_HOLE_R, holeField, holeInside } from './zoneShapes.js';
+
 /** Шаг растра изолинии (метры на поле) — как в C# Navigation.Step. */
 export const STEP = 0.06;
 
-/** Радиус «минус-дисков» препятствий по умолчанию (C# Navigation.HoleR). */
-export const DEFAULT_HOLE_R = 0.62;
+/** Радиус круглой дырки по умолчанию (C# Navigation.HoleR). */
+export const DEFAULT_HOLE_R = DEFAULT_BLOCK_HOLE_R;
 
 /**
  * Точное зеркало C# Navigation.MicroZone.FieldAllows/PointInZone.
@@ -43,11 +45,19 @@ export function zoneAllows(zone, px, py) {
   }
   if (m <= 0) return false;
   const holes = zone.holes || [];
-  const hr = zone.holeR ?? DEFAULT_HOLE_R;
+  const legacyR = zone.holeR ?? DEFAULT_HOLE_R;
   for (let i = 0; i < holes.length; i++) {
-    if (hr - Math.hypot(px - holes[i].x, py - holes[i].y) > 0) return false;
+    const h = normalizeHole(holes[i], legacyR);
+    if (holeField(h, px, py) > 0) return false;
   }
   return true;
+}
+
+/** Старые снапшоты — только {x,y}; новые — kind/r/halfW. */
+export function normalizeHole(h, legacyR = DEFAULT_HOLE_R) {
+  if (!h) return { x: 0, y: 0, kind: 'circle', r: legacyR };
+  if (h.kind) return h;
+  return { x: h.x, y: h.y, kind: 'circle', r: legacyR };
 }
 
 /**
@@ -56,7 +66,8 @@ export function zoneAllows(zone, px, py) {
  */
 export function buildZoneOutline(disks, holes, holeR = DEFAULT_HOLE_R) {
   if (!disks || !disks.length) return [];
-  const hr = holeR ?? DEFAULT_HOLE_R;
+  const legacyR = holeR ?? DEFAULT_HOLE_R;
+  const shaped = (holes || []).map((h) => normalizeHole(h, legacyR));
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const d of disks) {
@@ -111,18 +122,15 @@ export function buildZoneOutline(disks, holes, holeR = DEFAULT_HOLE_R) {
     for (let k = 0; k < w; k += 2) {
       for (let ix = spans[k]; ix <= spans[k + 1]; ix++) IN[base + ix] = 1;
     }
-    if (holes && holes.length) {
-      for (let k = 0; k < holes.length; k++) {
-        const h = holes[k];
-        const dy = py - h.y;
-        const s2 = hr * hr - dy * dy;
-        if (s2 <= 0) continue;
-        const s = Math.sqrt(s2);
-        let ix0 = Math.ceil((h.x - s - minX) / STEP);
-        let ix1 = Math.floor((h.x + s - minX) / STEP);
-        if (ix0 < 0) ix0 = 0;
-        if (ix1 > nx - 1) ix1 = nx - 1;
-        for (let ix = ix0; ix <= ix1; ix++) IN[base + ix] = 0;
+    if (shaped.length) {
+      for (let ix = 0; ix < nx; ix++) {
+        const px = minX + ix * STEP;
+        for (let k = 0; k < shaped.length; k++) {
+          if (holeInside(shaped[k], px, py)) {
+            IN[base + ix] = 0;
+            break;
+          }
+        }
       }
     }
   }

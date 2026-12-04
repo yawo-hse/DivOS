@@ -20,6 +20,7 @@ const tests = [
   'test/neural_net.test.mjs',
   'test/map_editor.test.mjs',
   'test/zone_outline.test.mjs',
+  'test/zone_shapes.test.mjs',
 ];
 
 let failed = 0;

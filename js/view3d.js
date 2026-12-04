@@ -21,6 +21,9 @@ import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyA
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
 import { meshTop, walkRibbonHeight } from './world.js';
 import {
+  holeField, holeForTile, platformFillContour, platformLoop, platformSpec,
+} from './zoneShapes.js';
+import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
 } from './heroModel.js';
@@ -138,6 +141,7 @@ export class BoardView {
     this._moveHlKey = '';
     this._moveHlMat = null;
     this._moveJumpFillMat = null;
+    this._moveWalkFillMat = null;
     this.scene.add(this._moveHl);
     this.scene.add(this._moveJumpHl);
     this.fx = new THREE.Group();
@@ -1955,6 +1959,7 @@ export class BoardView {
     if (!this._moveHl) return;
     for (const mesh of this._moveHl.children) mesh.geometry?.dispose?.();
     this._moveHl.clear();
+    this._moveWalkFill = null;
     this._clearJumpHighlights();
     this._moveHlKey = '';
   }
@@ -1965,19 +1970,21 @@ export class BoardView {
     this._moveJumpHl.clear();
   }
 
-  _syncMoveHighlight(zone, hoverKeys, jumpKeys) {
+  _syncMoveHighlight(zone, hoverKeys, jumpKeys, climbKeys) {
     const zonePart = !zone ? '' : (zone.loops && zone.loops.length
       ? `p:${zone.loops.length}:${zone.loops[0].length}:${(zone.loops[0][0] || []).join(',')}`
       : zone.type === 'circle'
         ? `c:${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r.toFixed(3)}`
         : `k:${[...(zone.res?.dist?.keys() || [])].sort().join(';')}`);
     const jumpPart = (jumpKeys || []).slice().sort().join('|');
-    const key = `${zonePart}#j:${jumpPart}`;
+    const climbPart = (climbKeys || []).slice().sort().join('|');
+    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}`;
     this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
     this._moveJumpKeys = jumpKeys || [];
+    this._moveClimbKeys = climbKeys || [];
     if (key === this._moveHlKey) return;
     try {
-      this._rebuildMoveHighlight(zone, key, jumpKeys);
+      this._rebuildMoveHighlight(zone, key, jumpKeys, climbKeys);
     } catch (err) {
       // Перестройка зоны не должна ломать кадровый цикл: без зоны игра жива.
       console.error('moveHighlight rebuild failed:', err);
@@ -1986,7 +1993,7 @@ export class BoardView {
     }
   }
 
-  _rebuildMoveHighlight(zone, key, jumpKeys) {
+  _rebuildMoveHighlight(zone, key, jumpKeys, climbKeys) {
     this._clearMoveHighlight();
     this._moveHlKey = key;
     if (!zone) return;
@@ -1998,6 +2005,14 @@ export class BoardView {
         depthWrite: false,
       });
     }
+    if (!this._moveWalkFillMat) {
+      this._moveWalkFillMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.1,
+        depthWrite: false,
+      });
+    }
     let geo = null;
     if (zone.loops && zone.loops.length) {
       // ЗОНА ИЗ CORE (3.0): контур уже посчитан в C# (микро-граф, метры
@@ -2006,6 +2021,7 @@ export class BoardView {
       // набора дисков: правило = визуал по построению.
       this._moveHlLoops = zone.loops;
       geo = this._ribbonGeometry(zone.loops);
+      this._rebuildWalkZoneFill(zone.loops);
     } else if (zone.type === 'circle') {
       // Большая белая окружность (открытая площадка): тонкое кольцо 7 см,
       // радиус = бюджет метров + 0.5 (до внешних граней клеток зоны).
@@ -2019,21 +2035,73 @@ export class BoardView {
       const hc = this.world.get(Math.round(zone.cx), Math.round(zone.cy));
       const p = this.cellPos(zone.cx, zone.cy, walkRibbonHeight(hc) + 0.12);
       geo.translate(p.x, p.y, p.z);
+      this._clearWalkZoneFill();
     } else {
       geo = this._buildSmoothZoneOutline(zone);
+      if (this._moveHlLoops) this._rebuildWalkZoneFill(this._moveHlLoops);
     }
     if (!geo) return;
     const mesh = new THREE.Mesh(geo, this._moveHlMat);
     mesh.renderOrder = 6;
     mesh.raycast = () => {};
     this._moveHl.add(mesh);
-    this._rebuildJumpHighlights(jumpKeys);
+    this._rebuildPlatformHighlights(jumpKeys, climbKeys);
   }
 
-  /** Контур и лёгкая заливка на «крыше» jumpable-клеток (ячейки в moveJumpKeys). */
-  _rebuildJumpHighlights(jumpKeys) {
+  _clearWalkZoneFill() {
+    const old = this._moveWalkFill;
+    if (old) {
+      old.geometry?.dispose?.();
+      this._moveHl.remove(old);
+      this._moveWalkFill = null;
+    }
+  }
+
+  _ringArea(pts) {
+    let a = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[(i + 1) % pts.length];
+      a += x1 * y2 - x2 * y1;
+    }
+    return Math.abs(a) * 0.5;
+  }
+
+  /** Лёгкая заливка внутри внешнего контура зоны хода (как у прыжковых площадок). */
+  _rebuildWalkZoneFill(loops) {
+    this._clearWalkZoneFill();
+    if (!loops?.length || !this._moveWalkFillMat) return;
+    let outer = loops[0];
+    let best = this._ringArea(outer);
+    for (const lp of loops) {
+      const a = this._ringArea(lp);
+      if (a > best) { best = a; outer = lp; }
+    }
+    if (outer.length < 3) return;
+    const contour = outer.map((p) => new THREE.Vector2(p[0], p[1]));
+    const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+    const lift = FLOOR_TOP_M + 0.09;
+    const pos = [];
+    for (let t = 0; t < tris.length; t++) {
+      for (const idx of tris[t]) {
+        const p = contour[idx];
+        const c = this.cellPos(p.x, p.y, lift);
+        pos.push(c.x, c.y, c.z);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const mesh = new THREE.Mesh(geo, this._moveWalkFillMat);
+    mesh.renderOrder = 4;
+    mesh.raycast = () => {};
+    this._moveWalkFill = mesh;
+    this._moveHl.add(mesh);
+  }
+
+  /** Контур и заливка на jumpable/climb-клетках. */
+  _rebuildPlatformHighlights(jumpKeys, climbKeys) {
     this._clearJumpHighlights();
-    const keys = jumpKeys || [];
+    const keys = [...(jumpKeys || []), ...(climbKeys || [])];
     if (!keys.length) return;
     if (!this._moveHlMat) {
       this._moveHlMat = new THREE.MeshBasicMaterial({
@@ -2045,30 +2113,41 @@ export class BoardView {
         color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false,
       });
     }
-    const INSET = 0.44;
     const ribbonLift = 0.06;
+    const seen = new Set();
     for (const key of keys) {
+      if (seen.has(key)) continue;
+      seen.add(key);
       const [sx, sy] = key.split(',');
       const x = Number(sx);
       const y = Number(sy);
       const t = this.world.get(x, y);
-      if (!t?.tile?.jumpable) continue;
-      const stand = t.tile.standM ?? t.tile.topM ?? FLOOR_TOP_M;
+      if (!t?.tile) continue;
+      const isClimb = (this._moveClimbKeys || []).includes(key);
+      const isJump = !!t.tile.jumpable;
+      if (!isJump && !isClimb) continue;
+      const spec = platformSpec(t.tile);
+      const stand = isClimb
+        ? (t.tile.standM ?? t.tile.topM ?? TILE_TOPS.STONE)
+        : (t.tile.standM ?? t.tile.topM ?? FLOOR_TOP_M);
       const topY = stand + ribbonLift;
-      const center = this.cellPos(x, y, topY);
-      const fillGeo = new THREE.PlaneGeometry(INSET * 2, INSET * 2);
-      fillGeo.rotateX(-Math.PI / 2);
+      const fillContour = platformFillContour(x, y, spec).map((p) => new THREE.Vector2(p[0], p[1]));
+      const tris = THREE.ShapeUtils.triangulateShape(fillContour, []);
+      const fpos = [];
+      for (let ti = 0; ti < tris.length; ti++) {
+        for (const idx of tris[ti]) {
+          const p = fillContour[idx];
+          const c = this.cellPos(p.x, p.y, topY);
+          fpos.push(c.x, c.y, c.z);
+        }
+      }
+      const fillGeo = new THREE.BufferGeometry();
+      fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
       const fill = new THREE.Mesh(fillGeo, this._moveJumpFillMat);
-      fill.position.copy(center);
       fill.renderOrder = 5;
       fill.raycast = () => {};
       this._moveJumpHl.add(fill);
-      const loop = [
-        [x - INSET, y - INSET],
-        [x + INSET, y - INSET],
-        [x + INSET, y + INSET],
-        [x - INSET, y + INSET],
-      ];
+      const loop = platformLoop(x, y, spec);
       const geo = this._ribbonGeometry([loop], 0.04, () => topY + ribbonLift);
       const ribbon = new THREE.Mesh(geo, this._moveHlMat);
       ribbon.renderOrder = 7;
@@ -2106,7 +2185,6 @@ export class BoardView {
       if (d.x - d.r - 1 < minX) minX = d.x - d.r - 1; if (d.y - d.r - 1 < minY) minY = d.y - d.r - 1;
       if (d.x + d.r + 1 > maxX) maxX = d.x + d.r + 1; if (d.y + d.r + 1 > maxY) maxY = d.y + d.r + 1;
     }
-    const HOLE_R = 0.62;
     const holes = [];
     for (let by = Math.max(0, Math.floor(minY)); by <= Math.min(this.world.h - 1, Math.ceil(maxY)); by++) {
       for (let bx = Math.max(0, Math.floor(minX)); bx <= Math.min(this.world.w - 1, Math.ceil(maxX)); bx++) {
@@ -2114,7 +2192,11 @@ export class BoardView {
         const occ = this.world.actorAt(bx, by);
         // Герой — НЕ дырка: он ходит внутри своей зоны (иначе его клетка
         // вырезалась из его же зоны).
-        if (!t || !this.world.canEnter(bx, by, 'walk') || (occ && !occ.isPlayer)) holes.push({ x: bx + 0.5, y: by + 0.5 });
+        if (!t || !this.world.canEnter(bx, by, 'walk') || (occ && !occ.isPlayer)) {
+          const base = holeForTile(t?.tile ?? null, bx, by, { enemy: !!(occ && !occ.isPlayer) });
+          // Замороженный JS-путь: диски зоны сдвинуты на +0.5 относительно Core.
+          holes.push({ ...base, x: base.x + 0.5, y: base.y + 0.5 });
+        }
       }
     }
     if (!disks.length) return null;
@@ -2132,7 +2214,7 @@ export class BoardView {
         }
         let h = -Infinity;
         for (const b of holes) {
-          const hd = HOLE_R - Math.hypot(px - b.x, py - b.y);
+          const hd = holeField(b, px, py);
           if (hd > h) h = hd;
         }
         // Мягкий минимум (log-sum-exp, κ=0.12): жёсткий min давал РОВНЫЕ
@@ -2428,7 +2510,7 @@ export class BoardView {
       this._skyMat.color.set(tint);
     }
     this._paintInstances(this._moveInst, [], 0.05, '#5dff9a');
-    this._syncMoveHighlight(state.moveZone, state.moveHoverKeys, state.moveJumpKeys);
+    this._syncMoveHighlight(state.moveZone, state.moveHoverKeys, state.moveJumpKeys, state.moveClimbKeys);
     this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aimColor || '#ffb347');
 
@@ -2459,17 +2541,25 @@ export class BoardView {
     }
     this._hover.visible = showHover;
     if (hover && showHover) {
-      const top = tileHeight(this.world.get(hover.x, hover.y));
-      // Непрерывный курсор посадки (2.1): круг следует за мышью (дробная
-      // точка), а не прыгает по центрам клеток. Центр круга = место, где
-      // окажется МОДЕЛЬ героя: логическая точка + её персональный стояночный
-      // офсет (тот же, что применяет _syncActors) — персонаж встаёт ровно
-      // в центр окружности.
-      const hx = Number.isFinite(hover.fx) ? hover.fx : hover.x;
-      const hy = Number.isFinite(hover.fy) ? hover.fy : hover.y;
+      const ht = this.world.get(hover.x, hover.y);
+      const tile = ht?.tile;
+      const jumpKey = `${hover.x},${hover.y}`;
+      const onPlatform = tile?.jumpable
+        || (this._moveClimbKeys || []).includes(jumpKey)
+        || (tile?.standM != null && tile.solid);
+      let hx = Number.isFinite(hover.fx) ? hover.fx : hover.x;
+      let hy = Number.isFinite(hover.fy) ? hover.fy : hover.y;
+      if (onPlatform) {
+        hx = hover.x;
+        hy = hover.y;
+      }
+      const standY = tile?.jumpable || (this._moveClimbKeys || []).includes(jumpKey)
+        ? (tile.standM ?? tile.topM ?? FLOOR_TOP_M)
+        : walkRibbonHeight(ht);
+      const top = onPlatform ? standY : tileHeight(ht);
       const hero = (state.actors || []).find((a) => a.isPlayer);
       const p = this.cellPos(hx, hy, top + 0.1);
-      if (hero) p.add(this._actorVisualOffset(hero));
+      if (hero && !onPlatform) p.add(this._actorVisualOffset(hero));
       this._hover.position.copy(p);
     }
 

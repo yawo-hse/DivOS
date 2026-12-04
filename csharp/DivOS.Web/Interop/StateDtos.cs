@@ -81,8 +81,20 @@ public class GameStateDto
     public int MoveZoneVersion { get; set; }
     public double MoveZoneHoleR { get; set; } = 0.62;
     public List<ZoneDiskDto> MoveZoneDisks { get; set; } = new();
-    public List<ZonePointDto> MoveZoneHoles { get; set; } = new();
+    public List<ZoneHoleDto> MoveZoneHoles { get; set; } = new();
     public List<TileRefDto> MoveJumpCells { get; set; } = new();
+    public List<TileRefDto> MoveClimbCells { get; set; } = new();
+}
+
+public class ZoneHoleDto
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+    public string Kind { get; set; } = "circle";
+    public double R { get; set; } = 0.62;
+    public double HalfW { get; set; }
+    public double HalfH { get; set; }
+    public double CornerR { get; set; }
 }
 
 public class ZonePointDto { public double X { get; set; } public double Y { get; set; } }

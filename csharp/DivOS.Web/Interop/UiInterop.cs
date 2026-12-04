@@ -99,7 +99,14 @@ public sealed class UiInterop : IUi
             state.MoveZoneVersion = world.NavVersion;
             state.MoveZoneHoleR = Navigation.HoleR;
             foreach (var d in zone.PrunedDisks()) state.MoveZoneDisks.Add(new ZoneDiskDto { X = d.X, Y = d.Y, R = d.R });
-            foreach (var h in zone.Holes) state.MoveZoneHoles.Add(new ZonePointDto { X = h.X, Y = h.Y });
+            foreach (var h in zone.Holes)
+            {
+                state.MoveZoneHoles.Add(new ZoneHoleDto
+                {
+                    X = h.X, Y = h.Y, Kind = h.Kind, R = h.R,
+                    HalfW = h.HalfW, HalfH = h.HalfH, CornerR = h.CornerR,
+                });
+            }
             var seen = new HashSet<Point>();
             foreach (var kv in zone.Cost)
             {
@@ -110,6 +117,17 @@ public sealed class UiInterop : IUi
             {
                 state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
                 if (seen.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
+            }
+            if (Combat.HasStickyGloves(game.Hero))
+            {
+                int[][] ortho = { new[] { 1, 0 }, new[] { -1, 0 }, new[] { 0, 1 }, new[] { 0, -1 } };
+                foreach (var d in ortho)
+                {
+                    int nx = game.Hero.X + d[0], ny = game.Hero.Y + d[1];
+                    if (!world.CanClimb(nx, ny)) continue;
+                    state.MoveClimbCells.Add(new TileRefDto { X = nx, Y = ny });
+                    if (seen.Add(new Point(nx, ny))) state.MoveTiles.Add(new TileRefDto { X = nx, Y = ny });
+                }
             }
         }
 
