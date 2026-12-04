@@ -1,6 +1,6 @@
 // =============================================================
 // DivOS — модели героя. Список моделей (glTF/glB) с возможностью выбора.
-// см. assets/characters/ (oga-knight/, kaykit/, vuena/, wizards/).
+// см. assets/characters/ (oga-knight/, kaykit/, vuena/, wizards/, custom/).
 // --------------------------------------------------------------
 // Каждая модель: id, имя для UI, путь, рост в файле (м), visual-scale,
 // скорость walk-клипа, поворот вокруг Y и алиасы анимаций.
@@ -10,7 +10,8 @@ import * as SkeletonUtils from './vendor/SkeletonUtils.js';
 
 /** Алиасы анимаций по умолчанию (case-insensitive, частичное совпадение).
  *  Покрывают модели: oga-knight и wizard1 (Idle/Walk/Attack),
- *  kaykit (Idle/Walking_A/Hit_A), vuena (idle/walk/punch). */
+ *  kaykit (Idle/Walking_A/Hit_A), vuena (idle/walk/punch).
+ *  Новые кастомные модели (custom/) — статичные позы без клипов, как capsule. */
 export const HERO_ANIM_NAMES = {
   idle: ['Idle', 'idle', 'Idle_A', '2H_Melee_Idle', 'Unarmed_Idle'],
   walk: ['Walk', 'walk', 'Walking_A', 'Walking_B', 'Running_A'],
@@ -67,6 +68,56 @@ export const HERO_MODELS = [
     heightM: 2.3, // от подошвы до макушки; острый колпак выше и не входит в рост
     scale: 0.94,
     walkSpeed: 1.55,
+    yaw: 0,
+  },
+  {
+    id: 'slug',
+    name: 'Слизень',
+    desc: 'Гуманоид-слизень: глазные стебельки, раковина на спине, ржавый кинжал.',
+    path: 'assets/characters/custom/slug.glb',
+    heightM: 1.55,
+    scale: 0.94,
+    walkSpeed: 1.0,
+    yaw: 0,
+  },
+  {
+    id: 'goblin-shaman',
+    name: 'Гоблин-шаман',
+    desc: 'Костяной головной убор, ожерелье, жезл с черепом и светящимся шаром.',
+    path: 'assets/characters/custom/goblin-shaman.glb',
+    heightM: 1.30,
+    scale: 0.94,
+    walkSpeed: 1.0,
+    yaw: 0,
+  },
+  {
+    id: 'goblin-archer',
+    name: 'Гоблин-лучник',
+    desc: 'Кожаный капюшон, колчан со стрелами, лук, кожаные ботинки.',
+    path: 'assets/characters/custom/goblin-archer.glb',
+    heightM: 1.32,
+    scale: 0.94,
+    walkSpeed: 1.0,
+    yaw: 0,
+  },
+  {
+    id: 'orc-warrior',
+    name: 'Орк-воин',
+    desc: 'Рогатый шлем, нагрудник, наплечники, двуручный топор.',
+    path: 'assets/characters/custom/orc-warrior.glb',
+    heightM: 1.92,
+    scale: 0.94,
+    walkSpeed: 1.0,
+    yaw: 0,
+  },
+  {
+    id: 'crusader',
+    name: 'Крестоносец',
+    desc: 'Great helm с крестом и плюмажем, сюрко, меч, каплевидный щит.',
+    path: 'assets/characters/custom/crusader.glb',
+    heightM: 1.78,
+    scale: 0.94,
+    walkSpeed: 1.0,
     yaw: 0,
   },
   {

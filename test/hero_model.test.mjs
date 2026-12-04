@@ -18,9 +18,9 @@ const ok = (cond, msg) => {
 
 console.log('▶ Модели героя');
 
-// 1. Список содержит 2–3 модели, каждый с обязательными полями.
-ok(HERO_MODELS.length >= 2 && HERO_MODELS.length <= 6,
-  `есть 2–6 моделей (найден${HERO_MODELS.length})`);
+// 1. Список содержит 2–12 моделей, каждый с обязательными полями.
+ok(HERO_MODELS.length >= 2 && HERO_MODELS.length <= 12,
+  `есть 2–12 моделей (найден${HERO_MODELS.length})`);
 const reqFields = ['id', 'name', 'desc', 'heightM', 'scale', 'walkSpeed', 'yaw'];
 let fieldsOk = true;
 for (const m of HERO_MODELS) {
@@ -55,6 +55,13 @@ const animSamples = {
   kaykit: ['Idle', 'Walking_A', '1H_Melee_Attack_Chop', 'Hit_A'],
   vuena: ['idle', 'walk', 'punch'],
   wizard1: ['Idle', 'Walk', 'Attack'],
+  // Новые кастомные модели — статичные позы (как capsule), но грузятся из GLB.
+  // Тест проверяет разрешение алиасов по синтетическим именам клипов.
+  slug: ['Idle', 'Walk', 'Attack'],
+  'goblin-shaman': ['Idle', 'Walk', 'Attack'],
+  'goblin-archer': ['Idle', 'Walk', 'Attack'],
+  'orc-warrior': ['Idle', 'Walk', 'Attack'],
+  crusader: ['Idle', 'Walk', 'Attack'],
 };
 for (const m of HERO_MODELS) {
   if (m.procedural) {
