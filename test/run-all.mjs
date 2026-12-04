@@ -13,6 +13,7 @@ const tests = [
   'test/audio_master.test.mjs',
   'test/mechanics.test.mjs',
   'test/ragdoll_floor.test.mjs',
+  'test/pose_guard.test.mjs',
   'test/hero_model.test.mjs',
   'test/enemy_models.test.mjs',
   'test/neural_net.test.mjs',

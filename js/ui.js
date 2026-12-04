@@ -4,12 +4,13 @@
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
 import { JUMP_REACH } from './world.js';
-import { BoardView } from './view3d.js?v=m107';
+import { BoardView } from './view3d.js?v=m108';
 
 export class UI {
   constructor(canvas, els, callbacks) {
     this.canvas = canvas; this.els = els; this.cb = callbacks;
     this.view = new BoardView(canvas);
+    this.view.onPoseLog = () => this.renderLog();
     this.zoom = 1; this.rot = 0; this.camMode = 'tactical';
     this.camX = 0; this.camY = 0;
     this.dpr = Math.min((globalThis.window && window.devicePixelRatio) || 1, 2);
@@ -324,7 +325,12 @@ export class UI {
   }
 
   toast(msg) { const el = this.els.toast; if (!el) return; el.textContent = msg; el.classList.add('show'); clearTimeout(this._toastTimer); this._toastTimer = setTimeout(() => el.classList.remove('show'), 1800); }
-  renderLog() { const el = this.els.log; if (!el) return; const items = this.cb.getLog().slice(-40).reverse(); el.innerHTML = items.map((l) => `<div class="log-line log-${l.kind}">${this.esc(l.text)}</div>`).join(''); }
+  renderLog() {
+    const el = this.els.log; if (!el) return;
+    const pose = this.view?.poseLog || [];
+    const items = [...this.cb.getLog(), ...pose].slice(-40).reverse();
+    el.innerHTML = items.map((l) => `<div class="log-line log-${l.kind}">${this.esc(l.text)}</div>`).join('');
+  }
 
   renderHero(hero) {
     const el = this.els.hero; if (!el || !hero) return;

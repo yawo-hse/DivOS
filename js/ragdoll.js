@@ -28,7 +28,7 @@ import * as CANNON from './vendor/cannon-es.js';
 
 // Виден в HUD. Меняется вместе с правкой ragdoll: если в игре старая строка,
 // браузер держит закэшированный js/ragdoll.js.
-export const RAGDOLL_BUILD = 'm107';
+export const RAGDOLL_BUILD = 'm108';
 
 const PHYSICS_BASE_S = 0.55;
 const PHYSICS_PER_REMAINING_S = 0.12;
