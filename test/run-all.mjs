@@ -44,6 +44,20 @@ for (const t of tests) {
   }
 }
 
+console.log('▶ csharp/DivOS.sln (dotnet test)');
+try {
+  const dotnetOut = execFileSync(
+    'dotnet',
+    ['test', 'csharp/DivOS.sln', '-c', 'Release', '--verbosity', 'minimal'],
+    { stdio: 'pipe', encoding: 'utf8' },
+  );
+  process.stdout.write(dotnetOut);
+} catch (e) {
+  failed++;
+  process.stdout.write((e.stdout || '') + (e.stderr || ''));
+  console.error('✖ dotnet test ПАЛ');
+}
+
 if (failed === 0) {
   console.log('\nВСЕ ТЕСТЫ ПРОЙДЕНЫ ✔');
   process.exit(0);
