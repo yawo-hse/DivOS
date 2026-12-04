@@ -1,19 +1,21 @@
 // Нижняя точка реальных моделей после телекинеза не уходит под пол.
 // Гоблин (oga-knight), дикарь (kaykit), маг (wizard1) и процедурный стрелок.
 import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
 import * as THREE from '../js/vendor/three.module.js';
 import { GLTFLoader } from '../js/vendor/GLTFLoader.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { Ragdoll } from '../js/ragdoll.js';
 
+const root = fileURLToPath(new URL('..', import.meta.url));
 globalThis.self = globalThis;
 
 const origLoad = THREE.FileLoader.prototype.load;
 THREE.FileLoader.prototype.load = function (url, onLoad, onProgress, onError) {
   const clean = typeof url === 'string' ? url.split('?')[0] : url;
-  if (typeof clean === 'string' && (clean.startsWith('/workspace/') || clean.startsWith('assets/'))) {
+  const path = repoFile(clean);
+  if (path) {
     try {
-      const path = clean.startsWith('/') ? clean : `/workspace/${clean}`;
       const data = readFileSync(path);
       const rt = this.responseType;
       let out = data;
@@ -58,12 +60,21 @@ function meshMinY(root) {
   return min;
 }
 
+function repoFile(url) {
+  if (typeof url !== 'string' || !url) return null;
+  if (url.startsWith(root)) return url;
+  if (url.startsWith('assets/')) return `${root}${url}`;
+  if (url.startsWith('/assets/')) return `${root}${url.slice(1)}`;
+  return null;
+}
+
 async function loadTemplate(id) {
   const cfg = HERO_MODELS.find((m) => m.id === id);
-  const buf = readFileSync(`/workspace/${cfg.path}`);
+  const file = repoFile(cfg.path);
+  const buf = readFileSync(file);
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
   const gltf = await new Promise((res, rej) => {
-    new GLTFLoader().parse(ab, `/workspace/${cfg.path.replace(/[^/]+$/, '')}`, res, rej);
+    new GLTFLoader().parse(ab, file.replace(/[^/]+$/, ''), res, rej);
   });
   return { scene: gltf.scene, animations: gltf.animations || [], config: cfg };
 }
