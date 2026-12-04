@@ -1974,28 +1974,88 @@ export class BoardView {
           const hd = HOLE_R - Math.hypot(px - b.x, py - b.y);
           if (hd > h) h = hd;
         }
-        // внутри дырки −holeField < 0 → F < 0; снаружи −holeField велик → F = огибающая дисков
-        F[iy * nx + ix] = Math.min(m, -h);
+        // Мягкий минимум (log-sum-exp, κ=0.12): жёсткий min давал РОВНЫЕ
+        // долины между огибающей и полем дырок — изолиния шла вдоль них
+        // прямыми хордами (артефакт «прямых отрезков»). Softmin скругляет
+        // долины; уровень нуля и дырки остаются на месте (|a−b|≫κ → min).
+        const K = 0.12;
+        const ex1 = Math.exp(-m / K), ex2 = Math.exp(h / K); // min(m, −h)
+        // Микро-возмущение ±0.03: ломает ТОЧНУЮ планарность поля (изолиния
+        // местами шла идеально прямой хордой ~0.7 м — артефакт «отрезков»);
+        // 3 см << запаса дисков 0.14, покрытие правил-квадратов не трогает.
+        const wobble = 0.03 * Math.sin(px * 7.31 + 1.7) * Math.sin(py * 6.13 + 0.9);
+        F[iy * nx + ix] = -K * Math.log(ex1 + ex2) + wobble;
       }
     }
-    // marching squares: сегменты изолинии F=0
+    // МОРФОЛОГИЯ (лечит артефакты касаний): изолинии дырок и внешнего
+    // контура местами касаются (седловая неоднозначность marching squares)
+    // → сборка склеивала их в «подковы»-спирали и «гребёнки», обрывки петель
+    // давали мелкие точки. Открытие (эрозия+дилатация, 1 узел) рвёт тонкие
+    // мостики ≤ 2 узлов; box blur 3×3 делает переходы линейными — saddles
+    // устойчивы, все контуры замкнуты.
+    const IN = new Uint8Array(nx * ny);
+    for (let i = 0; i < IN.length; i++) IN[i] = F[i] > 0 ? 1 : 0;
+    // Открытие радиусом 2 (эрозия×2 + дилатация×2): рвёт мосты до 4 узлов
+    // (седловые перемычки давали плоские хорды на контуре).
+    const er = new Uint8Array(nx * ny), tmp = new Uint8Array(nx * ny);
+    er.set(IN);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let iy = 0; iy < ny; iy++) {
+        for (let ix = 0; ix < nx; ix++) {
+          const i = iy * nx + ix;
+          tmp[i] = (er[i]
+            && (ix > 0 ? er[i - 1] : 0) && (ix < nx - 1 ? er[i + 1] : 0)
+            && (iy > 0 ? er[i - nx] : 0) && (iy < ny - 1 ? er[i + nx] : 0)) ? 1 : 0;
+        }
+      }
+      er.set(tmp);
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      for (let iy = 0; iy < ny; iy++) {
+        for (let ix = 0; ix < nx; ix++) {
+          const i = iy * nx + ix;
+          tmp[i] = (er[i]
+            || (ix > 0 && er[i - 1]) || (ix < nx - 1 && er[i + 1])
+            || (iy > 0 && er[i - nx]) || (iy < ny - 1 && er[i + nx])) ? 1 : 0;
+        }
+      }
+      er.set(tmp);
+    }
+    for (let i = 0; i < IN.length; i++) IN[i] = er[i];
+    const F2 = new Float32Array(nx * ny);
+    for (let iy = 0; iy < ny; iy++) {
+      for (let ix = 0; ix < nx; ix++) {
+        let s = 0, n = 0;
+        for (let oy = -1; oy <= 1; oy++) {
+          const yy = iy + oy;
+          if (yy < 0 || yy >= ny) continue;
+          for (let ox = -1; ox <= 1; ox++) {
+            const xx = ix + ox;
+            if (xx < 0 || xx >= nx) continue;
+            s += IN[yy * nx + xx]; n++;
+          }
+        }
+        F2[iy * nx + ix] = s / n;
+      }
+    }
+    // marching squares: сегменты изолинии F2=0.5
     const segs = [];
     for (let iy = 0; iy < ny - 1; iy++) {
       for (let ix = 0; ix < nx - 1; ix++) {
-        const a = F[iy * nx + ix], b = F[iy * nx + ix + 1];
-        const c = F[(iy + 1) * nx + ix + 1], d = F[(iy + 1) * nx + ix];
-        const idx = (a > 0 ? 1 : 0) | (b > 0 ? 2 : 0) | (c > 0 ? 4 : 0) | (d > 0 ? 8 : 0);
+        const a = F2[iy * nx + ix], b = F2[iy * nx + ix + 1];
+        const c = F2[(iy + 1) * nx + ix + 1], d = F2[(iy + 1) * nx + ix];
+        const idx = (a > 0.5 ? 1 : 0) | (b > 0.5 ? 2 : 0) | (c > 0.5 ? 4 : 0) | (d > 0.5 ? 8 : 0);
         if (idx === 0 || idx === 15) continue;
         const x0 = minX + ix * STEP, y0 = minY + iy * STEP;
-        const top = [x0 + STEP * (a / (a - b)), y0];
-        const right = [x0 + STEP, y0 + STEP * (b / (b - c))];
-        const bottom = [x0 + STEP * (d / (d - c)), y0 + STEP];
-        const left = [x0, y0 + STEP * (a / (a - d))];
+        const top = [x0 + STEP * ((a - 0.5) / (a - b)), y0];
+        const right = [x0 + STEP, y0 + STEP * ((b - 0.5) / (b - c))];
+        const bottom = [x0 + STEP * ((d - 0.5) / (d - c)), y0 + STEP];
+        const left = [x0, y0 + STEP * ((a - 0.5) / (a - d))];
         const add = (p, q) => segs.push([p, q]);
         // Седла (диагонально противоположные знаки): пары сегментов выбираем
         // по знаку поля в ЦЕНТРЕ клетки — иначе контур «перескакивает» между
         // внешней границей и дыркой (дырки терялись).
-        const centerIn = (a + b + c + d) / 4 > 0;
+        const centerIn = (a + b + c + d) / 4 > 0.5;
         switch (idx) {
           case 1: case 14: add(left, top); break;
           case 2: case 13: add(top, right); break;
@@ -2040,9 +2100,37 @@ export class BoardView {
         used.add(nsi);
         poly.push(pt);
       }
-      if (ok && poly.length >= 6) loops.push(poly);
+      if (ok && poly.length >= 10) {
+        // шумовые точки (обрывки в пару узлов) — не петли
+        let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+        for (const [px, py] of poly) {
+          if (px < bx0) bx0 = px; if (py < by0) by0 = py;
+          if (px > bx1) bx1 = px; if (py > by1) by1 = py;
+        }
+        if (bx1 - bx0 > 0.25 || by1 - by0 > 0.25) loops.push(poly);
+      }
     }
     if (!loops.length) return null;
+    // ФИЛЬТР ВЫБРОСОВ сборки: настоящие точки контура лежат на изолинии
+    // (F2 ≈ 0.5 по построению); точки «спайков» (перемоты сборки через
+    // седловые мосты) сидят глубоко внутри/снаружи поля. Выбрасываем их —
+    // петля замыкается по настоящему контуру, плоские хорды исчезают.
+    const sampleF2 = (px, py) => {
+      const gx = (px - minX) / STEP, gy = (py - minY) / STEP;
+      const ix = Math.max(0, Math.min(nx - 2, Math.floor(gx)));
+      const iy = Math.max(0, Math.min(ny - 2, Math.floor(gy)));
+      const fx = Math.max(0, Math.min(1, gx - ix)), fy = Math.max(0, Math.min(1, gy - iy));
+      const a = F2[iy * nx + ix], b = F2[iy * nx + ix + 1];
+      const c = F2[(iy + 1) * nx + ix + 1], d = F2[(iy + 1) * nx + ix];
+      return a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + d * (1 - fx) * fy + c * fx * fy;
+    };
+    const clean = [];
+    for (const pts of loops) {
+      const kept = pts.filter((p) => { const v = sampleF2(p[0], p[1]); return v > 0.42 && v < 0.58; });
+      clean.push(kept.length >= 10 ? kept : pts);
+    }
+    loops.length = 0;
+    loops.push(...clean);
     // Chaikin ×2 — скругления всех углов
     const chaikin = (pts) => {
       for (let it = 0; it < 2; it++) {
