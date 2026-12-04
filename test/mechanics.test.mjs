@@ -609,6 +609,46 @@ console.log('6c) Ragdoll');
     check('ragdoll skinned: мир пуст', Ragdoll.debugWorld.constraints.length === 0);
   }
 
+  // Kaykit (дикарь) называет кости upperarml/upperlegl — без разделителя перед
+  // стороной. Раньше риг не собирался, модель кувыркалась вокруг ног и уходила под пол.
+  {
+    function mkBone(name, x, y, parent) {
+      const b = new THREE.Bone(); b.name = name; b.position.set(x, y, 0);
+      if (parent) parent.add(b);
+      return b;
+    }
+    const kGroup = new THREE.Group();
+    const kModel = new THREE.Group();
+    kGroup.add(kModel);
+    const kHips = mkBone('hips', 0, 0.9, kModel);
+    mkBone('head', 0, 0.4, kHips);
+    mkBone('upperarml', -0.2, 0.3, kHips);
+    mkBone('upperarmr', 0.2, 0.3, kHips);
+    const kLegL = mkBone('upperlegl', -0.1, -0.05, kHips);
+    mkBone('lowerlegl', 0, -0.4, kLegL);
+    const kLegR = mkBone('upperlegr', 0.1, -0.05, kHips);
+    mkBone('lowerlegr', 0, -0.4, kLegR);
+    kGroup.userData = { modelKind: 'heroGltf', model: kModel, hp: new THREE.Mesh(), ring: new THREE.Mesh() };
+    kGroup.position.set(1, 0.05, 1);
+    scene.add(kGroup);
+    kGroup.updateMatrixWorld(true);
+    const kActor = { anim: { ragdoll: { dir: { x: 1, y: 0 }, remaining: 1, from: { x: 1, y: 1 }, to: { x: 3, y: 1 }, obstacle: null, flight: true } }, heightM: 1.9 };
+    check('ragdoll kaykit-имена: стартует',
+      Ragdoll.syncActor(kActor, kGroup, new THREE.Vector3(3, 0.05, 1)) === true);
+    check('ragdoll kaykit-имена: это костный риг, не кувырок группы', Ragdoll.debugWorld.constraints.length >= 5);
+    let kMin = Infinity;
+    const kBones = [];
+    kModel.traverse((o) => { if (o.isBone) kBones.push(o); });
+    for (let i = 0; i < CYCLE; i++) {
+      Ragdoll.update(1 / 60);
+      if (!Ragdoll.activeFor(kActor)) continue;
+      for (const b of kBones) kMin = Math.min(kMin, b.getWorldPosition(new THREE.Vector3()).y);
+    }
+    check('ragdoll kaykit-имена: кости не уходят под пол', kMin >= 0.05);
+    check('ragdoll kaykit-имена: завершился', !Ragdoll.activeFor(kActor));
+    Ragdoll.clearAll();
+  }
+
   Ragdoll.clearAll();
 }
 

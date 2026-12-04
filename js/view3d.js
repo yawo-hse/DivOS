@@ -15,7 +15,7 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js';
+import { Ragdoll } from './ragdoll.js?v=m107';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
 import { meshTop } from './world.js';
@@ -182,6 +182,77 @@ export class BoardView {
 
     this._tryRenderer();
     this.syncCamera();
+    this._ensureBuildBadge();
+  }
+
+  /** Штамп сборки всегда на экране: по нему видно, что подтянулся новый ragdoll.js, а не кэш. */
+  _ensureBuildBadge() {
+    if (this._debugBadge || typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.id = 'divos-build';
+    el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:40;font:12px/1.35 ui-monospace,monospace;color:#e8f6ff;background:rgba(8,16,28,.88);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre;max-width:42vw';
+    document.body.appendChild(el);
+    this._debugBadge = el;
+    this._debug = false;
+    this._debugLow = new Map();
+    try { this._debug = localStorage.getItem('divosDebug') === '1'; } catch { /* storage может быть закрыт */ }
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'F8') return;
+      e.preventDefault();
+      this.setDebug(!this._debug);
+    });
+    this._refreshBuildBadge([]);
+  }
+
+  setDebug(on) {
+    this._debug = !!on;
+    try { localStorage.setItem('divosDebug', this._debug ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    this._refreshBuildBadge([]);
+  }
+
+  _refreshBuildBadge(actors) {
+    const el = this._debugBadge;
+    if (!el) return;
+    const build = Ragdoll.build || 'ragdoll.js из кэша';
+    const lines = [`сборка ${build}`];
+    if (this._debug) {
+      lines.push('отладка F8: вкл');
+      for (const a of actors || []) {
+        if (a.isPlayer) continue;
+        const key = a.id != null ? `id:${a.id}` : `p:${a.x},${a.y},${a.name}`;
+        const group = this._actors?.get(key);
+        if (!group) continue;
+        const minY = this._actorMeshMinY(group);
+        const low = Math.min(this._debugLow.get(key) ?? minY, minY);
+        this._debugLow.set(key, low);
+        const rag = this._ragdoll?.activeFor?.(a) ? 'ragdoll' : 'стойка';
+        const under = minY < 0.02;
+        lines.push(`${a.template || a.name} ${rag} minY=${minY.toFixed(3)} low=${low.toFixed(3)} groupY=${group.position.y.toFixed(3)}${under ? ' ПОД ПОЛОМ' : ''}`);
+      }
+    }
+    el.textContent = lines.join('\n');
+    el.style.color = lines.some((l) => l.includes('ПОД ПОЛОМ') || l.includes('кэша')) ? '#ffb4a8' : '#e8f6ff';
+  }
+
+  /** Нижняя точка меша в мире. Для кожи — вершины после костей, не bind-бокс. */
+  _actorMeshMinY(group) {
+    let min = Infinity;
+    const v = new THREE.Vector3();
+    group.updateMatrixWorld(true);
+    group.traverse((o) => {
+      if (!o.isMesh || o.userData?._accessory) return;
+      if (o === group.userData.hp || o === group.userData.ring) return;
+      const pos = o.geometry?.attributes?.position;
+      if (!pos) return;
+      const step = Math.max(1, Math.floor(pos.count / 180));
+      for (let i = 0; i < pos.count; i += step) {
+        v.fromBufferAttribute(pos, i);
+        if (o.isSkinnedMesh) o.applyBoneTransform(i, v);
+        v.applyMatrix4(o.matrixWorld);
+        if (v.y < min) min = v.y;
+      }
+    });
+    return Number.isFinite(min) ? min : group.position.y;
   }
 
   _makeInstances(color, opacity) {
@@ -2532,6 +2603,7 @@ export class BoardView {
       group.userData.ring.material.color.set(a.isPlayer ? '#ffe28a' : '#5dff9a');
       group.visible = !(this.mode === 'first' && a.isPlayer);
     }
+    this._refreshBuildBadge?.(actors);
     for (const [key, group] of this._actors) {
       if (!alive.has(key)) {
         this.board.remove(group);
