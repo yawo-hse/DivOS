@@ -1918,6 +1918,24 @@ export class BoardView {
         opacity: 0.5,
         depthWrite: false,
       });
+      // «Дырки» под персонажами вырезаются в шейдере (discard вокруг точки в
+      // мировых координатах): центр дырки = позиция группы модели, обновляется
+      // КАЖДЫЙ КАДР (_updateHoleUniforms) — пока персонаж идёт, дырка едет
+      // вместе с ним по зелёной зоне. Геометрия зоны остаётся одним бесшовным
+      // мешем, без запечённых вырезов.
+      this._moveHlMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uHoles = { value: Array.from({ length: 12 }, () => new THREE.Vector3(9999, 0, 9999)) };
+        shader.uniforms.uHoleCount = { value: 0 };
+        shader.vertexShader = 'varying vec3 vWorldPos;\n' + shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n\tvWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        );
+        shader.fragmentShader = 'varying vec3 vWorldPos;\nuniform vec3 uHoles[12];\nuniform int uHoleCount;\n' + shader.fragmentShader.replace(
+          'void main() {',
+          'void main() {\n\tfor (int i = 0; i < 12; i++) {\n\t\tif (i >= uHoleCount) break;\n\t\tif (distance(vWorldPos.xz, uHoles[i].xz) < 0.3) discard;',
+        );
+        this._moveHlShader = shader;
+      };
     }
     const set = new Set(key.split(';'));
     this._moveHlSet = set; // для проверки «курсор внутри зоны хода»
@@ -1936,39 +1954,24 @@ export class BoardView {
       geo.translate(p.x, p.y, p.z);
       geos.push(geo);
     }
-    // Скруглённые вырезы: клетки с актёрами (враги, сам герой) не входят в
-    // зону — вокруг них без этой рамки остаётся КВАДРАТНАЯ дыра из углов
-    // соседей. Рамка: внешний контур клетки (стыкуется с зоной точно по
-    // граням) с круглой-ish дырой в центре — вырез выглядит скруглённым
-    // «островом» пола, а не квадратом.
-    const holesDone = new Set();
+    // Панели под занятые клетки (враги, сам герой): их нет в зоне, но без
+    // панели угловые вырезы соседних клеток складываются в квадратную дыру.
+    // Панель — полный контур клетки (стык с зоной точно по граням). Сама
+    // «дырка» под персонажем рисуется шейдером (_updateHoleUniforms) и движется
+    // вместе с моделью — в геометрии никаких вырезов.
+    const panelsDone = new Set();
     for (const t of cells) {
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const bx = t.x + dx, by = t.y + dy;
         const bk = `${bx},${by}`;
-        if (set.has(bk) || holesDone.has(bk)) continue;
+        if (set.has(bk) || panelsDone.has(bk)) continue;
         if (!this.world.get(bx, by)) continue;
-        const occ = this.world.actorAt(bx, by);
-        if (!occ) continue;
-        holesDone.add(bk);
+        if (!this.world.actorAt(bx, by)) continue;
+        panelsDone.add(bk);
         const inZone = (x, y) => set.has(`${x},${y}`);
         const shape = this._roundedTileShape(
           inZone(bx - 1, by), inZone(bx + 1, by), inZone(bx, by - 1), inZone(bx, by + 1),
         );
-        // Центр выреза — РЕАЛЬНАЯ точка стояния модели (renderPos + стояночный
-        // офсет), а не центр клетки: модель со сдвигом внутри клетки получала
-        // дыру «рандомно в тайле». Круглая дыра, вписанная в контур с запасом;
-        // плоскость shape: shape.y → мир −z, поэтому знак по z инвертирован.
-        const rp = occ.renderPos?.() || { x: bx, y: by };
-        const vOff = this._actorVisualOffset(occ);
-        const hsx = Math.max(-0.18, Math.min(0.18, (rp.x - bx) + vOff.x));
-        const hsy = Math.max(-0.18, Math.min(0.18, -((rp.y - by) + vOff.z)));
-        const R = this._holeRadius(shape, hsx, hsy);
-        if (R > 0.06) {
-          const hole = new THREE.Path();
-          hole.absarc(hsx, hsy, R, 0, Math.PI * 2, true);
-          shape.holes.push(hole);
-        }
         const geo = new THREE.ShapeGeometry(shape, 8);
         geo.rotateX(-Math.PI / 2);
         const top = tileHeight(this.world.get(bx, by));
@@ -1988,26 +1991,7 @@ export class BoardView {
     this._moveHl.add(mesh);
   }
 
-  /** Максимальный радиус круглой дыры с центром (cx, cy), не задевающий контур shape. */
-  _holeRadius(shape, cx, cy) {
-    const pts = shape.getPoints(12);
-    let dmin = Infinity;
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i], b = pts[(i + 1) % pts.length];
-      dmin = Math.min(dmin, this._ptSegDist(cx, cy, a.x, a.y, b.x, b.y));
-    }
-    return Math.min(0.3, dmin - 0.05);
-  }
 
-  /** Расстояние от точки до отрезка (стандартная формула с клампом проекции). */
-  _ptSegDist(px, py, ax, ay, bx, by) {
-    const dx = bx - ax, dy = by - ay;
-    const l2 = dx * dx + dy * dy;
-    let t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
-    t = Math.max(0, Math.min(1, t));
-    const qx = ax + t * dx - px, qy = ay + t * dy - py;
-    return Math.hypot(qx, qy);
-  }
 
   _paintInstances(inst, cells, yLift, colorHex) {
     const use = Math.min(cells.length, 400);
@@ -2329,6 +2313,23 @@ export class BoardView {
         this._actors.delete(key);
       }
     }
+    // Дырки в зелёной зоне = центры моделей: каждый кадр, движутся с моделью.
+    this._updateHoleUniforms();
+  }
+
+  /** Центры «дырок» зоны = текущие позиции групп моделей (мир = локал доски). */
+  _updateHoleUniforms() {
+    const sh = this._moveHlShader;
+    if (!sh) return;
+    const holes = sh.uniforms.uHoles.value;
+    let n = 0;
+    for (const group of this._actors.values()) {
+      if (n >= holes.length) break;
+      if (group.visible === false) continue;
+      holes[n].set(group.position.x, 0, group.position.z);
+      n++;
+    }
+    sh.uniforms.uHoleCount.value = n;
   }
 
   /** Выбор модели героя: загружает (с кэшированием) и пересоздаёт героя. */
