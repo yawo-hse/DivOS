@@ -1925,6 +1925,33 @@ export class BoardView {
       geo.translate(p.x, p.y, p.z);
       geos.push(geo);
     }
+    // Скруглённые вырезы: клетки с актёрами (враги, сам герой) не входят в
+    // зону — вокруг них без этой рамки остаётся КВАДРАТНАЯ дыра из углов
+    // соседей. Рамка: внешний контур клетки (стыкуется с зоной точно по
+    // граням) с круглой-ish дырой в центре — вырез выглядит скруглённым
+    // «островом» пола, а не квадратом.
+    const holesDone = new Set();
+    for (const t of cells) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const bx = t.x + dx, by = t.y + dy;
+        const bk = `${bx},${by}`;
+        if (set.has(bk) || holesDone.has(bk)) continue;
+        if (!this.world.get(bx, by)) continue;
+        if (!this.world.actorAt(bx, by)) continue;
+        holesDone.add(bk);
+        const inZone = (x, y) => set.has(`${x},${y}`);
+        const shape = this._roundedTileShape(
+          inZone(bx - 1, by), inZone(bx + 1, by), inZone(bx, by - 1), inZone(bx, by + 1),
+        );
+        shape.holes.push(this._roundedHole());
+        const geo = new THREE.ShapeGeometry(shape, 8);
+        geo.rotateX(-Math.PI / 2);
+        const top = tileHeight(this.world.get(bx, by));
+        const p = this.cellPos(bx, by, top + 0.12);
+        geo.translate(p.x, p.y, p.z);
+        geos.push(geo);
+      }
+    }
     // Один меш на всю зону: без внутренних швов и двойной прозрачности —
     // выглядит единой зелёной областью, а не набором квадратов.
     const merged = geos.length > 1 ? mergeGeometries(geos, false) : geos[0];
@@ -1934,6 +1961,23 @@ export class BoardView {
     mesh.renderOrder = 5;
     mesh.raycast = () => {};
     this._moveHl.add(mesh);
+  }
+
+  /** Дыра выреза в центре занятой клетки: скруглённый квадрат ~0.6 м. */
+  _roundedHole() {
+    const half = 0.3;
+    const r = 0.16;
+    const path = new THREE.Path();
+    path.moveTo(-half + r, -half);
+    path.lineTo(half - r, -half);
+    path.quadraticCurveTo(half, -half, half, -half + r);
+    path.lineTo(half, half - r);
+    path.quadraticCurveTo(half, half, half - r, half);
+    path.lineTo(-half + r, half);
+    path.quadraticCurveTo(-half, half, -half, half - r);
+    path.lineTo(-half, -half + r);
+    path.quadraticCurveTo(-half, -half, -half + r, -half);
+    return path;
   }
 
   _paintInstances(inst, cells, yLift, colorHex) {
@@ -2021,10 +2065,16 @@ export class BoardView {
     if (hover && showHover) {
       const top = tileHeight(this.world.get(hover.x, hover.y));
       // Непрерывный курсор посадки (2.1): круг следует за мышью (дробная
-      // точка), а не прыгает по центрам клеток — видно, куда именно встанешь.
+      // точка), а не прыгает по центрам клеток. Центр круга = место, где
+      // окажется МОДЕЛЬ героя: логическая точка + её персональный стояночный
+      // офсет (тот же, что применяет _syncActors) — персонаж встаёт ровно
+      // в центр окружности.
       const hx = Number.isFinite(hover.fx) ? hover.fx : hover.x;
       const hy = Number.isFinite(hover.fy) ? hover.fy : hover.y;
-      this._hover.position.copy(this.cellPos(hx, hy, top + 0.1));
+      const hero = (state.actors || []).find((a) => a.isPlayer);
+      const p = this.cellPos(hx, hy, top + 0.1);
+      if (hero) p.add(this._actorVisualOffset(hero));
+      this._hover.position.copy(p);
     }
 
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
