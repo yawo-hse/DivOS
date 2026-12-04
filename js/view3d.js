@@ -1896,6 +1896,17 @@ export class BoardView {
   _syncMoveHighlight(cells) {
     const key = cells.map((t) => `${t.x},${t.y}`).sort().join(';');
     if (key === this._moveHlKey) return;
+    try {
+      this._rebuildMoveHighlight(cells, key);
+    } catch (err) {
+      // Перестройка зоны не должна ломать кадровый цикл: без зоны игра жива.
+      console.error('moveHighlight rebuild failed:', err);
+      this._clearMoveHighlight();
+      this._moveHlKey = null;
+    }
+  }
+
+  _rebuildMoveHighlight(cells, key) {
     this._clearMoveHighlight();
     this._moveHlKey = key;
     this._moveHlSet = new Set();
@@ -1937,13 +1948,27 @@ export class BoardView {
         const bk = `${bx},${by}`;
         if (set.has(bk) || holesDone.has(bk)) continue;
         if (!this.world.get(bx, by)) continue;
-        if (!this.world.actorAt(bx, by)) continue;
+        const occ = this.world.actorAt(bx, by);
+        if (!occ) continue;
         holesDone.add(bk);
         const inZone = (x, y) => set.has(`${x},${y}`);
         const shape = this._roundedTileShape(
           inZone(bx - 1, by), inZone(bx + 1, by), inZone(bx, by - 1), inZone(bx, by + 1),
         );
-        shape.holes.push(this._roundedHole());
+        // Центр выреза — РЕАЛЬНАЯ точка стояния модели (renderPos + стояночный
+        // офсет), а не центр клетки: модель со сдвигом внутри клетки получала
+        // дыру «рандомно в тайле». Круглая дыра, вписанная в контур с запасом;
+        // плоскость shape: shape.y → мир −z, поэтому знак по z инвертирован.
+        const rp = occ.renderPos?.() || { x: bx, y: by };
+        const vOff = this._actorVisualOffset(occ);
+        const hsx = Math.max(-0.18, Math.min(0.18, (rp.x - bx) + vOff.x));
+        const hsy = Math.max(-0.18, Math.min(0.18, -((rp.y - by) + vOff.z)));
+        const R = this._holeRadius(shape, hsx, hsy);
+        if (R > 0.06) {
+          const hole = new THREE.Path();
+          hole.absarc(hsx, hsy, R, 0, Math.PI * 2, true);
+          shape.holes.push(hole);
+        }
         const geo = new THREE.ShapeGeometry(shape, 8);
         geo.rotateX(-Math.PI / 2);
         const top = tileHeight(this.world.get(bx, by));
@@ -1963,21 +1988,25 @@ export class BoardView {
     this._moveHl.add(mesh);
   }
 
-  /** Дыра выреза в центре занятой клетки: скруглённый квадрат ~0.6 м. */
-  _roundedHole() {
-    const half = 0.3;
-    const r = 0.16;
-    const path = new THREE.Path();
-    path.moveTo(-half + r, -half);
-    path.lineTo(half - r, -half);
-    path.quadraticCurveTo(half, -half, half, -half + r);
-    path.lineTo(half, half - r);
-    path.quadraticCurveTo(half, half, half - r, half);
-    path.lineTo(-half + r, half);
-    path.quadraticCurveTo(-half, half, -half, half - r);
-    path.lineTo(-half, -half + r);
-    path.quadraticCurveTo(-half, -half, -half + r, -half);
-    return path;
+  /** Максимальный радиус круглой дыры с центром (cx, cy), не задевающий контур shape. */
+  _holeRadius(shape, cx, cy) {
+    const pts = shape.getPoints(12);
+    let dmin = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      dmin = Math.min(dmin, this._ptSegDist(cx, cy, a.x, a.y, b.x, b.y));
+    }
+    return Math.min(0.3, dmin - 0.05);
+  }
+
+  /** Расстояние от точки до отрезка (стандартная формула с клампом проекции). */
+  _ptSegDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const qx = ax + t * dx - px, qy = ay + t * dy - py;
+    return Math.hypot(qx, qy);
   }
 
   _paintInstances(inst, cells, yLift, colorHex) {
@@ -2104,8 +2133,17 @@ export class BoardView {
     }
     const u1 = ((h >>> 0) % 1000) / 1000;
     const u2 = ((Math.imul(h ^ 0x9e3779b9, 2654435761) >>> 0) % 1000) / 1000;
-    const ang = u1 * Math.PI * 2;
+    let ang = u1 * Math.PI * 2;
     const rad = 0.10 + u2 * 0.14; // 0.10–0.24 м
+    // Враг в соседней клетке с героем не встаёт в трети, обращённые к герою:
+    // направление офсета — в полуплоскость «от героя» (±55° от вектора прочь).
+    const hero = this._heroSpot;
+    if (hero && !a.isPlayer) {
+      const dx = hero.x - a.x, dy = hero.y - a.y;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) <= 1) {
+        ang = Math.atan2(a.y - hero.y, a.x - hero.x) + (u1 - 0.5) * (110 * Math.PI / 180);
+      }
+    }
     return new THREE.Vector3(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
   }
 
@@ -2123,6 +2161,15 @@ export class BoardView {
   }
 
   _syncActors(actors, time, flashes, dt = 0.016) {
+    // Стоянка героя (дробная) для офсетов врагов: враги держатся подальше
+    // от героя (см. _actorVisualOffset).
+    const heroA = actors.find((x) => x.isPlayer);
+    if (heroA) {
+      const hrp = heroA.renderPos?.() || { x: heroA.x, y: heroA.y };
+      this._heroSpot = { x: hrp.x, y: hrp.y };
+    } else {
+      this._heroSpot = null;
+    }
     // Ragdoll-модуль: шаг физики раз в кадр (ленивая инициализация).
     if (!this._ragdoll) {
       Ragdoll.init({
@@ -2220,7 +2267,13 @@ export class BoardView {
       const lunge = act * 0.28;
       const recoil = hurtAmt * 0.12;
       const vOff = this._actorVisualOffset(a); // стояночный офсет (визуальный)
-      group.position.set(p.x + vOff.x, p.y, p.z + vOff.z);
+      // Офсет может смениться (враг «отсаживается» от подошедшего героя) —
+      // сглаживаем, чтобы модель не телепортировалась.
+      const uv = group.userData;
+      if (uv.vOffX == null) { uv.vOffX = vOff.x; uv.vOffZ = vOff.z; }
+      uv.vOffX += (vOff.x - uv.vOffX) * 0.18;
+      uv.vOffZ += (vOff.z - uv.vOffZ) * 0.18;
+      group.position.set(p.x + uv.vOffX, p.y, p.z + uv.vOffZ);
       group.translateZ(lunge - recoil);
       if (group.userData.torso) {
         group.userData.torso.position.y = (group.userData.hipY ?? 0) + bob;
