@@ -19,7 +19,7 @@ import { Ragdoll } from './ragdoll.js?v=dev';
 import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { meshTop } from './world.js';
+import { meshTop, walkRibbonHeight } from './world.js';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -134,9 +134,12 @@ export class BoardView {
     this.board.add(this._objects);
     this.board.add(this._liquids);
     this._moveHl = new THREE.Group();
+    this._moveJumpHl = new THREE.Group();
     this._moveHlKey = '';
     this._moveHlMat = null;
+    this._moveJumpFillMat = null;
     this.scene.add(this._moveHl);
+    this.scene.add(this._moveJumpHl);
     this.fx = new THREE.Group();
     this.scene.add(this.fx);
     this._buildEnvironment();
@@ -1952,20 +1955,29 @@ export class BoardView {
     if (!this._moveHl) return;
     for (const mesh of this._moveHl.children) mesh.geometry?.dispose?.();
     this._moveHl.clear();
+    this._clearJumpHighlights();
     this._moveHlKey = '';
   }
 
+  _clearJumpHighlights() {
+    if (!this._moveJumpHl) return;
+    for (const mesh of this._moveJumpHl.children) mesh.geometry?.dispose?.();
+    this._moveJumpHl.clear();
+  }
+
   _syncMoveHighlight(zone, hoverKeys, jumpKeys) {
-    const key = !zone ? '' : (zone.loops && zone.loops.length
+    const zonePart = !zone ? '' : (zone.loops && zone.loops.length
       ? `p:${zone.loops.length}:${zone.loops[0].length}:${(zone.loops[0][0] || []).join(',')}`
       : zone.type === 'circle'
         ? `c:${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r.toFixed(3)}`
-        : `k:${[...zone.res.dist.keys()].sort().join(';')}`);
+        : `k:${[...(zone.res?.dist?.keys() || [])].sort().join(';')}`);
+    const jumpPart = (jumpKeys || []).slice().sort().join('|');
+    const key = `${zonePart}#j:${jumpPart}`;
     this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
     this._moveJumpKeys = jumpKeys || [];
     if (key === this._moveHlKey) return;
     try {
-      this._rebuildMoveHighlight(zone, key);
+      this._rebuildMoveHighlight(zone, key, jumpKeys);
     } catch (err) {
       // Перестройка зоны не должна ломать кадровый цикл: без зоны игра жива.
       console.error('moveHighlight rebuild failed:', err);
@@ -1974,7 +1986,7 @@ export class BoardView {
     }
   }
 
-  _rebuildMoveHighlight(zone, key) {
+  _rebuildMoveHighlight(zone, key, jumpKeys) {
     this._clearMoveHighlight();
     this._moveHlKey = key;
     if (!zone) return;
@@ -2005,7 +2017,7 @@ export class BoardView {
       geo = new THREE.ShapeGeometry(shape, 64);
       geo.rotateX(-Math.PI / 2);
       const hc = this.world.get(Math.round(zone.cx), Math.round(zone.cy));
-      const p = this.cellPos(zone.cx, zone.cy, tileHeight(hc) + 0.12);
+      const p = this.cellPos(zone.cx, zone.cy, walkRibbonHeight(hc) + 0.12);
       geo.translate(p.x, p.y, p.z);
     } else {
       geo = this._buildSmoothZoneOutline(zone);
@@ -2015,6 +2027,54 @@ export class BoardView {
     mesh.renderOrder = 6;
     mesh.raycast = () => {};
     this._moveHl.add(mesh);
+    this._rebuildJumpHighlights(jumpKeys);
+  }
+
+  /** Контур и лёгкая заливка на «крыше» jumpable-клеток (ячейки в moveJumpKeys). */
+  _rebuildJumpHighlights(jumpKeys) {
+    this._clearJumpHighlights();
+    const keys = jumpKeys || [];
+    if (!keys.length) return;
+    if (!this._moveHlMat) {
+      this._moveHlMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false,
+      });
+    }
+    if (!this._moveJumpFillMat) {
+      this._moveJumpFillMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false,
+      });
+    }
+    const INSET = 0.44;
+    const ribbonLift = 0.06;
+    for (const key of keys) {
+      const [sx, sy] = key.split(',');
+      const x = Number(sx);
+      const y = Number(sy);
+      const t = this.world.get(x, y);
+      if (!t?.tile?.jumpable) continue;
+      const stand = t.tile.standM ?? t.tile.topM ?? FLOOR_TOP_M;
+      const topY = stand + ribbonLift;
+      const center = this.cellPos(x, y, topY);
+      const fillGeo = new THREE.PlaneGeometry(INSET * 2, INSET * 2);
+      fillGeo.rotateX(-Math.PI / 2);
+      const fill = new THREE.Mesh(fillGeo, this._moveJumpFillMat);
+      fill.position.copy(center);
+      fill.renderOrder = 5;
+      fill.raycast = () => {};
+      this._moveJumpHl.add(fill);
+      const loop = [
+        [x - INSET, y - INSET],
+        [x + INSET, y - INSET],
+        [x + INSET, y + INSET],
+        [x - INSET, y + INSET],
+      ];
+      const geo = this._ribbonGeometry([loop], 0.04, () => topY + ribbonLift);
+      const ribbon = new THREE.Mesh(geo, this._moveHlMat);
+      ribbon.renderOrder = 7;
+      ribbon.raycast = () => {};
+      this._moveJumpHl.add(ribbon);
+    }
   }
 
   /**
@@ -2267,11 +2327,17 @@ export class BoardView {
    * Используется и для зоны из Core (_rebuildMoveHighlight), и для
    * локального пайплайна замороженного JS-режима.
    */
-  _ribbonGeometry(loops, halfW = 0.05) {
+  _ribbonGeometry(loops, halfW = 0.05, liftAt = null) {
     const pos = [];
     const push = (p) => {
-      const t = this.world.get(Math.floor(p[0]), Math.floor(p[1]));
-      const c = this.cellPos(p[0], p[1], (t ? tileHeight(t) : 0) + 0.12);
+      let lift;
+      if (liftAt != null) {
+        lift = typeof liftAt === 'function' ? liftAt(p[0], p[1]) : liftAt;
+      } else {
+        const t = this.world.get(Math.floor(p[0]), Math.floor(p[1]));
+        lift = (t ? walkRibbonHeight(t) : FLOOR_TOP_M) + 0.12;
+      }
+      const c = this.cellPos(p[0], p[1], lift);
       pos.push(c.x, c.y, c.z);
     };
     for (const pts of loops) {

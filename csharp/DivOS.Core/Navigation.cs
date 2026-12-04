@@ -264,11 +264,7 @@ namespace DivOS.Core
                     // меш и центральный микро-узел. (bx+0.5, by+0.5) — угол тайла,
                     // из-за него вырез уезжал от модели на полклетки.
                     double hx = bx, hy = by;
-                    if (occ != null && !ReferenceEquals(occ, self))
-                    {
-                        var stand = occ.StandingBoard();
-                        hx = stand.Fx; hy = stand.Fy;
-                    }
+                    // Враг — дырка по центру клетки (не микропозиция): контур не «съезжает» с основания.
                     double eu = Math.Sqrt((hx - sfx) * (hx - sfx) + (hy - sfy) * (hy - sfy));
                     if (!blocked)
                     {
