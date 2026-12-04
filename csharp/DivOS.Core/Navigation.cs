@@ -93,6 +93,25 @@ namespace DivOS.Core
                 if (Type == "circle") return Math.Sqrt((px - Cx) * (px - Cx) + (py - Cy) * (py - Cy)) <= R + 1e-6;
                 return FieldAllows(px, py);
             }
+
+            /// <summary>
+            /// Единственное правило ПОСАДКИ (шаг 1 плана docs/nav-refactor-plan.md):
+            /// точка внутри поля зоны — того же, что нарисован — И клетка точки
+            /// не занята другим живым актёром. Занятость — часть правила, а не
+            /// только дырка в контуре: диск HoleR=0.62 не покрывает углы клетки
+            /// (полудиагональ 0.707), без проверки герой мог встать в клетку
+            /// врага, кликнув в её угол. Стоимость узла посадки может превышать
+            /// бюджет до Pad — это тот же запас, который обещает нарисованная
+            /// линия; отдельной проверки длины клеточного пути больше нет.
+            /// </summary>
+            public bool CanLand(double px, double py, World world, Actor self)
+            {
+                if (!PointInZone(px, py)) return false;
+                int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
+                if (world?.Get(cx, cy) == null) return false;
+                var occ = world.ActorAt(cx, cy);
+                return occ == null || ReferenceEquals(occ, self);
+            }
         }
 
         /// <summary>Ближайший микро-узел к точке поля.</summary>
