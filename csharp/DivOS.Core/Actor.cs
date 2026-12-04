@@ -223,6 +223,11 @@ public class Actor
         X = x; Y = y; Mx = mtx; My = mty; Z = toZ;
         MoveStamp++;
         Anim["act"] = 1;
+        // Позиция изменилась → зона хода (и кеш зон мира) больше не действительна:
+        // старт Дейкстры и диски достижимого кольца сместились (шаг 2 плана
+        // docs/nav-refactor-plan.md). Покрывает шаг, knockback, слэм-посадку,
+        // призыв и телепорты — все они коммитят позицию через MoveToMicro.
+        world?.BumpNavVersion();
     }
 
     public void PlayMove(List<PointF> path)

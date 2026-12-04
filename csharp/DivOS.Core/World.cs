@@ -104,8 +104,8 @@ public class World
         return best;
     }
 
-    public Actor AddActor(Actor a) { Actors.Add(a); return a; }
-    public void RemoveActor(Actor a) { a.IsDead = true; Actors.Remove(a); }
+    public Actor AddActor(Actor a) { Actors.Add(a); BumpNavVersion(); return a; }
+    public void RemoveActor(Actor a) { a.IsDead = true; Actors.Remove(a); BumpNavVersion(); }
     public void SetField(Cell tile, Field field) { tile.Field = field; }
 
     public object PushDestructible(int x, int y, int dx, int dy, int steps = 1)
@@ -130,7 +130,7 @@ public class World
     {
         var t = Get(x, y); if (t == null || t.Tile?.Destructible != true || t.Hp <= 0) return false;
         t.Hp -= amount;
-        if (t.Hp <= 0) { if (t.Tile?.Explodes == true) _Explode(x, y); t.Id = 0; t.Tile = TILES["FLOOR"]; t.Hp = 0; t.Field = null; return true; }
+        if (t.Hp <= 0) { if (t.Tile?.Explodes == true) _Explode(x, y); t.Id = 0; t.Tile = TILES["FLOOR"]; t.Hp = 0; t.Field = null; BumpNavVersion(); return true; }
         return true;
     }
 
@@ -214,9 +214,46 @@ public class World
     // Зона хода уровня 3.0: микро-граф 3×3, метры пути от ТОЧКИ СТОЯНИЯ.
     // Единый источник правила и визуала (Navigation.BuildZone): диски +
     // контур-полигон. Клеточная MoveZone ниже — заморожена (совместимость).
+    //
+    // КЕШ (шаг 2 плана docs/nav-refactor-plan.md — фикс зависания): построение
+    // контура — растр ~40k ячеек × ~750 дисков (десятки миллионов exp) — раньше
+    // пересчитывался на КАЖДЫЙ Refresh (UiInterop.BuildState) и на каждый клик,
+    // блокируя основной поток браузера (Blazor WASM живёт на нём же): кадровый
+    // цикл голодал — анимации схлопывались («телепорт»), страница «зависала».
+    // Теперь зона живёт в кеш-словаре до первой мутации мира (движение любого
+    // актёра, спавн/смерть, разрушение тайла) и строится один раз на позицию.
+    // Контур — ЛЕНИВЫЙ: клики (CanLand) обходятся дисками, растр собирается
+    // только когда снапшот реально рисует зону, и то один раз на позицию.
+
+    /// <summary>Счётчик мутаций, влияющих на навигацию. Растёт при смене
+    /// позиций/состава актёров и проходимости тайлов.</summary>
+    public int NavVersion { get; private set; } = 1;
+
+    public void BumpNavVersion() { NavVersion++; _zoneCache.Clear(); }
+
+    readonly Dictionary<(int actorId, double sfx, double sfy, double budget), Navigation.MicroZone> _zoneCache
+        = new Dictionary<(int, double, double, double), Navigation.MicroZone>();
+
     public Navigation.MicroZone MoveZoneMicro(double sfx, double sfy, double budget, Actor self, bool withLoops = true)
     {
-        return Navigation.BuildZone(this, self, sfx, sfy, budget, withLoops);
+        var key = (self?.Id ?? 0, sfx, sfy, budget);
+        if (_zoneCache.TryGetValue(key, out var cached))
+        {
+            if (withLoops && !cached.LoopsBuilt && cached.Type == "poly")
+            {
+                cached.Loops = Navigation.BuildOutline(cached.Disks, cached.Holes, sfx, sfy);
+                cached.LoopsBuilt = true;
+            }
+            return cached;
+        }
+        var z = Navigation.BuildZone(this, self, sfx, sfy, budget, withLoops: false);
+        if (withLoops && z.Type == "poly")
+        {
+            z.Loops = Navigation.BuildOutline(z.Disks, z.Holes, sfx, sfy);
+            z.LoopsBuilt = true;
+        }
+        _zoneCache[key] = z;
+        return z;
     }
 
     // Круг (препятствий нет; правило = евклид от точки стояния) или клетки
@@ -288,7 +325,7 @@ public class World
     }
 
     public WindDir SetWindFromCast(int ax, int ay, int tx, int ty) { int dx = tx - ax, dy = ty - ay; if (dx == 0 && dy == 0) return Wind; if (Math.Abs(dx) >= Math.Abs(dy)) return SetWind(dx > 0 ? 1 : -1, 0); return SetWind(0, dy > 0 ? 1 : -1); }
-    public void SetTileType(Cell t, TileDef tileDef) { if (t == null || tileDef == null) return; t.Id = tileDef.Id; t.Tile = tileDef; t.Hp = tileDef.Hp; }
+    public void SetTileType(Cell t, TileDef tileDef) { if (t == null || tileDef == null) return; t.Id = tileDef.Id; t.Tile = tileDef; t.Hp = tileDef.Hp; BumpNavVersion(); }
 
     public List<Cell> OrthogonalNeighbors(int x, int y)
     {
