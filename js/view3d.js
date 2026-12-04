@@ -2275,27 +2275,28 @@ export class BoardView {
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aimColor || '#ffb347');
 
     const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
-    // Круг посадки — маркер «сюда можно шагнуть»: показываем его, когда курсор
-    // внутри зелёной зоны хода (или зоны нет/идёт прицел заклинания).
+    // Круг посадки — маркер «сюда можно шагнуть»: правило посадки из Core
+    // (CanLand-паритет, шаг 2 плана nav-refactor-plan.md) — точка в поле
+    // зоны (диски минус дырки, zone.contains от bridge) и клетка свободна.
+    // Fallback замороженного JS-режима — старая проверка по полигону/якорям.
     let showHover = !!hover;
-    if (showHover && !state.targeting && this._moveHlSet && this._moveHlSet.size > 0
-        && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
-      // Зона из Core: точка внутри полигона тоже разрешена (правило =
-      // визуал; финальная валидация — C# Combat).
-      const zl = state.moveZone && state.moveZone.loops;
+    if (showHover && !state.targeting) {
+      const z = state.moveZone;
       const hx0 = Number.isFinite(hover.fx) ? hover.fx : hover.x;
       const hy0 = Number.isFinite(hover.fy) ? hover.fy : hover.y;
-      showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
-    }
-    // Занятая клетка (кроме своей) — посадки нет: правило CanLand в Core
-    // (шаг 0 плана nav-refactor-plan.md). Курсор скрываем и в углах дырок,
-    // которые диск HoleR (0.62) не покрывает. state.actors содержит только
-    // живых актёров, поэтому проверка — просто совпадение якорной клетки.
-    if (showHover && hover) {
       const heroA = (state.actors || []).find((a) => a.isPlayer);
       const ownCell = !!heroA && heroA.x === hover.x && heroA.y === hover.y;
       const occupied = (state.actors || []).some((a) =>
         (!heroA || a !== heroA) && a.x === hover.x && a.y === hover.y);
+      if (z && z.ruleCore) {
+        showHover = ownCell || (!occupied && typeof z.contains === 'function' && z.contains(hx0, hy0));
+      } else if (this._moveHlSet && this._moveHlSet.size > 0
+          && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
+        const zl = z && z.loops;
+        showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
+      }
+      // Занятая клетка (кроме своей) — посадки нет: шаг 0 плана
+      // nav-refactor-plan.md (в правиле это проверяет CanLand).
       if (occupied && !ownCell) showHover = false;
     }
     this._hover.visible = showHover;

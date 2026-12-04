@@ -70,18 +70,23 @@ public class GameStateDto
     public List<TileRefDto> SpellTiles { get; set; } = new();
     public Dictionary<string, List<TileRefDto>> ShapePreview { get; set; } = new();
 
-    // Зона хода уровня 3.0: контур считается в Core (Navigation) и
-    // доставляется готовым полигоном — правило = визуал по построению.
+    // Зона хода уровня 3.0: в снапшот едут ДИСКИ и ДЫРКИ (тот же источник,
+    // что у правила CanLand в Core); контур клиент строит сам
+    // (js/zoneOutline.js, ~10 мс) — C#-растр из живого пути уходит.
     public string MoveZoneType { get; set; }
     public double MoveZoneCx { get; set; }
     public double MoveZoneCy { get; set; }
     public double MoveZoneR { get; set; }
     public double MoveZoneBudget { get; set; }
-    public List<List<ZonePointDto>> MoveZoneLoops { get; set; } = new();
+    public int MoveZoneVersion { get; set; }
+    public double MoveZoneHoleR { get; set; } = 0.62;
+    public List<ZoneDiskDto> MoveZoneDisks { get; set; } = new();
+    public List<ZonePointDto> MoveZoneHoles { get; set; } = new();
     public List<TileRefDto> MoveJumpCells { get; set; } = new();
 }
 
 public class ZonePointDto { public double X { get; set; } public double Y { get; set; } }
+public class ZoneDiskDto { public double X { get; set; } public double Y { get; set; } public double R { get; set; } }
 
 public class MetaDto { public string ClassName { get; set; } public Dictionary<string, SpellDto> Spells { get; set; } = new(); public Dictionary<string, ElementDto> Elements { get; set; } = new(); public Dictionary<int, TileMetaDto> Tiles { get; set; } = new(); }
 
