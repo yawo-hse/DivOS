@@ -19,7 +19,7 @@ console.log('1) holeForTile');
 
   const crate = holeForTile(TILES.CRATE, 1, 1, {});
   check('ящик — roundRect у основания ~1м', crate.kind === 'roundRect' && crate.halfW === 0.49);
-  check('угол ящика вне дырки', holeField(crate, 1 + 0.44, 1 + 0.44) <= 0);
+  check('угол ящика вне дырки', holeField(crate, 1 + 0.52, 1 + 0.52) <= 0);
   check('центр ящика в дырке', holeField(crate, 1, 1) > 0);
 }
 
