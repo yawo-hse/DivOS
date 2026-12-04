@@ -3,7 +3,7 @@
 // Общий источник для дырок контура (zoneOutline) и 3D-подсветки (view3d).
 // Чистый модуль без THREE/DOM — тестируется из Node.
 // =============================================================
-import { TILES } from './config.js';
+import { footHoleSpec, platformSpecForTile } from './propFootprint.js';
 
 /** Радиус круглой дырки по умолчанию (C# Navigation.HoleR). */
 export const DEFAULT_BLOCK_HOLE_R = 0.62;
@@ -54,30 +54,14 @@ export function holeForTile(tile, bx, by, flags = {}) {
   if (flags.leak) {
     return { x: cx, y: cy, kind: 'circle', r: DEFAULT_BLOCK_HOLE_R };
   }
-  if (!tile) return { x: cx, y: cy, kind: 'circle', r: DEFAULT_BLOCK_HOLE_R };
-  if (tile === TILES.BARREL) {
-    return { x: cx, y: cy, kind: 'circle', r: 0.38 };
-  }
-  if (tile === TILES.CRATE) {
-    return { x: cx, y: cy, kind: 'roundRect', halfW: 0.43, halfH: 0.43, cornerR: 0.06 };
-  }
-  if (tile === TILES.CRYSTAL) {
-    return { x: cx, y: cy, kind: 'roundRect', halfW: 0.34, halfH: 0.34, cornerR: 0.08 };
-  }
-  if (tile === TILES.STONE) {
-    return { x: cx, y: cy, kind: 'roundRect', halfW: 0.48, halfH: 0.48, cornerR: 0.03 };
-  }
+  const foot = footHoleSpec(tile);
+  if (foot) return { x: cx, y: cy, ...foot };
   return { x: cx, y: cy, kind: 'circle', r: DEFAULT_BLOCK_HOLE_R };
 }
 
 /** Форма площадки наверху jump/climb (board-координаты, центр клетки bx,by). */
 export function platformSpec(tile) {
-  if (!tile) return { kind: 'circle', r: 0.36 };
-  if (tile === TILES.BARREL) return { kind: 'circle', r: 0.36 };
-  if (tile === TILES.CRATE) return { kind: 'roundRect', halfW: 0.41, halfH: 0.41, cornerR: 0.05 };
-  if (tile === TILES.CRYSTAL) return { kind: 'roundRect', halfW: 0.32, halfH: 0.32, cornerR: 0.08 };
-  if (tile === TILES.STONE) return { kind: 'roundRect', halfW: 0.44, halfH: 0.44, cornerR: 0.02 };
-  return { kind: 'roundRect', halfW: 0.41, halfH: 0.41, cornerR: 0.05 };
+  return platformSpecForTile(tile);
 }
 
 /** Замкнутая полилиния контура площадки в координатах поля. */

@@ -20,6 +20,7 @@ import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
 import { meshTop, walkRibbonHeight } from './world.js';
+import { TILE_ID } from './propFootprint.js';
 import {
   holeField, holeForTile, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
@@ -2009,8 +2010,10 @@ export class BoardView {
       this._moveWalkFillMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.1,
+        opacity: 0.17,
         depthWrite: false,
+        depthTest: true,
+        side: THREE.DoubleSide,
       });
     }
     let geo = null;
@@ -2035,7 +2038,7 @@ export class BoardView {
       const hc = this.world.get(Math.round(zone.cx), Math.round(zone.cy));
       const p = this.cellPos(zone.cx, zone.cy, walkRibbonHeight(hc) + 0.12);
       geo.translate(p.x, p.y, p.z);
-      this._clearWalkZoneFill();
+      this._rebuildWalkZoneFillDisc(zone.cx, zone.cy, zone.r);
     } else {
       geo = this._buildSmoothZoneOutline(zone);
       if (this._moveHlLoops) this._rebuildWalkZoneFill(this._moveHlLoops);
@@ -2079,8 +2082,16 @@ export class BoardView {
     }
     if (outer.length < 3) return;
     const contour = outer.map((p) => new THREE.Vector2(p[0], p[1]));
+    let signed = 0;
+    for (let i = 0; i < contour.length; i++) {
+      const a = contour[i];
+      const b = contour[(i + 1) % contour.length];
+      signed += a.x * b.y - b.x * a.y;
+    }
+    if (signed < 0) contour.reverse();
     const tris = THREE.ShapeUtils.triangulateShape(contour, []);
-    const lift = FLOOR_TOP_M + 0.09;
+    if (!tris.length) return;
+    const lift = FLOOR_TOP_M + 0.11;
     const pos = [];
     for (let t = 0; t < tris.length; t++) {
       for (const idx of tris[t]) {
@@ -2092,7 +2103,23 @@ export class BoardView {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     const mesh = new THREE.Mesh(geo, this._moveWalkFillMat);
-    mesh.renderOrder = 4;
+    mesh.renderOrder = 5;
+    mesh.raycast = () => {};
+    this._moveWalkFill = mesh;
+    this._moveHl.add(mesh);
+  }
+
+  _rebuildWalkZoneFillDisc(cx, cy, r) {
+    this._clearWalkZoneFill();
+    if (!this._moveWalkFillMat || !Number.isFinite(r) || r <= 0) return;
+    const hc = this.world.get(Math.round(cx), Math.round(cy));
+    const lift = walkRibbonHeight(hc) + 0.11;
+    const center = this.cellPos(cx, cy, lift);
+    const geo = new THREE.CircleGeometry(r, 48);
+    geo.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, this._moveWalkFillMat);
+    mesh.position.copy(center);
+    mesh.renderOrder = 5;
     mesh.raycast = () => {};
     this._moveWalkFill = mesh;
     this._moveHl.add(mesh);
@@ -2545,21 +2572,24 @@ export class BoardView {
       const tile = ht?.tile;
       const jumpKey = `${hover.x},${hover.y}`;
       const onPlatform = tile?.jumpable
-        || (this._moveClimbKeys || []).includes(jumpKey)
-        || (tile?.standM != null && tile.solid);
+        || (this._moveClimbKeys || []).includes(jumpKey);
+      const onGroundWalk = !onPlatform && (
+        tile?.id === TILE_ID.BUSH
+        || (tile && !tile.solid && tile.id !== TILE_ID.STONE)
+      );
       let hx = Number.isFinite(hover.fx) ? hover.fx : hover.x;
       let hy = Number.isFinite(hover.fy) ? hover.fy : hover.y;
-      if (onPlatform) {
+      if (onPlatform || onGroundWalk) {
         hx = hover.x;
         hy = hover.y;
       }
-      const standY = tile?.jumpable || (this._moveClimbKeys || []).includes(jumpKey)
+      const standY = onPlatform
         ? (tile.standM ?? tile.topM ?? FLOOR_TOP_M)
         : walkRibbonHeight(ht);
-      const top = onPlatform ? standY : tileHeight(ht);
+      const top = onPlatform ? standY : standY;
       const hero = (state.actors || []).find((a) => a.isPlayer);
       const p = this.cellPos(hx, hy, top + 0.1);
-      if (hero && !onPlatform) p.add(this._actorVisualOffset(hero));
+      if (hero && !onPlatform && !onGroundWalk) p.add(this._actorVisualOffset(hero));
       this._hover.position.copy(p);
     }
 
