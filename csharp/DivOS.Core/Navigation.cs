@@ -1,0 +1,442 @@
+// =============================================================
+// DivOS — навигация уровня 3.0: микро-граф 3×3 + метры пути.
+//
+// Единый источник навигации (решение docs/development.md: C#-first).
+// Узлы — микро-сетка 3×3 внутри каждой клетки (mx ∈ [1..3W], my ∈ [1..3H],
+// позиция на поле board = (m−1)/3). Вес ребра — евклид в метрах
+// (1/3 м по ортогонали, √2/3 по диагонали, с угловым правилом — диагональ
+// «через угол» запрещена). Старт — дробная точка стояния героя.
+//
+// Зона хода = результат Дейкстры по МЕТРАМ ПУТИ:
+//  - диски (центр — узел микро-сетки, радиус = бюджет − стоимость + Pad)
+//    — общий источник ПРАВИЛА (FieldAllows) и ВИЗУАЛА (контур-полигон);
+//  - прыжковые клетки — отдельными дисками;
+//  - препятствия (стены/враги) — «минус-диски» → дырки контура;
+//  - контур строится ЗДЕСЬ (marching squares + открытие + сглаживание
+//    Чайкина) и отдаётся в UI готовыми замкнутыми полилиниями (в координатах
+//    поля). Рендер только рисует ленту — правило = визуал по построению.
+//
+// Заклинания (гибрид): точка каста уже дробная (fx/fy → метры); формы
+// переводятся на микро-сетку отдельным шагом, не ломая этот API.
+// =============================================================
+
+namespace DivOS.Core
+{
+    using System;
+    using System.Collections.Generic;
+
+    /// <summary>Навигация по микро-графу 3×3 с метражом пути.</summary>
+    public static class Navigation
+    {
+        /// <summary>Запас дисков: покрытие углов клеток зоны (диагональ угла 0.471 от центра трети).</summary>
+        public const double Pad = 0.85;
+
+        /// <summary>Радиус «минус-дисков» препятствий (дырки контура).</summary>
+        public const double HoleR = 0.62;
+
+        /// <summary>Шаг поля для изолинии (метры на поле).</summary>
+        public const double Step = 0.06;
+
+        /// <summary>Мягкость минимума (log-sum-exp).</summary>
+        public const double Kappa = 0.12;
+
+        /// <summary>Радиус кривизны, считающийся «прямой» в отладочных метриках.</summary>
+        public const double StraightRadius = 60;
+
+        /// <summary>Зона хода: правило и визуал из одного набора дисков.</summary>
+        public sealed class MicroZone
+        {
+            /// <summary>"circle" (открытая площадка) или "poly" (есть препятствия).</summary>
+            public string Type;
+
+            /// <summary>Центр и радиус для circle; Budget — метры за 1 AP.</summary>
+            public double Cx, Cy, R, Budget;
+
+            /// <summary>Стоимость пути в метрах до узлов микро-сетки (узлы ≤ бюджет).</summary>
+            public Dictionary<(int Mx, int My), double> Cost = new Dictionary<(int Mx, int My), double>();
+
+            /// <summary>Диски зоны: центр = узел микро-сетки (координаты поля), R = бюджет − стоимость + Pad.</summary>
+            public List<(double X, double Y, double R)> Disks = new List<(double X, double Y, double R)>();
+
+            /// <summary>Прыжковые клетки (Chebyshev 1..2, CanEnter('jump')).</summary>
+            public List<(int X, int Y)> JumpCells = new List<(int X, int Y)>();
+
+            /// <summary>Контур зоны: замкнутые полилинии в координатах поля (внешний контур + дырки).</summary>
+            public List<List<(double X, double Y)>> Loops = new List<List<(double X, double Y)>>();
+
+            /// <summary>Правило = визуал: точка внутри поля дисков (та же область, что ограничена контуром).</summary>
+            public bool FieldAllows(double px, double py)
+            {
+                double m = double.NegativeInfinity;
+                foreach (var d in Disks)
+                {
+                    double v = d.R - Math.Sqrt((px - d.X) * (px - d.X) + (py - d.Y) * (py - d.Y));
+                    if (v > m) m = v;
+                }
+                return m > 0;
+            }
+
+            /// <summary>Точка в зоне (для circle — евклид; для poly — поле дисков).</summary>
+            public bool PointInZone(double px, double py)
+            {
+                if (Type == "circle") return Math.Sqrt((px - Cx) * (px - Cx) + (py - Cy) * (py - Cy)) <= R + 1e-6;
+                return FieldAllows(px, py);
+            }
+        }
+
+        /// <summary>Ближайший микро-узел к точке поля.</summary>
+        public static (int Mx, int My) NearestNode(double bx, double by, int w, int h)
+        {
+            int mx = Math.Max(1, Math.Min(w * 3, (int)Math.Round(bx * 3) + 1));
+            int my = Math.Max(1, Math.Min(h * 3, (int)Math.Round(by * 3) + 1));
+            return (mx, my);
+        }
+
+        /// <summary>Узел проходим: клетка-якорь существует, ходьба, и не занята чужим актёром.</summary>
+        private static bool NodeOpen(World world, int mx, int my, Actor self)
+        {
+            int cx = MicroGrid.CellOfMicro(mx), cy = MicroGrid.CellOfMicro(my);
+            var t = world.Get(cx, cy);
+            if (t == null || !world.CanEnter(cx, cy, "walk")) return false;
+            var occ = world.ActorAt(cx, cy);
+            if (occ != null && !ReferenceEquals(occ, self)) return false;
+            return true;
+        }
+
+        /// <summary>Дейкстра по микро-графу от точки стояния. Возвращает стоимости (метры) узлов ≤ бюджет.</summary>
+        public static Dictionary<(int Mx, int My), double> Dijkstra(World world, Actor self, double sfx, double sfy, double budget)
+        {
+            var cost = new Dictionary<(int Mx, int My), double>();
+            int w = world.W, h = world.H;
+            var (smx, smy) = NearestNode(sfx, sfy, w, h);
+            if (!NodeOpen(world, smx, smy, self)) return cost;
+            cost[(smx, smy)] = 0;
+            // очередь с линейным извлечением минимума: фронт ограничен бюджетом (~сотни узлов)
+            var queue = new List<(double D, int Mx, int My)> { (0, smx, smy) };
+            while (queue.Count > 0)
+            {
+                int bi = 0;
+                for (int i = 1; i < queue.Count; i++) if (queue[i].D < queue[bi].D) bi = i;
+                var cur = queue[bi];
+                queue.RemoveAt(bi);
+                if (cur.D > cost[(cur.Mx, cur.My)] + 1e-9) continue;
+                for (int dmy = -1; dmy <= 1; dmy++)
+                {
+                    for (int dmx = -1; dmx <= 1; dmx++)
+                    {
+                        if (dmx == 0 && dmy == 0) continue;
+                        int nmx = cur.Mx + dmx, nmy = cur.My + dmy;
+                        if (nmx < 1 || nmy < 1 || nmx > w * 3 || nmy > h * 3) continue;
+                        if (!NodeOpen(world, nmx, nmy, self)) continue;
+                        // угловое правило: диагональ «через угол» запрещена —
+                        // оба ортогональных партнёра должны быть открыты
+                        if (dmx != 0 && dmy != 0)
+                        {
+                            if (!NodeOpen(world, cur.Mx + dmx, cur.My, self) || !NodeOpen(world, cur.Mx, cur.My + dmy, self)) continue;
+                        }
+                        double nd = cur.D + (dmx != 0 && dmy != 0 ? Math.Sqrt(2) : 1) / 3.0;
+                        if (nd > budget + 1e-9) continue;
+                        if (!cost.TryGetValue((nmx, nmy), out var old) || nd < old - 1e-9)
+                        {
+                            cost[(nmx, nmy)] = nd;
+                            queue.Add((nd, nmx, nmy));
+                        }
+                    }
+                }
+            }
+            return cost;
+        }
+
+        /// <summary>Зона хода по метрам пути от точки стояния (с контуром-полигоном).</summary>
+        public static MicroZone BuildZone(World world, Actor self, double sfx, double sfy, double budget)
+        {
+            var z = new MicroZone { Budget = budget, Cx = sfx, Cy = sfy };
+            int w = world.W, h = world.H;
+            z.Cost = Dijkstra(world, self, sfx, sfy, budget);
+            z.R = budget + 0.72;
+
+            // прыжковые клетки (Chebyshev 1..2, CanEnter('jump')) — как раньше
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int d = Math.Max(Math.Abs(x - (int)Math.Floor(sfx)), Math.Abs(y - (int)Math.Floor(sfy)));
+                    if (d < 1 || d > World.JUMP_REACH) continue;
+                    if (!world.CanEnter(x, y, "jump")) continue;
+                    z.JumpCells.Add((x, y));
+                }
+            }
+
+            // Препятствия: стены/пустота/враги (герой — не дырка: он ходит внутри зоны)
+            var holes = new List<(double X, double Y)>();
+            int minX = Math.Max(0, (int)Math.Floor(sfx - budget - 1)), maxX = Math.Min(w - 1, (int)Math.Ceiling(sfx + budget + 1));
+            int minY = Math.Max(0, (int)Math.Floor(sfy - budget - 1)), maxY = Math.Min(h - 1, (int)Math.Ceiling(sfy + budget + 1));
+            bool circle = true;
+            for (int by = minY; by <= maxY && circle; by++)
+            {
+                for (int bx = minX; bx <= maxX; bx++)
+                {
+                    var t = world.Get(bx, by);
+                    var occ = world.ActorAt(bx, by);
+                    bool blocked = t == null || !world.CanEnter(bx, by, "walk") || (occ != null && !ReferenceEquals(occ, self));
+                    if (!blocked) continue;
+                    holes.Add((bx + 0.5, by + 0.5));
+                    if (Math.Sqrt((bx + 0.5 - sfx) * (bx + 0.5 - sfx) + (by + 0.5 - sfy) * (by + 0.5 - sfy)) <= budget + 1.2) circle = false;
+                }
+            }
+
+            if (circle)
+            {
+                // Открытая площадка: чистая окружность (правило = евклид от точки стояния)
+                z.Type = "circle";
+                z.Disks.Add((sfx, sfy, budget + Pad));
+                return z;
+            }
+
+            z.Type = "poly";
+            foreach (var kv in z.Cost)
+            {
+                double bx = (kv.Key.Mx - 1) / 3.0, by = (kv.Key.My - 1) / 3.0;
+                z.Disks.Add((bx, by, budget - kv.Value + Pad));
+            }
+            foreach (var j in z.JumpCells) z.Disks.Add((j.X + 0.5, j.Y + 0.5, Pad));
+            z.Loops = BuildOutline(z.Disks, holes, sfx, sfy);
+            return z;
+        }
+
+        /// <summary>
+        /// Контур поля дисков с дырками: F = softmin(огибающая дисков, −поле дырок);
+        /// изолиния 0.5 бинаризованного+сглаженного поля (marching squares),
+        /// сборка в замкнутые полилинии, фильтр выбросов, Chaikin ×2.
+        /// Возвращает замкнутые полилинии в координатах поля.
+        /// </summary>
+        public static List<List<(double X, double Y)>> BuildOutline(List<(double X, double Y, double R)> disks, List<(double X, double Y)> holes, double sfx, double sfy)
+        {
+            var result = new List<List<(double X, double Y)>>();
+            if (disks.Count == 0) return result;
+
+            double minX = double.PositiveInfinity, minY = double.PositiveInfinity, maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+            foreach (var d in disks)
+            {
+                if (d.X - d.R - 1 < minX) minX = d.X - d.R - 1;
+                if (d.Y - d.R - 1 < minY) minY = d.Y - d.R - 1;
+                if (d.X + d.R + 1 > maxX) maxX = d.X + d.R + 1;
+                if (d.Y + d.R + 1 > maxY) maxY = d.Y + d.R + 1;
+            }
+            int nx = (int)Math.Ceiling((maxX - minX) / Step) + 1;
+            int ny = (int)Math.Ceiling((maxY - minY) / Step) + 1;
+
+            // поле: огибающая дисков через мягкий минимум с полем дырок
+            var F = new double[nx * ny];
+            for (int iy = 0; iy < ny; iy++)
+            {
+                double py = minY + iy * Step;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    double px = minX + ix * Step;
+                    double m = double.NegativeInfinity;
+                    foreach (var d in disks)
+                    {
+                        double v = d.R - Math.Sqrt((px - d.X) * (px - d.X) + (py - d.Y) * (py - d.Y));
+                        if (v > m) m = v;
+                    }
+                    double hh = double.NegativeInfinity;
+                    foreach (var b in holes)
+                    {
+                        double v = HoleR - Math.Sqrt((px - b.X) * (px - b.X) + (py - b.Y) * (py - b.Y));
+                        if (v > hh) hh = v;
+                    }
+                    // мягкий минимум: жёсткий min давал ровные долины → прямые хорды
+                    double f = -Kappa * Math.Log(Math.Exp(-m / Kappa) + Math.Exp(hh / Kappa));
+                    // микро-возмущение: ломает точную планарность (плоские хорды)
+                    double wobble = 0.02 * Math.Sin(px * 7.31 + 1.7) * Math.Sin(py * 6.13 + 0.9);
+                    F[iy * nx + ix] = f + wobble;
+                }
+            }
+
+            // морфология: бинаризация → открытие (эрозия×2 + дилатация×2) → blur 3×3
+            var IN = new byte[nx * ny];
+            for (int i = 0; i < IN.Length; i++) IN[i] = F[i] > 0 ? (byte)1 : (byte)0;
+            var er = new byte[nx * ny];
+            var tmp = new byte[nx * ny];
+            er = (byte[])IN.Clone();
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int iy = 0; iy < ny; iy++)
+                {
+                    for (int ix = 0; ix < nx; ix++)
+                    {
+                        int i = iy * nx + ix;
+                        tmp[i] = (er[i] != 0
+                            && (ix > 0 ? er[i - 1] : (byte)0) != 0 && (ix < nx - 1 ? er[i + 1] : (byte)0) != 0
+                            && (iy > 0 ? er[i - nx] : (byte)0) != 0 && (iy < ny - 1 ? er[i + nx] : (byte)0) != 0) ? (byte)1 : (byte)0;
+                    }
+                }
+                Array.Copy(tmp, er, tmp.Length);
+            }
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int iy = 0; iy < ny; iy++)
+                {
+                    for (int ix = 0; ix < nx; ix++)
+                    {
+                        int i = iy * nx + ix;
+                        tmp[i] = (er[i] != 0
+                            || ((ix > 0 && er[i - 1] != 0) || (ix < nx - 1 && er[i + 1] != 0))
+                            || ((iy > 0 && er[i - nx] != 0) || (iy < ny - 1 && er[i + nx] != 0))) ? (byte)1 : (byte)0;
+                    }
+                }
+                Array.Copy(tmp, er, tmp.Length);
+            }
+            var F2 = new double[nx * ny];
+            for (int iy = 0; iy < ny; iy++)
+            {
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    double s = 0; int n = 0;
+                    for (int oy = -1; oy <= 1; oy++)
+                    {
+                        int yy = iy + oy;
+                        if (yy < 0 || yy >= ny) continue;
+                        for (int ox = -1; ox <= 1; ox++)
+                        {
+                            int xx = ix + ox;
+                            if (xx < 0 || xx >= nx) continue;
+                            s += er[yy * nx + xx]; n++;
+                        }
+                    }
+                    F2[iy * nx + ix] = s / n;
+                }
+            }
+
+            // marching squares: сегменты изолинии 0.5 (седла — по знаку центра)
+            var segs = new List<((double X, double Y) A, (double X, double Y) B)>();
+            for (int iy = 0; iy < ny - 1; iy++)
+            {
+                for (int ix = 0; ix < nx - 1; ix++)
+                {
+                    double a = F2[iy * nx + ix], b = F2[iy * nx + ix + 1];
+                    double c = F2[(iy + 1) * nx + ix + 1], d = F2[(iy + 1) * nx + ix];
+                    int idx = (a > 0.5 ? 1 : 0) | (b > 0.5 ? 2 : 0) | (c > 0.5 ? 4 : 0) | (d > 0.5 ? 8 : 0);
+                    if (idx == 0 || idx == 15) continue;
+                    double x0 = minX + ix * Step, y0 = minY + iy * Step;
+                    var top = (x0 + Step * ((a - 0.5) / (a - b)), y0);
+                    var right = (x0 + Step, y0 + Step * ((b - 0.5) / (b - c)));
+                    var bottom = (x0 + Step * ((d - 0.5) / (d - c)), y0 + Step);
+                    var left = (x0, y0 + Step * ((a - 0.5) / (a - d)));
+                    void Add((double X, double Y) p, (double X, double Y) q) => segs.Add((p, q));
+                    bool centerIn = (a + b + c + d) / 4 > 0.5;
+                    switch (idx)
+                    {
+                        case 1: case 14: Add(left, top); break;
+                        case 2: case 13: Add(top, right); break;
+                        case 3: case 12: Add(left, right); break;
+                        case 4: case 11: Add(right, bottom); break;
+                        case 6: case 9: Add(top, bottom); break;
+                        case 7: case 8: Add(left, bottom); break;
+                        case 5: if (centerIn) { Add(top, right); Add(left, bottom); } else { Add(left, top); Add(right, bottom); } break;
+                        case 10: if (centerIn) { Add(left, top); Add(right, bottom); } else { Add(top, right); Add(left, bottom); } break;
+                    }
+                }
+            }
+
+            // сборка в замкнутые полилинии (сегменты произвольно ориентированы)
+            string Key((double X, double Y) p) => $"{p.X.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)},{p.Y.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)}";
+            var starts = new Dictionary<string, List<int>>();
+            var ends = new Dictionary<string, List<int>>();
+            for (int si = 0; si < segs.Count; si++)
+            {
+                string kp = Key(segs[si].A), kq = Key(segs[si].B);
+                if (!starts.TryGetValue(kp, out var la)) { la = new List<int>(); starts[kp] = la; }
+                la.Add(si);
+                if (!ends.TryGetValue(kq, out var lb)) { lb = new List<int>(); ends[kq] = lb; }
+                lb.Add(si);
+            }
+            var used = new HashSet<int>();
+            var loops = new List<List<(double X, double Y)>>();
+            for (int si = 0; si < segs.Count; si++)
+            {
+                if (used.Contains(si)) continue;
+                used.Add(si);
+                string startKey = Key(segs[si].A);
+                var poly = new List<(double X, double Y)> { segs[si].A, segs[si].B };
+                bool closed = false;
+                for (int g = 0; g < 30000; g++)
+                {
+                    string endKey = Key(poly[poly.Count - 1]);
+                    if (poly.Count > 2 && endKey == startKey) { poly.RemoveAt(poly.Count - 1); closed = true; break; }
+                    int nsi = -1;
+                    (double X, double Y) pt = default;
+                    if (starts.TryGetValue(endKey, out var lst))
+                    {
+                        foreach (var cand in lst) if (!used.Contains(cand)) { nsi = cand; pt = segs[cand].B; break; }
+                    }
+                    if (nsi < 0 && ends.TryGetValue(endKey, out var lst2))
+                    {
+                        foreach (var cand in lst2) if (!used.Contains(cand)) { nsi = cand; pt = segs[cand].A; break; }
+                    }
+                    if (nsi < 0) break;
+                    used.Add(nsi);
+                    poly.Add(pt);
+                }
+                if (closed && poly.Count >= 10)
+                {
+                    // шумовые петли (обрывки) — отбросить по bbox
+                    double bx0 = double.PositiveInfinity, by0 = double.PositiveInfinity, bx1 = double.NegativeInfinity, by1 = double.NegativeInfinity;
+                    foreach (var p in poly)
+                    {
+                        if (p.X < bx0) bx0 = p.X;
+                        if (p.Y < by0) by0 = p.Y;
+                        if (p.X > bx1) bx1 = p.X;
+                        if (p.Y > by1) by1 = p.Y;
+                    }
+                    if (bx1 - bx0 > 0.25 || by1 - by0 > 0.25) loops.Add(poly);
+                }
+            }
+
+            // фильтр выбросов: точки контура сидят на изолинии (F2 ≈ 0.5);
+            // точки «спайков» сборки — глубоко внутри/снаружи
+            double SampleF2(double px, double py)
+            {
+                double gx = (px - minX) / Step, gy = (py - minY) / Step;
+                int ix = Math.Max(0, Math.Min(nx - 2, (int)gx));
+                int iy = Math.Max(0, Math.Min(ny - 2, (int)gy));
+                double fx = Math.Max(0, Math.Min(1, gx - ix)), fy = Math.Max(0, Math.Min(1, gy - iy));
+                double a = F2[iy * nx + ix], b = F2[iy * nx + ix + 1];
+                double c = F2[(iy + 1) * nx + ix + 1], d = F2[(iy + 1) * nx + ix];
+                return a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + d * (1 - fx) * fy + c * fx * fy;
+            }
+            var cleaned = new List<List<(double X, double Y)>>();
+            foreach (var pts in loops)
+            {
+                var kept = new List<(double X, double Y)>();
+                foreach (var p in pts)
+                {
+                    double v = SampleF2(p.X, p.Y);
+                    if (v > 0.42 && v < 0.58) kept.Add(p);
+                }
+                cleaned.Add(kept.Count >= 10 ? kept : pts);
+            }
+
+            // Chaikin ×2 — скругления всех углов
+            foreach (var pts in cleaned)
+            {
+                var cur = pts;
+                for (int it = 0; it < 2; it++)
+                {
+                    var outPts = new List<(double X, double Y)>(cur.Count * 2);
+                    for (int i = 0; i < cur.Count; i++)
+                    {
+                        var a = cur[i];
+                        var b = cur[(i + 1) % cur.Count];
+                        outPts.Add((a.X * 0.75 + b.X * 0.25, a.Y * 0.75 + b.Y * 0.25));
+                        outPts.Add((a.X * 0.25 + b.X * 0.75, a.Y * 0.25 + b.Y * 0.75));
+                    }
+                    cur = outPts;
+                }
+                result.Add(cur);
+            }
+            return result;
+        }
+    }
+}

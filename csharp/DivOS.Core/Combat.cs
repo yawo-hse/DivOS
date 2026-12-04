@@ -72,14 +72,11 @@ public class Combat
         if (hop == 1 && World.CanClimb(x, y) && HasStickyGloves(actor)) { DoClimb(actor, x, y); return; }
         if (hop >= 1 && hop <= World.JUMP_REACH && World.CanEnter(x, y, "jump")) { DoJump(actor, x, y); return; }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
-        // Зона хода (2.2): правило = клетка в метрах пути (Дейкстра); круг —
-        // евклид от точки стояния. Прыжки ловятся веткой выше.
+        // Зона хода (3.0): правило = то, что нарисовано (микро-граф, метры
+        // пути от точки стояния; дискретность = PointInZone той же зоны).
         double pfx = double.IsNaN(fx) ? x : fx, pfy = double.IsNaN(fy) ? y : fy;
-        var zone = World.MoveZone(actor.X, actor.Y, actor.MovePerAp, (actor.Mx - 1) / 3.0, (actor.My - 1) / 3.0);
-        bool inZone = zone.Type == "circle"
-            ? Math.Sqrt(Math.Pow(pfx - zone.Cx, 2) + Math.Pow(pfy - zone.Cy, 2)) <= zone.R + 1e-6
-            : zone.Dist.ContainsKey((x, y));
-        if (inZone) DoMove(actor, x, y, fx, fy);
+        var zone = World.MoveZoneMicro((actor.Mx - 1) / 3.0, (actor.My - 1) / 3.0, actor.MovePerAp, actor);
+        if (zone.PointInZone(pfx, pfy)) DoMove(actor, x, y, fx, fy);
         else Ui?.Toast("Слишком далеко");
     }
 
@@ -131,11 +128,12 @@ public class Combat
         }
         var path = World.FindPath(actor.X, actor.Y, x, y);
         if (path == null || path.Count < 2) { Ui?.Toast("Нет пути"); return; }
-        // Метры пути (2.2): сумма сегментов ≤ бюджет + запас 0.75 м на
-        // посадку в дробную точку у края клетки.
+        // Метры пути (3.0): сумма сегментов ≤ бюджет + запас 1.2 м на
+        // посадку в дробную точку у края клетки (клеточный путь для
+        // анимации грубее микро-метрики).
         double pathM = 0;
         for (int i = 1; i < path.Count; i++) pathM += Math.Sqrt(Math.Pow(path[i].X - path[i - 1].X, 2) + Math.Pow(path[i].Y - path[i - 1].Y, 2));
-        if (pathM > actor.MovePerAp + 0.75) { Ui?.Toast("Слишком далеко"); return; }
+        if (pathM > actor.MovePerAp + 1.2) { Ui?.Toast("Слишком далеко"); return; }
         actor.MoveToMicro(mx, my, World, path);
         SpendAp(actor, 1);
         AddLog($"{actor.Name} перемещается", "move");

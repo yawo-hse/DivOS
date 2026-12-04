@@ -1864,9 +1864,11 @@ export class BoardView {
   }
 
   _syncMoveHighlight(zone, hoverKeys, jumpKeys) {
-    const key = !zone ? '' : (zone.type === 'circle'
-      ? `c:${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r.toFixed(3)}`
-      : `k:${[...zone.res.dist.keys()].sort().join(';')}`);
+    const key = !zone ? '' : (zone.loops && zone.loops.length
+      ? `p:${zone.loops.length}:${zone.loops[0].length}:${(zone.loops[0][0] || []).join(',')}`
+      : zone.type === 'circle'
+        ? `c:${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r.toFixed(3)}`
+        : `k:${[...zone.res.dist.keys()].sort().join(';')}`);
     this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
     this._moveJumpKeys = jumpKeys || [];
     if (key === this._moveHlKey) return;
@@ -1893,7 +1895,14 @@ export class BoardView {
       });
     }
     let geo = null;
-    if (zone.type === 'circle') {
+    if (zone.loops && zone.loops.length) {
+      // ЗОНА ИЗ CORE (3.0): контур уже посчитан в C# (микро-граф, метры
+      // пути) и пришёл готовыми замкнутыми полилиниями — рендер только
+      // рисует ленту. Правило хода (Combat) и линия построены из одного
+      // набора дисков: правило = визуал по построению.
+      this._moveHlLoops = zone.loops;
+      geo = this._ribbonGeometry(zone.loops);
+    } else if (zone.type === 'circle') {
       // Большая белая окружность (открытая площадка): тонкое кольцо 7 см,
       // радиус = бюджет метров + 0.5 (до внешних граней клеток зоны).
       const shape = new THREE.Shape();
@@ -2145,21 +2154,42 @@ export class BoardView {
       return pts;
     };
     this._moveHlLoops = loops.map(chaikin);
-    // лента ~0.1 м вдоль контура (высота — по клетке под вершиной)
+    return this._ribbonGeometry(this._moveHlLoops, HALF_W);
+  }
+
+  /** Точка внутри замкнутых полилиний (even-odd, координаты поля). */
+  _pointInLoops(px, py, loops) {
+    let cross = 0;
+    for (const pts of loops) {
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % n];
+        if ((y1 > py) !== (y2 > py) && px < ((x2 - x1) * (py - y1)) / (y2 - y1) + x1) cross++;
+      }
+    }
+    return cross % 2 === 1;
+  }
+
+  /**
+   * Лента ~0.1 м вдоль замкнутых полилиний (в координатах поля — board).
+   * Используется и для зоны из Core (_rebuildMoveHighlight), и для
+   * локального пайплайна замороженного JS-режима.
+   */
+  _ribbonGeometry(loops, halfW = 0.05) {
     const pos = [];
     const push = (p) => {
       const t = this.world.get(Math.floor(p[0]), Math.floor(p[1]));
       const c = this.cellPos(p[0], p[1], (t ? tileHeight(t) : 0) + 0.12);
       pos.push(c.x, c.y, c.z);
     };
-    for (const pts of this._moveHlLoops) {
+    for (const pts of loops) {
       const n = pts.length;
       for (let i = 0; i < n; i++) {
         const a = pts[i], b = pts[(i + 1) % n];
         let dx = b[0] - a[0], dy = b[1] - a[1];
         const len = Math.hypot(dx, dy) || 1;
         dx /= len; dy /= len;
-        const ox = -dy * HALF_W, oy = dx * HALF_W;
+        const ox = -dy * halfW, oy = dx * halfW;
         push([a[0] + ox, a[1] + oy]); push([b[0] + ox, b[1] + oy]); push([b[0] - ox, b[1] - oy]);
         push([a[0] + ox, a[1] + oy]); push([b[0] - ox, b[1] - oy]); push([a[0] - ox, a[1] - oy]);
       }
@@ -2250,7 +2280,12 @@ export class BoardView {
     let showHover = !!hover;
     if (showHover && !state.targeting && this._moveHlSet && this._moveHlSet.size > 0
         && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
-      showHover = false;
+      // Зона из Core: точка внутри полигона тоже разрешена (правило =
+      // визуал; финальная валидация — C# Combat).
+      const zl = state.moveZone && state.moveZone.loops;
+      const hx0 = Number.isFinite(hover.fx) ? hover.fx : hover.x;
+      const hy0 = Number.isFinite(hover.fy) ? hover.fy : hover.y;
+      showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
     }
     this._hover.visible = showHover;
     if (hover && showHover) {

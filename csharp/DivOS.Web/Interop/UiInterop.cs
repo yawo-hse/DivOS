@@ -81,17 +81,33 @@ public sealed class UiInterop : IUi
         foreach (var a in world.AllActors()) state.Actors.Add(BuildActor(a));
         foreach (var l in game.Combat.Log.TakeLast(40)) state.Log.Add(new LogDto { Text = l.Text, Kind = l.Kind ?? "" });
 
-        // Подсветка хода: зелёная зона шага + прыжки (порт ui.highlightMove)
+        // Подсветка хода (3.0): зона из Core (микро-граф, метры пути,
+        // контур-полигон) — рендер только рисует её. MoveTiles = якорные
+        // клетки узлов зоны (совместимость) + прыжковые клетки.
         if (game.CanPlayerAct && game.Hero != null)
         {
-            var seen = new HashSet<Point>();
-            foreach (var p in world.Reachable(game.Hero.X, game.Hero.Y, game.Hero.MovePerAp)) if (seen.Add(p)) state.MoveTiles.Add(new TileRefDto { X = p.X, Y = p.Y });
-            for (int y = 0; y < world.H; y++) for (int x = 0; x < world.W; x++)
+            var zone = world.MoveZoneMicro((game.Hero.Mx - 1) / 3.0, (game.Hero.My - 1) / 3.0, game.Hero.MovePerAp, game.Hero);
+            state.MoveZoneType = zone.Type;
+            state.MoveZoneCx = zone.Cx;
+            state.MoveZoneCy = zone.Cy;
+            state.MoveZoneR = zone.R;
+            state.MoveZoneBudget = zone.Budget;
+            foreach (var loop in zone.Loops)
             {
-                int d = Math.Max(Math.Abs(x - game.Hero.X), Math.Abs(y - game.Hero.Y));
-                if (d < 1 || d > World.JUMP_REACH) continue;
-                if (!world.CanEnter(x, y, "jump")) continue;
-                if (seen.Add(new Point(x, y))) state.MoveTiles.Add(new TileRefDto { X = x, Y = y });
+                var lp = new List<ZonePointDto>();
+                foreach (var pt in loop) lp.Add(new ZonePointDto { X = pt.X, Y = pt.Y });
+                state.MoveZoneLoops.Add(lp);
+            }
+            var seen = new HashSet<Point>();
+            foreach (var kv in zone.Cost)
+            {
+                int cx = MicroGrid.CellOfMicro(kv.Key.Mx), cy = MicroGrid.CellOfMicro(kv.Key.My);
+                if (seen.Add(new Point(cx, cy))) state.MoveTiles.Add(new TileRefDto { X = cx, Y = cy });
+            }
+            foreach (var j in zone.JumpCells)
+            {
+                state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
+                if (seen.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
             }
         }
 

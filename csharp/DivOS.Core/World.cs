@@ -211,6 +211,14 @@ public class World
         return dist;
     }
 
+    // Зона хода уровня 3.0: микро-граф 3×3, метры пути от ТОЧКИ СТОЯНИЯ.
+    // Единый источник правила и визуала (Navigation.BuildZone): диски +
+    // контур-полигон. Клеточная MoveZone ниже — заморожена (совместимость).
+    public Navigation.MicroZone MoveZoneMicro(double sfx, double sfy, double budget, Actor self)
+    {
+        return Navigation.BuildZone(this, self, sfx, sfy, budget);
+    }
+
     // Круг (препятствий нет; правило = евклид от точки стояния) или клетки
     // (правило = поле дисков). ДИСКИ — общий источник правила и визуала
     // (bridge.js рисует их контур): правило = визуал бит-в-бит.
