@@ -4,6 +4,7 @@
 name: CI (C#)
 
 on:
+  workflow_dispatch: # ручной запуск на любой ветке (отладка CI)
   push:
     branches: [main]
     paths:
