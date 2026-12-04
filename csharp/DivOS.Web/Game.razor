@@ -274,7 +274,7 @@
         if (firstRender)
         {
             // Импортируем мост один раз — и для настроек, и для игры.
-            _bridge ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/bridge.js?v=m108");
+            _bridge ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/bridge.js?v=m109");
             try
             {
                 var saved = await _bridge.InvokeAsync<SettingsDto>("loadSettings");
@@ -460,7 +460,7 @@
     async Task StartAsync(string cls)
     {
         _dotnetRef = DotNetObjectReference.Create(this);
-        _bridge ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/bridge.js?v=m108");
+        _bridge ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/bridge.js?v=m109");
         await _bridge.InvokeVoidAsync("init", "game-host", _dotnetRef);
 
         var audio = new AudioInterop(_bridge);

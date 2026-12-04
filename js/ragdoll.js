@@ -28,7 +28,7 @@ import * as CANNON from './vendor/cannon-es.js';
 
 // Виден в HUD. Меняется вместе с правкой ragdoll: если в игре старая строка,
 // браузер держит закэшированный js/ragdoll.js.
-export const RAGDOLL_BUILD = 'm108';
+export const RAGDOLL_BUILD = 'm109';
 
 const PHYSICS_BASE_S = 0.55;
 const PHYSICS_PER_REMAINING_S = 0.12;
@@ -356,10 +356,16 @@ function buildHeroRig(group, model, heightM) {
   return { pairs, follow: hipsPair, joints };
 }
 
-// Fallback: единое тело на всю группу (слаймы, элементали, капсулы, модель
-// без узнанных костей). Физичный кувырок без артикуляции.
+// Кувырок без скелета (слайм, элементаль, капсула, модель без костей).
+// Крутим каплю/ядро вокруг своего центра, а не всю группу вокруг ног:
+// ось у ступней переворачивает меш на 180° и оставляет его под полом.
+function tumbleNode(group) {
+  return group.userData.blob || group.userData.core || group;
+}
+
 function buildTumbleRig(group) {
-  const pair = makeBodyAtNode(group, group, { massMul: 3 });
+  const node = tumbleNode(group);
+  const pair = makeBodyAtNode(group, node, { massMul: 3, sphere: node !== group });
   pair.body.mass = 5;
   pair.body.updateMassProperties();
   return { pairs: [pair], follow: pair, joints: [] };
@@ -519,13 +525,14 @@ function startSlam(actor, group, payload, restPos) {
     y: vy,
     z: (dir.y / dl) * speed,
   });
+  // Наклон, не сальто. Полный оборот вокруг ног и есть «провал под пол».
   const tumble = travel > 0.15
-    ? (flight ? 2.2 : 2 + rem * 1.2)
-    : 3 + rem * 2.2;
+    ? (flight ? 1.5 : 1.3 + rem * 0.35)
+    : 1.8 + rem * 0.45;
   Engine.setAngularVelocity(follow.body, {
-    x: (Math.random() - 0.5) * tumble * 2,
-    y: (Math.random() - 0.5) * tumble,
-    z: (Math.random() - 0.5) * tumble * 2,
+    x: (Math.random() - 0.5) * tumble,
+    y: (Math.random() - 0.5) * tumble * 0.35,
+    z: (Math.random() - 0.5) * tumble,
   });
 
   // rest-позы для возврата после физики. Тело follow строилось в клетке
@@ -550,11 +557,12 @@ function startSlam(actor, group, payload, restPos) {
     pairs,
     follow: {
       body: follow.body,
-      // Tumble: тело = сама группа. Гуманоид/glTF: тело = торс или таз,
-      // кватернион группы им крутить нельзя — ось у ног, модель уходит под пол.
+      // Слайм: тело = капля (центр). Гуманоид/glTF: торс или таз.
+      // Кватернион группы не крутим — ось у ног переворачивает модель под пол.
       node: follow.node,
       restPos: followRestPos,
       restGroupPos: restPos.clone(),
+      restBodyQuat: follow.quat.clone(),
       // Стартовое смещение тела от rest (клетка from относительно to):
       // кламп перелёта разрешает полёт между стартом и целью + перелёт.
       startOffset: {
@@ -580,9 +588,35 @@ const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _qParent = new THREE.Quaternion();
 const _mq = new THREE.Matrix4();
+const _clampUp = new THREE.Vector3();
+const _clampCur = new THREE.Quaternion();
+const _clampRest = new THREE.Quaternion();
+
+// Тело не переворачиваем: вверх локальной оси Y не ниже minUp
+// (0.5 ≈ 60° от вертикали). Дальше крутить — уже сальто сквозь пол.
+function clampBodyUpright(body, restQuat, minUp = 0.5) {
+  if (!restQuat) return;
+  _q.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
+  if (_clampUp.set(0, 1, 0).applyQuaternion(_q).y >= minUp) return;
+  _clampCur.copy(_q);
+  _clampRest.copy(restQuat);
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 8; i++) {
+    const t = (lo + hi) * 0.5;
+    _q.copy(_clampCur).slerp(_clampRest, t);
+    if (_clampUp.set(0, 1, 0).applyQuaternion(_q).y < minUp) lo = t;
+    else hi = t;
+  }
+  _q.copy(_clampCur).slerp(_clampRest, hi);
+  body.quaternion.set(_q.x, _q.y, _q.z, _q.w);
+  const av = body.angularVelocity;
+  av.x *= 0.25; av.y *= 0.25; av.z *= 0.25;
+}
 
 function syncFromPhysics(st) {
   clampBodiesAboveRest(st);
+  clampBodyUpright(st.follow.body, st.follow.restBodyQuat);
   const { group, follow } = st;
   const bp = follow.body.position, rest = follow.restPos;
   const bq = follow.body.quaternion;

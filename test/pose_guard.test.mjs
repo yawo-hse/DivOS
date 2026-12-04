@@ -96,8 +96,16 @@ const { BoardView } = await import('../js/view3d.js');
   group.updateMatrixWorld(true);
   const e = group.matrixWorld.elements;
   const upY = e[5] / (Math.hypot(e[4], e[5], e[6]) || 1);
-  check('сцена за кадр ставит слизня прямо', upY > 0.9);
-  check('сцена пишет лог', lines.length === 1 && lines[0].includes('Слизень'));
+  check('кадр сам не оставляет крен', upY > 0.9 && Math.abs(group.rotation.z) < 1e-6);
+  // Страж — на случай, если крен пришёл уже после обычной позы кадра.
+  group.rotation.z = Math.PI;
+  group.updateMatrixWorld(true);
+  view._keepActorPose(actor, group);
+  group.updateMatrixWorld(true);
+  const e2 = group.matrixWorld.elements;
+  const up2 = e2[5] / (Math.hypot(e2[4], e2[5], e2[6]) || 1);
+  check('страж ставит слизня прямо', up2 > 0.9);
+  check('страж пишет лог', lines.length === 1 && lines[0].includes('Слизень'));
 }
 
 if (failed) {
