@@ -20,7 +20,7 @@ import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
 import { meshTop, walkRibbonHeight } from './world.js';
-import { TILE_ID } from './propFootprint.js';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js';
 import {
   holeField, holeForTile, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
@@ -2150,9 +2150,8 @@ export class BoardView {
       const y = Number(sy);
       const t = this.world.get(x, y);
       if (!t?.tile) continue;
+      if (!shouldHighlightPlatform(key, t.tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
       const isClimb = (this._moveClimbKeys || []).includes(key);
-      const isJump = !!t.tile.jumpable;
-      if (!isJump && !isClimb) continue;
       const spec = platformSpec(t.tile);
       const stand = isClimb
         ? (t.tile.standM ?? t.tile.topM ?? TILE_TOPS.STONE)
@@ -2570,26 +2569,18 @@ export class BoardView {
     if (hover && showHover) {
       const ht = this.world.get(hover.x, hover.y);
       const tile = ht?.tile;
-      const jumpKey = `${hover.x},${hover.y}`;
-      const onPlatform = tile?.jumpable
-        || (this._moveClimbKeys || []).includes(jumpKey);
-      const onGroundWalk = !onPlatform && (
-        tile?.id === TILE_ID.BUSH
-        || (tile && !tile.solid && tile.id !== TILE_ID.STONE)
-      );
-      let hx = Number.isFinite(hover.fx) ? hover.fx : hover.x;
-      let hy = Number.isFinite(hover.fy) ? hover.fy : hover.y;
-      if (onPlatform || onGroundWalk) {
-        hx = hover.x;
-        hy = hover.y;
-      }
-      const standY = onPlatform
+      const placement = hoverBoardPosition({
+        hover,
+        tile,
+        jumpKeys: this._moveJumpKeys,
+        climbKeys: this._moveClimbKeys,
+      });
+      const standY = placement.onPlatform
         ? (tile.standM ?? tile.topM ?? FLOOR_TOP_M)
         : walkRibbonHeight(ht);
-      const top = onPlatform ? standY : standY;
       const hero = (state.actors || []).find((a) => a.isPlayer);
-      const p = this.cellPos(hx, hy, top + 0.1);
-      if (hero && !onPlatform && !onGroundWalk) p.add(this._actorVisualOffset(hero));
+      const p = this.cellPos(placement.hx, placement.hy, standY + 0.1);
+      if (hero && placement.applyActorOffset) p.add(this._actorVisualOffset(hero));
       this._hover.position.copy(p);
     }
 

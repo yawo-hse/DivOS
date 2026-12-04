@@ -21,6 +21,7 @@ const tests = [
   'test/map_editor.test.mjs',
   'test/zone_outline.test.mjs',
   'test/zone_shapes.test.mjs',
+  'test/zone_visual_contract.test.mjs',
 ];
 
 let failed = 0;

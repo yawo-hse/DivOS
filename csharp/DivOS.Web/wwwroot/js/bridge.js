@@ -478,7 +478,8 @@ function propPushPath(from, to) {
 
 function applyCell(c) {
   let cell = shadowWorld.tiles[c.y][c.x];
-  const tileMeta = mirror.tiles[c.id] || { id: c.id, name: '?', color: '#5d6b47', solid: false, topM: 0.05 };
+  const tileMeta = mirror.tiles[c.id] ?? mirror.tiles[String(c.id)]
+    || { id: c.id, name: '?', color: '#5d6b47', solid: false, topM: 0.05 };
   if (!cell) {
     cell = { x: c.x, y: c.y, flash: 0, elevation: 0 };
     shadowWorld.tiles[c.y][c.x] = cell;
