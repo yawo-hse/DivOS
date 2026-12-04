@@ -5,6 +5,7 @@
 // клиент) не должна трогать physics/combat/world.
 // =============================================================
 import * as THREE from './vendor/three.module.js';
+import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { ELEMENTS, TILES, SLAM } from './config.js';
 import {
   actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, FLOOR_TOP_M, MOVE_MS_PER_CELL,
@@ -1045,6 +1046,17 @@ export class BoardView {
     return hit ? hit.clone() : null;
   }
 
+  // Дробная точка поля под курсором: луч → плоскость земли, обратное
+  // преобразование cellPos (x = wx/TILE + (w-1)/2). Уровень 2: клик и
+  // курсор посадки работают с точкой, а не с целой клеткой.
+  pickPoint(sx, sy) {
+    const hit = this.hitGround(sx, sy);
+    if (!hit) return null;
+    const w = this.world?.w || 1;
+    const h = this.world?.h || 1;
+    return { fx: hit.x / TILE + (w - 1) / 2, fy: hit.z / TILE + (h - 1) / 2 };
+  }
+
   pick(sx, sy) {
     if (!this.world) return null;
     this.syncCamera();
@@ -1851,14 +1863,16 @@ export class BoardView {
     this._moveHlKey = '';
   }
 
-  /** Скруглённый контур одной клетки зоны хода. Сосед внутри зоны — общий прямой край. */
+  /** Скруглённый контур одной клетки зоны хода. Сосед внутри зоны — общий
+   *  прямой край ТОЧНО на ±0.5 (клетки стыкуются без швов и перекрытий —
+   *  зона сливается в единое пятно). Скругляются только внешние углы. */
   _roundedTileShape(L, R, U, D) {
     const shape = new THREE.Shape();
-    const xW = L ? -0.52 : -0.46;
-    const xE = R ? 0.52 : 0.46;
-    const yS = D ? -0.52 : -0.46;
-    const yN = U ? 0.52 : 0.46;
-    const r = 0.22;
+    const xW = -0.5;
+    const xE = 0.5;
+    const yS = -0.5;
+    const yN = 0.5;
+    const r = 0.34;
     const rSW = (!L && !D) ? r : 0;
     const rNW = (!L && !U) ? r : 0;
     const rNE = (!R && !U) ? r : 0;
@@ -1884,6 +1898,7 @@ export class BoardView {
     if (key === this._moveHlKey) return;
     this._clearMoveHighlight();
     this._moveHlKey = key;
+    this._moveHlSet = new Set();
     if (!cells.length) return;
     if (!this._moveHlMat) {
       this._moveHlMat = new THREE.MeshLambertMaterial({
@@ -1894,6 +1909,8 @@ export class BoardView {
       });
     }
     const set = new Set(key.split(';'));
+    this._moveHlSet = set; // для проверки «курсор внутри зоны хода»
+    const geos = [];
     for (const t of cells) {
       const shape = this._roundedTileShape(
         set.has(`${t.x - 1},${t.y}`),
@@ -1901,15 +1918,22 @@ export class BoardView {
         set.has(`${t.x},${t.y - 1}`),
         set.has(`${t.x},${t.y + 1}`),
       );
-      const geo = new THREE.ShapeGeometry(shape, 2);
+      const geo = new THREE.ShapeGeometry(shape, 8);
       geo.rotateX(-Math.PI / 2);
-      const mesh = new THREE.Mesh(geo, this._moveHlMat);
       const top = tileHeight(this.world.get(t.x, t.y));
-      mesh.position.copy(this.cellPos(t.x, t.y, top + 0.12));
-      mesh.renderOrder = 5;
-      mesh.raycast = () => {};
-      this._moveHl.add(mesh);
+      const p = this.cellPos(t.x, t.y, top + 0.12);
+      geo.translate(p.x, p.y, p.z);
+      geos.push(geo);
     }
+    // Один меш на всю зону: без внутренних швов и двойной прозрачности —
+    // выглядит единой зелёной областью, а не набором квадратов.
+    const merged = geos.length > 1 ? mergeGeometries(geos, false) : geos[0];
+    if (geos.length > 1) for (const g of geos) g.dispose();
+    if (!merged) return;
+    const mesh = new THREE.Mesh(merged, this._moveHlMat);
+    mesh.renderOrder = 5;
+    mesh.raycast = () => {};
+    this._moveHl.add(mesh);
   }
 
   _paintInstances(inst, cells, yLift, colorHex) {
@@ -1986,10 +2010,21 @@ export class BoardView {
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aimColor || '#ffb347');
 
     const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
-    this._hover.visible = !!hover;
-    if (hover) {
+    // Круг посадки — маркер «сюда можно шагнуть»: показываем его, когда курсор
+    // внутри зелёной зоны хода (или зоны нет/идёт прицел заклинания).
+    let showHover = !!hover;
+    if (showHover && !state.targeting && this._moveHlSet && this._moveHlSet.size > 0
+        && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
+      showHover = false;
+    }
+    this._hover.visible = showHover;
+    if (hover && showHover) {
       const top = tileHeight(this.world.get(hover.x, hover.y));
-      this._hover.position.copy(this.cellPos(hover.x, hover.y, top + 0.1));
+      // Непрерывный курсор посадки (2.1): круг следует за мышью (дробная
+      // точка), а не прыгает по центрам клеток — видно, куда именно встанешь.
+      const hx = Number.isFinite(hover.fx) ? hover.fx : hover.x;
+      const hy = Number.isFinite(hover.fy) ? hover.fy : hover.y;
+      this._hover.position.copy(this.cellPos(hx, hy, top + 0.1));
     }
 
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
