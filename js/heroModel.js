@@ -14,7 +14,17 @@ import * as SkeletonUtils from './vendor/SkeletonUtils.js';
 export const HERO_ANIM_NAMES = {
   idle: ['Idle', 'idle', 'Idle_A', '2H_Melee_Idle', 'Unarmed_Idle'],
   walk: ['Walk', 'walk', 'Walking_A', 'Walking_B', 'Running_A'],
-  attack: ['Attack', 'Hit_A', 'Hit', 'Punch', '1H_Melee_Attack_Chop'],
+  attack: [
+    'Attack',
+    '1H_Melee_Attack_Chop',
+    '1H_Melee_Attack_Stab',
+    '2H_Melee_Attack_Chop',
+    'Unarmed_Melee_Attack_Punch_A',
+    'Spellcast_Shoot',
+    'Hit_A',
+    'Hit',
+    'Punch',
+  ],
 };
 
 /** Доступные модели героя. Первая — текущая («тактический рыцарь»). */

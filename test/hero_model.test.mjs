@@ -52,7 +52,7 @@ ok(HERO_MODELS.some((m) => m.id === 'capsule' && m.procedural && !m.path),
 // 5. findAnimation: каждая модель разрешает idle/walk/attack через свои имена.
 const animSamples = {
   'oga-knight': ['Idle', 'Walk', 'Attack'],
-  kaykit: ['Idle', 'Walking_A', 'Hit_A'],
+  kaykit: ['Idle', 'Walking_A', '1H_Melee_Attack_Chop', 'Hit_A'],
   vuena: ['idle', 'walk', 'punch'],
   wizard1: ['Idle', 'Walk', 'Attack'],
 };
@@ -69,6 +69,13 @@ for (const m of HERO_MODELS) {
   ok(idle !== undefined, `${m.id}: анимация idle найдена`);
   ok(walk !== undefined, `${m.id}: анимация walk найдена`);
   ok(attack !== undefined, `${m.id}: анимация attack/attack-алиас найдена`);
+  if (m.id === 'kaykit') {
+    const fullKay = [
+      '1H_Melee_Attack_Chop', 'Hit_A', 'Idle', 'Walking_A', '2H_Melee_Attack_Chop',
+    ].map((n) => ({ name: n }));
+    const atk = findAnimation(fullKay, HERO_ANIM_NAMES.attack);
+    ok(atk?.name === '1H_Melee_Attack_Chop', 'kaykit: attack = удар мечом, не Hit_A');
+  }
 }
 
 if (failed === 0) {
