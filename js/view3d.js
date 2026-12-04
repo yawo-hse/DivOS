@@ -15,7 +15,8 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=m107';
+import { Ragdoll } from './ragdoll.js?v=m108';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m108';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
 import { meshTop } from './world.js';
@@ -215,6 +216,8 @@ export class BoardView {
     if (!el) return;
     const build = Ragdoll.build || 'ragdoll.js из кэша';
     const lines = [`сборка ${build}`];
+    const lastPose = this.poseLog?.[this.poseLog.length - 1];
+    if (lastPose && this._debug) lines.push(lastPose.text);
     if (this._debug) {
       lines.push('отладка F8: вкл');
       for (const a of actors || []) {
@@ -232,6 +235,21 @@ export class BoardView {
     }
     el.textContent = lines.join('\n');
     el.style.color = lines.some((l) => l.includes('ПОД ПОЛОМ') || l.includes('кэша')) ? '#ffb4a8' : '#e8f6ff';
+  }
+
+  /**
+   * Страж позы: переворот и тело под полом не остаются на экране.
+   * Строка уходит в лог боя не чаще раза в две секунды на актёра.
+   */
+  _keepActorPose(actor, group) {
+    const note = enforceActorPose(group, {
+      name: actor.name || actor.template || 'актёр',
+      now: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+    });
+    if (!note) return;
+    (this.poseLog || (this.poseLog = [])).push({ text: note, kind: 'pose' });
+    if (this.poseLog.length > 40) this.poseLog.shift();
+    this.onPoseLog?.(note);
   }
 
   /** Нижняя точка меша в мире. Для кожи — вершины после костей, не bind-бокс. */
@@ -2484,6 +2502,9 @@ export class BoardView {
         this._actors.set(key, group);
         this._decorateEnemy(a, group); // детальные аксессуары врагов (оружие/одежда/глаза)
       }
+      // Домашняя поза — до ragdoll и до процедурного завала, иначе страж
+      // запомнит уже сломанный скелет.
+      if (!group.userData.poseHome) capturePoseHome(group);
       const pos = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
       const phase = a.anim?.bob || 0;
       const walking = !!(a._movePath && a._movePath.length >= 2);
@@ -2514,6 +2535,7 @@ export class BoardView {
         group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
         group.userData.cell = { x: a.x, y: a.y };
         group.userData.key = key;
+        this._keepActorPose(a, group);
         continue;
       }
 
@@ -2602,6 +2624,7 @@ export class BoardView {
       group.userData.ring.visible = (!!a.isPlayer || !!a.isAlly) && !(this.mode === 'first' && a.isPlayer);
       group.userData.ring.material.color.set(a.isPlayer ? '#ffe28a' : '#5dff9a');
       group.visible = !(this.mode === 'first' && a.isPlayer);
+      this._keepActorPose(a, group);
     }
     this._refreshBuildBadge?.(actors);
     for (const [key, group] of this._actors) {

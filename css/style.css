@@ -197,6 +197,7 @@ html, body {
 .log-heal { color: var(--green); }
 .log-dm { color: #b9a6ff; }
 .log-effect { color: #9fe8ff; }
+.log-pose { color: #ffb4a8; }
 .log-status { color: #ffe45e; }
 
 /* ---- Мастер ------------------------------------------ */
