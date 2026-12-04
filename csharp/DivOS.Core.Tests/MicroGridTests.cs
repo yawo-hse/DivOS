@@ -179,8 +179,10 @@ public class MicroGridTests
         var (world, hero) = MakeGame();
         hero.MoveToMicro(11 * MICRO, 12 * MICRO + 2, world, null); // угол клетки
         var s = hero.Serialize();
-        Assert.Equal(11 * MICRO + 0, s["mx"]);
-        Assert.Equal(12 * MICRO + 2, s["my"]);
+        // Mx/My теперь double (2.1): сравнение через Near (Equal(33, 33.0)
+        // по типам object/int/double расходится).
+        Assert.True(Near((double)s["mx"], 11 * MICRO), $"mx = {s["mx"]}");
+        Assert.True(Near((double)s["my"], 12 * MICRO + 2), $"my = {s["my"]}");
     }
 
     [Fact]
@@ -208,15 +210,16 @@ public class MicroGridTests
     }
 
     [Fact]
-    public void DoMove_WithPoint_LandsOnNode()
+    public void DoMove_WithPoint_LandsAtExactClick()
     {
         var (_, hero, combat) = MakeCombat();
         hero.Ap = 3;
-        combat.DoMove(hero, 9, 12, 8.63, 12.4); // клик к СЗ углу клетки (9,12)
+        combat.DoMove(hero, 9, 12, 9.3, 12.4); // клик в СЗ-четверть клетки (9,12)
         Assert.Equal(9, hero.X);
         Assert.Equal(12, hero.Y);
-        Assert.Equal(9 * MICRO + 0, hero.Mx);
-        Assert.Equal(12 * MICRO + 2, hero.My);
+        // Непрерывная посадка (2.1): точка клика, не узел (квантование дало бы 29).
+        Assert.True(Near(hero.Mx, 9.3 * MICRO + 1), $"Mx = {hero.Mx}");
+        Assert.True(Near(hero.My, 12.4 * MICRO + 1), $"My = {hero.My}");
         Assert.Equal(2, hero.Ap); // 1 AP за ход
     }
 
@@ -228,8 +231,8 @@ public class MicroGridTests
         combat.DoMove(hero, 10, 12); // ИИ/внутренний вызов без точки
         Assert.Equal(10, hero.X);
         Assert.Equal(12, hero.Y);
-        Assert.Equal(10 * MICRO + 1, hero.Mx);
-        Assert.Equal(12 * MICRO + 1, hero.My);
+        Assert.True(Near(hero.Mx, 10 * MICRO + 1), $"Mx = {hero.Mx}");
+        Assert.True(Near(hero.My, 12 * MICRO + 1), $"My = {hero.My}");
     }
 
     [Fact]
@@ -240,8 +243,8 @@ public class MicroGridTests
         combat.DoMove(hero, 10, 12, 10.3, 12); // клик в свою же клетку, восточнее центра
         Assert.Equal(10, hero.X); // якорь не меняется
         Assert.Equal(12, hero.Y);
-        Assert.Equal(10 * MICRO + 2, hero.Mx);
-        Assert.Equal(12 * MICRO + 1, hero.My);
+        Assert.True(Near(hero.Mx, 10.3 * MICRO + 1), $"Mx = {hero.Mx}"); // непрерывно (узел был бы 32)
+        Assert.True(Near(hero.My, 12 * MICRO + 1), $"My = {hero.My}");
         Assert.Equal(1, hero.Ap); // 1 AP за микро-сдвиг
         // Тот же узел — нет хода и без траты AP.
         combat.DoMove(hero, 10, 12, 10.3, 12);
