@@ -1,7 +1,8 @@
 // Контракт визуала зоны хода / прыжка / hover (регрессии m119–m121).
 import {
-  footHoleSpec, platformSpecForTile, TILE_ID,
+  footHoleSpec, platformSpecForTile, platformSurfaceM, TILE_ID,
 } from '../js/propFootprint.js';
+import { FLOOR_TOP_M, TILE_TOPS } from '../js/scale.js';
 import { holeForTile, platformSpec } from '../js/zoneShapes.js';
 import { hoverBoardPosition, shouldHighlightPlatform } from '../js/hoverPlacement.js';
 import { walkRibbonHeight } from '../js/world.js';
@@ -60,7 +61,28 @@ console.log('3) подсветка площадок прыжка');
   check('climb key', shouldHighlightPlatform('1,1', {}, [], ['1,1']));
 }
 
-console.log('4) walkRibbonHeight');
+console.log('4) platformSurfaceM (подсветка прыжка)');
+{
+  const barrel = { id: TILE_ID.BARREL, topM: TILE_TOPS.BARREL };
+  check('бочка — верх меша', Math.abs(platformSurfaceM(barrel) - (FLOOR_TOP_M + TILE_TOPS.BARREL)) < 1e-6);
+  const crate = { id: TILE_ID.CRATE, topM: TILE_TOPS.CRATE };
+  check('ящик — верх меша (×0.9)', Math.abs(platformSurfaceM(crate) - (FLOOR_TOP_M + TILE_TOPS.CRATE * 0.9)) < 1e-6);
+}
+
+console.log('5) externalZone не затирает зону');
+{
+  const { UI } = await import('../js/ui.js');
+  const canvas = { clientWidth: 400, clientHeight: 300, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }), getContext: () => ({ setTransform() {} }) };
+  const u = new UI(canvas, {}, { getPlayer: () => ({ x: 1, y: 1 }) });
+  u._externalZone = true;
+  u.moveZone = { type: 'circle', cx: 1, cy: 1, r: 2 };
+  u.moveJumpKeys = ['3,4'];
+  u.highlightMove(u.cb.getPlayer());
+  check('moveZone сохранён', u.moveZone?.type === 'circle');
+  check('moveJumpKeys сохранены', u.moveJumpKeys.length === 1 && u.moveJumpKeys[0] === '3,4');
+}
+
+console.log('6) walkRibbonHeight');
 {
   const bushCell = { destroyed: false, tile: TILES.BUSH };
   const crateCell = { destroyed: false, tile: TILES.CRATE };
