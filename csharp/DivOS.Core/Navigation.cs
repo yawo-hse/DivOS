@@ -24,6 +24,7 @@ namespace DivOS.Core
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
 
     /// <summary>Навигация по микро-графу 3×3 с метражом пути.</summary>
     public static class Navigation
@@ -166,7 +167,13 @@ namespace DivOS.Core
         {
             var z = new MicroZone { Budget = budget, Cx = sfx, Cy = sfy };
             int w = world.W, h = world.H;
-            z.Cost = Dijkstra(world, self, sfx, sfy, budget);
+            // Дейкстра с запасом Pad: нужно знать достижимость клеток в кольце
+            // (budget, budget+Pad] — диски огибающей достают именно туда, и без
+            // slack эти клетки казались бы «недостижимыми» дырками в открытом
+            // поле. Cost — только узлы в пределах бюджета.
+            var slack = Dijkstra(world, self, sfx, sfy, budget + Pad);
+            z.Cost = slack.Where(kv => kv.Value <= budget)
+                .ToDictionary(kv => kv.Key, kv => kv.Value);
             z.R = budget + 0.72;
 
             // прыжковые клетки (Chebyshev 1..2, CanEnter('jump')) — как раньше
@@ -183,7 +190,7 @@ namespace DivOS.Core
 
             // Якорные клетки достижимых узлов + прыжковые — НЕ дырки.
             var anchors = new HashSet<(int X, int Y)>();
-            foreach (var kv in z.Cost) anchors.Add((MicroGrid.CellOfMicro(kv.Key.Mx), MicroGrid.CellOfMicro(kv.Key.My)));
+            foreach (var kv in slack) anchors.Add((MicroGrid.CellOfMicro(kv.Key.Mx), MicroGrid.CellOfMicro(kv.Key.My)));
             var jumpSet = new HashSet<(int X, int Y)>(z.JumpCells);
 
             // Препятствия: стены/пустота/враги (герой — не дырка: он ходит внутри зоны)
@@ -191,7 +198,7 @@ namespace DivOS.Core
             int minX = Math.Max(0, (int)Math.Floor(sfx - budget - 1)), maxX = Math.Min(w - 1, (int)Math.Ceiling(sfx + budget + 1));
             int minY = Math.Max(0, (int)Math.Floor(sfy - budget - 1)), maxY = Math.Min(h - 1, (int)Math.Ceiling(sfy + budget + 1));
             bool circle = true;
-            for (int by = minY; by <= maxY && circle; by++)
+            for (int by = minY; by <= maxY; by++) // полный скан: дырки нужны ВСЕ, выход по circle=false рано обрывал сбор
             {
                 for (int bx = minX; bx <= maxX; bx++)
                 {
