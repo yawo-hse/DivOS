@@ -1,1 +1,21 @@
-<Game />
+<ErrorBoundary @ref="_panelBoundary">
+    <ChildContent>
+        <Game />
+    </ChildContent>
+    <ErrorContent Context="ex">
+        <div class="ui-fallback">
+            <p class="ui-fallback-title">Сбой панели Blazor</p>
+            <p class="ui-fallback-text">
+                Меню и кнопки могли сломаться, но поле на JS часто продолжает работать.
+                Если что-то странно — обновите страницу.
+            </p>
+            <button type="button" class="ds-btn" @onclick="RecoverPanel">Продолжить</button>
+        </div>
+    </ErrorContent>
+</ErrorBoundary>
+
+@code {
+    private ErrorBoundary? _panelBoundary;
+
+    private void RecoverPanel() => _panelBoundary?.Recover();
+}

@@ -58,12 +58,16 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Публикация Blazor WASM
-        run: dotnet publish csharp/DivOS.Web/DivOS.Web.csproj -c Release -o /tmp/divos-wasm
+        env:
+          BUILD_ID: ${{ github.sha }}
+        run: dotnet publish csharp/DivOS.Web/DivOS.Web.csproj -c Release -o /tmp/divos-wasm -p:InformationalVersion=0.1.0+${BUILD_ID:0:12}
 
       # wwwroot кладётся в csharp/ поверх исходников: /csharp/index.html — это
       # приложение, а исходники рядом на работу сайта не влияют. bin/obj в
       # артефакт не берём. base href в репозитории «/» (так живёт dotnet run).
       - name: WASM в подпапку csharp/
+        env:
+          BUILD_ID: ${{ github.sha }}
         run: |
           set -euo pipefail
           root=/tmp/divos-wasm/wwwroot
@@ -79,13 +83,30 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re
+          import json, os
           path = Path("csharp/index.html")
           text = path.read_text(encoding="utf-8")
           old = '<base href="/" />'
           new = '<base href="/DivOS/csharp/" />'
           if old not in text:
               raise SystemExit("В csharp/index.html нет <base href=\"/\" />")
-          path.write_text(text.replace(old, new, 1), encoding="utf-8")
+          text = text.replace(old, new, 1)
+          build = os.environ.get("BUILD_ID", "dev")[:12]
+          if 'content="dev"' not in text or "css/app.css?v=dev" not in text:
+              raise SystemExit("В index.html нет плейсхолдеров dev для cache-bust")
+          text = text.replace('content="dev"', f'content="{build}"', 1)
+          text = text.replace("css/app.css?v=dev", f"css/app.css?v={build}", 1)
+          path.write_text(text, encoding="utf-8")
+          Path("csharp/build.json").write_text(json.dumps({"id": build}, ensure_ascii=False) + "\n", encoding="utf-8")
+          ver = re.compile(r"\?v=[\w.-]+")
+          for jsdir in (Path("js"), Path("csharp/js")):
+              if not jsdir.is_dir():
+                  continue
+              for fp in jsdir.rglob("*.js"):
+                  raw = fp.read_text(encoding="utf-8")
+                  bumped = ver.sub(f"?v={build}", raw)
+                  if bumped != raw:
+                      fp.write_text(bumped, encoding="utf-8")
           stripped = re.sub(r"<!--.*?-->", "", path.read_text(encoding="utf-8"), flags=re.S)
           if new not in stripped or old in stripped:
               raise SystemExit("base href для Pages не подменился")

@@ -274,20 +274,21 @@
         ["slime"] = ("Слизень", "Сл", "#3a8a5a"),
     };
 
+    string BridgeModule => $"./js/bridge.js?v={WebBuild.Id}";
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender)
         {
-            // Импортируем мост один раз — и для настроек, и для игры.
-            _bridge ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/bridge.js?v=m109");
             try
             {
+                _bridge ??= await JS.InvokeAsync<IJSObjectReference>("import", BridgeModule);
                 var saved = await _bridge.InvokeAsync<SettingsDto>("loadSettings");
                 if (saved != null) _settings = saved;
                 await _bridge.InvokeVoidAsync("applyAudio", _settings);
                 await _bridge.InvokeVoidAsync("applyViewSettings", _settings);
             }
-            catch (Exception e) { Console.Error.WriteLine($"DivOS settings load: {e}"); }
+            catch (Exception e) { Console.Error.WriteLine($"DivOS bridge bootstrap: {e}"); }
             StateHasChanged();
         }
 
@@ -467,7 +468,7 @@
     async Task StartAsync(string cls)
     {
         _dotnetRef = DotNetObjectReference.Create(this);
-        _bridge ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/bridge.js?v=m109");
+        _bridge ??= await JS.InvokeAsync<IJSObjectReference>("import", BridgeModule);
         await _bridge.InvokeVoidAsync("init", "game-host", _dotnetRef);
 
         var audio = new AudioInterop(_bridge);
@@ -475,9 +476,16 @@
         _game = new GameLoop(ui, audio);
         _game.OutcomeReached += outcome =>
         {
-            _outcome = outcome;
-            _turn = _game.Combat.Turn;
-            _ = InvokeAsync(StateHasChanged);
+            _ = InvokeAsync(() =>
+            {
+                try
+                {
+                    _outcome = outcome;
+                    if (_game != null) _turn = _game.Combat.Turn;
+                    StateHasChanged();
+                }
+                catch (Exception ex) { Console.Error.WriteLine($"DivOS outcome UI: {ex}"); }
+            });
         };
 
         // Статические метаданные один раз: заклинания, цвета стихий, тайлы.

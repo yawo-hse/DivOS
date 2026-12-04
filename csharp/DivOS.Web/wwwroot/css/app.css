@@ -105,6 +105,18 @@ a { color: #9ec1ff; }
     top: 0.55rem;
 }
 
+.ui-fallback {
+    margin: 1rem;
+    padding: 1rem 1.2rem;
+    background: #2a1a1a;
+    border: 1px solid #6a3030;
+    border-radius: 10px;
+    color: #f0d8d8;
+    max-width: 36rem;
+}
+.ui-fallback-title { font-weight: 600; margin: 0 0 0.4rem; color: #ffb4a8; }
+.ui-fallback-text { margin: 0 0 0.8rem; font-size: 0.92rem; line-height: 1.45; }
+
 /* ============================================================
    DivOS.Web — игровая вёрстка (bridge.js строит DOM внутри #game-host)
    ============================================================ */
