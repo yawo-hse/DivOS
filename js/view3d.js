@@ -2847,16 +2847,35 @@ export class BoardView {
 
   _updateHeroGltfAnim(group, walking, act, dt) {
     const { mixer, animActions } = group.userData;
-    if (!mixer) return;
-    mixer.update(Math.max(0, dt || 0.016));
+    if (!mixer || !animActions) return;
+    const delta = Math.max(0, dt || 0.016);
+    mixer.update(delta);
     const now = Date.now();
-    if (group.userData.attackUntil && now < group.userData.attackUntil) return;
-    if (group.userData.attackUntil && now >= group.userData.attackUntil) {
-      group.userData.attackUntil = 0;
-    }
+    const attackUntil = group.userData.attackUntil || 0;
+    const playingAttack = attackUntil > 0 && now < attackUntil;
+
     const walkSpeed = group.userData.walkSpeed || 1.55;
     let next = walking ? 'walk' : 'idle';
-    if (!walking && act > 0.45 && animActions.attack) next = 'attack';
+    const wantAttack = !walking && act > 0.25 && animActions.attack;
+    if (wantAttack) next = 'attack';
+
+    if (playingAttack && next === 'attack') return;
+
+    if (next === 'attack') {
+      const { animState } = group.userData;
+      if (animState !== 'attack' || now >= attackUntil) {
+        const to = animActions.attack;
+        const from = animState ? animActions[animState] : null;
+        if (from && from !== to) from.fadeOut(0.08);
+        const speed = 1.35;
+        to.reset().setEffectiveTimeScale(speed).fadeIn(0.08).play();
+        group.userData.animState = 'attack';
+        group.userData.attackUntil = now + (to.getClip().duration / speed) * 1000;
+      }
+      return;
+    }
+
+    if (attackUntil && now >= attackUntil) group.userData.attackUntil = 0;
     if (!animActions[next]) return;
     const { animState } = group.userData;
     if (animState === 'walk' && animActions.walk) {
@@ -2865,13 +2884,10 @@ export class BoardView {
     if (next === animState) return;
     const to = animActions[next];
     const from = animState ? animActions[animState] : null;
-    const speed = next === 'attack' ? 1.35 : (next === 'walk' ? walkSpeed : 1);
+    const speed = next === 'walk' ? walkSpeed : 1;
     to.reset().setEffectiveTimeScale(speed).fadeIn(0.1).play();
     if (from && from !== to) from.fadeOut(0.1);
     group.userData.animState = next;
-    if (next === 'attack') {
-      group.userData.attackUntil = now + (to.getClip().duration / speed) * 1000;
-    }
   }
 
   _setActorHurtTint(group, hurt, baseHex) {

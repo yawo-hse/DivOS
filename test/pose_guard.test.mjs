@@ -128,6 +128,24 @@ const { BoardView } = await import('../js/view3d.js');
   check('выключенный guard не пишет в лог', (view.poseLog || []).length === 0);
 }
 
+{
+  const group = new THREE.Group();
+  group.userData.modelKind = 'heroGltf';
+  group.userData.animState = 'attack';
+  group.userData.visualYaw = 0.5;
+  group.position.y = 0.05;
+  const limb = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.4, 0.1));
+  limb.position.y = 0.9;
+  group.add(limb);
+  capturePoseHome(group);
+  limb.rotation.x = 1.4;
+  group.rotation.z = Math.PI;
+  group.updateMatrixWorld(true);
+  enforceActorPose(group, { name: 'Рыцарь', now: 1000 });
+  check('heroGltf: кости mixer не откатываются стражом', Math.abs(limb.rotation.x - 1.4) < 1e-6);
+  check('heroGltf: группу всё же выпрямляем', Math.abs(group.rotation.z) < 1e-6);
+}
+
 if (failed) {
   console.log(`Ошибок: ${failed}`);
   process.exit(1);

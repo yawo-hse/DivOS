@@ -118,8 +118,10 @@ function putUpright(group) {
   const q = group.quaternion;
   if (![q.x, q.y, q.z, q.w].every(Number.isFinite)) group.quaternion.identity();
 
+  // Skinned hero: кости ведёт AnimationMixer, poseHome — снимок idle, его
+  // нельзя откатывать каждый кадр, иначе клип Attack/Walk не виден.
   const home = group.userData.poseHome;
-  if (home) {
+  if (home && group.userData.modelKind !== 'heroGltf') {
     for (const rec of home) {
       rec.node.position.copy(rec.pos);
       rec.node.quaternion.copy(rec.quat);

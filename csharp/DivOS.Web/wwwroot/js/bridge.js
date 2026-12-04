@@ -522,9 +522,13 @@ function applyActor(dto) {
   }
   // Импульсы анимации (one-shot из C#: ядро сбрасывает их после пуша).
   if (dto.anim) {
-    if (dto.anim.act > 0) a.anim.act = dto.anim.act;
-    if (dto.anim.hurt > 0) a.anim.hurt = dto.anim.hurt;
-    if (dto.anim.slam > 0) a.anim.slam = dto.anim.slam;
+    const imp = (k) => Number(dto.anim[k] ?? dto.anim[k[0].toUpperCase() + k.slice(1)]) || 0;
+    const act = imp('act');
+    const hurt = imp('hurt');
+    const slam = imp('slam');
+    if (act > 0) a.anim.act = Math.max(a.anim.act, act);
+    if (hurt > 0) a.anim.hurt = Math.max(a.anim.hurt, hurt);
+    if (slam > 0) a.anim.slam = Math.max(a.anim.slam, slam);
     if (dto.anim.ragdoll) {
       // DTO из C# (camelCase) -> формат js/ragdoll.js: dir/from/to — точки,
       // obstacle — клетка статик-препятствия или null, flight — свободный полёт.
