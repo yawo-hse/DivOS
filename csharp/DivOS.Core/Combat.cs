@@ -72,13 +72,17 @@ public class Combat
         if (hop == 1 && World.CanClimb(x, y) && HasStickyGloves(actor)) { DoClimb(actor, x, y); return; }
         if (hop >= 1 && hop <= World.JUMP_REACH && World.CanEnter(x, y, "jump")) { DoJump(actor, x, y); return; }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
-        // Зона хода (3.0): правило = то, что нарисовано (микро-граф, метры
-        // пути от точки стояния; дискретность = PointInZone той же зоны).
+        // Зона хода (3.0): правило = то, что нарисовано. Единственный валидатор
+        // посадки — CanLand (шаг 1 плана nav-refactor-plan.md): поле зоны
+        // (диски минус дырки / круг) + занятость клетки. Проверки длины
+        // клеточного пути в DoMove больше нет: клеточный путь и микро-граф
+        // используют одно угловое правило, расхождение — только старт/посадка
+        // (учтено в Pad, тем же, который обещает нарисованная линия).
         double pfx = double.IsNaN(fx) ? x : fx, pfy = double.IsNaN(fy) ? y : fy;
         actor.EnsureMicroAnchor();
         var zone = World.MoveZoneMicro((actor.Mx - 1) / 3.0, (actor.My - 1) / 3.0, actor.MovePerAp, actor, withLoops: false);
-        if (zone.PointInZone(pfx, pfy)) DoMove(actor, x, y, fx, fy);
-        else Ui?.Toast("Слишком далеко");
+        if (zone.CanLand(pfx, pfy, World, actor)) DoMove(actor, x, y, fx, fy);
+        else Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Слишком далеко");
     }
 
     public static bool HasStickyGloves(Actor actor) { return actor != null && actor.Items.TryGetValue("stickyGloves", out int n) && n > 0; }
@@ -127,14 +131,15 @@ public class Combat
             AfterAction(actor);
             return;
         }
+        // Охрана посадки (шаг 0 плана nav-refactor-plan.md): клетка, занятая
+        // другим актёром, — отказ (kernel-guard в MoveToMicro остаётся как
+        // страховка для всех остальных вызовов).
+        var occ = World.ActorAt(x, y);
+        if (occ != null && !ReferenceEquals(occ, actor)) { Ui?.Toast("Клетка занята"); return; }
+        // Клеточный путь — только маршрут анимации: единственное правило
+        // посадки = CanLand в ClickMoveOrAttack (шаг 1 плана).
         var path = World.FindPath(actor.X, actor.Y, x, y);
         if (path == null || path.Count < 2) { Ui?.Toast("Нет пути"); return; }
-        // Метры пути (3.0): сумма сегментов ≤ бюджет + запас 1.2 м на
-        // посадку в дробную точку у края клетки (клеточный путь для
-        // анимации грубее микро-метрики).
-        double pathM = 0;
-        for (int i = 1; i < path.Count; i++) pathM += Math.Sqrt(Math.Pow(path[i].X - path[i - 1].X, 2) + Math.Pow(path[i].Y - path[i - 1].Y, 2));
-        if (pathM > actor.MovePerAp + 1.2) { Ui?.Toast("Слишком далеко"); return; }
         actor.MoveToMicro(mx, my, World, path);
         SpendAp(actor, 1);
         AddLog($"{actor.Name} перемещается", "move");

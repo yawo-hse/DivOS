@@ -2287,6 +2287,17 @@ export class BoardView {
       const hy0 = Number.isFinite(hover.fy) ? hover.fy : hover.y;
       showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
     }
+    // Занятая клетка (кроме своей) — посадки нет: правило CanLand в Core
+    // (шаг 0 плана nav-refactor-plan.md). Курсор скрываем и в углах дырок,
+    // которые диск HoleR (0.62) не покрывает. state.actors содержит только
+    // живых актёров, поэтому проверка — просто совпадение якорной клетки.
+    if (showHover && hover) {
+      const heroA = (state.actors || []).find((a) => a.isPlayer);
+      const ownCell = !!heroA && heroA.x === hover.x && heroA.y === hover.y;
+      const occupied = (state.actors || []).some((a) =>
+        (!heroA || a !== heroA) && a.x === hover.x && a.y === hover.y);
+      if (occupied && !ownCell) showHover = false;
+    }
     this._hover.visible = showHover;
     if (hover && showHover) {
       const top = tileHeight(this.world.get(hover.x, hover.y));

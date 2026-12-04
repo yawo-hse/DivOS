@@ -191,6 +191,16 @@ public class Actor
         // Якорная клетка — по дробной позиции на поле (визуально-верно, 2.1).
         int x = MicroGrid.CellOfMicro(mtx);
         int y = MicroGrid.CellOfMicro(mty);
+        // Инвариант ядра (шаг 0 плана docs/nav-refactor-plan.md): актёр не
+        // приземляется в клетку, занятую другим живым актёром. Охрана на самом
+        // низком уровне — шаг, knockback, слэм и посадка из Combat проходят
+        // здесь; все они останавливаются перед занятыми клетками, поэтому
+        // валидные вызовы не меняются, а нарушение инварианта — тихий no-op.
+        if (world != null)
+        {
+            var occ = world.ActorAt(x, y);
+            if (occ != null && !ReferenceEquals(occ, this)) return;
+        }
         double toZ = world != null ? World.FootLift(world.Get(x, y)) : (Z);
         if (mtx != Mx || mty != My)
         {

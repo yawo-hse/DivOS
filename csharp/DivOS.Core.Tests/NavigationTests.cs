@@ -140,6 +140,112 @@ namespace DivOS.Core.Tests
             Assert.Equal(2, hero.Ap);
         }
 
+        // ---- Шаги 0/1 плана nav-refactor-plan.md: занятость и один валидатор ----
+
+        [Fact]
+        public void CanLand_EnemyCell_Rejected_EvenAtCorner()
+        {
+            var world = new World(Wall14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
+            foe.World = world;
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            // центр клетки врага — и дырка, и занятость
+            Assert.False(z.CanLand(9.5, 6.5, world, hero), "центр клетки врага");
+            // угол клетки врага в кольце утечки дырки (HoleR 0.62 < расстояние
+            // до угла 0.68–0.707 < полудиагональ): диски зоны накрывают, поле
+            // дисков пропускает — занятость в CanLand отсекает
+            Assert.False(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага");
+            // свободная соседняя клетка в зоне — посадка разрешена
+            Assert.True(z.CanLand(9.9, 7.9, world, hero), "свободная (9,7)");
+        }
+
+        [Fact]
+        public void CanLand_CellOccupiedByAnyActor_Rejected()
+        {
+            var world = new World(Open14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var buddy = world.AddActor(ActorFactory.CreateHero("warrior", 8, 7));
+            buddy.World = world;
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            Assert.False(z.CanLand(8.98, 7.98, world, hero), "угол клетки союзника");
+            Assert.True(z.CanLand(8.9, 6.9, world, hero), "свободная (8,6)");
+        }
+
+        [Fact]
+        public void MoveToMicro_IntoOccupiedCell_IsNoOp()
+        {
+            var world = new World(Open14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 5, 5));
+            foe.World = world;
+            double mx0 = hero.Mx, my0 = hero.My;
+            int x0 = hero.X, y0 = hero.Y;
+            // прямой вызов (kernel-guard в MoveToMicro): позиция не меняется
+            hero.MoveToMicro(5 * MicroGrid.MICRO + 1.0, 5 * MicroGrid.MICRO + 1.0, world, null);
+            Assert.Equal(x0, hero.X);
+            Assert.Equal(y0, hero.Y);
+            Assert.Equal(mx0, hero.Mx);
+            Assert.Equal(my0, hero.My);
+        }
+
+        [Fact]
+        public void ClickMove_EnemyCellBeyondReach_Rejected_NoApSpent()
+        {
+            var world = new World(Wall14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
+            foe.World = world;
+            var combat = new Combat(world, new NoopUi());
+            hero.Ap = 3;
+            combat.ClickMoveOrAttack(hero, 9, 6, 9.98, 6.98); // угол клетки врага — кольцо утечки дырки
+            Assert.Equal(7, hero.X);
+            Assert.Equal(7, hero.Y);
+            Assert.Equal(3, hero.Ap);
+            combat.ClickMoveOrAttack(hero, 9, 6, 9.5, 6.5); // центр клетки врага
+            Assert.Equal(7, hero.X);
+            Assert.Equal(3, hero.Ap);
+        }
+
+        [Fact]
+        public void DoMove_IntoOccupiedCell_Rejected()
+        {
+            var world = new World(Open14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 5, 5));
+            foe.World = world;
+            var combat = new Combat(world, new NoopUi());
+            hero.Ap = 3;
+            combat.DoMove(hero, 5, 5, 5.5, 5.5);
+            Assert.Equal(7, hero.X);
+            Assert.Equal(7, hero.Y);
+            Assert.Equal(3, hero.Ap);
+        }
+
+        [Fact]
+        public void ClickMove_FreeCellInsideZone_Moves_EvenAtEdge()
+        {
+            // Регресс шага 1: клик у дальнего края клетки внутри зоны (вдоль
+            // нарисованной линии) ходит. Проверка длины клеточного пути удалена —
+            // единственное правило посадки = CanLand.
+            var world = new World(Wall14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
+            foe.World = world;
+            var combat = new Combat(world, new NoopUi());
+            hero.Ap = 3;
+            combat.ClickMoveOrAttack(hero, 9, 7, 9.9, 7.9);
+            Assert.Equal(9, hero.X);
+            Assert.Equal(7, hero.Y);
+            Assert.Equal(2, hero.Ap);
+        }
+
         private static bool Near(double a, double b, double eps = 1e-6) => Math.Abs(a - b) < eps;
     }
 }
