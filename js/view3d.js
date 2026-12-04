@@ -64,6 +64,8 @@ export class BoardView {
     this.follow = null;
     this.followDist = 4.2;
     this.fpFov = 68;
+    /** Страж позы (poseGuard.js); снимается в настройках «Использовать position guard». */
+    this.poseGuardEnabled = true;
     // Сглаженный угол поворота камеры по направлению героя (facing). В 1-м/3-м
     // лице камера следует за ходом героя, но плавно (ease), а не мгновенным
     // рывком, как было, когда yaw брался напрямую из who.facing. yawDrag
@@ -242,6 +244,7 @@ export class BoardView {
    * Строка уходит в лог боя не чаще раза в две секунды на актёра.
    */
   _keepActorPose(actor, group) {
+    if (this.poseGuardEnabled === false) return;
     const note = enforceActorPose(group, {
       name: actor.name || actor.template || 'актёр',
       now: typeof performance !== 'undefined' ? performance.now() : Date.now(),

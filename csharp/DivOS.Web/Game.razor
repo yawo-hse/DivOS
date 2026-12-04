@@ -179,6 +179,11 @@
                         <span>Липкие перчатки (лазание по стенам)</span>
                         <input type="checkbox" @bind="_settings.StickyGloves" />
                     </label>
+                    <label class="ds-field">
+                        <span>Использовать position guard</span>
+                        <input type="checkbox" @bind="_settings.PoseGuard" />
+                    </label>
+                    <p class="ds-set-hint">Проверка позы актёров после отброса. Выключите на время отладки других механик.</p>
                 </div>
 
                 <div class="ds-set-section">
@@ -280,6 +285,7 @@
                 var saved = await _bridge.InvokeAsync<SettingsDto>("loadSettings");
                 if (saved != null) _settings = saved;
                 await _bridge.InvokeVoidAsync("applyAudio", _settings);
+                await _bridge.InvokeVoidAsync("applyViewSettings", _settings);
             }
             catch (Exception e) { Console.Error.WriteLine($"DivOS settings load: {e}"); }
             StateHasChanged();
@@ -440,6 +446,7 @@
             {
                 await _bridge.InvokeVoidAsync("saveSettings", _settings);
                 await _bridge.InvokeVoidAsync("applyAudio", _settings);
+                await _bridge.InvokeVoidAsync("applyViewSettings", _settings);
             }
             catch (Exception e) { Console.Error.WriteLine($"DivOS settings save: {e}"); }
         }
