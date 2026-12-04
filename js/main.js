@@ -42,7 +42,7 @@ class Game {
         && actor.ap > 0
         && actor.movePerAp > 0
       ),
-      onClick: (x, y) => self.onClick(x, y),
+      onClick: (x, y, fx, fy) => self.onClick(x, y, fx, fy),
       onSpell: (id) => self.onSpell(id),
       getLog: () => self.combat.log,
       getClassName: () => CLASSES[self.heroClass]?.name || '',
@@ -342,8 +342,8 @@ class Game {
   }
 
   // ---- Клик на карте ---------------------------------
-  onClick(x, y) {
-    this.combat.handleClick(x, y);
+  onClick(x, y, fx, fy) {
+    this.combat.handleClick(x, y, fx, fy);
     this.syncUI();
     if (this.combat.selectedSpell) {
       // прицеливались — оставляем заклинание активным для повторного каста

@@ -209,7 +209,8 @@ class ShadowWorld {
 const cb = {
   getPlayer: () => heroShadow,
   canMove: () => mirror.canMove,
-  onClick: (x, y) => dotnet?.invokeMethodAsync('OnClick', x, y),
+  onClick: (x, y, fx, fy) => dotnet?.invokeMethodAsync('OnClick', x, y,
+    Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y),
   onSpell: (id) => dotnet?.invokeMethodAsync('OnSpell', id),
   getLog: () => mirror.log,
   getClassName: () => mirror.className || '',

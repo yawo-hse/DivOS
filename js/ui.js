@@ -71,6 +71,17 @@ export class UI {
     let fy = pt?.fy ?? best.y;
     fx = Math.max(best.x - 1, Math.min(best.x + 1, fx));
     fy = Math.max(best.y - 1, Math.min(best.y + 1, fy));
+    // Клетка — та, что СОДЕРЖИТ точку (floor), а не ближайшая по центру:
+    // иначе клик у границы клетки клампился внутрь соседней — герой вставал
+    // со сдвигом до метра от белого круга. Snap с допуском гасит ошибку
+    // проекции луча (≤ полпикселя ≈ 0.013 клетки) на центрах клеток.
+    if (pt) {
+      const snap = (v) => { const r = Math.round(v); return Math.abs(v - r) < 0.05 ? r : v; };
+      fx = snap(fx); fy = snap(fy);
+      if (this.world?.get(Math.floor(fx), Math.floor(fy))) {
+        best = { x: Math.floor(fx), y: Math.floor(fy), d: 0 };
+      }
+    }
     return { x: best.x, y: best.y, fx, fy };
   }
 

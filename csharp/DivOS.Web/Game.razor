@@ -550,9 +550,9 @@
     // ---- Вызовы из bridge.js ----
 
     [JSInvokable]
-    public Task OnClick(int x, int y)
+    public Task OnClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
-        try { _game?.HandleClick(x, y); }
+        try { _game?.HandleClick(x, y, fx, fy); }
         catch (Exception e) { Console.Error.WriteLine($"DivOS OnClick: {e}"); }
         return Task.CompletedTask;
     }
