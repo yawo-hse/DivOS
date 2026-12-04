@@ -101,7 +101,7 @@ public class Combat
     {
         double pfx = double.IsNaN(fx) ? x : fx;
         double pfy = double.IsNaN(fy) ? y : fy;
-        var (mx, my) = MicroGrid.QuantizeMicroInCell(x, y, pfx, pfy);
+        var (mx, my) = MicroGrid.ClampMicroInCell(x, y, pfx, pfy); // непрерывная посадка (2.1)
         if (x == actor.X && y == actor.Y)
         {
             // Микро-сдвиг внутри своей клетки: без пути, стоимость — те же 1 AP.

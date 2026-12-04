@@ -53,7 +53,9 @@ public class MicroGridTests
     {
         Assert.Equal(2, CellOfMicro(7));
         Assert.Equal(2, CellOfMicro(8));
-        Assert.Equal(3, CellOfMicro(9));
+        // Визуально-верно (2.1): клетка = floor(board); узел 9 стоит в board 8/3 → клетка 2.
+        Assert.Equal(2, CellOfMicro(9));
+        Assert.Equal(2, CellOfMicro(9.4)); // непрерывная позиция в той же клетке
         Assert.Equal(-1, CellOfMicro(-1));
     }
 
@@ -311,8 +313,8 @@ public class MicroGridTests
         var r = gob.KnockbackResult(1, 0, 2);
         Assert.Equal("wall", r.BlockedBy);
         Assert.Equal(6, gob.X);                        // якорная клетка не сменилась
-        Assert.True(Near(r.To.X, 6 + 1.0 / 3.0));       // прижат к границе стены
-        Assert.True(Near(r.Steps, 1.0 / 3.0));          // скользит ⅓ м внутри клетки
+        Assert.True(Near(r.To.X, 6 + 2.0 / 3.0));       // прижат к границе стены (⅓ м от неё)
+        Assert.True(Near(r.Steps, 2.0 / 3.0));          // полёт ⅔ м внутри клетки
         Assert.Equal(2, r.Impact);                      // импульс не сожжён — тюнинг прежний
     }
 
@@ -321,8 +323,8 @@ public class MicroGridTests
     {
         var (_, gob) = MakeKbWorld(3, 5, new[] { (6, 5) });
         var r = gob.KnockbackResult(1, 0, 3);
-        Assert.True(Near(r.To.X, 5 + 1.0 / 3.0));       // прижат к стене на 5⅓ м
-        Assert.True(Near(r.Steps, 7.0 / 3.0));
+        Assert.True(Near(r.To.X, 5 + 2.0 / 3.0));       // прижат к стене на 5⅔ м
+        Assert.True(Near(r.Steps, 8.0 / 3.0));
         Assert.Equal(1, r.Impact);                      // как старое remaining
     }
 
@@ -335,7 +337,7 @@ public class MicroGridTests
         var r = gob.KnockbackResult(1, 0, 3);
         Assert.Equal("actor", r.BlockedBy);
         Assert.Same(blocker, r.Obstacle.Actor);
-        Assert.True(Near(r.Steps, 4.0 / 3.0));
+        Assert.True(Near(r.Steps, 5.0 / 3.0));
         Assert.Equal(2, r.Impact);
     }
 
@@ -358,7 +360,7 @@ public class MicroGridTests
         Physics.ResolveSlam(ctx, gob, r);
         var payload = (RagdollPayload)gob.Anim["ragdoll"];
         Assert.True(Near(payload.FromX, 3));            // непрерывный полёт в метрах
-        Assert.True(Near(payload.ToX, 5 + 1.0 / 3.0));
+        Assert.True(Near(payload.ToX, 5 + 2.0 / 3.0));
         Assert.Equal(1, payload.Remaining);              // тюнинг прежний
         Assert.Equal(1, payload.DirX);
     }
@@ -392,7 +394,7 @@ public class MicroGridTests
         var hero = game.Hero;
         // Сдвиг героя на микро-узел внутри своей клетки (уровень 2).
         hero.MoveToMicro(hero.X * MICRO + 2, hero.Y * MICRO, game.World, null);
-        int mx0 = hero.Mx, my0 = hero.My;
+        double mx0 = hero.Mx, my0 = hero.My;
         Assert.NotEqual(hero.X * MICRO + 1, hero.Mx); // узел точно не центр
         game.CaptureSnapshot();
         // Обычный ход затирает микро-позицию центром целевой клетки.
@@ -402,6 +404,46 @@ public class MicroGridTests
         Assert.Equal(mx0, hero.Mx); // микро-позиция восстановлена
         Assert.Equal(my0, hero.My);
         Assert.Equal(MicroGrid.CellOfMicro(mx0), hero.X); // якорь синхронен
+    }
+
+    // ---- Уровень 2.1: непрерывная посадка ----
+
+    [Fact]
+    public void ClampMicroInCell_ContinuousLanding()
+    {
+        var c = ClampMicroInCell(5, 5, 5.3, 5.8);
+        Assert.True(Near(c.Mx, 5.3 * 3 + 1) && Near(c.My, 5.8 * 3 + 1)); // точка как есть
+        var center = ClampMicroInCell(5, 5, 5, 5);
+        Assert.True(Near(center.Mx, 16) && Near(center.My, 16));         // центр точный
+        var w = ClampMicroInCell(5, 5, 4.2, 4.7); // за западной/северной границей
+        Assert.True(w.Mx > 16 && w.Mx < 16.01 && CellOfMicro(w.Mx) == 5 && CellOfMicro(w.My) == 5);
+        var e = ClampMicroInCell(5, 5, 6.5, 6.5); // глубоко за СВ границей
+        Assert.True(e.Mx > 18.99 && e.Mx < 19 && CellOfMicro(e.Mx) == 5 && CellOfMicro(e.My) == 5);
+    }
+
+    [Fact]
+    public void DoMove_LandsAtExactClickPoint_NotAtNode()
+    {
+        var world = new World(STARTER_MAP);
+        var hero = world.AddActor(ActorFactory.CreateHero("mage", 10, 12));
+        var combat = new Combat(world, new NoopUi());
+        combat.DoMove(hero, 9, 12, 9.3, 12.4);
+        Assert.Equal(9, hero.X);
+        Assert.True(Near(hero.Mx, 9.3 * 3 + 1), "посадка в точку клика, не в узел (был бы 29)");
+        Assert.True(Near(hero.My, 12.4 * 3 + 1));
+        Assert.Equal(9, hero.X); Assert.Equal(12, hero.Y); // якорь — клетка клика
+    }
+
+    [Fact]
+    public void Knockback_FreeFlight_FromFractionalStart_LandsExact()
+    {
+        var (_, gob) = MakeKbWorld(4, 7);
+        gob.MoveToMicro(14.2, 7 * 3 + 1, gob.World, null); // дробный старт (board 4.4)
+        var r = gob.KnockbackResult(1, 0, 1);
+        Assert.Null(r.BlockedBy);
+        Assert.True(Near(r.To.X, (14.2 + 3 - 1) / 3.0), "свободный полёт — ровно на дистанцию");
+        Assert.Equal(5, gob.X); // якорь следующей клетки
+        Assert.True(Near(gob.Mx, 14.2 + 3));
     }
 }
 

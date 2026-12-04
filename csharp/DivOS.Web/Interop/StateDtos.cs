@@ -22,8 +22,8 @@ public class ActorDto
     public string Name { get; set; }
     public int X { get; set; }
     public int Y { get; set; }
-    public int Mx { get; set; } // микро-позиция (уровень 2): Mx = 3*X + ix
-    public int My { get; set; }
+    public double Mx { get; set; } // непрерывная микро-позиция (2.1)
+    public double My { get; set; }
     public double Z { get; set; }
     public int Facing { get; set; }
     public bool IsPlayer { get; set; }

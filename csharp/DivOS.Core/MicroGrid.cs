@@ -1,8 +1,9 @@
 // ============================================================
-// DivOS — микро-сетка 3×3 внутри клетки («невидимая сетка», уровень 2).
-// Позиции актёров получают разрешение в треть клетки:
-// Mx = 3*cell + ix, ix ∈ {0,1,2}. «Метры» = микрошаги (1/3 м).
-// Занятость клеток, поля, поиск пути и ИИ остаются клеточными.
+// DivOS — микро-сетка 3×3 внутри клетки («невидимая сетка», уровень 2+2.1).
+// Решётка 3×3 даёт узлы Mx = 3*cell + ix (ИИ/спавны — в центрах ix=1);
+// с уровня 2.1 позиции актёров НЕПРЕРЫВНЫ: Mx — дробная величина,
+// board = (Mx-1)/MICRO, якорная клетка = floor(board). «Метры» = микрошаги
+// (1/3 м). Занятость клеток, поля, поиск пути и ИИ остаются клеточными.
 // ============================================================
 
 namespace DivOS.Core
@@ -30,10 +31,18 @@ public static class MicroGrid
         return (cellX * MICRO + cx, cellY * MICRO + cy);
     }
 
-    /// <summary>Клетка микро-координаты (floor-деление, как Math.floor в JS).</summary>
+    /// <summary>Клетка микро-координаты — по ДРОБНОЙ ПОЗИЦИИ на поле
+    /// (визуально-верно, 2.1): клетка = floor((m-1)/MICRO) = floor(board).
+    /// Позиция внутри клетки c (fx ∈ [c, c+1)) всегда даёт якорь c.</summary>
     public static int CellOfMicro(int m)
     {
-        return m >= 0 ? m / MICRO : -((-m + MICRO - 1) / MICRO);
+        return (int)System.Math.Floor((m - 1) / (double)MICRO);
+    }
+
+    /// <summary>Клетка непрерывной микро-позиции (дробной).</summary>
+    public static int CellOfMicro(double m)
+    {
+        return (int)System.Math.Floor((m - 1) / MICRO);
     }
 
     /// <summary>Индекс внутри клетки (0..2).</summary>
@@ -45,6 +54,27 @@ public static class MicroGrid
 
     /// <summary>Микро-координата → дробная координата поля (в клетках, м): ix=1 — центр.</summary>
     public static double MicroToBoard(int m) { return (m - 1) / (double)MICRO; }
+
+    /// <summary>Непрерывная микро-позиция → дробная координата поля.</summary>
+    public static double MicroToBoard(double m) { return (m - 1) / MICRO; }
+
+    /// <summary>
+    /// Дробная точка поля → НЕПРЕРЫВНАЯ микро-позиция внутри клетки (2.1):
+    /// герой встаёт ровно в точку клика, а не в узел 3×3. Точка внутри
+    /// [c, c+1) — как есть (центр остаётся точным); за границей — чуть
+    /// внутрь клетки, чтобы якорь floor(fx) был ровно (cellX/cellY).
+    /// </summary>
+    public static (double Mx, double My) ClampMicroInCell(int cellX, int cellY, double fx, double fy)
+    {
+        const double EPS = 1e-3;
+        double Cl(double v, int c)
+        {
+            if (v < c) return c + EPS;
+            if (v > c + 1 - EPS) return c + 1 - EPS;
+            return v;
+        }
+        return (Cl(fx, cellX) * MICRO + 1.0, Cl(fy, cellY) * MICRO + 1.0);
+    }
 
     /// <summary>Дробная точка поля → микро-узел внутри клетки (cellX, cellY).
     /// Округление как в JS Math.round (половина — вверх), чтобы ядра не расходились.</summary>

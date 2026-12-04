@@ -217,7 +217,7 @@ console.log('6b) Слэм при отбрасывании');
   // Уровень 2 (микро-сетка): полёт микрошагами — в стену не входит, но
   // прижимается к границе своей клетки (⅓ м из центра).
   check('knockback в стену: прижат к границе, не вошёл в стену',
-    intoWall.moved === true && Math.abs(intoWall.steps - 1 / 3) < 1e-9 && intoWall.stepsMicro === 1);
+    intoWall.moved === true && Math.abs(intoWall.steps - 2 / 3) < 1e-9 && intoWall.stepsMicro === 2);
   check('knockback в стену: якорная клетка не сменилась', a2.x === 6 && a2.y === 7);
   check('knockback в стену: blockedBy=wall', intoWall.blockedBy === 'wall');
   check('knockback в стену: requested=2', intoWall.requested === 2);
@@ -502,15 +502,15 @@ console.log('6c) Ragdoll');
       // и в ragdoll-rest: стык физики и обычной синхронизации без рывка.
       const off = view._actorVisualOffset(goblin);
       const from = view.cellPos(3, 5, 0.05).add(off);
-      // to — дробная точка: (3,5)→стена (6,5) = прижат к 5⅓ (клетка 5, ix=2).
-      const to = view.cellPos(5 + 1 / 3, 5, 0.05).add(off);
+      // to — дробная точка: (3,5)→стена (6,5) = прижат к 5⅔ (⅓ м от стены).
+      const to = view.cellPos(5 + 2 / 3, 5, 0.05).add(off);
       check('view+ragdoll: до толчка группа в клетке from', group.position.distanceTo(from) < 0.02);
 
       // Толчок (3,5)→(5,5) на 3 клетки, удар о стену (6,5) → слэм → ragdoll-пайлоад
       const kr = goblin.knockback(1, 0, 3);
       resolveSlam({ world: kbWorld, log: () => {} }, goblin, kr);
       check('view+ragdoll: пайлоад from→to: центр (3,5) → прижат к 5⅓',
-        goblin.anim.ragdoll?.from?.x === 3 && Math.abs(goblin.anim.ragdoll?.to?.x - (5 + 1 / 3)) < 1e-6);
+        goblin.anim.ragdoll?.from?.x === 3 && Math.abs(goblin.anim.ragdoll?.to?.x - (5 + 2 / 3)) < 1e-6);
 
       frame(); // первый кадр слэма: интерполяция шага только началась
       check('view+ragdoll: ragdoll подхватил актёра', Ragdoll.activeFor(goblin));

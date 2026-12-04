@@ -173,8 +173,9 @@ export class Actor {
   // Перемещение на микро-узел (mtx, mty): якорная клетка = клетка узла.
   // path — клетки маршрута (для анимации); последняя точка пути — сам узел.
   moveToMicro(mtx, mty, world, path) {
-    const x = Math.floor(mtx / MICRO);
-    const y = Math.floor(mty / MICRO);
+    // Якорная клетка — по дробной позиции на поле (визуально-верно, 2.1).
+    const x = Math.floor((mtx - 1) / MICRO);
+    const y = Math.floor((mty - 1) / MICRO);
     const toZ = world ? footLift(world.get(x, y)) : (this.z || 0);
     if (mtx !== this.mx || mty !== this.my) {
       const route = path && path.length >= 2 ? path : [{ x: this.x, y: this.y }, { x, y }];
@@ -253,7 +254,7 @@ export class Actor {
     const world = this.world;
     // Защита от рассинхрона x/y ↔ mx/my (прямые присваивания x/y вне moveTo):
     // стартуем полёт из центра фактической клетки.
-    if (Math.floor(this.mx / MICRO) !== this.x || Math.floor(this.my / MICRO) !== this.y) {
+    if (Math.floor((this.mx - 1) / MICRO) !== this.x || Math.floor((this.my - 1) / MICRO) !== this.y) {
       this.mx = this.x * MICRO + 1;
       this.my = this.y * MICRO + 1;
     }
@@ -266,10 +267,15 @@ export class Actor {
     let blockedBy = null;
     let obstacle = null;
     const microSteps = Math.max(0, Math.round(steps * MICRO));
+    // Непрерывная посадка (уровень 2.1): если полёт не заблокирован,
+    // актёр летит ровно на запрошенную дистанцию (дробная позиция),
+    // а не на ближайший узел сетки.
+    const targetMx = fmx + dx * steps * MICRO;
+    const targetMy = fmy + dy * steps * MICRO;
     for (let i = 0; i < microSteps; i++) {
       const nx = mx + dx, ny = my + dy;
-      const cx = Math.floor(nx / MICRO), cy = Math.floor(ny / MICRO);
-      const crossing = cx !== Math.floor(mx / MICRO) || cy !== Math.floor(my / MICRO);
+      const cx = Math.floor((nx - 1) / MICRO), cy = Math.floor((ny - 1) / MICRO);
+      const crossing = cx !== Math.floor((mx - 1) / MICRO) || cy !== Math.floor((my - 1) / MICRO);
       if (crossing) {
         // Переход в новую клетку — проверяем стену и занятость по якорям.
         if (!world.canWalk(cx, cy)) {
@@ -287,6 +293,7 @@ export class Actor {
       }
       mx = nx; my = ny; traveledMicro += 1;
     }
+    if (traveledMicro === microSteps && microSteps > 0) { mx = targetMx; my = targetMy; }
     const moved = traveledMicro > 0;
     if (moved) this.moveToMicro(mx, my, world, null);
     // Импульс в клеточных единицах (старый тюнинг слэма/стана не меняется).
