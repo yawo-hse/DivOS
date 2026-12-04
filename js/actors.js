@@ -69,6 +69,9 @@ export class Actor {
     return Math.max(1, Math.round(this.moveSpeed * slow));
   }
 
+  // Точка стояния на поле (дробная, микро-сетка) — центр круга зоны хода.
+  get standPoint() { return { x: microToBoard(this.mx), y: microToBoard(this.my) }; }
+
   get vulnerable() {
     // Легкие существа хуже переносят лед и землю
     return {};

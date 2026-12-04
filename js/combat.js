@@ -102,8 +102,16 @@ export class Combat {
     if (target && !actor.isFriendlyTo(target) && this.dist(actor, target) <= actor.reach) { this.doAttack(actor, target); return; }
     const hop = this.dist(actor, { x, y });
     if (hop >= 1 && hop <= JUMP_REACH && this.world.canEnter(x, y, 'jump')) { this.doJump(actor, x, y); return; }
-    const inRange = this.world.reachable(actor.x, actor.y, actor.movePerAp).some((t) => t.x === x && t.y === y);
-    if (inRange || (x === actor.x && y === actor.y)) this.doMove(actor, x, y, fx, fy);
+    if (x === actor.x && y === actor.y) { this.doMove(actor, x, y, fx, fy); return; }
+    // Зона хода (2.2): правило = то, что нарисовано. Круг — евклид от точки
+    // стояния до точки клика; контур — клетка в метрах пути (Дейкстра).
+    const sp = actor.standPoint || { x: actor.x, y: actor.y };
+    const zone = this.world.moveZone(actor.x, actor.y, actor.movePerAp, sp.x, sp.y);
+    const inZone = zone.type === 'circle'
+      ? Math.hypot((fx ?? x) - zone.cx, (fy ?? y) - zone.cy) <= zone.r + 1e-6
+      : zone.res.dist.has(`${x},${y}`);
+    if (inZone) this.doMove(actor, x, y, fx, fy);
+    else this.ui?.toast('Слишком далеко');
   }
 
   doAttack(actor, target) {
@@ -144,8 +152,12 @@ export class Combat {
       return;
     }
     const path = this.world.findPath(actor.x, actor.y, x, y);
-    const steps = path ? path.length - 1 : 0;
-    if (!path || steps < 1 || steps > actor.movePerAp) { this.ui?.toast('Нет пути'); return; }
+    if (!path || path.length < 2) { this.ui?.toast('Нет пути'); return; }
+    // Метры пути (2.2): сумма длин сегментов ≤ бюджет + запас 0.75 м на
+    // посадку в дробную точку у края клетки.
+    let pathM = 0;
+    for (let i = 1; i < path.length; i++) pathM += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+    if (pathM > actor.movePerAp + 0.75) { this.ui?.toast('Слишком далеко'); return; }
     actor.moveToMicro(node.mx, node.my, this.world, path);
     this.spendAp(actor, 1);
     this.addLog(`${actor.name} перемещается`, 'move');

@@ -1863,41 +1863,14 @@ export class BoardView {
     this._moveHlKey = '';
   }
 
-  /** Скруглённый контур одной клетки зоны хода. Сосед внутри зоны — общий
-   *  прямой край ТОЧНО на ±0.5 (клетки стыкуются без швов и перекрытий —
-   *  зона сливается в единое пятно). Скругляются только внешние углы. */
-  _roundedTileShape(L, R, U, D) {
-    const shape = new THREE.Shape();
-    const xW = -0.5;
-    const xE = 0.5;
-    const yS = -0.5;
-    const yN = 0.5;
-    const r = 0.34;
-    const rSW = (!L && !D) ? r : 0;
-    const rNW = (!L && !U) ? r : 0;
-    const rNE = (!R && !U) ? r : 0;
-    const rSE = (!R && !D) ? r : 0;
-    shape.moveTo(xW, yS + rSW);
-    shape.lineTo(xW, yN - rNW);
-    if (rNW) shape.quadraticCurveTo(xW, yN, xW + rNW, yN);
-    else shape.lineTo(xW, yN);
-    shape.lineTo(xE - rNE, yN);
-    if (rNE) shape.quadraticCurveTo(xE, yN, xE, yN - rNE);
-    else shape.lineTo(xE, yN);
-    shape.lineTo(xE, yS + rSE);
-    if (rSE) shape.quadraticCurveTo(xE, yS, xE - rSE, yS);
-    else shape.lineTo(xE, yS);
-    shape.lineTo(xW + rSW, yS);
-    if (rSW) shape.quadraticCurveTo(xW, yS, xW, yS + rSW);
-    else shape.lineTo(xW, yS);
-    return shape;
-  }
-
-  _syncMoveHighlight(cells) {
-    const key = cells.map((t) => `${t.x},${t.y}`).sort().join(';');
+  _syncMoveHighlight(zone, hoverKeys) {
+    const key = !zone ? '' : (zone.type === 'circle'
+      ? `c:${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r.toFixed(3)}`
+      : `k:${[...zone.res.dist.keys()].sort().join(';')}`);
+    this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
     if (key === this._moveHlKey) return;
     try {
-      this._rebuildMoveHighlight(cells, key);
+      this._rebuildMoveHighlight(zone, key);
     } catch (err) {
       // Перестройка зоны не должна ломать кадровый цикл: без зоны игра жива.
       console.error('moveHighlight rebuild failed:', err);
@@ -1906,87 +1879,59 @@ export class BoardView {
     }
   }
 
-  _rebuildMoveHighlight(cells, key) {
+  _rebuildMoveHighlight(zone, key) {
     this._clearMoveHighlight();
     this._moveHlKey = key;
-    this._moveHlSet = new Set();
-    if (!cells.length) return;
+    if (!zone) return;
     if (!this._moveHlMat) {
-      this._moveHlMat = new THREE.MeshLambertMaterial({
-        color: 0x5dff9a,
+      this._moveHlMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
         transparent: true,
-        opacity: 0.5,
+        opacity: 0.9,
         depthWrite: false,
       });
-      // «Дырки» под персонажами вырезаются в шейдере (discard вокруг точки в
-      // мировых координатах): центр дырки = позиция группы модели, обновляется
-      // КАЖДЫЙ КАДР (_updateHoleUniforms) — пока персонаж идёт, дырка едет
-      // вместе с ним по зелёной зоне. Геометрия зоны остаётся одним бесшовным
-      // мешем, без запечённых вырезов.
-      this._moveHlMat.onBeforeCompile = (shader) => {
-        shader.uniforms.uHoles = { value: Array.from({ length: 12 }, () => new THREE.Vector3(9999, 0, 9999)) };
-        shader.uniforms.uHoleCount = { value: 0 };
-        shader.vertexShader = 'varying vec3 vWorldPos;\n' + shader.vertexShader.replace(
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\n\tvWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
-        );
-        shader.fragmentShader = 'varying vec3 vWorldPos;\nuniform vec3 uHoles[12];\nuniform int uHoleCount;\n' + shader.fragmentShader.replace(
-          'void main() {',
-          'void main() {\n\tfor (int i = 0; i < 12; i++) {\n\t\tif (i >= uHoleCount) break;\n\t\tif (distance(vWorldPos.xz, uHoles[i].xz) < 0.3) discard;',
-        );
-        this._moveHlShader = shader;
-      };
     }
-    const set = new Set(key.split(';'));
-    this._moveHlSet = set; // для проверки «курсор внутри зоны хода»
-    const geos = [];
-    for (const t of cells) {
-      const shape = this._roundedTileShape(
-        set.has(`${t.x - 1},${t.y}`),
-        set.has(`${t.x + 1},${t.y}`),
-        set.has(`${t.x},${t.y - 1}`),
-        set.has(`${t.x},${t.y + 1}`),
-      );
-      const geo = new THREE.ShapeGeometry(shape, 8);
+    let geo = null;
+    if (zone.type === 'circle') {
+      // Большая белая окружность (открытая площадка): тонкое кольцо 7 см,
+      // радиус = бюджет метров + 0.5 (до внешних граней клеток зоны).
+      const shape = new THREE.Shape();
+      shape.absarc(0, 0, zone.r + 0.035, 0, Math.PI * 2, false);
+      const hole = new THREE.Path();
+      hole.absarc(0, 0, zone.r - 0.035, 0, Math.PI * 2, true);
+      shape.holes.push(hole);
+      geo = new THREE.ShapeGeometry(shape, 64);
       geo.rotateX(-Math.PI / 2);
-      const top = tileHeight(this.world.get(t.x, t.y));
-      const p = this.cellPos(t.x, t.y, top + 0.12);
+      const hc = this.world.get(Math.round(zone.cx), Math.round(zone.cy));
+      const p = this.cellPos(zone.cx, zone.cy, tileHeight(hc) + 0.12);
       geo.translate(p.x, p.y, p.z);
-      geos.push(geo);
-    }
-    // Панели под занятые клетки (враги, сам герой): их нет в зоне, но без
-    // панели угловые вырезы соседних клеток складываются в квадратную дыру.
-    // Панель — полный контур клетки (стык с зоной точно по граням). Сама
-    // «дырка» под персонажем рисуется шейдером (_updateHoleUniforms) и движется
-    // вместе с моделью — в геометрии никаких вырезов.
-    const panelsDone = new Set();
-    for (const t of cells) {
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const bx = t.x + dx, by = t.y + dy;
-        const bk = `${bx},${by}`;
-        if (set.has(bk) || panelsDone.has(bk)) continue;
-        if (!this.world.get(bx, by)) continue;
-        if (!this.world.actorAt(bx, by)) continue;
-        panelsDone.add(bk);
-        const inZone = (x, y) => set.has(`${x},${y}`);
-        const shape = this._roundedTileShape(
-          inZone(bx - 1, by), inZone(bx + 1, by), inZone(bx, by - 1), inZone(bx, by + 1),
-        );
-        const geo = new THREE.ShapeGeometry(shape, 8);
-        geo.rotateX(-Math.PI / 2);
-        const top = tileHeight(this.world.get(bx, by));
-        const p = this.cellPos(bx, by, top + 0.12);
-        geo.translate(p.x, p.y, p.z);
-        geos.push(geo);
+    } else {
+      // Сложный контур: лента по границам зоны (ребро «клетка зоны — сосед
+      // вне зоны»: стены, пустота, враги, не хватило метров) — сама огибает
+      // препятствия. Каждый сегмент — плоская лента 1.04 × 0.09 м.
+      const set = zone.res.dist;
+      const geos = [];
+      for (const k of set.keys()) {
+        const [x, y] = k.split(',').map(Number);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (set.has(`${x + dx},${y + dy}`)) continue;
+          const a = this.world.get(x, y), b = this.world.get(x + dx, y + dy);
+          const top = Math.max(tileHeight(a), b ? tileHeight(b) : 0) + 0.12;
+          const g = new THREE.PlaneGeometry(1.04, 0.09);
+          g.rotateX(-Math.PI / 2);
+          if (dx !== 0) g.rotateY(Math.PI / 2);
+          const p = this.cellPos(x + dx * 0.5, y + dy * 0.5, top);
+          g.translate(p.x, p.y, p.z);
+          geos.push(g);
+        }
       }
+      if (!geos.length) return;
+      geo = geos.length > 1 ? mergeGeometries(geos, false) : geos[0];
+      if (geos.length > 1) for (const g of geos) g.dispose();
     }
-    // Один меш на всю зону: без внутренних швов и двойной прозрачности —
-    // выглядит единой зелёной областью, а не набором квадратов.
-    const merged = geos.length > 1 ? mergeGeometries(geos, false) : geos[0];
-    if (geos.length > 1) for (const g of geos) g.dispose();
-    if (!merged) return;
-    const mesh = new THREE.Mesh(merged, this._moveHlMat);
-    mesh.renderOrder = 5;
+    if (!geo) return;
+    const mesh = new THREE.Mesh(geo, this._moveHlMat);
+    mesh.renderOrder = 6;
     mesh.raycast = () => {};
     this._moveHl.add(mesh);
   }
@@ -2062,7 +2007,7 @@ export class BoardView {
       this._skyMat.color.set(tint);
     }
     this._paintInstances(this._moveInst, [], 0.05, '#5dff9a');
-    this._syncMoveHighlight(state.moveTiles || []);
+    this._syncMoveHighlight(state.moveZone, state.moveHoverKeys);
     this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aimColor || '#ffb347');
 
@@ -2313,23 +2258,6 @@ export class BoardView {
         this._actors.delete(key);
       }
     }
-    // Дырки в зелёной зоне = центры моделей: каждый кадр, движутся с моделью.
-    this._updateHoleUniforms();
-  }
-
-  /** Центры «дырок» зоны = текущие позиции групп моделей (мир = локал доски). */
-  _updateHoleUniforms() {
-    const sh = this._moveHlShader;
-    if (!sh) return;
-    const holes = sh.uniforms.uHoles.value;
-    let n = 0;
-    for (const group of this._actors.values()) {
-      if (n >= holes.length) break;
-      if (group.visible === false) continue;
-      holes[n].set(group.position.x, 0, group.position.z);
-      n++;
-    }
-    sh.uniforms.uHoleCount.value = n;
   }
 
   /** Выбор модели героя: загружает (с кэшированием) и пересоздаёт героя. */

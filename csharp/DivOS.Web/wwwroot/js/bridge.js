@@ -80,6 +80,9 @@ class ShadowActor {
   }
 
   // Порт Actor.renderPos из js/actors.js: интерполяция по пути.
+  // Точка стояния на поле (дробная) — центр круга зоны хода (2.2).
+  get standPoint() { return { x: microToBoard(this.mx), y: microToBoard(this.my) }; }
+
   renderPos() {
     const rest = { x: microToBoard(this.mx), y: microToBoard(this.my), z: this.z || 0 };
     const path = this._movePath;
@@ -201,6 +204,51 @@ class ShadowWorld {
       }
     }
     return out;
+  }
+
+  // Зона хода в метрах пути (2.2): Дейкстра, вес ребра = евклид между
+  // центрами; враги/стены/занятые клетки обходятся (walkableNeighbors).
+  reachableMeters(sx, sy, maxMeters) {
+    const dist = new Map();
+    if (!this.get(sx, sy) || !(maxMeters > 0)) return { dist, cells: [] };
+    dist.set(`${sx},${sy}`, 0);
+    const queue = [{ x: sx, y: sy, d: 0 }];
+    while (queue.length) {
+      let bi = 0;
+      for (let i = 1; i < queue.length; i++) if (queue[i].d < queue[bi].d) bi = i;
+      const cur = queue.splice(bi, 1)[0];
+      if (cur.d > (dist.get(`${cur.x},${cur.y}`) ?? Infinity) + 1e-9) continue;
+      for (const n of this.walkableNeighbors(cur.x, cur.y)) {
+        if (this.actorAt(n.x, n.y)) continue;
+        const nd = cur.d + Math.hypot(n.x - cur.x, n.y - cur.y);
+        if (nd > maxMeters + 1e-9) continue;
+        const nk = `${n.x},${n.y}`;
+        if (nd < (dist.get(nk) ?? Infinity) - 1e-9) { dist.set(nk, nd); queue.push({ x: n.x, y: n.y, d: nd }); }
+      }
+    }
+    const cells = [];
+    for (const [k, d] of dist) { const [x, y] = k.split(',').map(Number); cells.push({ x, y, d }); }
+    return { dist, cells };
+  }
+
+  // Круг (открытая площадка; правило = евклид от точки стояния) или контур
+  // по клеткам (правило = метры пути). r = budget + 0.5 — до граней клеток.
+  moveZone(sx, sy, budget, sfx = sx, sfy = sy) {
+    const res = this.reachableMeters(sx, sy, budget);
+    let circle = true;
+    const rad = Math.ceil(budget + 1);
+    outer:
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        if (Math.hypot(dx, dy) > budget + 1e-9) continue;
+        if (dx === 0 && dy === 0) continue;
+        const x = sx + dx, y = sy + dy;
+        const t = this.get(x, y);
+        if (!t || !this.canEnter(x, y, 'walk') || this.actorAt(x, y) || !res.dist.has(`${x},${y}`)) { circle = false; break outer; }
+      }
+    }
+    if (circle) return { type: 'circle', cx: sfx, cy: sfy, r: budget + 0.5, res };
+    return { type: 'cells', cx: sfx, cy: sfy, r: 0, res };
   }
 }
 

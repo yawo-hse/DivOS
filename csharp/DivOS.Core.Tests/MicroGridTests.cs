@@ -448,6 +448,37 @@ public class MicroGridTests
         Assert.Equal(5, gob.X); // якорь следующей клетки
         Assert.True(Near(gob.Mx, 14.2 + 3));
     }
+    [Fact]
+    public void ReachableMeters_MetricsEnemyDetour_AndZoneShape()
+    {
+        var open = new[] { "11111111111111", "1............1", "1............1", "1............1", "1............1", "1............1", "1............1", "1............1", "1............1", "1............1", "1............1", "1............1", "1............1", "11111111111111" };
+        var world = new World(open);
+        var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+        hero.World = world;
+        var d = world.ReachableMeters(7, 7, 4);
+        Assert.True(Near(d[(11, 7)], 4), $"прямо 4 м: {d[(11, 7)]}");
+        Assert.True(Near(d[(10, 9)], 2 * Math.Sqrt(2) + 1), $"диаг+орт: {d[(10, 9)]}");
+        Assert.False(d.ContainsKey((11, 8)), "√17 ≈ 4.12 > 4");
+        var z1 = world.MoveZone(7, 7, 4, 7, 7);
+        Assert.Equal("circle", z1.Type);
+        Assert.True(Near(z1.R, 4.5), $"R = {z1.R}");
+        var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 8, 7));
+        foe.World = world;
+        var d2 = world.ReachableMeters(7, 7, 4);
+        Assert.True(Near(d2[(9, 7)], 4), $"обход: {d2[(9, 7)]}"); // диагонали через угол врага режутся
+        Assert.False(d2.ContainsKey((10, 7)), "обход 5 > 4");
+        Assert.Equal("cells", world.MoveZone(7, 7, 4, 7, 7).Type);
+        // Валидация клика = визуал (круг): вне — отказ, внутри — ход
+        var world2 = new World(open);
+        var hero2 = world2.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+        hero2.World = world2;
+        var combat2 = new Combat(world2, new NoopUi());
+        hero2.Ap = 3;
+        combat2.ClickMoveOrAttack(hero2, 12, 7, 12, 7); // 5 м > R=4.5
+        Assert.Equal(7, hero2.X); Assert.Equal(7, hero2.Y); Assert.Equal(3, hero2.Ap);
+        combat2.ClickMoveOrAttack(hero2, 10, 7, 10, 7); // 3 м ≤ 4.5
+        Assert.Equal(10, hero2.X); Assert.Equal(7, hero2.Y); Assert.Equal(2, hero2.Ap);
+    }
 }
 
 }
