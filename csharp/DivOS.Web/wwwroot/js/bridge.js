@@ -8,7 +8,7 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js';
+import { UI } from '../js/ui.js?v=m107';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
@@ -314,6 +314,7 @@ export function init(containerId, dotnetRef) {
         <span id="weatherBadge" class="dweather" title=""></span>
         <div class="dgame-btns">
           <button id="btnGod" class="dbtn sm" title="Бог-режим (G)">Бог</button>
+          <button id="btnDebug" class="dbtn sm" title="Отладка ragdoll (F8)">Отладка</button>
           <button id="btnModel" class="dbtn sm" title="Модель героя (M)">🗡</button>
           <button id="btnFull" class="dbtn sm" title="Полный экран (F)">⛶</button>
           <button id="btnSettings" class="dbtn sm" title="Настройки">⚙</button>
@@ -402,6 +403,7 @@ export function init(containerId, dotnetRef) {
 
   // ---- Кнопки шапки (порт JS main.js bindPanel) ----
   host.querySelector('#btnGod').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleGodMode'));
+  host.querySelector('#btnDebug').addEventListener('click', () => ui.view?.setDebug?.(!ui.view._debug));
   host.querySelector('#btnModel').addEventListener('click', () => showModelSelect());
   host.querySelector('#btnFull').addEventListener('click', () => toggleFullscreen());
   host.querySelector('#btnSettings').addEventListener('click', () => dotnet.invokeMethodAsync('ShowSettingsInGame'));

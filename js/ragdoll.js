@@ -26,6 +26,10 @@
 import * as THREE from './vendor/three.module.js';
 import * as CANNON from './vendor/cannon-es.js';
 
+// Виден в HUD. Меняется вместе с правкой ragdoll: если в игре старая строка,
+// браузер держит закэшированный js/ragdoll.js.
+export const RAGDOLL_BUILD = 'm107';
+
 const PHYSICS_BASE_S = 0.55;
 const PHYSICS_PER_REMAINING_S = 0.12;
 const BLEND_S = 0.45;        // возврат позы к idle после слэма
@@ -218,10 +222,13 @@ function makeBodyAtBone(model, bone, thickness) {
 
 // Классификатор костей трёх скелетов проекта:
 //   oga-knight: pelvis / spine_1 / skull / upper_arm_l … / thigh_l …
-//   kaykit:     hips / spine / head / upperarm.l … / upperleg.l …
+//   kaykit:     hips / spine / head / upperarml … / upperlegl … (буква стороны без разделителя)
 //   vuena:      mixamorig:Hips / Spine / Head / LeftArm … / LeftUpLeg …
 function classifyBone(name) {
-  const n = name.toLowerCase().replace(/^mixamorig:/, '').replace(/[_.:]/g, ' ').trim();
+  let n = name.toLowerCase().replace(/^mixamorig:/, '').replace(/[_.:]/g, ' ').trim();
+  // upperarml / upperlegl: сторона приклеена к концу. Не трогаем skull/ball —
+  // режем только известные окончания костей.
+  n = n.replace(/(arm|leg|hand|foot|wrist|toe|shoulder|eye)([lr])$/, '$1 $2');
   if (/^(hips|pelvis)$/.test(n)) return 'hips';
   if (/^(spine|spine 1|spine 2|chest)$/.test(n)) return 'spine';
   if (/^(head|skull)$/.test(n)) return 'head';
@@ -370,6 +377,8 @@ export function slamAnimDurationMs(remaining = 1) {
 }
 
 export const Ragdoll = {
+  build: RAGDOLL_BUILD,
+
   init({ cellPos, obstacleHeightAt, tileM = 1 }) {
     state.cellPos = cellPos;
     state.obstacleHeightAt = obstacleHeightAt || (() => 1.4);
@@ -600,6 +609,25 @@ function syncFromPhysics(st) {
   }
   group.updateMatrixWorld(true);
   syncPairs(st);
+  keepAboveFloor(st);
+}
+
+// Кувырок вокруг ног (tumble) заносит меш под пол. Поднимаем группу
+// не больше чем на LIFT_CAP за кадр и на ту же величину — тела, иначе
+// следующий кадр снова ставит группу по физике и модель дёргается.
+const LIFT_CAP = 0.12;
+const _floorBox = new THREE.Box3();
+
+function keepAboveFloor(st) {
+  const floorY = st.follow.restGroupPos.y;
+  st.group.updateMatrixWorld(true);
+  _floorBox.setFromObject(st.group, true);
+  if (_floorBox.isEmpty()) return;
+  const sink = floorY - _floorBox.min.y;
+  if (sink <= 0.005) return;
+  const lift = Math.min(sink, LIFT_CAP);
+  st.group.position.y += lift;
+  for (const p of st.pairs) p.body.position.y += lift;
 }
 
 // Общая плоскость пола стоит на высоте ступней. Таз и торс иначе падают

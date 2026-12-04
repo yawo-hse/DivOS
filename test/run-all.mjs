@@ -12,6 +12,7 @@ const tests = [
   'test/smoke.mjs',
   'test/audio_master.test.mjs',
   'test/mechanics.test.mjs',
+  'test/ragdoll_floor.test.mjs',
   'test/hero_model.test.mjs',
   'test/enemy_models.test.mjs',
   'test/neural_net.test.mjs',
@@ -28,7 +29,7 @@ for (const t of tests) {
   }
   console.log(`▶ ${t}`);
   try {
-    const out = execFileSync('node', [t], { stdio: 'pipe', encoding: 'utf8' });
+    const out = execFileSync('node', ['--import', './test/strip-query.mjs', t], { stdio: 'pipe', encoding: 'utf8' });
     process.stdout.write(out);
   } catch (e) {
     failed++;
