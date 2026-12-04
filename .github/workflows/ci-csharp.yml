@@ -67,7 +67,8 @@ jobs:
       - name: Errors to annotations
         if: failure()
         run: |
-          grep -nE "error|Failed|Expected|Actual" /tmp/build.log /tmp/test.log | sed 's/^/::error::/' | head -40 || true
+          grep -nE "error CS|Failed [A-Z]|Expected|Actual|Message:" /tmp/build.log /tmp/test.log | sed 's/^/::error::/' | head -20 || true
+          sed -n '60,105p' /tmp/test.log | sed 's/^/::error::T:/' || true
 
       # Тот же publish, что и в deploy-pages.yml: ловит поломку WASM на PR,
       # не выкладывая сайт. Сжатые .br/.gz запрещены — Pages их не отдаёт.
