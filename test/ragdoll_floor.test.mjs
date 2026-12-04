@@ -126,7 +126,7 @@ async function throwModel(id, template, heightM) {
   Ragdoll.clearAll();
 }
 
-check('штамп сборки в ragdoll.js', Ragdoll.build === 'm108');
+check('штамп сборки в ragdoll.js', Ragdoll.build === 'm109');
 
 await throwModel('oga-knight', 'goblin', 1.35);
 await throwModel('kaykit', 'brute', 1.95);
