@@ -3,6 +3,7 @@
 // Rest/UsePotion (MaybeEndPlayerTurn), логирование проглоченных
 // исключений в Combat. Дополняют CoreLoopTests.
 // =============================================================
+using System.Text.RegularExpressions;
 using DivOS.Core;
 using static DivOS.Core.Config;
 
@@ -88,5 +89,27 @@ public class RefactorTests
         Assert.Equal(0, game.Combat.Turn);
         Assert.Equal(2, game.Hero.Ap);
         Assert.True(game.CanPlayerAct);
+    }
+
+    // nav-refactor шаг 3: inline (Mx - 1) — только в MicroGrid.cs
+    [Fact]
+    public void NavRefactor_NoInline_MxMinusOne_OutsideMicroGrid()
+    {
+        var testDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+        var dirs = new[] { Path.Combine(testDir, "DivOS.Core"), Path.Combine(testDir, "DivOS.Web") };
+        var pattern = new Regex(@"\(\s*\w+\.Mx\s*-\s*1\s*\)|\(\s*\w+\.My\s*-\s*1\s*\)|\(\s*Mx\s*-\s*1\s*\)|\(\s*My\s*-\s*1\s*\)");
+        var violations = new List<string>();
+        foreach (var dir in dirs)
+        {
+            if (!Directory.Exists(dir)) continue;
+            foreach (var file in Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories))
+            {
+                if (file.EndsWith("MicroGrid.cs", StringComparison.Ordinal)) continue;
+                var text = File.ReadAllText(file);
+                foreach (Match m in pattern.Matches(text))
+                    violations.Add($"{Path.GetRelativePath(testDir, file)}:{m.Value}");
+            }
+        }
+        Assert.Empty(violations);
     }
 }

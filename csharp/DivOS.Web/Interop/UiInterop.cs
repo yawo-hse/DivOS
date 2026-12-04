@@ -89,7 +89,8 @@ public sealed class UiInterop : IUi
             game.Hero.EnsureMicroAnchor();
             // withLoops: false — растр контура в Core больше не считается:
             // клиент строит контур из тех же дисков+дырок (js/zoneOutline.js).
-            var zone = world.MoveZoneMicro((game.Hero.Mx - 1) / 3.0, (game.Hero.My - 1) / 3.0, game.Hero.MovePerAp, game.Hero, withLoops: false);
+            var (hbx, hby) = game.Hero.StandingBoard();
+            var zone = world.MoveZoneMicro(hbx, hby, game.Hero.MovePerAp, game.Hero, withLoops: false);
             state.MoveZoneType = zone.Type;
             state.MoveZoneCx = zone.Cx;
             state.MoveZoneCy = zone.Cy;

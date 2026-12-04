@@ -277,9 +277,10 @@ namespace DivOS.Core.Tests
             var z1 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             hero.MoveToMicro(8 * MicroGrid.MICRO + 1, 7 * MicroGrid.MICRO + 1, world, null);
             Assert.True(world.NavVersion > 1, "движение бампает версию навигации");
-            var z2 = world.MoveZoneMicro((hero.Mx - 1) / 3.0, (hero.My - 1) / 3.0, 4.0, hero);
+            var (nx, ny) = hero.StandingBoard();
+            var z2 = world.MoveZoneMicro(nx, ny, 4.0, hero);
             Assert.NotSame(z1, z2);
-            Assert.True(Near(z2.Cx, (hero.Mx - 1) / 3.0), "новая зона от новой точки стояния");
+            Assert.True(Near(z2.Cx, nx), "новая зона от новой точки стояния");
         }
 
         [Fact]

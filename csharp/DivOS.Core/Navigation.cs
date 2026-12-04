@@ -203,7 +203,7 @@ namespace DivOS.Core
                         {
                             if (!NodeOpen(world, cur.Mx + dmx, cur.My, self) || !NodeOpen(world, cur.Mx, cur.My + dmy, self)) continue;
                         }
-                        double nd = cur.D + (dmx != 0 && dmy != 0 ? Math.Sqrt(2) : 1) / 3.0;
+                        double nd = cur.D + MicroGrid.EdgeMeters(dmx != 0 && dmy != 0);
                         if (nd > budget + 1e-9) continue;
                         if (!cost.TryGetValue((nmx, nmy), out var old) || nd < old - 1e-9)
                         {
@@ -297,7 +297,7 @@ namespace DivOS.Core
             z.Type = "poly";
             foreach (var kv in z.Cost)
             {
-                double bx = (kv.Key.Mx - 1) / 3.0, by = (kv.Key.My - 1) / 3.0;
+                double bx = MicroGrid.BoardFromMicro(kv.Key.Mx), by = MicroGrid.BoardFromMicro(kv.Key.My);
                 z.Disks.Add((bx, by, budget - kv.Value + Pad));
             }
             foreach (var j in z.JumpCells) z.Disks.Add((j.X + 0.5, j.Y + 0.5, Pad));

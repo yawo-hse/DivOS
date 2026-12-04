@@ -58,6 +58,18 @@ public static class MicroGrid
     /// <summary>Непрерывная микро-позиция → дробная координата поля.</summary>
     public static double MicroToBoard(double m) { return (m - 1) / MICRO; }
 
+    /// <summary>Синоним MicroToBoard — единая точка конверсии (шаг 3 nav-refactor-plan).</summary>
+    public static double BoardFromMicro(double m) => MicroToBoard(m);
+
+    /// <summary>Якорная клетка для точки поля (fx, fy) в координатах board.</summary>
+    public static (int Cx, int Cy) AnchorCellFromBoard(double fx, double fy)
+    {
+        return ((int)System.Math.Floor(fx), (int)System.Math.Floor(fy));
+    }
+
+    /// <summary>Длина ребра микро-графа в метрах (ортогональ / диагональ).</summary>
+    public static double EdgeMeters(bool diagonal) => (diagonal ? System.Math.Sqrt(2) : 1) * MICRO_STEP_M;
+
     /// <summary>
     /// Дробная точка поля → НЕПРЕРЫВНАЯ микро-позиция внутри клетки (2.1):
     /// герой встаёт ровно в точку клика, а не в узел 3×3. Точка внутри

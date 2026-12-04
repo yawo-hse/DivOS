@@ -409,6 +409,35 @@ public class MicroGridTests
         Assert.Equal(MicroGrid.CellOfMicro(mx0), hero.X); // якорь синхронен
     }
 
+    [Fact]
+    public void AllMicroNodes_BoardRoundTrip_OnOpenMap()
+    {
+        const int w = 14, h = 14;
+        for (int cy = 0; cy < h; cy++)
+        for (int cx = 0; cx < w; cx++)
+        for (int ix = 0; ix < MICRO; ix++)
+        for (int iy = 0; iy < MICRO; iy++)
+        {
+            var n = MicroAt(cx, cy, ix, iy);
+            var back = QuantizeMicroInCell(cx, cy, BoardFromMicro(n.Mx), BoardFromMicro(n.My));
+            Assert.Equal((n.Mx, n.My), back);
+        }
+    }
+
+    [Fact]
+    public void SetBoardPos_LandsAtClickPoint()
+    {
+        var world = new World(new string[] { "....", "....", "....", "...." });
+        var hero = world.AddActor(ActorFactory.CreateHero("warrior", 1, 1));
+        hero.World = world;
+        hero.SetBoardPos(1.35, 1.72, world);
+        Assert.Equal(1, hero.X);
+        Assert.Equal(1, hero.Y);
+        Assert.True(Near(hero.BoardFx, 1.35) && Near(hero.BoardFy, 1.72));
+        hero.EnsureMicroAnchor();
+        Assert.True(Near(hero.Mx, 1.35 * MICRO + 1));
+    }
+
     // ---- Уровень 2.1: непрерывная посадка ----
 
     [Fact]
