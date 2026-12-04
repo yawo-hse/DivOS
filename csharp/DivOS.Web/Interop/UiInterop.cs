@@ -87,18 +87,18 @@ public sealed class UiInterop : IUi
         if (game.CanPlayerAct && game.Hero != null)
         {
             game.Hero.EnsureMicroAnchor();
-            var zone = world.MoveZoneMicro((game.Hero.Mx - 1) / 3.0, (game.Hero.My - 1) / 3.0, game.Hero.MovePerAp, game.Hero);
+            // withLoops: false — растр контура в Core больше не считается:
+            // клиент строит контур из тех же дисков+дырок (js/zoneOutline.js).
+            var zone = world.MoveZoneMicro((game.Hero.Mx - 1) / 3.0, (game.Hero.My - 1) / 3.0, game.Hero.MovePerAp, game.Hero, withLoops: false);
             state.MoveZoneType = zone.Type;
             state.MoveZoneCx = zone.Cx;
             state.MoveZoneCy = zone.Cy;
             state.MoveZoneR = zone.R;
             state.MoveZoneBudget = zone.Budget;
-            foreach (var loop in zone.Loops)
-            {
-                var lp = new List<ZonePointDto>();
-                foreach (var pt in loop) lp.Add(new ZonePointDto { X = pt.X, Y = pt.Y });
-                state.MoveZoneLoops.Add(lp);
-            }
+            state.MoveZoneVersion = world.NavVersion;
+            state.MoveZoneHoleR = Navigation.HoleR;
+            foreach (var d in zone.PrunedDisks()) state.MoveZoneDisks.Add(new ZoneDiskDto { X = d.X, Y = d.Y, R = d.R });
+            foreach (var h in zone.Holes) state.MoveZoneHoles.Add(new ZonePointDto { X = h.X, Y = h.Y });
             var seen = new HashSet<Point>();
             foreach (var kv in zone.Cost)
             {

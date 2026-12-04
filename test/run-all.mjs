@@ -16,6 +16,7 @@ const tests = [
   'test/enemy_models.test.mjs',
   'test/neural_net.test.mjs',
   'test/map_editor.test.mjs',
+  'test/zone_outline.test.mjs',
 ];
 
 let failed = 0;

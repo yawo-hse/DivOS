@@ -13,6 +13,7 @@ import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
+import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
 
 let ui = null;
 let audio = null;
@@ -20,6 +21,11 @@ let dotnet = null;
 let shadowWorld = null;
 let heroShadow = null;
 const shadows = new Map();
+
+// Контур зоны (полилинии) кешируется по версии мира: один и тот же экземпляр
+// массива отдаётся в view3d каждый пуш, пока зона не сменилась — ключ
+// пересборки ленты стабилен, геометрия не перестраивается впустую.
+let _zoneLoopsCache = { key: '', loops: null };
 
 const mirror = {
   spells: {},
@@ -603,18 +609,40 @@ function applyStateInner(s) {
   for (const pushed of propPushes) ui.view?.startPropPush?.(pushed);
   ui.refresh();
 
-  // Зона хода уровня 3.0: контур считается в Core и приходит готовым
-  // полигоном. Ставится ПОСЛЕ ui.refresh() (иначе локальный highlightMove
-  // замороженного JS-пути перезапишет). Правило хода — C# (Combat),
-  // рендер только рисует ленту по этим точкам.
+  // Зона хода уровня 3.0: правило посадки — C# (CanLand по полю дисков минус
+  // дырки + занятость); в снапшот едут те же диски (прореженные, объединение
+  // равно полному) и дырки. Контур строится ЗДЕСЬ из этих же данных
+  // (~10 мс, кеш по версии мира) — правило = визуал по построению, а
+  // C#-растр из живого пути уходит. Ставится ПОСЛЕ ui.refresh() (иначе
+  // локальный highlightMove замороженного JS-пути перезапишет).
   if (s.moveZoneType && !s.selectedSpell) {
     ui._externalZone = true;
-    ui.moveZone = s.moveZoneType === 'circle'
-      ? { type: 'circle', cx: s.moveZoneCx, cy: s.moveZoneCy, r: s.moveZoneR, budget: s.moveZoneBudget,
-          loops: [], jumpKeys: (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`) }
-      : { type: 'poly', budget: s.moveZoneBudget,
-          loops: (s.moveZoneLoops || []).map((lp) => lp.map((p) => [p.x, p.y])),
-          jumpKeys: (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`) };
+    const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
+    if (s.moveZoneType === 'circle') {
+      const circle = { type: 'circle', cx: s.moveZoneCx, cy: s.moveZoneCy, r: s.moveZoneR, budget: s.moveZoneBudget,
+        loops: [], jumpKeys, ruleCore: true };
+      // CanLand-паритет для hover: круг = евклид ≤ R (как PointInZone в C#)
+      circle.contains = (px, py) => zoneAllows(circle, px, py);
+      ui.moveZone = circle;
+    } else {
+      const disks = (s.moveZoneDisks || []).map((d) => ({ x: d.x, y: d.y, r: d.r }));
+      const holes = (s.moveZoneHoles || []).map((h) => ({ x: h.x, y: h.y }));
+      const cacheKey = `${s.moveZoneVersion}:${s.moveZoneCx.toFixed(3)},${s.moveZoneCy.toFixed(3)}:${s.moveZoneBudget}`;
+      if (_zoneLoopsCache.key !== cacheKey || !_zoneLoopsCache.loops) {
+        _zoneLoopsCache = { key: cacheKey, loops: buildZoneOutline(disks, holes, s.moveZoneHoleR) };
+      }
+      const zone = {
+        type: 'poly', budget: s.moveZoneBudget, cx: s.moveZoneCx, cy: s.moveZoneCy,
+        disks, holes, holeR: s.moveZoneHoleR, ruleCore: true,
+        loops: _zoneLoopsCache.loops, jumpKeys,
+        // стабильный ключ для view3d, если контур не построился (пустые диски)
+        res: { dist: new Map(disks.map((d) => [`${d.x},${d.y}`, d.r])) },
+      };
+      // CanLand-паритет для hover: то же поле дисков минус дырки (занятость
+      // и своё-клетку view3d проверяет по state.actors, как Combat).
+      zone.contains = (px, py) => zoneAllows(zone, px, py);
+      ui.moveZone = zone;
+    }
     ui.moveHoverKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
     ui.moveJumpKeys = ui.moveZone.jumpKeys;
   } else {

@@ -116,6 +116,38 @@ namespace DivOS.Core
                 var occ = world.ActorAt(cx, cy);
                 return occ == null || ReferenceEquals(occ, self);
             }
+
+            /// <summary>
+            /// Диски без полностью покрытых другими (объединение РАВНО полному
+            /// набору: удалённый диск ⊆ оставшегося/покрытого — транзитивно).
+            /// Для DTO и клиентского контура (js/zoneOutline.js): срезает payload
+            /// и работу клиентского растра в разы — внутренние диски зоны
+            /// составляют большинство. Правило FieldAllows продолжает считать
+            /// по полному набору; на прореженном объединение то же.
+            /// При равных дисках сохраняется один (первый по индексу) — иначе
+            /// взаимное покрытие удалило бы оба.
+            /// </summary>
+            List<(double X, double Y, double R)> _pruned;
+            public List<(double X, double Y, double R)> PrunedDisks()
+            {
+                if (_pruned != null) return _pruned;
+                var result = new List<(double X, double Y, double R)>();
+                for (int i = 0; i < Disks.Count; i++)
+                {
+                    var di = Disks[i];
+                    bool redundant = false;
+                    for (int j = 0; j < Disks.Count && !redundant; j++)
+                    {
+                        if (j == i) continue;
+                        var dj = Disks[j];
+                        double dist = Math.Sqrt((di.X - dj.X) * (di.X - dj.X) + (di.Y - dj.Y) * (di.Y - dj.Y));
+                        if (dist + dj.R >= di.R - 1e-9 && (dj.R > di.R + 1e-9 || j < i)) redundant = true;
+                    }
+                    if (!redundant) result.Add(di);
+                }
+                _pruned = result;
+                return result;
+            }
         }
 
         /// <summary>Ближайший микро-узел к точке поля.</summary>

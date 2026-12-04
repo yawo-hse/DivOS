@@ -326,6 +326,69 @@ namespace DivOS.Core.Tests
             Assert.True(z2.CanLand(9.98, 6.98, world, hero), "враг умер — клетка свободна");
         }
 
+        // ---- Шаг 2 (вторая половина): hover/контур из дисков, C#-растр из живого пути уходит ----
+
+        [Fact]
+        public void Zone_NoRaster_RuleStillWorks()
+        {
+            var world = new World(Wall14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
+            foe.World = world;
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
+            Assert.False(z.LoopsBuilt);
+            Assert.Empty(z.Loops);
+            // правило (CanLand) полностью работает без растра — на нём висят
+            // валидация клика и hover-паритет клиента
+            Assert.True(z.CanLand(7.5, 7.5, world, hero), "своя клетка");
+            Assert.False(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага");
+            Assert.False(z.CanLand(9.5, 6.5, world, hero), "центр клетки врага");
+            Assert.True(Near(Navigation.HoleR, 0.62), "holeR уходит в DTO клиенту");
+        }
+
+        [Fact]
+        public void PrunedDisks_UnionEqualsFull_AtRuleSamplePoints()
+        {
+            var world = new World(Wall14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
+            foe.World = world;
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
+            var pruned = z.PrunedDisks();
+            Assert.True(pruned.Count > 0 && pruned.Count < z.Disks.Count, $"pruned {pruned.Count} < full {z.Disks.Count}");
+            // выборка — все точки, где правило реально спрашивают: центры узлов
+            // зоны и их окрестности; объединение дисков должно совпадать бит-в-бит
+            var samples = new List<(double X, double Y)>();
+            foreach (var kv in z.Cost)
+            {
+                double bx = MicroGrid.MicroToBoard(kv.Key.Mx), by = MicroGrid.MicroToBoard(kv.Key.My);
+                samples.Add((bx, by));
+                samples.Add((bx + 0.3, by + 0.3));
+                samples.Add((bx - 0.3, by - 0.3));
+            }
+            foreach (var (px, py) in samples)
+            {
+                bool full = Combat.ZoneFieldAllows(z.Disks, px, py);
+                bool cut = Combat.ZoneFieldAllows(pruned, px, py);
+                Assert.True(full == cut, $"({px},{py}): full={full}, pruned={cut}");
+            }
+        }
+
+        [Fact]
+        public void PrunedDisks_EqualDuplicates_KeptOnce()
+        {
+            // взаимное покрытие равных дисков не должно удалить оба
+            var z = new Navigation.MicroZone();
+            z.Disks.Add((0.0, 0.0, 1.0));
+            z.Disks.Add((0.0, 0.0, 1.0));
+            z.Disks.Add((0.5, 0.0, 2.0)); // покрывает оба
+            var pruned = z.PrunedDisks();
+            Assert.Single(pruned);
+            Assert.Equal(2.0, pruned[0].R);
+        }
+
         private static bool Near(double a, double b, double eps = 1e-6) => Math.Abs(a - b) < eps;
     }
 }
