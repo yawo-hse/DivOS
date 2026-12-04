@@ -64,7 +64,11 @@ namespace DivOS.Core
             /// <summary>Контур зоны: замкнутые полилинии в координатах поля (внешний контур + дырки).</summary>
             public List<List<(double X, double Y)>> Loops = new List<List<(double X, double Y)>>();
 
-            /// <summary>Правило = визуал: точка внутри поля дисков (та же область, что ограничена контуром).</summary>
+            /// <summary>Дырки поля (центры): стены, враги, недостижимые клетки рядом.</summary>
+            public List<(double X, double Y)> Holes = new List<(double X, double Y)>();
+
+            /// <summary>Правило = визуал: внутри поля дисков И вне поля дырок
+            /// (те же дырки, по которым построен контур).</summary>
             public bool FieldAllows(double px, double py)
             {
                 double m = double.NegativeInfinity;
@@ -73,7 +77,13 @@ namespace DivOS.Core
                     double v = d.R - Math.Sqrt((px - d.X) * (px - d.X) + (py - d.Y) * (py - d.Y));
                     if (v > m) m = v;
                 }
-                return m > 0;
+                if (m <= 0) return false;
+                foreach (var b in Holes)
+                {
+                    double v = HoleR - Math.Sqrt((px - b.X) * (px - b.X) + (py - b.Y) * (py - b.Y));
+                    if (v > 0) return false;
+                }
+                return true;
             }
 
             /// <summary>Точка в зоне (для circle — евклид; для poly — поле дисков).</summary>
@@ -92,12 +102,15 @@ namespace DivOS.Core
             return (mx, my);
         }
 
-        /// <summary>Узел проходим: клетка-якорь существует, ходьба, и не занята чужим актёром.</summary>
+        /// <summary>Узел проходим: клетка-якорь существует, ходьба (или это СВОЯ
+        /// клетка актёра — climb: герой стоит на стене), и не занята чужим актёром.</summary>
         private static bool NodeOpen(World world, int mx, int my, Actor self)
         {
             int cx = MicroGrid.CellOfMicro(mx), cy = MicroGrid.CellOfMicro(my);
             var t = world.Get(cx, cy);
-            if (t == null || !world.CanEnter(cx, cy, "walk")) return false;
+            if (t == null) return false;
+            bool ownCell = cx == self.X && cy == self.Y;
+            if (!ownCell && !world.CanEnter(cx, cy, "walk")) return false;
             var occ = world.ActorAt(cx, cy);
             if (occ != null && !ReferenceEquals(occ, self)) return false;
             return true;
@@ -147,8 +160,9 @@ namespace DivOS.Core
             return cost;
         }
 
-        /// <summary>Зона хода по метрам пути от точки стояния (с контуром-полигоном).</summary>
-        public static MicroZone BuildZone(World world, Actor self, double sfx, double sfy, double budget)
+        /// <summary>Зона хода по метрам пути от точки стояния.
+        /// withLoops=false — без полигона (быстрая валидация клика).</summary>
+        public static MicroZone BuildZone(World world, Actor self, double sfx, double sfy, double budget, bool withLoops = true)
         {
             var z = new MicroZone { Budget = budget, Cx = sfx, Cy = sfy };
             int w = world.W, h = world.H;
@@ -167,6 +181,11 @@ namespace DivOS.Core
                 }
             }
 
+            // Якорные клетки достижимых узлов + прыжковые — НЕ дырки.
+            var anchors = new HashSet<(int X, int Y)>();
+            foreach (var kv in z.Cost) anchors.Add((MicroGrid.CellOfMicro(kv.Key.Mx), MicroGrid.CellOfMicro(kv.Key.My)));
+            var jumpSet = new HashSet<(int X, int Y)>(z.JumpCells);
+
             // Препятствия: стены/пустота/враги (герой — не дырка: он ходит внутри зоны)
             var holes = new List<(double X, double Y)>();
             int minX = Math.Max(0, (int)Math.Floor(sfx - budget - 1)), maxX = Math.Min(w - 1, (int)Math.Ceiling(sfx + budget + 1));
@@ -179,9 +198,24 @@ namespace DivOS.Core
                     var t = world.Get(bx, by);
                     var occ = world.ActorAt(bx, by);
                     bool blocked = t == null || !world.CanEnter(bx, by, "walk") || (occ != null && !ReferenceEquals(occ, self));
-                    if (!blocked) continue;
+                    double eu = Math.Sqrt((bx + 0.5 - sfx) * (bx + 0.5 - sfx) + (by + 0.5 - sfy) * (by + 0.5 - sfy));
+                    if (!blocked)
+                    {
+                        // Недостижимая (за стеной/за врагом) клетка ПОБЛИЗОСТИ —
+                        // тоже дырка: иначе диски зоны «протекают» сквозь стены
+                        // (клетки за стеной: евклид мал, пути нет). Клетки просто
+                        // ЗА БЮДЖЕТОМ в открытом направлении дыркой не станут —
+                        // дуга бюджета остаётся гладкой.
+                        bool reachable = anchors.Contains((bx, by)) || jumpSet.Contains((bx, by));
+                        if (!reachable && eu <= budget + 1.5)
+                        {
+                            holes.Add((bx + 0.5, by + 0.5));
+                            circle = false;
+                        }
+                        continue;
+                    }
                     holes.Add((bx + 0.5, by + 0.5));
-                    if (Math.Sqrt((bx + 0.5 - sfx) * (bx + 0.5 - sfx) + (by + 0.5 - sfy) * (by + 0.5 - sfy)) <= budget + 1.2) circle = false;
+                    if (eu <= budget + 1.2) circle = false;
                 }
             }
 
@@ -200,7 +234,8 @@ namespace DivOS.Core
                 z.Disks.Add((bx, by, budget - kv.Value + Pad));
             }
             foreach (var j in z.JumpCells) z.Disks.Add((j.X + 0.5, j.Y + 0.5, Pad));
-            z.Loops = BuildOutline(z.Disks, holes, sfx, sfy);
+            z.Holes = holes;
+            if (withLoops) z.Loops = BuildOutline(z.Disks, holes, sfx, sfy);
             return z;
         }
 

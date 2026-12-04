@@ -214,9 +214,9 @@ public class World
     // Зона хода уровня 3.0: микро-граф 3×3, метры пути от ТОЧКИ СТОЯНИЯ.
     // Единый источник правила и визуала (Navigation.BuildZone): диски +
     // контур-полигон. Клеточная MoveZone ниже — заморожена (совместимость).
-    public Navigation.MicroZone MoveZoneMicro(double sfx, double sfy, double budget, Actor self)
+    public Navigation.MicroZone MoveZoneMicro(double sfx, double sfy, double budget, Actor self, bool withLoops = true)
     {
-        return Navigation.BuildZone(this, self, sfx, sfy, budget);
+        return Navigation.BuildZone(this, self, sfx, sfy, budget, withLoops);
     }
 
     // Круг (препятствий нет; правило = евклид от точки стояния) или клетки
