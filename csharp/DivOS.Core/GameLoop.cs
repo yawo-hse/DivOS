@@ -249,18 +249,48 @@ public class GameLoop
         _roundRunning = true; Combat.Busy = true; Combat.Turn += 1; Ui.SetDMStatus("thinking");
         try
         {
-            foreach (var ally in World.AllActors().ToList()) { if (!ally.IsAlly || ally.IsDead) continue; await Combat.AllyTurn(ally); SyncUi(); if (Combat.Over) break; await _delay(150); }
-            if (!Combat.Over) { var res = await Dm.RunRound(Hero); Ui.AddDMMessage(res.Narration, res.Source); Audio.PlayMaster(res.Voice); SyncUi(); }
-            if (!Combat.Over) { foreach (var e in World.AllActors().ToList()) { if (e.IsPlayer || e.IsAlly || e.IsDead) continue; if (e.DmActed) { e.DmActed = false; e.Ap = 0; continue; } await Combat.EnemyTurn(e); SyncUi(); if (Combat.Over) break; await _delay(200); } }
-            if (!Combat.Over) {
-                World.TickFields();
-                foreach (var ev in (World.LastEnvEvents ?? new List<EnvEvent>()).Take(3)) Combat.AddLog(ev.Text, "effect");
-                var wRes = World.TickWeather();
-                foreach (var ev in wRes.Events) { if (ev.Kind == "weather" && ev.Text != null) Combat.AddLog(ev.Text, "effect"); if (ev.Kind == "weather_hit" && ev.Actor != null) { Ui.FlashActor(ev.Actor, "electricity"); Ui.FloatDamage(ev.Actor, ev.Dmg, "electricity"); } }
-                Combat.ResolveDeaths(Hero);
-                if (!Combat.Over && !World.AllActors().Any(a => a.Team == "enemy" && !a.IsDead)) Finish("victory");
+            // Каждая фаза под своим catch: одна ошибка не должна ронять весь ход
+            // (раньше исключение из EnemyTurn улетало в fire-and-forget Task и
+            // молча убивало circuit Blazor — «ядро падает после множества ходов»).
+            try
+            {
+                foreach (var ally in World.AllActors().ToList()) { if (!ally.IsAlly || ally.IsDead) continue; await Combat.AllyTurn(ally); SyncUi(); if (Combat.Over) break; await _delay(150); }
             }
-            if (!Combat.Over) { Combat.StartTurn(Hero); if (!Combat.Over) Hero.Ap = 3; CaptureSnapshot(); }
+            catch (Exception e) { Console.Error.WriteLine($"DivOS ally phase: {e}"); Combat.AddLog("Фаза союзников прервана ошибкой (см. консоль)", "effect"); }
+
+            if (!Combat.Over)
+            {
+                try { var res = await Dm.RunRound(Hero); Ui.AddDMMessage(res.Narration, res.Source); Audio.PlayMaster(res.Voice); SyncUi(); }
+                catch (Exception e) { Console.Error.WriteLine($"DivOS DM round: {e}"); Ui.AddDMMessage("Мастер не ответил (ошибка): " + e.Message, "script"); }
+            }
+
+            if (!Combat.Over)
+            {
+                foreach (var e in World.AllActors().ToList())
+                {
+                    if (e.IsPlayer || e.IsAlly || e.IsDead) continue;
+                    if (e.DmActed) { e.DmActed = false; e.Ap = 0; continue; }
+                    try { await Combat.EnemyTurn(e); }
+                    catch (Exception ex) { Console.Error.WriteLine($"DivOS EnemyTurn({e.Name}): {ex}"); Combat.AddLog($"{e.Name} пропускает ход (ошибка ИИ)", "effect"); }
+                    SyncUi(); if (Combat.Over) break; await _delay(200);
+                }
+            }
+
+            if (!Combat.Over)
+            {
+                try
+                {
+                    World.TickFields();
+                    foreach (var ev in (World.LastEnvEvents ?? new List<EnvEvent>()).Take(3)) Combat.AddLog(ev.Text, "effect");
+                    var wRes = World.TickWeather();
+                    foreach (var ev in wRes.Events) { if (ev.Kind == "weather" && ev.Text != null) Combat.AddLog(ev.Text, "effect"); if (ev.Kind == "weather_hit" && ev.Actor != null) { Ui.FlashActor(ev.Actor, "electricity"); Ui.FloatDamage(ev.Actor, ev.Dmg, "electricity"); } }
+                    Combat.ResolveDeaths(Hero);
+                    if (!Combat.Over && !World.AllActors().Any(a => a.Team == "enemy" && !a.IsDead)) Finish("victory");
+                }
+                catch (Exception e) { Console.Error.WriteLine($"DivOS fields/weather: {e}"); }
+            }
+
+            if (!Combat.Over) { try { Combat.StartTurn(Hero); if (!Combat.Over) Hero.Ap = 3; CaptureSnapshot(); } catch (Exception e) { Console.Error.WriteLine($"DivOS StartTurn: {e}"); } }
         }
         finally { _roundRunning = false; Combat.Busy = false; if (Combat.Over) Finish(null); SyncUi(); Ui.SetDMStatus(Dm.Status); }
     }
