@@ -1327,5 +1327,45 @@ console.log('15) Прыжок и снаряд');
   check('ящик останавливает нож', foe2.hp === foe2.maxHp && block.hp < crateHp);
 }
 
+// ---- 10) Белая зона: чистые контуры (без подков/гребёнок/точек) ----
+console.log('10) Контур зоны хода');
+{
+  const { UI } = await import('../js/ui.js');
+  const { createHero, createCreature } = await import('../js/actors.js');
+  const w = new World(STARTER_MAP);
+  const canvas = { clientWidth: 500, clientHeight: 400, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 500, height: 400 }), getContext: () => ({ setTransform() {} }) };
+  const u = new UI(canvas, {}, { getPlayer: () => null });
+  u.setWorld(w);
+  const hero = w.addActor(createHero('mage', 7, 7));
+  w.addActor(createCreature('goblin', 8, 7));
+  u.highlightMove(hero);
+  u.view._syncMoveHighlight(u.moveZone, u.moveHoverKeys, u.moveJumpKeys);
+  const loops = u.view._moveHlLoops || [];
+  check('зона cells: внешний контур + дырки построены', loops.length >= 2);
+  check('нет шумовых петель и обрывков (все ≥ 10 точек)', loops.length > 0 && loops.every((l) => l.length >= 10));
+  const inside = (px, py) => {
+    let c = 0;
+    for (const pts of loops) {
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % n];
+        if ((y1 > py) !== (y2 > py) && px < ((x2 - x1) * (py - y1)) / (y2 - y1) + x1) c++;
+      }
+    }
+    return c % 2 === 1;
+  };
+  check('герой внутри белой линии', inside(7.5, 7.5));
+  check('враг — в дырке контура', !inside(8.5, 7.5));
+  let tot = 0, bad = 0;
+  for (const k of u.moveZone.res.dist.keys()) {
+    const [x, y] = k.split(',').map(Number);
+    for (const [dx, dy] of [[0.5, 0.5], [0.07, 0.07], [0.93, 0.07], [0.07, 0.93], [0.93, 0.93]]) {
+      tot++;
+      if (!inside(x + dx, y + dy)) bad++;
+    }
+  }
+  check(`все правила-квадраты клеток зоны внутри линии (${tot - bad}/${tot})`, bad === 0);
+}
+
 console.log(failed === 0 ? '\nТЕСТЫ МЕХАНИК ПРОЙДЕНЫ ✔' : `\nОшибок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);
