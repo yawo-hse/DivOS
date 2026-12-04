@@ -238,7 +238,7 @@ check('слэм о стену: стан сохраняется при impact≥2
   check('метры: (10,9) = 2√2+1 ≈ 3.83 — в зоне', Math.abs(res.dist.get('10,9') - (2 * Math.SQRT2 + 1)) < 1e-6);
   check('метры: (11,8) = √17 ≈ 4.12 — НЕ в зоне', !res.dist.has('11,8'));
   const zone = w.moveZone(7, 7, 4, 7, 7);
-  check('круг: открытая площадка → circle, r = 4.5', zone.type === 'circle' && Math.abs(zone.r - 4.5) < 1e-9);
+  check('круг: открытая площадка → circle, r = 4.72', zone.type === 'circle' && Math.abs(zone.r - 4.72) < 1e-9);
   const foe = w.addActor(createCreature('goblin', 8, 7));
   foe.world = w;
   const res2 = w.reachableMeters(7, 7, 4);

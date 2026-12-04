@@ -103,8 +103,8 @@ export class Combat {
     const hop = this.dist(actor, { x, y });
     if (hop >= 1 && hop <= JUMP_REACH && this.world.canEnter(x, y, 'jump')) { this.doJump(actor, x, y); return; }
     if (x === actor.x && y === actor.y) { this.doMove(actor, x, y, fx, fy); return; }
-    // Зона хода (2.2): правило = то, что нарисовано. Круг — евклид от точки
-    // стояния до точки клика; контур — клетка в метрах пути (Дейкстра).
+    // Зона хода (2.2): правило = клетка в метрах пути (Дейкстра); круг —
+    // евклид от точки стояния. Прыжки ловятся веткой выше.
     const sp = actor.standPoint || { x: actor.x, y: actor.y };
     const zone = this.world.moveZone(actor.x, actor.y, actor.movePerAp, sp.x, sp.y);
     const inZone = zone.type === 'circle'

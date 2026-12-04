@@ -16,7 +16,7 @@ export class UI {
     this.w = canvas?.clientWidth || 800; this.h = canvas?.clientHeight || 600;
     this.hover = null; this.targeting = null;
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
-    this.moveZone = null; this.moveHoverKeys = [];
+    this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = [];
     this.effects = []; this.floats = []; this.comboFlash = [];
     this._floatSeq = 0; this.time = 0;
     this.lastMouse = { x: 0, y: 0 };
@@ -88,7 +88,7 @@ export class UI {
 
   highlightMove(actor) {
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
-    this.moveZone = null; this.moveHoverKeys = [];
+    this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = [];
     if (!actor || !this.world) return;
     if (this.cb.canMove && !this.cb.canMove(actor)) return;
     // Зона хода в метрах пути (2.2): Дейкстра от клетки героя; враги/стены
@@ -97,6 +97,7 @@ export class UI {
     const zone = this.world.moveZone(actor.x, actor.y, actor.movePerAp, sp.x, sp.y);
     this.moveZone = zone;
     const hoverKeys = [];
+    const jumpKeys = [];
     for (const c of zone.res.cells) {
       const t = this.world.get(c.x, c.y);
       if (!t) continue;
@@ -111,9 +112,11 @@ export class UI {
         const t = this.world.get(x, y);
         if (t) this.moveTiles.push(t);
         hoverKeys.push(`${x},${y}`);
+        jumpKeys.push(`${x},${y}`);
       }
     }
     this.moveHoverKeys = hoverKeys;
+    this.moveJumpKeys = jumpKeys;
   }
 
   // Якорная клетка актёра (уровень 2): JS-ядро держит x/y — клетки,
@@ -205,7 +208,7 @@ export class UI {
     this.view.sync({
       time: this.time, dt: this._frameDt || 0.016, weather: this.world.weather || 'clear',
       moveTiles: this.moveTiles, spellTiles: this.spellTiles, aoeTiles: this.aoeTiles,
-      moveZone: this.moveZone, moveHoverKeys: this.moveHoverKeys,
+      moveZone: this.moveZone, moveHoverKeys: this.moveHoverKeys, moveJumpKeys: this.moveJumpKeys,
       aimColor: this.targeting ? this.targetingColor() : '#ffffff', hover: this.hover,
       actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
       comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),

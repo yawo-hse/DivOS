@@ -231,8 +231,8 @@ class ShadowWorld {
     return { dist, cells };
   }
 
-  // Круг (открытая площадка; правило = евклид от точки стояния) или контур
-  // по клеткам (правило = метры пути). r = budget + 0.5 — до граней клеток.
+  // Круг (открытая площадка) или контур; диски — общий источник правила
+  // (contains) и визуала (view3d). Прыжковые клетки — отдельными дисками.
   moveZone(sx, sy, budget, sfx = sx, sfy = sy) {
     const res = this.reachableMeters(sx, sy, budget);
     let circle = true;
@@ -247,9 +247,32 @@ class ShadowWorld {
         if (!t || !this.canEnter(x, y, 'walk') || this.actorAt(x, y) || !res.dist.has(`${x},${y}`)) { circle = false; break outer; }
       }
     }
-    if (circle) return { type: 'circle', cx: sfx, cy: sfy, r: budget + 0.5, res };
-    return { type: 'cells', cx: sfx, cy: sfy, r: 0, res };
+    const jumpCells = [];
+    for (let y = 0; y < this.h; y++) {
+      for (let x = 0; x < this.w; x++) {
+        const d = Math.max(Math.abs(x - sx), Math.abs(y - sy));
+        if (d < 1 || d > 2) continue;
+        if (!this.canEnter(x, y, 'jump')) continue;
+        jumpCells.push({ x, y });
+      }
+    }
+    const PAD = 0.85;
+    const disks = [];
+    // БАЗИС ПРАВИЛА: клетка точки = floor(bx) — борд [x, x+1); hover виден
+    // ровно над такими квадратами → диски в (x+0.5, y+0.5).
+    for (const c of res.cells) disks.push({ x: c.x + 0.5, y: c.y + 0.5, r: budget - c.d + PAD });
+    for (const j of jumpCells) disks.push({ x: j.x + 0.5, y: j.y + 0.5, r: PAD });
+    const contains = circle
+      ? (px, py) => Math.hypot(px - sfx, py - sfy) <= budget + 0.72 + 1e-6
+      : (px, py) => {
+          let m = -Infinity;
+          for (const d of disks) { const v = d.r - Math.hypot(px - d.x, py - d.y); if (v > m) m = v; }
+          return m > 0;
+        };
+    if (circle) return { type: 'circle', cx: sfx, cy: sfy, r: budget + 0.72, budget, res, disks, jumpCells, contains };
+    return { type: 'cells', cx: sfx, cy: sfy, r: 0, budget, res, disks, jumpCells, contains };
   }
+
 }
 
 // ---- Callbacks для ui.js -----------------------------------
