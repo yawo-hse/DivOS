@@ -9,6 +9,7 @@
 // =============================================================
 
 import { UI } from '../js/ui.js';
+import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
@@ -49,6 +50,10 @@ class ShadowActor {
     this.name = dto.name;
     this.x = dto.x;
     this.y = dto.y;
+    // Непрерывная микро-позиция (уровень 2.1): отдых в точке посадки,
+    // а не в центре якорной клетки. Нет в DTO — центр клетки (ИИ/спавны).
+    this.mx = Number.isFinite(dto.mx) ? dto.mx : this.x * MICRO + 1;
+    this.my = Number.isFinite(dto.my) ? dto.my : this.y * MICRO + 1;
     this.z = dto.z || 0;
     this.facing = dto.facing || 0;
     this.isPlayer = !!dto.isPlayer;
@@ -76,12 +81,13 @@ class ShadowActor {
 
   // Порт Actor.renderPos из js/actors.js: интерполяция по пути.
   renderPos() {
+    const rest = { x: microToBoard(this.mx), y: microToBoard(this.my), z: this.z || 0 };
     const path = this._movePath;
-    if (!path || path.length < 2) return { x: this.x, y: this.y, z: this.z || 0 };
+    if (!path || path.length < 2) return rest;
     const u = Math.min(1, (Date.now() - this._moveStart) / this._moveMs);
     if (u >= 1) {
       this._movePath = null;
-      return { x: this.x, y: this.y, z: this.z || 0 };
+      return rest;
     }
     const n = path.length - 1;
     // Easing на весь путь (разгон → круиз → торможение): послегментный

@@ -3,7 +3,7 @@
 // микро-позиции актёров, движение и сериализация.
 import {
   MICRO, MICRO_STEP_M, toMicro, microAt, cellOfMicro, cellOf, inCellIndex,
-  microToBoard, microToBoardPoint, quantizeMicroInCell, distMicro, distMeters,
+  microToBoard, microToBoardPoint, quantizeMicroInCell, clampMicroInCell, distMicro, distMeters,
 } from '../js/microgrid.js';
 import { World } from '../js/world.js';
 import { Combat } from '../js/combat.js';
@@ -29,8 +29,9 @@ check('microAt(5,5,0,2) → (15,17)', microAt(5, 5, 0, 2).mx === 15 && microAt(5
 check('microAt клампит индексы в 0..2', microAt(5, 5, -4, 9).mx === 15 && microAt(5, 5, -4, 9).my === 17);
 check('cellOfMicro(7) = 2', cellOfMicro(7) === 2);
 check('cellOfMicro(8) = 2 (последний узел клетки)', cellOfMicro(8) === 2);
-check('cellOfMicro(9) = 3 (первый узел следующей)', cellOfMicro(9) === 3);
-check('cellOf(9,6) → {x:3,y:2}', cellOf(9, 6).x === 3 && cellOf(9, 6).y === 2);
+// Визуально-верная семантика (2.1): клетка = floor(board), узел 9 стоит в board 8/3 → клетка 2.
+check('cellOfMicro(9) = 2 (board 8/3 — клетка 2)', cellOfMicro(9) === 2);
+check('cellOf(9,6) → {x:2,y:1} (board 8/3, 5/3)', cellOf(9, 6).x === 2 && cellOf(9, 6).y === 1);
 check('inCellIndex(9) = 0', inCellIndex(9) === 0);
 check('inCellIndex(10) = 1 (центр)', inCellIndex(10) === 1);
 check('inCellIndex(11) = 2', inCellIndex(11) === 2);
@@ -56,6 +57,23 @@ check('квантование симметрично: ±0.18 → зеркаль�
   const b = quantizeMicroInCell(2, 2, 2 + 0.18, 2 - 0.18);
   return a.mx === 6 && a.my === 8 && b.mx === 8 && b.my === 6;
 })());
+
+console.log('4b) Непрерывная посадка: clampMicroInCell (без квантования)');
+{
+  const c = clampMicroInCell(5, 5, 5.3, 5.8);
+  check('точка внутри клетки → точная дробная микро-позиция',
+    Math.abs(c.mx - (5.3 * 3 + 1)) < 1e-9 && Math.abs(c.my - (5.8 * 3 + 1)) < 1e-9);
+  const w = clampMicroInCell(5, 5, 4.2, 4.7); // за западной/северной границей
+  check('клик за границей клампится в край клетки (fx → 5+ε)',
+    w.mx > 16 && w.mx < 16.01 && w.my > 16 && w.my < 16.01
+    && cellOf(w.mx, w.my).x === 5 && cellOf(w.mx, w.my).y === 5);
+  const e = clampMicroInCell(5, 5, 6.5, 6.5); // глубоко за СВ границей
+  check('далёкий клик клампится в СВ угол клетки (fx → 6−ε)',
+    e.mx > 18.99 && e.mx < 19 && e.my > 18.99 && e.my < 19
+    && cellOf(e.mx, e.my).x === 5 && cellOf(e.mx, e.my).y === 5);
+  const center = clampMicroInCell(5, 5, 5, 5);
+  check('клик в центр клетки → точный центр (3x+1)', center.mx === 16 && center.my === 16);
+}
 
 console.log('5) Расстояния в микрошагах и метрах');
 check('соседние клетки по центрам = 1 м', near(distMeters(7, 7, 10, 7), 1));
@@ -107,7 +125,7 @@ check('serialize содержит mx/my', s.mx === hero.mx && s.my === hero.my);
 hero.moveToMicro(11 * MICRO, 12 * MICRO + 2); // угол клетки
 check('после сдвига serialize отражает узел', hero.serialize().mx === 33 && hero.serialize().my === 38);
 
-console.log('8) Движение в точку: клик → микро-узел');
+console.log('8) Движение в точку: клик → непрерывная посадка (уровень 2.1)');
 const toasts = [];
 // ui-стаб: toast записывается, остальные методы — no-op (как в mechanics.test.mjs).
 const uiStub = new Proxy({ toast: (m) => toasts.push(m) }, { get: (t, k) => (k in t ? t[k] : () => {}) });
@@ -116,15 +134,18 @@ const hero2 = w2.addActor(createHero('mage', 10, 12));
 hero2.world = w2;
 const combat = new Combat(w2, uiStub);
 hero2.ap = 3;
-combat.doMove(hero2, 9, 12, 8.63, 12.4); // клик к СЗ углу клетки (9,12)
-check('клик садит героя на микро-узел точки', hero2.x === 9 && hero2.y === 12 && hero2.mx === 27 && hero2.my === 38);
+combat.doMove(hero2, 9, 12, 9.3, 12.4); // клик в СЗ-четверть клетки (9,12)
+// Непрерывная посадка: mx = 9.3*3+1 = 28.9 (узел был бы 29 — регрессия к квантованию).
+check('клик садит героя В ТОЧКУ клика, а не в узел',
+  hero2.x === 9 && hero2.y === 12 && Math.abs(hero2.mx - 28.9) < 1e-9 && Math.abs(hero2.my - 38.2) < 1e-9);
 check('точечный ход тратит 1 AP', hero2.ap === 2);
 combat.cancelPendingAction();
 combat.doMove(hero2, 10, 12); // ИИ/внутренний вызов без точки — центр
 check('без точки — посадка в центр клетки', hero2.x === 10 && hero2.y === 12 && hero2.mx === 31 && hero2.my === 37);
 combat.cancelPendingAction();
 combat.doMove(hero2, 10, 12, 10.3, 12); // клик в свою же клетку, восточнее центра
-check('микро-сдвиг внутри своей клетки: якорь не меняется', hero2.x === 10 && hero2.y === 12 && hero2.mx === 32 && hero2.my === 37);
+check('микро-сдвиг внутри своей клетки: якорь не меняется',
+  hero2.x === 10 && hero2.y === 12 && Math.abs(hero2.mx - 31.9) < 1e-9 && hero2.my === 37);
 check('микро-сдвиг тратит 1 AP', hero2.ap === 0);
 combat.cancelPendingAction();
 const apBefore = hero2.ap;
@@ -162,23 +183,23 @@ check('свободный полёт: impact=0 (весь импульс в по�
 setWall(7, 3);
 const pressed = mkGob(6, 3);
 const pressRes = pressed.knockback(1, 0, 2);
-check('стена: прижат к границе (to = 6⅓ м), якорь клетки 6',
-  Math.abs(pressRes.to.x - (6 + 1 / 3)) < 1e-9 && pressed.x === 6);
+check('стена: прижат к границе (to = 6⅔ м), якорь клетки 6',
+  Math.abs(pressRes.to.x - (6 + 2 / 3)) < 1e-9 && pressed.x === 6);
 check('стена: импульс не сожжён сдвигом внутри клетки (impact=2)', pressRes.impact === 2);
-check('стена: расстояние полёта = ⅓ м', Math.abs(pressRes.steps - 1 / 3) < 1e-9);
+check('стена: расстояние полёта = ⅔ м', Math.abs(pressRes.steps - 2 / 3) < 1e-9);
 
 setWall(6, 5);
 const partial = mkGob(3, 5);
 const partRes = partial.knockback(1, 0, 3);
-check('частичный полёт: прижат к стене на 5⅓ м, steps=2⅓',
-  Math.abs(partRes.to.x - (5 + 1 / 3)) < 1e-9 && Math.abs(partRes.steps - 7 / 3) < 1e-9);
+check('частичный полёт: прижат к стене на 5⅔ м, steps=2⅔',
+  Math.abs(partRes.to.x - (5 + 2 / 3)) < 1e-9 && Math.abs(partRes.steps - 8 / 3) < 1e-9);
 check('частичный полёт: impact=1 (как старое remaining)', partRes.impact === 1);
 
 const blocker = mkGob(10, 5);
 const pushed = mkGob(8, 5);
 const actRes = pushed.knockback(1, 0, 3);
-check('преграда-актёр: блок в границе его клетки',
-  actRes.blockedBy === 'actor' && actRes.obstacle.actor === blocker && Math.abs(actRes.steps - 4 / 3) < 1e-9 && actRes.impact === 2);
+check('преграда-актёр: блок в границе его клетки (9⅔ м)',
+  actRes.blockedBy === 'actor' && actRes.obstacle.actor === blocker && Math.abs(actRes.steps - 5 / 3) < 1e-9 && actRes.impact === 2);
 
 const stale = mkGob(2, 11);
 stale.x = 4; stale.y = 11; // прямой сдвиг клетки без микро-позиции
@@ -193,8 +214,8 @@ const slamRes = slamGob.knockback(1, 0, 3);
 const ctx = { world: kbWorld, log: () => {} };
 resolveSlam(ctx, slamGob, slamRes);
 const payload = slamGob.anim.ragdoll;
-check('слэм-пайлоад: from=3 м, to=5⅓ м (непрерывный полёт)',
-  Math.abs(payload.from.x - 3) < 1e-9 && Math.abs(payload.to.x - (5 + 1 / 3)) < 1e-9);
+check('слэм-пайлоад: from=3 м, to=5⅔ м (непрерывный полёт)',
+  Math.abs(payload.from.x - 3) < 1e-9 && Math.abs(payload.to.x - (5 + 2 / 3)) < 1e-9);
 check('слэм-пайлоад: remaining=1 — тюнинг прежний', payload.remaining === 1);
 check('слэм-пайлоад: направление удара', payload.dir.x === 1 && payload.dir.y === 0);
 check('слэм о стену: стан сохраняется при impact≥2', (() => {

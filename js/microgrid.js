@@ -25,13 +25,36 @@ export function microAt(cellX, cellY, ix, iy) {
   return { mx: cellX * MICRO + cx, my: cellY * MICRO + cy };
 }
 
-/** Клетка микро-координаты. */
-export function cellOfMicro(m) { return Math.floor(m / MICRO); }
+/** Дробная точка поля → микро-позиция внутри клетки (cellX, cellY),
+ *  БЕЗ квантования в узел — непрерывная посадка (уровень 2.1): герой
+ *  встаёт ровно в точку клика, а не в один из узлов 3×3.
+ *  Кламп по границам КЛЕТКИ (в долях клетки) чуть-чуть внутрь — якорная
+ *  клетка (floor дробной позиции) всегда остаётся (cellX, cellY). */
+export function clampMicroInCell(cellX, cellY, fx, fy) {
+  const EPS = 1e-3;
+  // Точка внутри [c, c+1) — как есть (центр остаётся точным); за границей —
+  // чуть внутрь клетки, чтобы якорь floor(fx) был ровно (cellX/cellY).
+  const cl = (v, c) => {
+    if (v < c) return c + EPS;
+    if (v > c + 1 - EPS) return c + 1 - EPS;
+    return v;
+  };
+  const fxc = cl(fx, cellX), fyc = cl(fy, cellY);
+  return { mx: fxc * MICRO + 1, my: fyc * MICRO + 1 };
+}
+
+/** Клетка микро-координаты — по ДРОБНОЙ ПОЗИЦИИ на поле (визуально-верно):
+ *  узел/позиция m стоит в board = (m-1)/MICRO, якорь = floor(board).
+ *  Так позиция внутри клетки c (fx ∈ [c, c+1)) всегда даёт якорь c. */
+export function cellOfMicro(m) { return Math.floor((m - 1) / MICRO); }
 
 /** Клетка микро-позиции. */
-export function cellOf(mx, my) { return { x: Math.floor(mx / MICRO), y: Math.floor(my / MICRO) }; }
+export function cellOf(mx, my) {
+  return { x: Math.floor((mx - 1) / MICRO), y: Math.floor((my - 1) / MICRO) };
+}
 
-/** Индекс внутри клетки (0..2). */
+/** Индекс узла на решётке (m mod 3; центр = 1). Только для ЦЕЛОЧИСЛЕННЫХ
+ *  узлов; для непрерывных позиций якорь даёт cellOf. */
 export function inCellIndex(m) { return ((m % MICRO) + MICRO) % MICRO; }
 
 /** Микро-координата → дробная координата поля (в клетках, м): ix=1 — центр клетки. */

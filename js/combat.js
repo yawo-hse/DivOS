@@ -7,7 +7,7 @@ import { createCreature } from './actors.js';
 import { applySpellToTile, applyStatus, computeDamage, makeField } from './physics.js';
 import { footLift, JUMP_REACH } from './world.js';
 import { MOVE_MS_PER_CELL } from './scale.js';
-import { quantizeMicroInCell } from './microgrid.js';
+import { clampMicroInCell } from './microgrid.js';
 
 export class Combat {
   constructor(world, ui) {
@@ -130,10 +130,10 @@ export class Combat {
     this.applyShape(actor, hitSpell, tiles, { who: actor.isAlly ? 'player' : 'enemy' });
   }
 
-  // fx, fy — дробная точка клика: сажает актёра на микро-узел внутри
-  // клетки цели (уровень 2 «невидимой сетки»). ИИ без точки — в центр.
+  // fx, fy — дробная точка клика: непрерывная посадка в точку (уровень 2.1),
+  // не в узел 3×3. ИИ без точки — в центр клетки (fx=x → mx=3x+1).
   doMove(actor, x, y, fx, fy) {
-    const node = quantizeMicroInCell(x, y, fx ?? x, fy ?? y);
+    const node = clampMicroInCell(x, y, fx ?? x, fy ?? y);
     if (x === actor.x && y === actor.y) {
       if (node.mx === actor.mx && node.my === actor.my) { this.ui?.toast('Уже на этом месте'); return; }
       actor.moveToMicro(node.mx, node.my, this.world, null);

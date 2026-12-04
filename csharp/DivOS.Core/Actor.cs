@@ -20,10 +20,11 @@ public class Actor
     public string Name;
     public int X;
     public int Y;
-    // Микро-позиция (уровень 2 «невидимой сетки»): Mx = 3*X + ix, ix ∈ {0,1,2}.
-    // Спавн — в центральном узле клетки; X/Y — якорная клетка (синхронны с Mx/My).
-    public int Mx;
-    public int My;
+    // Микро-позиция (уровень 2+2.1 «невидимой сетки»): непрерывная величина,
+    // board = (Mx-1)/MICRO, якорная клетка X = floor(board). Спавн/ИИ — в
+    // центрах клеток (Mx = 3*X+1); клик героя садит в точку клика.
+    public double Mx;
+    public double My;
     public bool IsPlayer;
     public string Team;
     public bool IsAlly;
@@ -68,8 +69,8 @@ public class Actor
         Name = opts.Name;
         X = opts.X;
         Y = opts.Y;
-        Mx = opts.X * MicroGrid.MICRO + 1;
-        My = opts.Y * MicroGrid.MICRO + 1;
+        Mx = opts.X * MicroGrid.MICRO + 1.0;
+        My = opts.Y * MicroGrid.MICRO + 1.0;
         IsPlayer = opts.IsPlayer;
         Team = opts.Team ?? (IsPlayer ? "player" : "enemy");
         IsAlly = opts.IsAlly || (Team == "player" && !IsPlayer);
@@ -168,13 +169,14 @@ public class Actor
     // Точечная посадка (клик в место внутри клетки) — через MoveToMicro.
     public void MoveTo(int x, int y, World world, List<Point> path)
     {
-        MoveToMicro(x * MicroGrid.MICRO + 1, y * MicroGrid.MICRO + 1, world, path);
+        MoveToMicro(x * MicroGrid.MICRO + 1.0, y * MicroGrid.MICRO + 1.0, world, path);
     }
 
     // Перемещение на микро-узел (mtx, mty): якорная клетка = клетка узла.
     // path — клетки маршрута (для анимации); последняя точка пути — сам узел.
-    public void MoveToMicro(int mtx, int mty, World world, List<Point> path)
+    public void MoveToMicro(double mtx, double mty, World world, List<Point> path)
     {
+        // Якорная клетка — по дробной позиции на поле (визуально-верно, 2.1).
         int x = MicroGrid.CellOfMicro(mtx);
         int y = MicroGrid.CellOfMicro(mty);
         double toZ = world != null ? World.FootLift(world.Get(x, y)) : (Z);
@@ -245,17 +247,20 @@ public class Actor
             Mx = X * MicroGrid.MICRO + 1;
             My = Y * MicroGrid.MICRO + 1;
         }
-        int fmx = Mx, fmy = My;
+        double fmx = Mx, fmy = My;
         if (dx == 0 && dy == 0)
             return KbResult(false, 0, 0, steps, 0, null, null, fmx, fmy, fmx, fmy, dx, dy);
-        int mx = fmx, my = fmy;
+        double mx = fmx, my = fmy;
         int traveledMicro = 0;
         string blockedBy = null;
         ObstacleInfo obstacle = null;
         int microSteps = Math.Max(0, steps * MicroGrid.MICRO);
+        // Непрерывная посадка (2.1): свободный полёт — ровно на дистанцию.
+        double targetMx = fmx + dx * steps * MicroGrid.MICRO;
+        double targetMy = fmy + dy * steps * MicroGrid.MICRO;
         for (int i = 0; i < microSteps; i++)
         {
-            int nx = mx + dx, ny = my + dy;
+            double nx = mx + dx, ny = my + dy;
             int cx = MicroGrid.CellOfMicro(nx), cy = MicroGrid.CellOfMicro(ny);
             bool crossing = cx != MicroGrid.CellOfMicro(mx) || cy != MicroGrid.CellOfMicro(my);
             if (crossing)
@@ -277,6 +282,7 @@ public class Actor
             }
             mx = nx; my = ny; traveledMicro += 1;
         }
+        if (traveledMicro == microSteps && microSteps > 0) { mx = targetMx; my = targetMy; }
         bool moved = traveledMicro > 0;
         if (moved) MoveToMicro(mx, my, world, null);
         int crossedCells = traveledMicro / MicroGrid.MICRO;
@@ -284,7 +290,7 @@ public class Actor
         return KbResult(moved, traveledMicro / (double)MicroGrid.MICRO, traveledMicro, steps, impact, blockedBy, obstacle, fmx, fmy, mx, my, dx, dy);
     }
 
-    private KnockbackResult KbResult(bool moved, double steps, int stepsMicro, int requested, int impact, string blockedBy, ObstacleInfo obstacle, int fmx, int fmy, int tmx, int tmy, int dx, int dy)
+    private KnockbackResult KbResult(bool moved, double steps, int stepsMicro, int requested, int impact, string blockedBy, ObstacleInfo obstacle, double fmx, double fmy, double tmx, double tmy, int dx, int dy)
     {
         int dirX = Math.Sign(tmx - fmx); if (dirX == 0) dirX = Math.Sign(dx);
         int dirY = Math.Sign(tmy - fmy); if (dirY == 0) dirY = Math.Sign(dy);
