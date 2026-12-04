@@ -145,7 +145,7 @@ public sealed class UiInterop : IUi
             Spells = a.Spells?.ToList() ?? new List<string>(),
             Statuses = a.Statuses?.Keys.ToList() ?? new List<string>(),
             MoveMs = a.MoveMs, MoveStamp = a.MoveStamp,
-            Anim = new AnimDto { Act = AsDouble(a.Anim, "act"), Hurt = AsDouble(a.Anim, "hurt"), Slam = AsDouble(a.Anim, "slam") },
+            Anim = new AnimDto { Act = AnimImpulse.ReadDouble(a.Anim, "act"), Hurt = AnimImpulse.ReadDouble(a.Anim, "hurt"), Slam = AnimImpulse.ReadDouble(a.Anim, "slam") },
         };
         if (a.MovePath != null && a.MovePath.Count >= 2)
             foreach (var p in a.MovePath) dto.MovePath.Add(new[] { (double)p.X, (double)p.Y, p.Z });
@@ -155,8 +155,6 @@ public sealed class UiInterop : IUi
         }
         return dto;
     }
-
-    static double AsDouble(Dictionary<string, object> anim, string key) { if (anim != null && anim.TryGetValue(key, out var v) && v is double d) return d; return 0; }
 
     static void ClearAnimImpulses(GameLoop game)
     {
