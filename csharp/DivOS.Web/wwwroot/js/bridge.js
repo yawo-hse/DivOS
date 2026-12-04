@@ -625,23 +625,27 @@ function applyStateInner(s) {
   if (s.moveZoneType && !s.selectedSpell) {
     ui._externalZone = true;
     const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
+    const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
     if (s.moveZoneType === 'circle') {
       const circle = { type: 'circle', cx: s.moveZoneCx, cy: s.moveZoneCy, r: s.moveZoneR, budget: s.moveZoneBudget,
-        loops: [], jumpKeys, ruleCore: true };
+        loops: [], jumpKeys, climbKeys, ruleCore: true };
       // CanLand-паритет для hover: круг = евклид ≤ R (как PointInZone в C#)
       circle.contains = (px, py) => zoneAllows(circle, px, py);
       ui.moveZone = circle;
     } else {
       const disks = (s.moveZoneDisks || []).map((d) => ({ x: d.x, y: d.y, r: d.r }));
-      const holes = (s.moveZoneHoles || []).map((h) => ({ x: h.x, y: h.y }));
-      const cacheKey = `${s.moveZoneVersion}:${s.moveZoneCx.toFixed(3)},${s.moveZoneCy.toFixed(3)}:${s.moveZoneBudget}`;
+      const holes = (s.moveZoneHoles || []).map((h) => ({
+        x: h.x, y: h.y, kind: h.kind, r: h.r,
+        halfW: h.halfW, halfH: h.halfH, cornerR: h.cornerR,
+      }));
+      const cacheKey = `${s.moveZoneVersion}:${s.moveZoneCx.toFixed(3)},${s.moveZoneCy.toFixed(3)}:${s.moveZoneBudget}:${holes.length}`;
       if (_zoneLoopsCache.key !== cacheKey || !_zoneLoopsCache.loops) {
         _zoneLoopsCache = { key: cacheKey, loops: buildZoneOutline(disks, holes, s.moveZoneHoleR) };
       }
       const zone = {
         type: 'poly', budget: s.moveZoneBudget, cx: s.moveZoneCx, cy: s.moveZoneCy,
         disks, holes, holeR: s.moveZoneHoleR, ruleCore: true,
-        loops: _zoneLoopsCache.loops, jumpKeys,
+        loops: _zoneLoopsCache.loops, jumpKeys, climbKeys,
         // стабильный ключ для view3d, если контур не построился (пустые диски)
         res: { dist: new Map(disks.map((d) => [`${d.x},${d.y}`, d.r])) },
       };
@@ -652,11 +656,13 @@ function applyStateInner(s) {
     }
     ui.moveHoverKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
     ui.moveJumpKeys = ui.moveZone.jumpKeys;
+    ui.moveClimbKeys = ui.moveZone.climbKeys || climbKeys;
   } else {
     ui._externalZone = false;
     ui.moveZone = null;
     ui.moveHoverKeys = [];
     ui.moveJumpKeys = [];
+    ui.moveClimbKeys = [];
   }
 
   // Украшаем новых актёров-врагов аксессуарами (оружие, одежда, глаза).

@@ -82,8 +82,17 @@ export class World {
   isSolid(x, y) { const t = this.get(x, y); if (!t || t.destroyed) return true; return !!t.tile?.solid; }
   canWalk(x, y) { const t = this.get(x, y); if (!t || t.destroyed) return false; return !t.tile?.solid; }
 
+  canClimb(x, y) {
+    const t = this.get(x, y);
+    if (!t || t.destroyed || this.actorAt(x, y)) return false;
+    const tile = t.tile;
+    if (!tile?.solid || tile.destructible) return false;
+    return true;
+  }
+
   canEnter(x, y, mode = 'walk') {
     if (mode === 'walk') return this.canWalk(x, y);
+    if (mode === 'climb') return this.canClimb(x, y);
     if (mode === 'jump') {
       const t = this.get(x, y);
       if (!t || t.destroyed || this.actorAt(x, y)) return false;

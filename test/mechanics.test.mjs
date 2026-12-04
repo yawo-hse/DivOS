@@ -1395,7 +1395,7 @@ console.log('10) Контур зоны хода');
   const hero = w.addActor(createHero('mage', 7, 7));
   w.addActor(createCreature('goblin', 8, 7));
   u.highlightMove(hero);
-  u.view._syncMoveHighlight(u.moveZone, u.moveHoverKeys, u.moveJumpKeys);
+  u.view._syncMoveHighlight(u.moveZone, u.moveHoverKeys, u.moveJumpKeys, u.moveClimbKeys);
   const loops = u.view._moveHlLoops || [];
   check('зона cells: внешний контур + дырки построены', loops.length >= 2);
   check('нет шумовых петель и обрывков (все ≥ 10 точек)', loops.length > 0 && loops.every((l) => l.length >= 10));

@@ -69,8 +69,8 @@ namespace DivOS.Core
             /// для poly — после BuildOutline). Мир достраивает лениво при withLoops.</summary>
             public bool LoopsBuilt;
 
-            /// <summary>Дырки поля (центры): стены, враги, недостижимые клетки рядом.</summary>
-            public List<(double X, double Y)> Holes = new List<(double X, double Y)>();
+            /// <summary>Дырки поля (силуэты): стены, объекты, враги, недостижимые клетки.</summary>
+            public List<ZoneHole> Holes = new List<ZoneHole>();
 
             /// <summary>Правило = визуал: внутри поля дисков И вне поля дырок
             /// (те же дырки, по которым построен контур).</summary>
@@ -85,8 +85,7 @@ namespace DivOS.Core
                 if (m <= 0) return false;
                 foreach (var b in Holes)
                 {
-                    double v = HoleR - Math.Sqrt((px - b.X) * (px - b.X) + (py - b.Y) * (py - b.Y));
-                    if (v > 0) return false;
+                    if (b.InsideField(px, py) > 0) return false;
                 }
                 return true;
             }
@@ -249,7 +248,7 @@ namespace DivOS.Core
             var jumpSet = new HashSet<(int X, int Y)>(z.JumpCells);
 
             // Препятствия: стены/пустота/враги (герой — не дырка: он ходит внутри зоны)
-            var holes = new List<(double X, double Y)>();
+            var holes = new List<ZoneHole>();
             int minX = Math.Max(0, (int)Math.Floor(sfx - budget - 1)), maxX = Math.Min(w - 1, (int)Math.Ceiling(sfx + budget + 1));
             int minY = Math.Max(0, (int)Math.Floor(sfy - budget - 1)), maxY = Math.Min(h - 1, (int)Math.Ceiling(sfy + budget + 1));
             bool circle = true;
@@ -263,9 +262,8 @@ namespace DivOS.Core
                     // Центр тайла на поле — целое (bx, by): туда же cellPos ставит
                     // меш и центральный микро-узел. (bx+0.5, by+0.5) — угол тайла,
                     // из-за него вырез уезжал от модели на полклетки.
-                    double hx = bx, hy = by;
-                    // Враг — дырка по центру клетки (не микропозиция): контур не «съезжает» с основания.
-                    double eu = Math.Sqrt((hx - sfx) * (hx - sfx) + (hy - sfy) * (hy - sfy));
+                    bool enemy = occ != null && !ReferenceEquals(occ, self);
+                    double eu = Math.Sqrt((bx - sfx) * (bx - sfx) + (by - sfy) * (by - sfy));
                     if (!blocked)
                     {
                         // Недостижимая (за стеной/за врагом) клетка ПОБЛИЗОСТИ —
@@ -280,12 +278,12 @@ namespace DivOS.Core
                         // поле дальние клетки ложно ломали круг).
                         if (!reachable && eu <= budget + Pad)
                         {
-                            holes.Add((hx, hy));
+                            holes.Add(ZoneHole.ForCell(t, bx, by, false, true));
                             circle = false;
                         }
                         continue;
                     }
-                    holes.Add((hx, hy));
+                    holes.Add(ZoneHole.ForCell(t, bx, by, enemy, false));
                     if (eu <= budget + 1.2) circle = false;
                 }
             }
@@ -317,7 +315,7 @@ namespace DivOS.Core
         /// сборка в замкнутые полилинии, фильтр выбросов, Chaikin ×2.
         /// Возвращает замкнутые полилинии в координатах поля.
         /// </summary>
-        public static List<List<(double X, double Y)>> BuildOutline(List<(double X, double Y, double R)> disks, List<(double X, double Y)> holes, double sfx, double sfy)
+        public static List<List<(double X, double Y)>> BuildOutline(List<(double X, double Y, double R)> disks, List<ZoneHole> holes, double sfx, double sfy)
         {
             var result = new List<List<(double X, double Y)>>();
             if (disks.Count == 0) return result;
@@ -350,7 +348,7 @@ namespace DivOS.Core
                     double hh = double.NegativeInfinity;
                     foreach (var b in holes)
                     {
-                        double v = HoleR - Math.Sqrt((px - b.X) * (px - b.X) + (py - b.Y) * (py - b.Y));
+                        double v = b.InsideField(px, py);
                         if (v > hh) hh = v;
                     }
                     // мягкий минимум: жёсткий min давал ровные долины → прямые хорды

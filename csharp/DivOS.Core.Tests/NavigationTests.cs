@@ -94,7 +94,7 @@ namespace DivOS.Core.Tests
             Assert.False(PointInLoops(z.Loops, 9, 9), "стена (9,9) — дырка");
             Assert.False(PointInLoops(z.Loops, 9, 6), "враг (9,6) — дырка");
             Assert.False(PointInLoops(z.Loops, 5, 8), "враг (5,8) — дырка");
-            Assert.Contains(z.Holes, h => Near(h.X, foe1.PosFx) && Near(h.Y, foe1.PosFy));
+            Assert.Contains(z.Holes, h => Near(h.X, foe1.X) && Near(h.Y, foe1.Y));
             Assert.Contains(z.Holes, h => Near(h.X, 6) && Near(h.Y, 5));
             // правило = визуал: каждая клетка зоны (центр) внутри поля
             foreach (var kv in z.Cost)
