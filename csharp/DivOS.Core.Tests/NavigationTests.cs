@@ -300,7 +300,7 @@ namespace DivOS.Core.Tests
         [Fact]
         public void ZoneCache_Invalidated_ByTileDestruction()
         {
-            var world = new World(STARTER_MAP);
+            var world = new World(Config.STARTER_MAP);
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 4, 4));
             hero.World = world;
             var z1 = world.MoveZoneMicro(4.0, 4.0, 4.0, hero);
