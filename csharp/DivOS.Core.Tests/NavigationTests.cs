@@ -89,11 +89,13 @@ namespace DivOS.Core.Tests
                 Assert.True(Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2)) < 0.3,
                     $"незамкнутый контур: {a} → {b} ({loop.Count} точек)");
             }
-            // дырки: центры препятствий вне зоны
-            Assert.False(PointInLoops(z.Loops, 6.5, 5.5), "стена (6,5) — дырка");
-            Assert.False(PointInLoops(z.Loops, 9.5, 9.5), "стена (9,9) — дырка");
-            Assert.False(PointInLoops(z.Loops, 9.5, 6.5), "враг (9,6) — дырка");
-            Assert.False(PointInLoops(z.Loops, 5.5, 8.5), "враг (5,8) — дырка");
+            // дырки сидят на центре тайла (целое), там же модель. Угол +0.5 — не центр.
+            Assert.False(PointInLoops(z.Loops, 6, 5), "стена (6,5) — дырка");
+            Assert.False(PointInLoops(z.Loops, 9, 9), "стена (9,9) — дырка");
+            Assert.False(PointInLoops(z.Loops, 9, 6), "враг (9,6) — дырка");
+            Assert.False(PointInLoops(z.Loops, 5, 8), "враг (5,8) — дырка");
+            Assert.Contains(z.Holes, h => Near(h.X, foe1.PosFx) && Near(h.Y, foe1.PosFy));
+            Assert.Contains(z.Holes, h => Near(h.X, 6) && Near(h.Y, 5));
             // правило = визуал: каждая клетка зоны (центр) внутри поля
             foreach (var kv in z.Cost)
             {
@@ -118,8 +120,8 @@ namespace DivOS.Core.Tests
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
             hero.World = world;
             var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
-            Assert.False(z.PointInZone(11.5, 7.5), "за стеной зоны быть не должно");
-            Assert.True(z.PointInZone(8.5, 7.5), "перед стеной — в зоне");
+            Assert.False(z.PointInZone(11, 7), "за стеной зоны быть не должно");
+            Assert.True(z.PointInZone(8, 7), "перед стеной — в зоне");
         }
 
         [Fact]

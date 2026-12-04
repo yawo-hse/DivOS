@@ -260,7 +260,16 @@ namespace DivOS.Core
                     var t = world.Get(bx, by);
                     var occ = world.ActorAt(bx, by);
                     bool blocked = t == null || !world.CanEnter(bx, by, "walk") || (occ != null && !ReferenceEquals(occ, self));
-                    double eu = Math.Sqrt((bx + 0.5 - sfx) * (bx + 0.5 - sfx) + (by + 0.5 - sfy) * (by + 0.5 - sfy));
+                    // Центр тайла на поле — целое (bx, by): туда же cellPos ставит
+                    // меш и центральный микро-узел. (bx+0.5, by+0.5) — угол тайла,
+                    // из-за него вырез уезжал от модели на полклетки.
+                    double hx = bx, hy = by;
+                    if (occ != null && !ReferenceEquals(occ, self))
+                    {
+                        var stand = occ.StandingBoard();
+                        hx = stand.Fx; hy = stand.Fy;
+                    }
+                    double eu = Math.Sqrt((hx - sfx) * (hx - sfx) + (hy - sfy) * (hy - sfy));
                     if (!blocked)
                     {
                         // Недостижимая (за стеной/за врагом) клетка ПОБЛИЗОСТИ —
@@ -275,12 +284,12 @@ namespace DivOS.Core
                         // поле дальние клетки ложно ломали круг).
                         if (!reachable && eu <= budget + Pad)
                         {
-                            holes.Add((bx + 0.5, by + 0.5));
+                            holes.Add((hx, hy));
                             circle = false;
                         }
                         continue;
                     }
-                    holes.Add((bx + 0.5, by + 0.5));
+                    holes.Add((hx, hy));
                     if (eu <= budget + 1.2) circle = false;
                 }
             }
@@ -300,7 +309,7 @@ namespace DivOS.Core
                 double bx = MicroGrid.BoardFromMicro(kv.Key.Mx), by = MicroGrid.BoardFromMicro(kv.Key.My);
                 z.Disks.Add((bx, by, budget - kv.Value + Pad));
             }
-            foreach (var j in z.JumpCells) z.Disks.Add((j.X + 0.5, j.Y + 0.5, Pad));
+            foreach (var j in z.JumpCells) z.Disks.Add((j.X, j.Y, Pad));
             z.Holes = holes;
             if (withLoops) { z.Loops = BuildOutline(z.Disks, holes, sfx, sfy); z.LoopsBuilt = true; }
             return z;
