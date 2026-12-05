@@ -1,4 +1,7 @@
-import { boardPointFromWorld, hoverLabelText } from '../js/hoverPick.js';
+import {
+  acceptsSlabHoverFace, boardPointFromWorld, hoverLabelText,
+  jumpHoverFromDirectPick, slabPickMeta,
+} from '../js/hoverPick.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -29,6 +32,20 @@ console.log('2) hoverLabelText');
   check('враг на клетке', hoverLabelText({ world, hover: { x: 3, y: 4 }, cellLabel }) === 'Гоблин-лучник');
   check('клетка без врага — тайл', hoverLabelText({ world, hover: { x: 1, y: 1 }, cellLabel }) === 'Камень');
   check('герой без врага', hoverLabelText({ world, hover: { x: 5, y: 5 }, cellLabel }).includes('Маг'));
+}
+
+console.log('3) slab / jump direct hover');
+{
+  const stone = { solid: true, destructible: false, topM: 2.8, jumpable: false };
+  check('фасад стены', acceptsSlabHoverFace(0.05, 0.95, stone));
+  const wall = slabPickMeta(stone, 0.05, 0.95);
+  check('стена pickDirect', wall.kind === 'wall' && wall.pickDirect);
+  const crate = { solid: true, jumpable: true, topM: 0.8 };
+  const ctop = slabPickMeta(crate, 0.9, 0.1);
+  check('крыша ящика pickDirect', ctop.pickDirect);
+  check('прыжок при наведении', jumpHoverFromDirectPick({
+    pickDirect: true, x: 2, y: 3, jumpKeys: ['2,3'], climbKeys: [], occupied: false, ownCell: false,
+  }) === true);
 }
 
 if (failed) {
