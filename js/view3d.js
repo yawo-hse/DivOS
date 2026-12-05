@@ -1960,9 +1960,21 @@ export class BoardView {
     if (!this._moveHl) return;
     for (const mesh of this._moveHl.children) mesh.geometry?.dispose?.();
     this._moveHl.clear();
-    this._moveWalkFill = null;
-    this._clearJumpHighlights();
+    this._clearWalkZoneFill();
     this._moveHlKey = '';
+  }
+
+  /** Мета тайла для подсветки: shadowWorld из bridge иногда без jumpable в cell.tile. */
+  _tileAtCell(x, y) {
+    const cell = this.world?.get(x, y);
+    if (!cell) return null;
+    if (cell.tile) return cell.tile;
+    if (cell.id != null) {
+      for (const t of Object.values(TILES)) {
+        if (t.id === cell.id) return t;
+      }
+    }
+    return null;
   }
 
   _clearJumpHighlights() {
@@ -1997,7 +2009,10 @@ export class BoardView {
   _rebuildMoveHighlight(zone, key, jumpKeys, climbKeys) {
     this._clearMoveHighlight();
     this._moveHlKey = key;
-    if (!zone) return;
+    if (!zone) {
+      this._rebuildPlatformHighlights(jumpKeys, climbKeys);
+      return;
+    }
     if (!this._moveHlMat) {
       this._moveHlMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
@@ -2043,11 +2058,13 @@ export class BoardView {
       geo = this._buildSmoothZoneOutline(zone);
       if (this._moveHlLoops) this._rebuildWalkZoneFill(this._moveHlLoops);
     }
-    if (!geo) return;
-    const mesh = new THREE.Mesh(geo, this._moveHlMat);
-    mesh.renderOrder = 6;
-    mesh.raycast = () => {};
-    this._moveHl.add(mesh);
+    if (geo) {
+      const mesh = new THREE.Mesh(geo, this._moveHlMat);
+      mesh.renderOrder = 6;
+      mesh.raycast = () => {};
+      this._moveHl.add(mesh);
+    }
+    // Площадки прыжка — всегда (не зависят от успеха ленты ходьбы).
     this._rebuildPlatformHighlights(jumpKeys, climbKeys);
   }
 
@@ -2125,23 +2142,66 @@ export class BoardView {
     this._moveHl.add(mesh);
   }
 
-  /** Контур и заливка на jumpable/climb-клетках. */
-  _rebuildPlatformHighlights(jumpKeys, climbKeys) {
-    this._clearJumpHighlights();
-    const keys = [...(jumpKeys || []), ...(climbKeys || [])];
-    if (!keys.length) return;
+  /**
+   * Заливка + белая лента по контуру в координатах поля (как зона ходьбы).
+   * @param {number[][]} loop — замкнутая полилиния board XY
+   * @param {number} liftY — высота в метрах
+   * @param {THREE.Group} parent
+   */
+  _addBoardZoneHighlight(loop, liftY, parent) {
+    if (!loop?.length || loop.length < 3) return;
     if (!this._moveHlMat) {
       this._moveHlMat = new THREE.MeshBasicMaterial({
         color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false,
       });
     }
-    if (!this._moveJumpFillMat) {
-      this._moveJumpFillMat = new THREE.MeshBasicMaterial({
-        color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false,
+    if (!this._moveWalkFillMat) {
+      this._moveWalkFillMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.17,
+        depthWrite: false, depthTest: true, side: THREE.DoubleSide,
       });
     }
-    const fillLift = 0.015;
-    const ribbonLift = 0.035;
+    const contour = loop.map((p) => new THREE.Vector2(p[0], p[1]));
+    let signed = 0;
+    for (let i = 0; i < contour.length; i++) {
+      const a = contour[i];
+      const b = contour[(i + 1) % contour.length];
+      signed += a.x * b.y - b.x * a.y;
+    }
+    if (signed < 0) contour.reverse();
+    const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+    if (tris.length) {
+      const fpos = [];
+      for (let ti = 0; ti < tris.length; ti++) {
+        for (const idx of tris[ti]) {
+          const p = contour[idx];
+          const c = this.cellPos(p.x, p.y, liftY);
+          fpos.push(c.x, c.y, c.z);
+        }
+      }
+      const fillGeo = new THREE.BufferGeometry();
+      fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
+      const fill = new THREE.Mesh(fillGeo, this._moveWalkFillMat);
+      fill.renderOrder = 6;
+      fill.raycast = () => {};
+      parent.add(fill);
+    }
+    const ribbonLift = liftY + 0.02;
+    const ribbonGeo = this._ribbonGeometry([loop], 0.05, ribbonLift);
+    if (ribbonGeo) {
+      const ribbon = new THREE.Mesh(ribbonGeo, this._moveHlMat);
+      ribbon.renderOrder = 8;
+      ribbon.raycast = () => {};
+      parent.add(ribbon);
+    }
+  }
+
+  /** Контур и заливка на jumpable/climb-клетках (тот же стиль, что зона ходьбы). */
+  _rebuildPlatformHighlights(jumpKeys, climbKeys) {
+    this._clearJumpHighlights();
+    const keys = [...(jumpKeys || []), ...(climbKeys || [])];
+    if (!keys.length) return;
+    const fillLift = 0.012;
     const seen = new Set();
     for (const key of keys) {
       if (seen.has(key)) continue;
@@ -2149,35 +2209,14 @@ export class BoardView {
       const [sx, sy] = key.split(',');
       const x = Number(sx);
       const y = Number(sy);
-      const t = this.world.get(x, y);
-      if (!t?.tile) continue;
-      if (!shouldHighlightPlatform(key, t.tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
-      const isClimb = (this._moveClimbKeys || []).includes(key);
-      const spec = platformSpec(t.tile);
-      const surfaceY = platformSurfaceM(t.tile);
-      const topY = surfaceY + fillLift;
-      const fillContour = platformFillContour(x, y, spec).map((p) => new THREE.Vector2(p[0], p[1]));
-      const tris = THREE.ShapeUtils.triangulateShape(fillContour, []);
-      const fpos = [];
-      for (let ti = 0; ti < tris.length; ti++) {
-        for (const idx of tris[ti]) {
-          const p = fillContour[idx];
-          const c = this.cellPos(p.x, p.y, topY);
-          fpos.push(c.x, c.y, c.z);
-        }
-      }
-      const fillGeo = new THREE.BufferGeometry();
-      fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
-      const fill = new THREE.Mesh(fillGeo, this._moveJumpFillMat);
-      fill.renderOrder = 5;
-      fill.raycast = () => {};
-      this._moveJumpHl.add(fill);
+      const tile = this._tileAtCell(x, y);
+      if (!tile) continue;
+      if (!shouldHighlightPlatform(key, tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
+      const spec = platformSpec(tile);
+      const surfaceY = platformSurfaceM(tile);
+      const liftY = surfaceY + fillLift;
       const loop = platformLoop(x, y, spec);
-      const geo = this._ribbonGeometry([loop], 0.04, () => topY + ribbonLift);
-      const ribbon = new THREE.Mesh(geo, this._moveHlMat);
-      ribbon.renderOrder = 7;
-      ribbon.raycast = () => {};
-      this._moveJumpHl.add(ribbon);
+      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl);
     }
   }
 
