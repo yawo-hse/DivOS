@@ -88,7 +88,8 @@
                         </div>
                     </div>
                     <div class="ds-ed-grid-wrap">
-                        <div class="ds-ed-grid" @onpointerup="EdPaintEnd" @onpointerleave="EdPaintEnd">
+                        <div class="ds-ed-grid" style="grid-template-columns: repeat(@_ed.W, 26px);"
+                             @onpointerup="EdPaintEnd" @onpointerleave="EdPaintEnd">
                             @for (int y = 0; y < _ed.H; y++)
                             {
                                 for (int x = 0; x < _ed.W; x++)
