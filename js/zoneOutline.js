@@ -44,6 +44,16 @@ export function zoneAllows(zone, px, py) {
     if (v > m) m = v;
   }
   if (m <= 0) return false;
+  const pads = zone.landingPads || [];
+  for (let i = 0; i < pads.length; i++) {
+    const pad = pads[i];
+    if (holeField(pad, px, py) <= 0) continue;
+    for (let j = 0; j < disks.length; j++) {
+      const d = disks[j];
+      if (Math.abs(d.x - pad.x) > 1e-6 || Math.abs(d.y - pad.y) > 1e-6) continue;
+      if (d.r - Math.hypot(px - d.x, py - d.y) > 0) return true;
+    }
+  }
   const holes = zone.holes || [];
   const legacyR = zone.holeR ?? DEFAULT_HOLE_R;
   for (let i = 0; i < holes.length; i++) {

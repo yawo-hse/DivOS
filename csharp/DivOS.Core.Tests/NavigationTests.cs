@@ -379,6 +379,27 @@ namespace DivOS.Core.Tests
             }
         }
 
+        private static string[] CrateAt(int cx, int cy)
+        {
+            var rows = Open14().Select(r => r).ToArray();
+            var line = rows[cy].ToCharArray();
+            line[cx] = 'c';
+            rows[cy] = new string(line);
+            return rows;
+        }
+
+        [Fact]
+        public void CanLand_CrateJump_CenterOnRoof_Allowed()
+        {
+            var world = new World(CrateAt(8, 7));
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var z = world.MoveZoneMicro(7.5, 7.5, 4.0, hero, withLoops: false);
+            Assert.Contains(z.JumpCells, j => j.X == 8 && j.Y == 7);
+            Assert.NotEmpty(z.LandingPads);
+            Assert.True(z.CanLand(8, 7, world, hero), "центр крыши ящика — посадка для прыжка/hover");
+        }
+
         [Fact]
         public void PrunedDisks_EqualDuplicates_KeptOnce()
         {

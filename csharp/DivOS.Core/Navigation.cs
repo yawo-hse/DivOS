@@ -72,6 +72,9 @@ namespace DivOS.Core
             /// <summary>Дырки поля (силуэты): стены, объекты, враги, недостижимые клетки.</summary>
             public List<ZoneHole> Holes = new List<ZoneHole>();
 
+            /// <summary>Площадки прыжка (крыша ящика/бочки) — посадка поверх foot-hole.</summary>
+            public List<ZoneHole> LandingPads = new List<ZoneHole>();
+
             /// <summary>Правило = визуал: внутри поля дисков И вне поля дырок
             /// (те же дырки, по которым построен контур).</summary>
             public bool FieldAllows(double px, double py)
@@ -83,6 +86,16 @@ namespace DivOS.Core
                     if (v > m) m = v;
                 }
                 if (m <= 0) return false;
+                foreach (var pad in LandingPads)
+                {
+                    if (pad.InsideField(px, py) <= 0) continue;
+                    foreach (var d in Disks)
+                    {
+                        if (Math.Abs(d.X - pad.X) > 1e-6 || Math.Abs(d.Y - pad.Y) > 1e-6) continue;
+                        if (d.R - Math.Sqrt((px - pad.X) * (px - pad.X) + (py - pad.Y) * (py - pad.Y)) > 0)
+                            return true;
+                    }
+                }
                 foreach (var b in Holes)
                 {
                     if (b.InsideField(px, py) > 0) return false;
@@ -303,7 +316,13 @@ namespace DivOS.Core
                 double bx = MicroGrid.BoardFromMicro(kv.Key.Mx), by = MicroGrid.BoardFromMicro(kv.Key.My);
                 z.Disks.Add((bx, by, budget - kv.Value + Pad));
             }
-            foreach (var j in z.JumpCells) z.Disks.Add((j.X, j.Y, Pad));
+            foreach (var j in z.JumpCells)
+            {
+                z.Disks.Add((j.X, j.Y, Pad));
+                var jt = world.Get(j.X, j.Y);
+                if (jt?.Tile != null && jt.Tile.Jumpable)
+                    z.LandingPads.Add(ZoneHole.ForPlatform(jt.Tile, j.X, j.Y));
+            }
             z.Holes = holes;
             if (withLoops) { z.Loops = BuildOutline(z.Disks, holes, sfx, sfy); z.LoopsBuilt = true; }
             return z;

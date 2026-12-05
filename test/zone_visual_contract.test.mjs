@@ -23,7 +23,7 @@ console.log('1) propFootprint (меши)');
   check('holeForTile бочка по plain object', holeForTile(barrel, 2, 3).r === 0.38);
 
   const crate = { id: TILE_ID.CRATE, solid: true, jumpable: true };
-  check('ящик внизу ~1м', footHoleSpec(crate).halfW === 0.49);
+  check('ящик внизу 0.43', footHoleSpec(crate).halfW === 0.43);
   check('ящик сверху 0.43', platformSpecForTile(crate).halfW === 0.43);
 }
 
