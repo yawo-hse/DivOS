@@ -8,7 +8,7 @@ import * as THREE from './vendor/three.module.js';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { ELEMENTS, TILES } from './config.js';
 import {
-  actorHeightM, ACTOR_RIG_REF_M, CELL_M, eyeHeightM, FLOOR_TOP_M, MOVE_MS_PER_CELL,
+  actorHeightM, ACTOR_RIG_REF_M, CELL_M, CRATE_MESH_BEVEL_M, eyeHeightM, FLOOR_TOP_M, MOVE_MS_PER_CELL,
   TILE_TOPS,
 } from './scale.js';
 import {
@@ -1663,7 +1663,7 @@ export class BoardView {
   // Ящик: скруглённый, чуть ниже исходной высоты.
   _makeCrate(pos, t) {
     const topM = (t.tile.topM || TILE_TOPS.CRATE) * 0.9;
-    const geo = this._makeCrateGeometry(0.86, topM, 0.86, 0.06);
+    const geo = this._makeCrateGeometry(0.86, topM, 0.86, CRATE_MESH_BEVEL_M);
     const wood = this._makeWoodTexture();
     const mat = new THREE.MeshLambertMaterial({
       color: 0xffffff, map: wood || undefined,

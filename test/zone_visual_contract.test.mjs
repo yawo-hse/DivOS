@@ -5,7 +5,8 @@ import {
 import { FLOOR_TOP_M, TILE_TOPS } from '../js/scale.js';
 import { holeForTile, platformSpec } from '../js/zoneShapes.js';
 import { hoverBoardPosition, shouldHighlightPlatform } from '../js/hoverPlacement.js';
-import { walkRibbonHeight } from '../js/world.js';
+import { boardCellAt, walkRibbonHeight } from '../js/world.js';
+import { CRATE_MESH_BEVEL_M } from '../js/scale.js';
 import { TILES } from '../js/config.js';
 
 let failed = 0;
@@ -26,7 +27,14 @@ console.log('1) propFootprint (меши)');
   check('ящик сверху 0.43', platformSpecForTile(crate).halfW === 0.43);
 }
 
-console.log('2) hover — непрерывный на полу');
+console.log('2) boardCellAt (центр клетки — целое, не угол)');
+{
+  check('fx=4.6 → клетка 5', boardCellAt(4.6, 7).x === 5);
+  check('fx=4.4 → клетка 4', boardCellAt(4.4, 7).x === 4);
+  check('fx=-0.4 → клетка 0', boardCellAt(-0.4, 0).x === 0);
+}
+
+console.log('3) hover — непрерывный на полу');
 {
   const r = hoverBoardPosition({
     hover: { x: 4, y: 5, fx: 4.32, fy: 5.18 },
@@ -66,7 +74,8 @@ console.log('4) platformSurfaceM (подсветка прыжка)');
   const barrel = { id: TILE_ID.BARREL, topM: TILE_TOPS.BARREL };
   check('бочка — верх меша', Math.abs(platformSurfaceM(barrel) - (FLOOR_TOP_M + TILE_TOPS.BARREL)) < 1e-6);
   const crate = { id: TILE_ID.CRATE, topM: TILE_TOPS.CRATE };
-  check('ящик — верх меша (×0.9)', Math.abs(platformSurfaceM(crate) - (FLOOR_TOP_M + TILE_TOPS.CRATE * 0.9)) < 1e-6);
+  check('ящик — верх меша (×0.9 + bevel)', Math.abs(platformSurfaceM(crate)
+    - (FLOOR_TOP_M + TILE_TOPS.CRATE * 0.9 + CRATE_MESH_BEVEL_M)) < 1e-6);
 }
 
 console.log('5) externalZone не затирает зону');
