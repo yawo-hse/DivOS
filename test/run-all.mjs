@@ -24,6 +24,7 @@ const tests = [
   'test/zone_outline.test.mjs',
   'test/zone_shapes.test.mjs',
   'test/zone_visual_contract.test.mjs',
+  'test/hover_pick.test.mjs',
 ];
 
 let failed = 0;
