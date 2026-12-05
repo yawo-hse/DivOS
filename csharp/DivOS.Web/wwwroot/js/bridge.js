@@ -657,8 +657,9 @@ function applyStateInner(s) {
       ui.moveZone = zone;
     }
     ui.moveHoverKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
-    ui.moveJumpKeys = ui.moveZone.jumpKeys;
-    ui.moveClimbKeys = ui.moveZone.climbKeys || climbKeys;
+    ui.moveJumpKeys = jumpKeys;
+    ui.moveClimbKeys = climbKeys;
+    ui.view?._syncMoveHighlight?.(ui.moveZone, ui.moveHoverKeys, jumpKeys, climbKeys);
   } else {
     ui._externalZone = false;
     ui.moveZone = null;

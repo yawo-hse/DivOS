@@ -82,7 +82,35 @@ console.log('5) externalZone не затирает зону');
   check('moveJumpKeys сохранены', u.moveJumpKeys.length === 1 && u.moveJumpKeys[0] === '3,4');
 }
 
-console.log('6) walkRibbonHeight');
+console.log('6) jump highlight meshes (как зона ходьбы)');
+{
+  const { UI } = await import('../js/ui.js');
+  const { World } = await import('../js/world.js');
+  const { createHero } = await import('../js/actors.js');
+  const { STARTER_MAP } = await import('../js/config.js');
+  const canvas = { clientWidth: 400, clientHeight: 300, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }), getContext: () => ({ setTransform() {} }) };
+  const w = new World(STARTER_MAP);
+  const hero = createHero('mage', 5, 6); // рядом с бочкой (6,5) на STARTER_MAP
+  w.addActor(hero);
+  const u = new UI(canvas, {}, { getPlayer: () => hero, canMove: () => true });
+  u.setWorld(w);
+  u.highlightMove(hero);
+  const nJump = u.moveJumpKeys.length;
+  check('локально есть прыжковые клетки', nJump > 0);
+  u.view._syncMoveHighlight(u.moveZone, u.moveHoverKeys, u.moveJumpKeys, u.moveClimbKeys);
+  check('view3d строит меши прыжка', u.view._moveJumpHl.children.length >= 2);
+  const barrelKey = u.moveJumpKeys.find((k) => {
+    const [x, y] = k.split(',').map(Number);
+    return w.get(x, y)?.tile?.jumpable;
+  }) || u.moveJumpKeys[0];
+  const [jx, jy] = barrelKey.split(',').map(Number);
+  const bid = w.get(jx, jy)?.tile?.id ?? 5;
+  u.view.world = { w: w.w, h: w.h, get: () => ({ id: bid, tile: null }) };
+  u.view._rebuildPlatformHighlights([barrelKey], []);
+  check('plain cell.id — подсветка без tile.jumpable', u.view._moveJumpHl.children.length >= 2);
+}
+
+console.log('7) walkRibbonHeight');
 {
   const bushCell = { destroyed: false, tile: TILES.BUSH };
   const crateCell = { destroyed: false, tile: TILES.CRATE };
