@@ -21,6 +21,7 @@ import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyA
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
 import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev';
 import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev';
+import { boardPointFromWorld } from './hoverPick.js?v=dev';
 import {
   holeField, holeForTile, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
@@ -1184,6 +1185,53 @@ export class BoardView {
     const ground = this.raycaster.ray.intersectPlane(this._ground, this._hit);
     if (!ground) return null;
     return this.worldToCell(ground.x, ground.z);
+  }
+
+  _pickHoverRoot(hit) {
+    let o = hit.object;
+    while (o) {
+      if (o.userData?.key && this._actors?.has(o.userData.key)) return { kind: 'actor', root: o };
+      if (o.userData?.cellX != null && o.userData?.cellY != null) return { kind: 'prop', root: o };
+      o = o.parent;
+    }
+    return null;
+  }
+
+  /**
+   * Hover/указатель: луч в модели врагов и верхние грани объектов (ящик, бочка…).
+   * Клик по-прежнему может идти через pick(); mousemove — screenToGrid → pickHover.
+   */
+  pickHover(sx, sy) {
+    if (!this.world || this.mode !== 'tactical') return null;
+    this.syncCamera();
+    this.board.updateMatrixWorld(true);
+    this._objects?.updateMatrixWorld?.(true);
+    this._setRay(sx, sy);
+    const pickables = [...this._actors.values(), ...this._objMeshes.values()];
+    if (!pickables.length) return null;
+    const hits = this.raycaster.intersectObjects(pickables, true);
+    const w = this.world.w;
+    const h = this.world.h;
+    for (const hit of hits) {
+      const root = this._pickHoverRoot(hit);
+      if (!root) continue;
+      const { fx, fy } = boardPointFromWorld(hit.point.x, hit.point.z, w, h);
+      if (root.kind === 'actor') {
+        const c = root.root.userData.cell;
+        if (!c) continue;
+        return { x: c.x, y: c.y, fx, fy, kind: 'actor' };
+      }
+      const ny = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld).y ?? 0;
+      if (ny < 0.22) continue;
+      return {
+        x: root.root.userData.cellX,
+        y: root.root.userData.cellY,
+        fx,
+        fy,
+        kind: 'prop',
+      };
+    }
+    return null;
   }
 
   panBy(dx, dy) {

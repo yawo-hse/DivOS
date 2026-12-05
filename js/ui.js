@@ -4,6 +4,7 @@
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
 import { boardCellAt, JUMP_REACH } from './world.js?v=dev';
+import { hoverLabelText } from './hoverPick.js?v=dev';
 import { BoardView } from './view3d.js?v=dev';
 
 export class UI {
@@ -56,6 +57,10 @@ export class UI {
   // Уровень 2: клик и подсветка прицела работают с точкой, а не только клеткой.
   screenToGrid(sx, sy) {
     this.syncCamera();
+    const lifted = this.view.pickHover?.(sx, sy);
+    if (lifted && this.world?.get(lifted.x, lifted.y)) {
+      return { x: lifted.x, y: lifted.y, fx: lifted.fx, fy: lifted.fy };
+    }
     const guess = this.view.pick(sx, sy) || { x: 0, y: 0 };
     const pt = this.view.pickPoint?.(sx, sy);
     if (!this.world) return { x: guess.x, y: guess.y, fx: pt?.fx ?? guess.x, fy: pt?.fy ?? guess.y };
@@ -217,7 +222,9 @@ export class UI {
       aimColor: this.targeting ? this.targetingColor() : '#ffffff', hover: this.hover,
       actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
       comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),
-      label: hoverTile ? this.cellLabel(hoverTile) : '',
+      label: this.hover
+        ? hoverLabelText({ world: this.world, hover: this.hover, cellLabel: (c) => this.cellLabel(c) })
+        : '',
     });
   }
 
