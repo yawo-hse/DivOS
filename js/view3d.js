@@ -19,7 +19,7 @@ import { Ragdoll } from './ragdoll.js?v=dev';
 import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { meshTop, walkRibbonHeight, platformSurfaceM } from './world.js';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js';
 import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js';
 import {
   holeField, holeForTile, platformFillContour, platformLoop, platformSpec,
@@ -140,6 +140,7 @@ export class BoardView {
     this._moveHl = new THREE.Group();
     this._moveJumpHl = new THREE.Group();
     this._moveHlKey = '';
+    this.labelAtTileCenter = false;
     this._moveHlMat = null;
     this._moveJumpFillMat = null;
     this._moveWalkFillMat = null;
@@ -2604,28 +2605,28 @@ export class BoardView {
       if (occupied && !ownCell) showHover = false;
     }
     this._hover.visible = showHover;
+    let hoverPlacement = null;
+    let hoverRingY = null;
     if (hover && showHover) {
       const ht = this.world.get(hover.x, hover.y);
-      const tile = ht?.tile;
-      const placement = hoverBoardPosition({
+      const tile = this._tileAtCell(hover.x, hover.y) ?? ht?.tile;
+      hoverPlacement = hoverBoardPosition({
         hover,
         tile,
         jumpKeys: this._moveJumpKeys,
         climbKeys: this._moveClimbKeys,
       });
-      const standY = placement.onPlatform
-        ? platformSurfaceM(tile)
-        : walkRibbonHeight(ht);
+      hoverRingY = hoverRingHeightM(ht, tile, hoverPlacement.onPlatform);
       const hero = (state.actors || []).find((a) => a.isPlayer);
-      const p = this.cellPos(placement.hx, placement.hy, standY + 0.1);
-      if (hero && placement.applyActorOffset) p.add(this._actorVisualOffset(hero));
+      const p = this.cellPos(hoverPlacement.hx, hoverPlacement.hy, hoverRingY);
+      if (hero && hoverPlacement.applyActorOffset) p.add(this._actorVisualOffset(hero));
       this._hover.position.copy(p);
     }
 
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
     this._syncPropMeshes();
     this._syncFx(state, time);
-    this._syncLabel(state.label, hover);
+    this._syncLabel(state.label, hover, hoverPlacement, hoverRingY);
     if (this.renderer) this.renderer.render(this.scene, this.camera);
   }
 
@@ -3512,7 +3513,7 @@ export class BoardView {
     return sprite;
   }
 
-  _syncLabel(text, hover) {
+  _syncLabel(text, hover, placement, hoverRingY) {
     if (!text || !hover || typeof document === 'undefined') {
       if (this._label) this._label.visible = false;
       return;
@@ -3529,8 +3530,15 @@ export class BoardView {
       this._label.renderOrder = 10;
       this.scene.add(this._label);
     }
-    const top = tileHeight(this.world.get(hover.x, hover.y));
-    this._label.position.copy(this.cellPos(hover.x, hover.y, top + 0.55));
+    if (this.labelAtTileCenter) {
+      const top = tileHeight(this.world.get(hover.x, hover.y));
+      this._label.position.copy(this.cellPos(hover.x, hover.y, top + 0.55));
+    } else {
+      const lx = placement?.hx ?? hover.fx ?? hover.x;
+      const ly = placement?.hy ?? hover.fy ?? hover.y;
+      const y = (hoverRingY ?? walkRibbonHeight(this.world.get(hover.x, hover.y)) + 0.1) + 0.35;
+      this._label.position.copy(this.cellPos(lx, ly, y));
+    }
     this._label.visible = true;
     this._label.material.opacity = 1;
   }

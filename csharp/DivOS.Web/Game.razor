@@ -185,6 +185,11 @@
                         <input type="checkbox" @bind="_settings.PoseGuard" />
                     </label>
                     <p class="ds-set-hint">Проверка позы актёров после отброса. Выключите на время отладки других механик.</p>
+                    <label class="ds-field">
+                        <span>Подпись тайла над центром клетки</span>
+                        <input type="checkbox" @bind="_settings.HoverLabelAtTileCenter" />
+                    </label>
+                    <p class="ds-set-hint">По умолчанию подпись следует за курсором. Включите для старого режима — фиксированно над центром клетки (удобно при тестах).</p>
                 </div>
 
                 <div class="ds-set-section">

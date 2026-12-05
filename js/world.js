@@ -34,6 +34,10 @@ export function walkRibbonHeight(t) {
  * Совпадает с верхом меша в view3d.js (_makeCrate / _makeBarrel / …).
  * По tile.id — plain-объекты из Blazor-mirror без ссылок на TILES.*.
  */
+/** Кольцо hover чуть выше заливки зоны прыжка (~+0.012 / лента ~+0.032). */
+export const HOVER_RING_ABOVE_PLATFORM_M = 0.05;
+export const HOVER_RING_ABOVE_GROUND_M = 0.1;
+
 export function platformSurfaceM(tile) {
   if (!tile) return FLOOR_TOP_M;
   const id = tile.id;
@@ -57,6 +61,12 @@ export function platformSurfaceM(tile) {
 /** Индекс клетки по координате поля: целое = центр, клетка занимает [n−0.5, n+0.5]. */
 export function boardCellAt(fx, fy) {
   return { x: Math.round(fx), y: Math.round(fy) };
+}
+
+/** Высота кольца hover (м): platformSurfaceM для площадок, иначе лента хода у пола. */
+export function hoverRingHeightM(cell, tile, onPlatform) {
+  if (onPlatform && tile) return platformSurfaceM(tile) + HOVER_RING_ABOVE_PLATFORM_M;
+  return walkRibbonHeight(cell) + HOVER_RING_ABOVE_GROUND_M;
 }
 
 export const JUMP_REACH = 2;
