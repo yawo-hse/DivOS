@@ -1,11 +1,11 @@
 // Контракт визуала зоны хода / прыжка / hover (регрессии m119–m121).
 import {
-  footHoleSpec, platformSpecForTile, platformSurfaceM, TILE_ID,
+  footHoleSpec, platformSpecForTile, TILE_ID,
 } from '../js/propFootprint.js';
 import { FLOOR_TOP_M, TILE_TOPS } from '../js/scale.js';
 import { holeForTile, platformSpec } from '../js/zoneShapes.js';
 import { hoverBoardPosition, shouldHighlightPlatform } from '../js/hoverPlacement.js';
-import { boardCellAt, walkRibbonHeight } from '../js/world.js';
+import { boardCellAt, hoverRingHeightM, platformSurfaceM, walkRibbonHeight } from '../js/world.js';
 import { CRATE_MESH_BEVEL_M } from '../js/scale.js';
 import { TILES } from '../js/config.js';
 
@@ -49,7 +49,7 @@ console.log('3) hover — непрерывный на полу');
     tile: { id: TILE_ID.BUSH, solid: false, topM: 1 },
     jumpKeys: [], climbKeys: [],
   });
-  check('куст — снап в центр', bush.hx === 2 && bush.hy === 2);
+  check('куст — без снапа в центр', Math.abs(bush.hx - 2.4) < 1e-6 && bush.hy === 2.4);
 
   const jump = hoverBoardPosition({
     hover: { x: 7, y: 8, fx: 7.2, fy: 8.1 },
@@ -69,7 +69,16 @@ console.log('3) подсветка площадок прыжка');
   check('climb key', shouldHighlightPlatform('1,1', {}, [], ['1,1']));
 }
 
-console.log('4) platformSurfaceM (подсветка прыжка)');
+console.log('4) hoverRingHeightM');
+{
+  const crate = { id: TILE_ID.CRATE, topM: TILE_TOPS.CRATE };
+  const cell = { destroyed: false, tile: crate };
+  const y = hoverRingHeightM(cell, crate, true);
+  check('ящик — выше platformSurfaceM', y > platformSurfaceM(crate));
+  check('ящик — учитывает bevel', y > FLOOR_TOP_M + TILE_TOPS.CRATE * 0.9 + 0.04);
+}
+
+console.log('5) platformSurfaceM (подсветка прыжка)');
 {
   const barrel = { id: TILE_ID.BARREL, topM: TILE_TOPS.BARREL };
   check('бочка — верх меша', Math.abs(platformSurfaceM(barrel) - (FLOOR_TOP_M + TILE_TOPS.BARREL)) < 1e-6);

@@ -879,6 +879,8 @@ export function applyViewSettings(s) {
   if (s) savedSettings = { ...(savedSettings || {}), ...s };
   const on = savedSettings?.poseGuard ?? savedSettings?.PoseGuard ?? true;
   if (ui?.view) ui.view.poseGuardEnabled = !!on;
+  const labelCenter = savedSettings?.hoverLabelAtTileCenter ?? savedSettings?.HoverLabelAtTileCenter ?? false;
+  if (ui?.view) ui.view.labelAtTileCenter = !!labelCenter;
 }
 
 export function applyAudio(s) {

@@ -14,6 +14,8 @@ namespace DivOS.Web
         public bool StickyGloves { get; set; } = true;
         /// <summary>Страж позы на клиенте (js/poseGuard.js): выровнять актёра, если сломана поза.</summary>
         public bool PoseGuard { get; set; } = true;
+        /// <summary>Подпись типа тайла над центром клетки (иначе над кольцом hover).</summary>
+        public bool HoverLabelAtTileCenter { get; set; } = false;
 
         // Мастер (LLM)
         public bool LlmEnabled { get; set; } = false;

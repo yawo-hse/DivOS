@@ -1,8 +1,7 @@
 // =============================================================
-// Позиция hover-круга: непрерывная по полю, исключения — куст и площадки.
+// Позиция hover-круга: непрерывная по полю; снап в центр — только площадки прыжка/лазания.
 // Чистый модуль для тестов (без THREE).
 // =============================================================
-import { TILE_ID } from './propFootprint.js';
 
 /**
  * @param {object} p
@@ -16,7 +15,7 @@ export function hoverBoardPosition({ hover, tile, jumpKeys = [], climbKeys = [] 
   const inJump = jumpKeys.includes(jumpKey);
   const inClimb = climbKeys.includes(jumpKey);
   const onPlatform = inJump || inClimb || !!tile?.jumpable;
-  const snapCenter = onPlatform || tile?.id === TILE_ID.BUSH;
+  const snapCenter = onPlatform;
   let hx = Number.isFinite(hover.fx) ? hover.fx : hover.x;
   let hy = Number.isFinite(hover.fy) ? hover.fy : hover.y;
   if (snapCenter) {
