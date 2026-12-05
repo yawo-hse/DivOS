@@ -74,14 +74,12 @@ export function hoverLabelText({ world, hover, cellLabel }) {
     if (a.isPlayer) return a.name || 'Герой';
     return a.name || a.template || 'Враг';
   });
+  const directActor = !!(hover.pickDirect && hover.kind === 'actor');
+  if (directActor && named.length) {
+    return named.join(' · ');
+  }
   const cell = world.get(hover.x, hover.y);
-  if (named.length) {
-    parts.push(...named);
-    if (cell && typeof cellLabel === 'function' && cell.tile?.jumpable) {
-      const tilePart = cellLabel(cell);
-      if (tilePart) parts.push(tilePart);
-    }
-  } else if (cell && typeof cellLabel === 'function') {
+  if (cell && typeof cellLabel === 'function') {
     const tilePart = cellLabel(cell);
     if (tilePart) parts.push(tilePart);
   }

@@ -1929,7 +1929,7 @@ export class BoardView {
     const spec = ELEMENTS[el];
     const kind = f.lava || el === 'lava'
       ? 'lava'
-      : (f.obscure ? `cloud:${el}:${f.fireBoost ? 'steam' : 'fog'}` : (f.slow && el === 'earth' ? 'mud' : el));
+      : (f.obscure ? `cloud:${el}:${f.fireBoost ? 'steam' : 'fog'}` : (f.slow && el === 'earth' ? 'mud' : (el === 'fire' ? 'fire:smoke' : el)));
     this._fieldColors.set(key, spec.color);
     let marker = this._markers.get(key);
     if (!marker || marker.userData.kind !== kind) {
@@ -2018,6 +2018,33 @@ export class BoardView {
       );
       flame.position.y = 0.2;
       group.add(flame);
+      // Дымовая шапка — те же полупрозрачные «пухи», что у пара/облаков поля.
+      const smokePuffs = [
+        [0, 0.45, 0.02, 0.36],
+        [-0.09, 0.75, -0.05, 0.46],
+        [0.11, 0.92, 0.06, 0.5],
+        [-0.05, 1.18, 0.03, 0.58],
+        [0.13, 1.38, -0.07, 0.66],
+        [0.02, 1.62, 0.05, 0.62],
+      ];
+      for (const [px, py, pz, s] of smokePuffs) {
+        const puff = new THREE.Mesh(
+          this._geos.sphere,
+          new THREE.MeshLambertMaterial({
+            color: 0x9da3ad,
+            emissive: 0x242428,
+            emissiveIntensity: 0.12,
+            transparent: true,
+            opacity: 0.4,
+            depthWrite: false,
+          }),
+        );
+        puff.position.set(px, py, pz);
+        puff.scale.set(s * 1.12, s * 0.68, s * 1.12);
+        puff.renderOrder = 5;
+        group.add(puff);
+      }
+      group.userData.floating = true;
     } else if (el === 'poison') {
       const fume = new THREE.Mesh(
         this._geos.sphere,

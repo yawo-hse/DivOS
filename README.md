@@ -41,7 +41,8 @@
 Blazor WASM — **https://yawo-hse.github.io/DivOS/csharp/**. Рендер и звук
 переиспользуются из JS-версии. Хронология ключевых решений — в
 [docs/milestones.md](docs/milestones.md). Известные баги — в
-[docs/known-bugs.md](docs/known-bugs.md).
+[docs/known-bugs.md](docs/known-bugs.md). План следующей итерации —
+[docs/next-iteration.md](docs/next-iteration.md).
 
 Локально нужен любой статический сервер (модули ES в браузере):
 

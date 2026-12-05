@@ -29,9 +29,16 @@ console.log('2) hoverLabelText');
     ],
   };
   const cellLabel = (c) => c.tile?.name || '';
-  check('враг на клетке', hoverLabelText({ world, hover: { x: 3, y: 4 }, cellLabel }) === 'Гоблин-лучник');
+  check('враг на клетке без pickDirect — только тайл', hoverLabelText({
+    world, hover: { x: 3, y: 4, pickDirect: false, kind: 'ground' }, cellLabel,
+  }) === 'Пол');
+  check('враг pickDirect actor — имя', hoverLabelText({
+    world, hover: { x: 3, y: 4, pickDirect: true, kind: 'actor' }, cellLabel,
+  }) === 'Гоблин-лучник');
   check('клетка без врага — тайл', hoverLabelText({ world, hover: { x: 1, y: 1 }, cellLabel }) === 'Камень');
-  check('герой без врага', hoverLabelText({ world, hover: { x: 5, y: 5 }, cellLabel }).includes('Маг'));
+  check('герой на клетке без pickDirect — не подписываем героя', hoverLabelText({
+    world, hover: { x: 5, y: 5, pickDirect: false }, cellLabel,
+  }) === '');
 }
 
 console.log('3) slab / jump direct hover');
