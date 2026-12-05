@@ -13,6 +13,8 @@ public static class Scale
 {
     public const double CELL_M = 1;
     public const double FLOOR_TOP_M = 0.05;
+    /// <summary>Скос ExtrudeGeometry у ящика — к видимой крышке (js CRATE_MESH_BEVEL_M).</summary>
+    public const double CRATE_MESH_BEVEL_M = 0.06;
 
     // Высоты верха меша по типам объектов (м).
     public static readonly Dictionary<string, double> TILE_TOPS = new()

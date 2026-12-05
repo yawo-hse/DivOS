@@ -11,7 +11,7 @@ namespace DivOS.Core
         {
             if (tile == null) return Scale.FLOOR_TOP_M;
             if (tile.Id == TILES["CRATE"].Id)
-                return Scale.FLOOR_TOP_M + (tile.TopM != 0 ? tile.TopM : Scale.TILE_TOPS["CRATE"]) * 0.9;
+                return Scale.FLOOR_TOP_M + (tile.TopM != 0 ? tile.TopM : Scale.TILE_TOPS["CRATE"]) * 0.9 + Scale.CRATE_MESH_BEVEL_M;
             if (tile.Id == TILES["BARREL"].Id)
                 return Scale.FLOOR_TOP_M + (tile.TopM != 0 ? tile.TopM : Scale.TILE_TOPS["BARREL"]);
             if (tile.Id == TILES["CRYSTAL"].Id)

@@ -24,6 +24,9 @@ export const TILE_TOPS = {
   CRYSTAL: 1.75,    // рост кристалла
 };
 
+/** Скос ExtrudeGeometry у ящика (_makeCrateGeometry bevel) — добавляется к видимой крышке. */
+export const CRATE_MESH_BEVEL_M = 0.06;
+
 /** Где стоят ноги при опоре на объект (м). 0 — уровень земли. */
 export const TILE_STAND = {
   CRATE: TILE_TOPS.CRATE,

@@ -19,7 +19,7 @@ public class PlatformSurfaceTests
     {
         var t = TILES["CRATE"];
         double y = PlatformSurface.SurfaceM(t);
-        Assert.Equal(Scale.FLOOR_TOP_M + Scale.TILE_TOPS["CRATE"] * 0.9, y, 6);
+        Assert.Equal(Scale.FLOOR_TOP_M + Scale.TILE_TOPS["CRATE"] * 0.9 + Scale.CRATE_MESH_BEVEL_M, y, 6);
     }
 
     [Fact]

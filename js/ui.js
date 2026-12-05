@@ -3,7 +3,7 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { JUMP_REACH } from './world.js';
+import { boardCellAt, JUMP_REACH } from './world.js';
 import { BoardView } from './view3d.js?v=dev';
 
 export class UI {
@@ -80,8 +80,9 @@ export class UI {
     if (pt) {
       const snap = (v) => { const r = Math.round(v); return Math.abs(v - r) < 0.05 ? r : v; };
       fx = snap(fx); fy = snap(fy);
-      if (this.world?.get(Math.floor(fx), Math.floor(fy))) {
-        best = { x: Math.floor(fx), y: Math.floor(fy), d: 0 };
+      const cell = boardCellAt(fx, fy);
+      if (this.world?.get(cell.x, cell.y)) {
+        best = { x: cell.x, y: cell.y, d: 0 };
       }
     }
     return { x: best.x, y: best.y, fx, fy };

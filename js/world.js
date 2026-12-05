@@ -4,7 +4,7 @@
 import { MAP_W, MAP_H, TILES, WEATHER, WIND_DIRS } from './config.js';
 import { applyStatus, makeField } from './physics.js';
 import { ensurePropId, isMovableProp, transferPropId } from './props.js';
-import { FLOOR_TOP_M, STONE_TOP_M, TILE_TOPS } from './scale.js';
+import { CRATE_MESH_BEVEL_M, FLOOR_TOP_M, STONE_TOP_M, TILE_TOPS } from './scale.js';
 
 export { STONE_TOP_M as STONE_TOP };
 
@@ -38,7 +38,7 @@ export function platformSurfaceM(tile) {
   if (!tile) return FLOOR_TOP_M;
   const id = tile.id;
   if (id === TILES.CRATE.id) {
-    return FLOOR_TOP_M + (tile.topM ?? TILE_TOPS.CRATE) * 0.9;
+    return FLOOR_TOP_M + (tile.topM ?? TILE_TOPS.CRATE) * 0.9 + CRATE_MESH_BEVEL_M;
   }
   if (id === TILES.BARREL.id) {
     return FLOOR_TOP_M + (tile.topM ?? TILE_TOPS.BARREL);
@@ -52,6 +52,11 @@ export function platformSurfaceM(tile) {
   if (tile.standM != null) return tile.standM;
   if (tile.topM != null) return tile.topM;
   return FLOOR_TOP_M;
+}
+
+/** Индекс клетки по координате поля: целое = центр, клетка занимает [n−0.5, n+0.5]. */
+export function boardCellAt(fx, fy) {
+  return { x: Math.round(fx), y: Math.round(fy) };
 }
 
 export const JUMP_REACH = 2;
