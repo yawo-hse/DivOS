@@ -21,7 +21,10 @@ import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyA
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
 import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev';
 import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev';
-import { boardPointFromWorld } from './hoverPick.js?v=dev';
+import {
+  acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
+  jumpHoverFromDirectPick, slabPickMeta,
+} from './hoverPick.js?v=dev';
 import {
   holeField, holeForTile, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
@@ -1192,46 +1195,76 @@ export class BoardView {
     while (o) {
       if (o.userData?.key && this._actors?.has(o.userData.key)) return { kind: 'actor', root: o };
       if (o.userData?.cellX != null && o.userData?.cellY != null) return { kind: 'prop', root: o };
+      if (o.userData?.slab) return { kind: 'slab', root: o };
       o = o.parent;
     }
     return null;
   }
 
+  _faceNormalWorld(hit) {
+    if (!hit.face?.normal) return { ny: 0, horiz: 1 };
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    return { ny: n.y, horiz: Math.hypot(n.x, n.z) };
+  }
+
   /**
-   * Hover/указатель: луч в модели врагов и верхние грани объектов (ящик, бочка…).
-   * Клик по-прежнему может идти через pick(); mousemove — screenToGrid → pickHover.
+   * Hover/указатель: луч в актёров, объекты, плиты/стены; затем пол.
+   * Работает в тактике, 3-м и 1-м лице.
    */
   pickHover(sx, sy) {
-    if (!this.world || this.mode !== 'tactical') return null;
+    if (!this.world) return null;
     this.syncCamera();
+    this.camera.updateMatrixWorld(true);
     this.board.updateMatrixWorld(true);
     this._objects?.updateMatrixWorld?.(true);
     this._setRay(sx, sy);
-    const pickables = [...this._actors.values(), ...this._objMeshes.values()];
-    if (!pickables.length) return null;
-    const hits = this.raycaster.intersectObjects(pickables, true);
+    const pickables = [...this._actors.values(), ...this._objMeshes.values(), ...this._slabs];
     const w = this.world.w;
     const h = this.world.h;
-    for (const hit of hits) {
-      const root = this._pickHoverRoot(hit);
-      if (!root) continue;
-      const { fx, fy } = boardPointFromWorld(hit.point.x, hit.point.z, w, h);
-      if (root.kind === 'actor') {
-        const c = root.root.userData.cell;
-        if (!c) continue;
-        return { x: c.x, y: c.y, fx, fy, kind: 'actor' };
+    if (pickables.length) {
+      const hits = this.raycaster.intersectObjects(pickables, true);
+      for (const hit of hits) {
+        const { ny, horiz } = this._faceNormalWorld(hit);
+        const root = this._pickHoverRoot(hit);
+        if (!root) continue;
+        const { fx, fy } = boardPointFromWorld(hit.point.x, hit.point.z, w, h);
+        if (root.kind === 'actor') {
+          const c = root.root.userData.cell;
+          if (!c) continue;
+          const actor = root.root.userData.actorRef;
+          if (actor?.isPlayer && this.mode === 'first') continue;
+          return { x: c.x, y: c.y, fx, fy, kind: 'actor', pickDirect: true };
+        }
+        if (root.kind === 'prop') {
+          if (!acceptsPropHoverFace(ny, horiz)) continue;
+          return {
+            x: root.root.userData.cellX,
+            y: root.root.userData.cellY,
+            fx,
+            fy,
+            kind: 'prop',
+            pickDirect: true,
+          };
+        }
+        const cell = this.worldToCell(hit.point.x, hit.point.z);
+        const tile = this._tileAtCell(cell.x, cell.y);
+        if (!acceptsSlabHoverFace(ny, horiz, tile)) continue;
+        const meta = slabPickMeta(tile, ny, horiz);
+        return {
+          x: cell.x,
+          y: cell.y,
+          fx,
+          fy,
+          kind: meta.kind,
+          pickDirect: meta.pickDirect,
+        };
       }
-      const ny = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld).y ?? 0;
-      if (ny < 0.22) continue;
-      return {
-        x: root.root.userData.cellX,
-        y: root.root.userData.cellY,
-        fx,
-        fy,
-        kind: 'prop',
-      };
     }
-    return null;
+    const ground = this.raycaster.ray.intersectPlane(this._ground, this._hit);
+    if (!ground) return null;
+    const cell = this.worldToCell(ground.x, ground.z);
+    const { fx, fy } = boardPointFromWorld(ground.x, ground.z, w, h);
+    return { x: cell.x, y: cell.y, fx, fy, kind: 'ground', pickDirect: false };
   }
 
   panBy(dx, dy) {
@@ -2641,7 +2674,20 @@ export class BoardView {
       const ownCell = !!heroA && heroA.x === hover.x && heroA.y === hover.y;
       const occupied = (state.actors || []).some((a) =>
         (!heroA || a !== heroA) && a.x === hover.x && a.y === hover.y);
-      if (z && z.ruleCore) {
+      const directJump = jumpHoverFromDirectPick({
+        pickDirect: !!hover.pickDirect,
+        x: hover.x,
+        y: hover.y,
+        jumpKeys: this._moveJumpKeys || [],
+        climbKeys: this._moveClimbKeys || [],
+        occupied,
+        ownCell,
+      });
+      if (directJump === true) {
+        showHover = true;
+      } else if (directJump === false) {
+        showHover = false;
+      } else if (z && z.ruleCore) {
         showHover = ownCell || (!occupied && typeof z.contains === 'function' && z.contains(hx0, hy0));
       } else if (this._moveHlSet && this._moveHlSet.size > 0
           && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
@@ -2674,7 +2720,7 @@ export class BoardView {
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
     this._syncPropMeshes();
     this._syncFx(state, time);
-    this._syncLabel(state.label, hover, hoverPlacement, hoverRingY);
+    this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     if (this.renderer) this.renderer.render(this.scene, this.camera);
   }
 
@@ -2801,6 +2847,7 @@ export class BoardView {
         group.userData.hp.scale.x = Math.max(0.05, ratio);
         group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
         group.userData.cell = { x: a.x, y: a.y };
+        group.userData.actorRef = a;
         group.userData.key = key;
         this._keepActorPose(a, group);
         continue;
@@ -2876,6 +2923,7 @@ export class BoardView {
       }
 
       group.userData.cell = { x: a.x, y: a.y };
+      group.userData.actorRef = a;
       group.userData.key = key;
       const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
       this._setActorHurtTint(group, hurt, a.color || '#dddddd');
@@ -3561,7 +3609,7 @@ export class BoardView {
     return sprite;
   }
 
-  _syncLabel(text, hover, placement, hoverRingY) {
+  _syncLabel(text, hover, placement, hoverRingY, actors) {
     if (!text || !hover || typeof document === 'undefined') {
       if (this._label) this._label.visible = false;
       return;
@@ -3578,7 +3626,10 @@ export class BoardView {
       this._label.renderOrder = 10;
       this.scene.add(this._label);
     }
-    if (this.labelAtTileCenter) {
+    const anchor = this._labelAnchorPos(hover, actors);
+    if (anchor) {
+      this._label.position.copy(anchor);
+    } else if (this.labelAtTileCenter) {
       const top = tileHeight(this.world.get(hover.x, hover.y));
       this._label.position.copy(this.cellPos(hover.x, hover.y, top + 0.55));
     } else {
@@ -3589,6 +3640,30 @@ export class BoardView {
     }
     this._label.visible = true;
     this._label.material.opacity = 1;
+  }
+
+  /** Подпись над объектом/врагом при прямом попадании луча, не над кольцом курсора. */
+  _labelAnchorPos(hover, actors) {
+    if (!hover?.pickDirect || hover.kind === 'ground') return null;
+    if (hover.kind === 'actor') {
+      const list = actors || [];
+      const onCell = list.filter((a) => !a.isDead && a.x === hover.x && a.y === hover.y);
+      const a = onCell.find((x) => !x.isPlayer) || onCell[0];
+      if (!a) return this.cellPos(hover.x, hover.y, 1.1);
+      const rp = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
+      return this.cellPos(rp.x, rp.y, actorHeightM(a) + (rp.z || 0) + 0.38);
+    }
+    const cell = this.world.get(hover.x, hover.y);
+    const tile = this._tileAtCell(hover.x, hover.y);
+    if (hover.kind === 'prop' || (tile?.jumpable && hover.pickDirect)) {
+      const y = (tile ? platformSurfaceM(tile) : FLOOR_TOP_M) + 0.42;
+      return this.cellPos(hover.x, hover.y, y);
+    }
+    if (hover.kind === 'wall' || hover.kind === 'slab') {
+      const top = tileHeight(cell);
+      return this.cellPos(hover.x, hover.y, top + 0.55);
+    }
+    return null;
   }
 
   renderFrame() {

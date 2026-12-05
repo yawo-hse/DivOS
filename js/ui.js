@@ -55,12 +55,7 @@ export class UI {
 
   // Клетка под курсором + ДРОБНАЯ точка поля (fx, fy, в клетках, м).
   // Уровень 2: клик и подсветка прицела работают с точкой, а не только клеткой.
-  screenToGrid(sx, sy) {
-    this.syncCamera();
-    const lifted = this.view.pickHover?.(sx, sy);
-    if (lifted && this.world?.get(lifted.x, lifted.y)) {
-      return { x: lifted.x, y: lifted.y, fx: lifted.fx, fy: lifted.fy };
-    }
+  _screenToGridGround(sx, sy) {
     const guess = this.view.pick(sx, sy) || { x: 0, y: 0 };
     const pt = this.view.pickPoint?.(sx, sy);
     if (!this.world) return { x: guess.x, y: guess.y, fx: pt?.fx ?? guess.x, fy: pt?.fy ?? guess.y };
@@ -78,10 +73,6 @@ export class UI {
     let fy = pt?.fy ?? best.y;
     fx = Math.max(best.x - 1, Math.min(best.x + 1, fx));
     fy = Math.max(best.y - 1, Math.min(best.y + 1, fy));
-    // Клетка — та, что СОДЕРЖИТ точку (floor), а не ближайшая по центру:
-    // иначе клик у границы клетки клампился внутрь соседней — герой вставал
-    // со сдвигом до метра от белого круга. Snap с допуском гасит ошибку
-    // проекции луча (≤ полпикселя ≈ 0.013 клетки) на центрах клеток.
     if (pt) {
       const snap = (v) => { const r = Math.round(v); return Math.abs(v - r) < 0.05 ? r : v; };
       fx = snap(fx); fy = snap(fy);
@@ -91,6 +82,26 @@ export class UI {
       }
     }
     return { x: best.x, y: best.y, fx, fy };
+  }
+
+  screenToGrid(sx, sy) {
+    this.syncCamera();
+    const lifted = this.view.pickHover?.(sx, sy);
+    if (lifted?.pickDirect && (lifted.kind === 'actor' || lifted.kind === 'prop')
+        && this.world?.get(lifted.x, lifted.y)) {
+      return { ...lifted };
+    }
+    const ground = this._screenToGridGround(sx, sy);
+    if (lifted?.pickDirect && (lifted.kind === 'wall' || lifted.kind === 'slab')
+        && this.world?.get(lifted.x, lifted.y)) {
+      const key = `${lifted.x},${lifted.y}`;
+      const aimPlatform = this.moveJumpKeys?.includes(key) || this.moveClimbKeys?.includes(key);
+      if (aimPlatform) return { ...lifted };
+      if (lifted.x === ground.x && lifted.y === ground.y) {
+        return { ...ground, pickDirect: true, kind: lifted.kind };
+      }
+    }
+    return ground;
   }
 
   highlightMove(actor) {
