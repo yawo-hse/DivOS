@@ -40,7 +40,8 @@
 веб-зависимостей, готово к переезду в Unity) и играет в браузере через
 Blazor WASM — **https://yawo-hse.github.io/DivOS/csharp/**. Рендер и звук
 переиспользуются из JS-версии. Хронология ключевых решений — в
-[docs/milestones.md](docs/milestones.md).
+[docs/milestones.md](docs/milestones.md). Известные баги — в
+[docs/known-bugs.md](docs/known-bugs.md).
 
 Локально нужен любой статический сервер (модули ES в браузере):
 
