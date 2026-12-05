@@ -64,6 +64,17 @@ export function platformSpec(tile) {
   return platformSpecForTile(tile);
 }
 
+/** Площадки прыжка для zoneAllows (паритет C# LandingPads). */
+export function landingPadsFromJumpCells(cells, getTile) {
+  const out = [];
+  for (const c of cells || []) {
+    const tile = getTile(c.x, c.y);
+    if (!tile?.jumpable) continue;
+    out.push({ x: c.x, y: c.y, ...platformSpecForTile(tile) });
+  }
+  return out;
+}
+
 /** Замкнутая полилиния контура площадки в координатах поля. */
 export function platformLoop(cx, cy, spec, seg = 28) {
   const kind = spec.kind || 'circle';

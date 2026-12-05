@@ -18,12 +18,30 @@ console.log('1) holeForTile');
   check('снаружи бочки по X', holeField(barrel, 3.42, 4) <= 0);
 
   const crate = holeForTile(TILES.CRATE, 1, 1, {});
-  check('ящик — roundRect у основания ~1м', crate.kind === 'roundRect' && crate.halfW === 0.49);
-  check('угол ящика вне дырки', holeField(crate, 1 + 0.52, 1 + 0.52) <= 0);
+  check('ящик — roundRect у основания 0.43', crate.kind === 'roundRect' && crate.halfW === 0.43);
+  check('угол ящика вне дырки', holeField(crate, 1 + 0.48, 1 + 0.48) <= 0);
   check('центр ящика в дырке', holeField(crate, 1, 1) > 0);
 }
 
-console.log('2) zoneAllows shaped hole');
+console.log('2) zoneAllows jump landing на ящик');
+{
+  const zone = {
+    type: 'poly',
+    disks: [{ x: 5, y: 3, r: 0.85 }],
+    holes: [holeForTile(TILES.CRATE, 5, 3, {})],
+    landingPads: [{ x: 5, y: 3, kind: 'roundRect', halfW: 0.43, halfH: 0.43, cornerR: 0.05 }],
+  };
+  check('центр крыши ящика — в зоне', zoneAllows(zone, 5, 3) === true);
+  check('у кромки клетки — вне foot-hole (как бочка)', zoneAllows(zone, 5.46, 3) === true);
+  check('центр без landingPad — в foot-hole', zoneAllows({
+    type: 'poly',
+    disks: [{ x: 5, y: 3, r: 0.85 }],
+    holes: [holeForTile(TILES.CRATE, 5, 3, {})],
+    landingPads: [],
+  }, 5, 3) === false);
+}
+
+console.log('3) zoneAllows shaped hole');
 {
   const zone = {
     type: 'poly',
@@ -34,7 +52,7 @@ console.log('2) zoneAllows shaped hole');
   check('узкая полоса снаружи бочки — зона', zoneAllows(zone, 0.5, 0.45) === true);
 }
 
-console.log('3) platformLoop');
+console.log('4) platformLoop');
 {
   const lp = platformLoop(2, 2, { kind: 'circle', r: 0.36 }, 16);
   check('круг — замкнутая петля', lp.length >= 12);

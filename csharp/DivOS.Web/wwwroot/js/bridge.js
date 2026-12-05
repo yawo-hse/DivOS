@@ -14,6 +14,7 @@ import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
+import { landingPadsFromJumpCells } from '../js/zoneShapes.js?v=dev';
 
 let ui = null;
 let audio = null;
@@ -628,9 +629,10 @@ function applyStateInner(s) {
     ui._externalZone = true;
     const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
     const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
+    const landingPads = landingPadsFromJumpCells(s.moveJumpCells, (x, y) => shadowWorld?.get(x, y)?.tile);
     if (s.moveZoneType === 'circle') {
       const circle = { type: 'circle', cx: s.moveZoneCx, cy: s.moveZoneCy, r: s.moveZoneR, budget: s.moveZoneBudget,
-        loops: [], jumpKeys, climbKeys, ruleCore: true };
+        loops: [], jumpKeys, climbKeys, landingPads, ruleCore: true };
       // CanLand-паритет для hover: круг = евклид ≤ R (как PointInZone в C#)
       circle.contains = (px, py) => zoneAllows(circle, px, py);
       ui.moveZone = circle;
@@ -646,7 +648,7 @@ function applyStateInner(s) {
       }
       const zone = {
         type: 'poly', budget: s.moveZoneBudget, cx: s.moveZoneCx, cy: s.moveZoneCy,
-        disks, holes, holeR: s.moveZoneHoleR, ruleCore: true,
+        disks, holes, holeR: s.moveZoneHoleR, landingPads, ruleCore: true,
         loops: _zoneLoopsCache.loops, jumpKeys, climbKeys,
         // стабильный ключ для view3d, если контур не построился (пустые диски)
         res: { dist: new Map(disks.map((d) => [`${d.x},${d.y}`, d.r])) },

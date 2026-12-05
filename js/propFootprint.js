@@ -22,7 +22,8 @@ export function tileId(tile) {
 export function footHoleSpec(tile) {
   const id = tileId(tile);
   if (id === TILE_ID.BARREL) return { kind: 'circle', r: 0.38 };
-  if (id === TILE_ID.CRATE) return { kind: 'roundRect', halfW: 0.49, halfH: 0.49, cornerR: 0.04 };
+  // Основание меша 0.86 м (не вся клетка): как у бочки r=0.38 оставляет полосу для hover.
+  if (id === TILE_ID.CRATE) return { kind: 'roundRect', halfW: 0.43, halfH: 0.43, cornerR: 0.04 };
   if (id === TILE_ID.CRYSTAL) return { kind: 'roundRect', halfW: 0.34, halfH: 0.34, cornerR: 0.08 };
   if (id === TILE_ID.STONE) return { kind: 'roundRect', halfW: 0.48, halfH: 0.48, cornerR: 0.03 };
   return null;
