@@ -72,8 +72,8 @@ jobs:
       - name: Errors to annotations
         if: failure()
         run: |
+          grep -A3 -nE "Error Message:" /tmp/test.log | grep -vE "^[0-9+-]*[-:]\s*$" | head -10 | sed 's/^/::error::/' || true
           grep -nE "error CS|Failed [A-Z]|Expected|Actual|Message:|контуров|незамкнут|дырка|вне поля|внутри круга|вне круга|внутри зоны|R = |за стеной|перед стеной|точек" /tmp/build.log /tmp/test.log | sed 's/^/::error::/' | head -10 || true
-          grep -A5 -nE "Error Message:" /tmp/test.log | grep -vE "^\s*$" | head -40 | sed 's/^/::error::/' || true
 
       - name: Test log artifact
         if: failure()
