@@ -39,6 +39,6 @@ Workflows живут в **`main`**: превью срабатывают на п�
 
 - `ci.yml` / `ci-csharp.yml` — пуш и PR в **`main`** и **`dev`**.
 - `deploy-pages.yml` — только **`main`**, тесты обязательны.
-- `preview-dev-fast.yml` / `preview-dev-green.yml` — пуш **`dev`**: сборка WASM и обновление `pages-site` (green — с тестами).
-- `pages-publish.yml` — выкладка на Pages с **default branch** (`workflow_run` после успешного превью или `workflow_dispatch`). Окружение `github-pages` принимает деплой только с `main`.
+- `preview-dev-fast.yml` / `preview-dev-green.yml` — пуш **`dev`**: сборка WASM, `pages-site`, **сразу deploy** на Pages (green — с тестами до сборки). Ветки `dev` и `main` разрешены в окружении `github-pages`.
+- `pages-publish.yml` — только **`workflow_dispatch`**: ручная выкладка всего `pages-site`.
 - Общая сборка WASM/static: `tools/ci/pages-assemble.sh`; подмешивание превью на проде: `tools/ci/merge-preview-trees.sh`.
