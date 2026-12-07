@@ -1,0 +1,37 @@
+name: Generate character GLBs
+
+# Материализует assets/characters/custom/*.glb из текстового генератора
+# tools/build_characters.py.
+#
+# Срабатывает при пуше в любой из файлов генератора или сам воркфлоу.
+# Коммит GLB не ре-триггерит (assets/characters/custom/*.glb не в paths).
+
+on:
+  push:
+    paths:
+      - 'tools/build_characters.py'
+      - 'tools/charlib.py'
+      - 'tools/char_builders_a.py'
+      - 'tools/char_crusader.py'
+      - 'tools/char_builders_b.py'
+      - '.github/workflows/generate-characters.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install trimesh numpy
+      - run: python3 tools/build_characters.py
+      - name: Commit generated GLBs
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: 'chore: regenerate character GLBs from tools/build_characters.py'
+          file_pattern: 'assets/characters/custom/*.glb'

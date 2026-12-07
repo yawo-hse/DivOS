@@ -1,0 +1,44 @@
+# Правила для агентов
+
+## Ветки и куда мержить
+
+| Ветка | Назначение | GitHub Pages |
+|--------|------------|----------------|
+| **`main`** | Стабильная демо-линия; сюда только то, что готово показать на публичном URL | **Прод:** https://yawo-hse.github.io/DivOS/csharp/ (сборка `m<N>` после merge PR в `main`) |
+| **`dev`** | Интеграция: фичи, багфиксы, доки в работе | **Два превью** (обновляются при пуше в `dev`): |
+| | | **Fast** (без тестов в деплое): https://yawo-hse.github.io/DivOS/preview/fast/csharp/ |
+| | | **Green** (тесты перед выкладкой): https://yawo-hse.github.io/DivOS/preview/green/csharp/ |
+
+- **База для PR с кодом и играбельными изменениями:** `dev` (не `main`).
+- **В `main`:** merge из `dev` осознанными порциями (веха / стабильная демо), hotfix — редко напрямую в `main` с последующим cherry-pick в `dev` при необходимости.
+- **Doc-only** без срочности: можно в `dev`; крупные пачки идей — тоже `dev`, чтобы не крутить прод-сборку без нужды.
+- **Имена веток агента:** `cursor/<описание>-8bf4`, базироваться от актуального `dev` (или от `main` только если `dev` ещё не подтянут — тогда сразу после merge влить `main` → `dev`).
+
+Workflows живут в **`main`**: превью срабатывают на пуш в `dev` после того, как инфраструктура смержена в `main`. Ветка **`pages-site`** — служебная копия дерева сайта (прод + `preview/*`), агентам вручную не коммитить.
+
+## Номер сборки и слияние в main
+
+- **Публичный номер прод-сборки** — `m<N>`, где `N` — номер pull request, смерженного в `main`
+  (тот же номер, что в GitHub: «Merge pull request #N» или `(#N)` в squash).
+- **Превью dev** — метки `dev-fast-<run>` / `dev-green-<run>` (не `m<N>`).
+- В **исходниках репозитория** везде плейсхолдер **`dev`** (`RAGDOLL_BUILD`, `?v=dev` в import,
+  `meta divos-build`, `WebBuild` при локальном `dotnet run`).
+- **Не менять вручную** `m109` / номера в JS ради «новой сборки»: при деплое workflow
+  `deploy-pages.yml` подставляет `m<N>` из сообщения коммита в `main`, в `InformationalVersion`,
+  `build.json`, cache-bust и `RAGDOLL_BUILD` в артефакте Pages.
+- На **стартовом экране** Blazor показывается `сборка m<N>` (из `WebBuild.Label`) на проде; на превью — соответствующая метка fast/green.
+
+## Сборки C#
+
+- `csharp/DivOS.Core` — `netstandard2.1`, `LangVersion` 9.0. Это потолок Unity. Язык и целевой фреймворк ядра не повышать.
+- У ядра нет зависимостей от Blazor, ASP.NET, браузера и `UnityEngine`. Игровая логика остаётся переносимой.
+- `csharp/DivOS.Web` и `csharp/DivOS.Core.Tests` — `net10.0`.
+- SDK в `global.json` — 10.0.x, `rollForward: latestFeature`.
+
+## CI и деплой (кратко)
+
+- `ci.yml` / `ci-csharp.yml` — пуш и PR в **`main`** и **`dev`**.
+- `deploy-pages.yml` — только **`main`**, тесты обязательны.
+- `preview-dev-fast.yml` / `preview-dev-green.yml` — пуш **`dev`**: сборка WASM и обновление `pages-site` (green — с тестами).
+- `pages-publish.yml` — выкладка на Pages с **default branch** (`workflow_run` после успешного превью или `workflow_dispatch`). Окружение `github-pages` принимает деплой только с `main`.
+- Общая сборка WASM/static: `tools/ci/pages-assemble.sh`; подмешивание превью на проде: `tools/ci/merge-preview-trees.sh`.

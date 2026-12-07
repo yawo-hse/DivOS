@@ -1,0 +1,102 @@
+# CI ядра DivOS на C#: сборка и xUnit на каждый пуш в main и каждый PR в main.
+# Запускается только если менялись C#-проекты или этот workflow.
+# Сайт и Node-тесты здесь не трогаем: их ведут ci.yml и deploy-pages.yml.
+name: CI (C#)
+
+on:
+  workflow_dispatch: # ручной запуск на любой ветке (отладка CI)
+  push:
+    branches: [main, dev]
+    paths:
+      - 'csharp/**'
+      - '**/*.cs'
+      - '**/*.csproj'
+      - '**/*.sln'
+      - '**/global.json'
+      - '**/nuget.config'
+      - '**/Directory.Build.props'
+      - '**/Directory.Build.targets'
+      - '**/Directory.Packages.props'
+      - '.github/workflows/ci-csharp.yml'
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - 'csharp/**'
+      - '**/*.cs'
+      - '**/*.csproj'
+      - '**/*.sln'
+      - '**/global.json'
+      - '**/nuget.config'
+      - '**/Directory.Build.props'
+      - '**/Directory.Build.targets'
+      - '**/Directory.Packages.props'
+      - '.github/workflows/ci-csharp.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  csharp-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Ядро — netstandard2.1, веб и тесты — net10.0. global.json держит SDK в полосе 10.0.x.
+      # cache кеширует ~/.nuget/packages по содержимому csproj.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: csharp/**/*.csproj
+
+      - name: Версия SDK
+        run: dotnet --version
+
+      - name: Restore
+        run: dotnet restore csharp/DivOS.sln
+
+      # normal печатает предупреждения компилятора в лог, но не валит сборку из-за них.
+      - name: Build
+        run: set -o pipefail && dotnet build csharp/DivOS.sln -c Release --no-restore --verbosity normal 2>&1 | tee /tmp/build.log
+
+      - name: Test
+        run: set -o pipefail && dotnet test csharp/DivOS.sln -c Release --no-build --no-restore --verbosity normal 2>&1 | tee /tmp/test.log
+
+      # Диагностика НЕ удаляется: без неё разбор падений через API занимает
+      # полчаса (steps[] пуст, аннотаций нет, логи EOF). Шаг сам раскладывает
+      # ошибки в аннотации ::error:: — видно прямо в UI рана.
+      # GitHub режет аннотации до 10 на шаг: grep даёт быстрые строки в UI,
+      # полный test.log кладётся артефактом (читается через API по zip).
+      - name: Errors to annotations
+        if: failure()
+        run: |
+          grep -nE "error CS|Failed [A-Z]|Expected|Actual|Message:|контуров|незамкнут|дырка|вне поля|внутри круга|вне круга|внутри зоны|R = |за стеной|перед стеной|точек" /tmp/build.log /tmp/test.log | sed 's/^/::error::/' | head -10 || true
+
+      - name: Test log artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log-${{ github.run_id }}
+          path: /tmp/test.log
+          retention-days: 7
+
+      # Тот же publish, что и в deploy-pages.yml: ловит поломку WASM на PR,
+      # не выкладывая сайт. Сжатые .br/.gz запрещены — Pages их не отдаёт.
+      - name: Publish WASM
+        run: dotnet publish csharp/DivOS.Web/DivOS.Web.csproj -c Release --no-restore -o /tmp/divos-wasm
+
+      - name: Проверка publish WASM
+        run: |
+          set -euo pipefail
+          root=/tmp/divos-wasm/wwwroot
+          test -f "$root/index.html"
+          test -f "$root/_framework/blazor.webassembly.js"
+          # .NET 10 публикует сборки с отпечатком в имени: DivOS.Core.<hash>.wasm
+          find "$root/_framework" -name 'DivOS.Core*.wasm' | grep -q .
+          if find "$root" \( -name '*.br' -o -name '*.gz' \) | grep -q .; then
+            echo "В publish остались .br/.gz — Pages не отдаёт для них Content-Encoding."
+            find "$root" \( -name '*.br' -o -name '*.gz' \)
+            exit 1
+          fi

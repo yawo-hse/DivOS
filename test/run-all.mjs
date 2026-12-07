@@ -1,0 +1,69 @@
+// Запуск всех тестов DivOS.
+// Использование: node test/run-all.mjs
+// Все тесты прогоняются до сборки. Падение любого теста — признак,
+// что нужно проверить: сам тест или реализацию кода.
+import { existsSync } from 'fs';
+import { execFileSync } from 'child_process';
+
+const tests = [
+  // Регрессия: телекинез/слэм не должны запирать ход героя. Гоняется до остальных.
+  'test/telekinesis_turn.test.mjs',
+  'test/microgrid.test.mjs',
+  'test/smoke.mjs',
+  'test/bridge_syntax.test.mjs',
+  'test/game_boot_modules.test.mjs',
+  'test/audio_master.test.mjs',
+  'test/mechanics.test.mjs',
+  'test/ragdoll_floor.test.mjs',
+  'test/ragdoll_flip.test.mjs',
+  'test/pose_guard.test.mjs',
+  'test/hero_model.test.mjs',
+  'test/enemy_models.test.mjs',
+  'test/neural_net.test.mjs',
+  'test/map_editor.test.mjs',
+  'test/zone_outline.test.mjs',
+  'test/zone_shapes.test.mjs',
+  'test/zone_visual_contract.test.mjs',
+  'test/hover_pick.test.mjs',
+];
+
+let failed = 0;
+for (const t of tests) {
+  if (!existsSync(t)) {
+    console.log(`  НЕТ: ${t}`);
+    failed++;
+    continue;
+  }
+  console.log(`▶ ${t}`);
+  try {
+    const out = execFileSync('node', ['--import', './test/strip-query.mjs', t], { stdio: 'pipe', encoding: 'utf8' });
+    process.stdout.write(out);
+  } catch (e) {
+    failed++;
+    const out = (e.stdout || '') + (e.stderr || '');
+    process.stdout.write(out);
+    console.error(`✖ ${t} ПАЛ`);
+  }
+}
+
+console.log('▶ csharp/DivOS.sln (dotnet test)');
+try {
+  const dotnetOut = execFileSync(
+    'dotnet',
+    ['test', 'csharp/DivOS.sln', '-c', 'Release', '--verbosity', 'minimal'],
+    { stdio: 'pipe', encoding: 'utf8' },
+  );
+  process.stdout.write(dotnetOut);
+} catch (e) {
+  failed++;
+  process.stdout.write((e.stdout || '') + (e.stderr || ''));
+  console.error('✖ dotnet test ПАЛ');
+}
+
+if (failed === 0) {
+  console.log('\nВСЕ ТЕСТЫ ПРОЙДЕНЫ ✔');
+  process.exit(0);
+} else {
+  console.error(`\nОШИБКА: ${failed} тест(ов) не прошли — проверьте тест или реализацию кода.`);
+  process.exit(1);
+}
