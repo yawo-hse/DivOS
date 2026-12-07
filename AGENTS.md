@@ -35,6 +35,12 @@ Workflows живут в **`main`**: превью срабатывают на п�
 - `csharp/DivOS.Web` и `csharp/DivOS.Core.Tests` — `net10.0`.
 - SDK в `global.json` — 10.0.x, `rollForward: latestFeature`.
 
+## Cloud Agent (локальные тесты в VM)
+
+- Конфиг образа: **`.cursor/environment.json`** → `scripts/cloud-agent-install.sh` (**.NET SDK 10**, `dotnet restore` + `build`; Node уже в базовом образе).
+- После merge в `dev`/`main`: в Dashboard → Environment → **Trigger build**, дождаться зелёного build; новые агенты поднимутся с `dotnet` в PATH.
+- Проверка у агента: `node test/run-all.mjs` (как CI). NuGet: нужен egress на `api.nuget.org` (или allow-all).
+
 ## CI и деплой (кратко)
 
 - `ci.yml` / `ci-csharp.yml` — пуш и PR в **`main`** и **`dev`**.
