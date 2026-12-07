@@ -1,11 +1,7 @@
 # Деплой DivOS на GitHub Pages через Actions (actions/deploy-pages).
 #
 # Пуш в main: тесты → прод на корне сайта + подмешивание preview/* с ветки pages-site.
-# Превью dev: preview-dev-fast.yml / preview-dev-green.yml обновляют pages-site и зовут pages-publish.yml.
-#
-# Прод: https://yawo-hse.github.io/DivOS/csharp/
-# Dev fast: https://yawo-hse.github.io/DivOS/preview/fast/csharp/
-# Dev green: https://yawo-hse.github.io/DivOS/preview/green/csharp/
+# Превью dev: preview-dev-fast.yml / preview-dev-green.yml обновляют pages-site и публикуют.
 name: Deploy to GitHub Pages
 
 on:
@@ -67,9 +63,14 @@ jobs:
           MERGE_PR: ${{ steps.build_id.outputs.merge }}
         run: |
           set -euo pipefail
-          chmod +x tools/ci/pages-assemble.sh tools/ci/merge-preview-trees.sh
+          chmod +x tools/ci/pages-assemble.sh tools/ci/merge-preview-trees.sh tools/ci/pages-site-update.sh tools/ci/pages-site-update.sh
           ./tools/ci/pages-assemble.sh "." "/DivOS/csharp/" "$BUILD_LABEL" "$MERGE_PR"
           ./tools/ci/merge-preview-trees.sh
+
+      - name: Push ветки pages-site
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./tools/ci/pages-site-update.sh . . "prod main ${GITHUB_SHA}"
 
       - name: Настройка Pages
         uses: actions/configure-pages@v5
@@ -78,16 +79,6 @@ jobs:
         uses: actions/upload-pages-artifact@v4
         with:
           path: .
-
-      - name: Синхронизация ветки pages-site
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: .
-          destination_dir: .
-          publish_branch: pages-site
-          keep_files: true
-          commit_message: "prod main ${GITHUB_SHA}"
 
   deploy:
     needs: build
