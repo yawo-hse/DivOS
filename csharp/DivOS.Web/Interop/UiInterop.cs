@@ -110,7 +110,7 @@ public sealed class UiInterop : IUi
             var seen = new HashSet<Point>();
             foreach (var kv in zone.Cost)
             {
-                int cx = MicroGrid.CellOfMicro(kv.Key.Mx), cy = MicroGrid.CellOfMicro(kv.Key.My);
+                int cx = zone.Disc.CellOf(kv.Key.Kx), cy = zone.Disc.CellOf(kv.Key.Ky);
                 if (seen.Add(new Point(cx, cy))) state.MoveTiles.Add(new TileRefDto { X = cx, Y = cy });
             }
             foreach (var j in zone.JumpCells)

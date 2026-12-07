@@ -219,6 +219,20 @@ Inline `(Mx−1)/3.0` в Core/Web нет. Снимок god-режима восс
 Тесты: `SetPos_StoresMeters_CellAndMicroFollow`, round-trip узлов,
 `NavRefactor_NoInline_MxMinusOne_OutsideMicroGrid`.
 
+**Уровень 2 ТЗ (docs/task-meters-primary.md): дискретизация — плагин.
+ВЫПОЛНЕН (2026-12-07).** `Navigation.NavDisc` — равномерная решётка узлов
+(N узлов/метр, ключ узла K, доска = K/N): `Micro333` (N=3, историческая
+микро-сетка, `Mx = K+1`) и `Dense025` (N=4, плотная решётка 0.25 м) под
+ОДНИМ кодом Дейкстры/BuildZone (то же угловое правило, те же дырки и
+правила — они на дисках и клетках). Выбор — `World.SetNavDisc` (bump
+`NavVersion`, ключ кеша зон включает Id дискретизации); швы для клиентов —
+`World.MoveZoneMicro`/`CanLand`/DTO дисков, поэтому DTO, bridge и клиентский
+контур (`js/zoneOutline.js`) не знают о решётке. Паритет «до/после» —
+`NavDisc_Micro333_ParityWithPreRefactorZone`: дословная копия прежнего
+алгоритма в тестах сравнивает зоны бит-в-бит (Cost, диски, дырки, площадки,
+прыжки) на 5 картах/точках. Гвард расширен (`RefactorTests`): `(Mx - 1)`,
+`* 3.0`, `/ 3.0`, голая `MICRO` запрещены вне `MicroGrid.cs`.
+
 ### В чём долг
 
 Три системы координат (клетка-якорь, микро 3×3, float-метры) без единого

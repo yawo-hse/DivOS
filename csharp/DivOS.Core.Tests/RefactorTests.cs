@@ -91,13 +91,20 @@ public class RefactorTests
         Assert.True(game.CanPlayerAct);
     }
 
-    // nav-refactor шаг 3: inline (Mx - 1) — только в MicroGrid.cs
+    // nav-refactor шаг 3 (docs/task-meters-primary.md): прямые пересчёты
+    // микро↔клетка↔метры — ТОЛЬКО через MicroGrid/NavDisc. Гвард запрещает
+    // inline-арифметику конверсий вне MicroGrid.cs: (Mx - 1), (My - 1),
+    // * 3.0, / 3.0 и голую константу MICRO (только MicroGrid.MICRO).
     [Fact]
     public void NavRefactor_NoInline_MxMinusOne_OutsideMicroGrid()
     {
         var testDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
         var dirs = new[] { Path.Combine(testDir, "DivOS.Core"), Path.Combine(testDir, "DivOS.Web") };
-        var pattern = new Regex(@"\(\s*\w+\.Mx\s*-\s*1\s*\)|\(\s*\w+\.My\s*-\s*1\s*\)|\(\s*Mx\s*-\s*1\s*\)|\(\s*My\s*-\s*1\s*\)");
+        var pattern = new Regex(
+            @"\(\s*\w+\.Mx\s*-\s*1\s*\)|\(\s*\w+\.My\s*-\s*1\s*\)|\(\s*Mx\s*-\s*1\s*\)|\(\s*My\s*-\s*1\s*\)"
+            + @"|Mx\s*-\s*1|My\s*-\s*1"
+            + @"|\*\s*3\.0|/\s*3\.0"
+            + @"|(?<!MicroGrid\.)\bMICRO\b");
         var violations = new List<string>();
         foreach (var dir in dirs)
         {

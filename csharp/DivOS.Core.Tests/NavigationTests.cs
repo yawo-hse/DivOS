@@ -99,7 +99,7 @@ namespace DivOS.Core.Tests
             // правило = визуал: каждая клетка зоны (центр) внутри поля
             foreach (var kv in z.Cost)
             {
-                int cx = MicroGrid.CellOfMicro(kv.Key.Mx), cy = MicroGrid.CellOfMicro(kv.Key.My);
+                int cx = z.Disc.CellOf(kv.Key.Kx), cy = z.Disc.CellOf(kv.Key.Ky);
                 Assert.True(z.FieldAllows(cx + 0.5, cy + 0.5), $"клетка ({cx},{cy}) зоны вне поля");
             }
         }
@@ -366,7 +366,7 @@ namespace DivOS.Core.Tests
             var samples = new List<(double X, double Y)>();
             foreach (var kv in z.Cost)
             {
-                double bx = MicroGrid.MicroToBoard(kv.Key.Mx), by = MicroGrid.MicroToBoard(kv.Key.My);
+                var (bx, by) = z.NodeBoard(kv.Key);
                 samples.Add((bx, by));
                 samples.Add((bx + 0.3, by + 0.3));
                 samples.Add((bx - 0.3, by - 0.3));
@@ -411,6 +411,290 @@ namespace DivOS.Core.Tests
             var pruned = z.PrunedDisks();
             Assert.Single(pruned);
             Assert.Equal(2.0, pruned[0].R);
+        }
+
+        // ---- Шаг 3 (уровень 2 ТЗ): переключаемая дискретизация --------------
+        //
+        // ЭТАЛОН ДО РЕФАКТОРИНГА: дословная копия прежнего микро-алгоритма
+        // (Дейкстра по узлам Mx=K+1, 3 узла/метр) до генерализации NavDisc.
+        // Паритет «до/после» из ТЗ: новый код в режиме micro333 обязан давать
+        // идентичные зоны (Cost, диски, дырки, площадки, прыжки) бит-в-бит.
+
+        private sealed class RefZone
+        {
+            public string Type;
+            public double Cx, Cy, R, Budget;
+            public Dictionary<(int Mx, int My), double> Cost = new Dictionary<(int Mx, int My), double>();
+            public List<(double X, double Y, double R)> Disks = new List<(double X, double Y, double R)>();
+            public List<(int X, int Y)> JumpCells = new List<(int X, int Y)>();
+            public List<ZoneHole> Holes = new List<ZoneHole>();
+            public List<ZoneHole> LandingPads = new List<ZoneHole>();
+        }
+
+        private static (int Mx, int My) RefNearestNode(double bx, double by, int w, int h)
+        {
+            int mx = Math.Max(1, Math.Min(w * 3, (int)Math.Round(bx * 3) + 1));
+            int my = Math.Max(1, Math.Min(h * 3, (int)Math.Round(by * 3) + 1));
+            return (mx, my);
+        }
+
+        private static bool RefNodeOpen(World world, int mx, int my, Actor self)
+        {
+            int cx = MicroGrid.CellOfMicro(mx), cy = MicroGrid.CellOfMicro(my);
+            var t = world.Get(cx, cy);
+            if (t == null) return false;
+            bool ownCell = cx == self.X && cy == self.Y;
+            if (!ownCell && !world.CanEnter(cx, cy, "walk")) return false;
+            var occ = world.ActorAt(cx, cy);
+            if (occ != null && !ReferenceEquals(occ, self)) return false;
+            return true;
+        }
+
+        private static Dictionary<(int Mx, int My), double> RefDijkstra(World world, Actor self, double sfx, double sfy, double budget)
+        {
+            var cost = new Dictionary<(int Mx, int My), double>();
+            int w = world.W, h = world.H;
+            var (smx, smy) = RefNearestNode(sfx, sfy, w, h);
+            if (!RefNodeOpen(world, smx, smy, self)) return cost;
+            cost[(smx, smy)] = 0;
+            var queue = new List<(double D, int Mx, int My)> { (0, smx, smy) };
+            while (queue.Count > 0)
+            {
+                int bi = 0;
+                for (int i = 1; i < queue.Count; i++) if (queue[i].D < queue[bi].D) bi = i;
+                var cur = queue[bi];
+                queue.RemoveAt(bi);
+                if (cur.D > cost[(cur.Mx, cur.My)] + 1e-9) continue;
+                for (int dmy = -1; dmy <= 1; dmy++)
+                {
+                    for (int dmx = -1; dmx <= 1; dmx++)
+                    {
+                        if (dmx == 0 && dmy == 0) continue;
+                        int nmx = cur.Mx + dmx, nmy = cur.My + dmy;
+                        if (nmx < 1 || nmy < 1 || nmx > w * 3 || nmy > h * 3) continue;
+                        if (!RefNodeOpen(world, nmx, nmy, self)) continue;
+                        if (dmx != 0 && dmy != 0)
+                        {
+                            if (!RefNodeOpen(world, cur.Mx + dmx, cur.My, self) || !RefNodeOpen(world, cur.Mx, cur.My + dmy, self)) continue;
+                        }
+                        double nd = cur.D + MicroGrid.EdgeMeters(dmx != 0 && dmy != 0);
+                        if (nd > budget + 1e-9) continue;
+                        if (!cost.TryGetValue((nmx, nmy), out var old) || nd < old - 1e-9)
+                        {
+                            cost[(nmx, nmy)] = nd;
+                            queue.Add((nd, nmx, nmy));
+                        }
+                    }
+                }
+            }
+            return cost;
+        }
+
+        private static RefZone RefBuildZone(World world, Actor self, double sfx, double sfy, double budget)
+        {
+            var z = new RefZone { Budget = budget, Cx = sfx, Cy = sfy };
+            int w = world.W, h = world.H;
+            var slack = RefDijkstra(world, self, sfx, sfy, budget + Navigation.Pad + 0.3);
+            z.Cost = slack.Where(kv => kv.Value <= budget)
+                .ToDictionary(kv => kv.Key, kv => kv.Value);
+            z.R = budget + 0.72;
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int d = Math.Max(Math.Abs(x - (int)Math.Floor(sfx)), Math.Abs(y - (int)Math.Floor(sfy)));
+                    if (d < 1 || d > World.JUMP_REACH) continue;
+                    if (!world.CanEnter(x, y, "jump")) continue;
+                    z.JumpCells.Add((x, y));
+                }
+            }
+            var anchors = new HashSet<(int X, int Y)>();
+            foreach (var kv in slack) anchors.Add((MicroGrid.CellOfMicro(kv.Key.Mx), MicroGrid.CellOfMicro(kv.Key.My)));
+            var jumpSet = new HashSet<(int X, int Y)>(z.JumpCells);
+            var holes = new List<ZoneHole>();
+            int minX = Math.Max(0, (int)Math.Floor(sfx - budget - 1)), maxX = Math.Min(w - 1, (int)Math.Ceiling(sfx + budget + 1));
+            int minY = Math.Max(0, (int)Math.Floor(sfy - budget - 1)), maxY = Math.Min(h - 1, (int)Math.Ceiling(sfy + budget + 1));
+            bool circle = true;
+            for (int by = minY; by <= maxY; by++)
+            {
+                for (int bx = minX; bx <= maxX; bx++)
+                {
+                    var t = world.Get(bx, by);
+                    var occ = world.ActorAt(bx, by);
+                    bool blocked = t == null || !world.CanEnter(bx, by, "walk") || (occ != null && !ReferenceEquals(occ, self));
+                    bool enemy = occ != null && !ReferenceEquals(occ, self);
+                    double eu = Math.Sqrt((bx - sfx) * (bx - sfx) + (by - sfy) * (by - sfy));
+                    if (!blocked)
+                    {
+                        bool reachable = anchors.Contains((bx, by)) || jumpSet.Contains((bx, by));
+                        if (!reachable && eu <= budget + Navigation.Pad)
+                        {
+                            holes.Add(ZoneHole.ForCell(t, bx, by, false, true));
+                            circle = false;
+                        }
+                        continue;
+                    }
+                    holes.Add(ZoneHole.ForCell(t, bx, by, enemy, false));
+                    if (eu <= budget + 1.2) circle = false;
+                }
+            }
+            if (circle)
+            {
+                z.Type = "circle";
+                z.Disks.Add((sfx, sfy, budget + Navigation.Pad));
+                return z;
+            }
+            z.Type = "poly";
+            foreach (var kv in z.Cost)
+            {
+                double bx = MicroGrid.BoardFromMicro(kv.Key.Mx), by = MicroGrid.BoardFromMicro(kv.Key.My);
+                z.Disks.Add((bx, by, budget - kv.Value + Navigation.Pad));
+            }
+            foreach (var j in z.JumpCells)
+            {
+                z.Disks.Add((j.X, j.Y, Navigation.Pad));
+                var jt = world.Get(j.X, j.Y);
+                if (jt?.Tile != null && jt.Tile.Jumpable)
+                    z.LandingPads.Add(ZoneHole.ForPlatform(jt.Tile, j.X, j.Y));
+            }
+            z.Holes = holes;
+            return z;
+        }
+
+        private static void AssertSameZone(RefZone want, Navigation.MicroZone got, string tag)
+        {
+            Assert.True(want.Type == got.Type, $"{tag}: Type {want.Type} != {got.Type}");
+            Assert.True(Near(want.Cx, got.Cx) && Near(want.Cy, got.Cy) && Near(want.R, got.R), $"{tag}: круг центра/радиуса");
+            // Cost: ключи эталона Mx=K+1 → K; значения бит-в-бит
+            Assert.Equal(want.Cost.Count, got.Cost.Count);
+            foreach (var kv in want.Cost)
+            {
+                Assert.True(got.Cost.TryGetValue((kv.Key.Mx - 1, kv.Key.My - 1), out var v),
+                    $"{tag}: узел {kv.Key} отсутствует в новой зоне");
+                Assert.True(kv.Value == v, $"{tag}: cost {kv.Key}: {kv.Value} != {v}");
+            }
+            // диски: та же последовательность (порядок итерации Cost сохранён)
+            Assert.Equal(want.Disks.Count, got.Disks.Count);
+            for (int i = 0; i < want.Disks.Count; i++)
+            {
+                var a = want.Disks[i]; var b = got.Disks[i];
+                Assert.True(a.X == b.X && a.Y == b.Y && a.R == b.R,
+                    $"{tag}: диск {i}: ({a.X},{a.Y},{a.R}) != ({b.X},{b.Y},{b.R})");
+            }
+            Assert.Equal(want.JumpCells.Count, got.JumpCells.Count);
+            for (int i = 0; i < want.JumpCells.Count; i++)
+                Assert.True(want.JumpCells[i] == got.JumpCells[i], $"{tag}: jump {i}");
+            Assert.Equal(want.Holes.Count, got.Holes.Count);
+            for (int i = 0; i < want.Holes.Count; i++)
+            {
+                var a = want.Holes[i]; var b = got.Holes[i];
+                Assert.True(a.X == b.X && a.Y == b.Y && a.R == b.R
+                    && a.Kind == b.Kind && a.HalfW == b.HalfW && a.HalfH == b.HalfH && a.CornerR == b.CornerR,
+                    $"{tag}: дырка {i} ({a.X},{a.Y},{a.Kind}) != ({b.X},{b.Y},{b.Kind})");
+            }
+            Assert.Equal(want.LandingPads.Count, got.LandingPads.Count);
+        }
+
+        public static IEnumerable<object[]> ZoneParityCases()
+        {
+            yield return new object[] { "wall", 7.0, 7.0, 4.0 };
+            yield return new object[] { "wall", 3.4, 10.6, 3.0 };
+            yield return new object[] { "open", 7.0, 7.0, 4.0 };
+            yield return new object[] { "crate", 7.0, 7.0, 4.0 };
+            yield return new object[] { "crate", 2.5, 3.5, 2.5 };
+        }
+
+        [Theory]
+        [MemberData(nameof(ZoneParityCases))]
+        public void NavDisc_Micro333_ParityWithPreRefactorZone(string map, double sfx, double sfy, double budget)
+        {
+            var world = map == "open" ? new World(Open14())
+                : map == "crate" ? new World(CrateAt(9, 4))
+                : new World(Wall14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", (int)Math.Floor(sfx), (int)Math.Floor(sfy)));
+            hero.World = world;
+            if (map != "open")
+            {
+                var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
+                foe.World = world;
+            }
+            var want = RefBuildZone(world, hero, sfx, sfy, budget);
+            var got = world.MoveZoneMicro(sfx, sfy, budget, hero, withLoops: false);
+            Assert.Equal(Navigation.NavDisc.Micro333.Id, got.Disc.Id);
+            AssertSameZone(want, got, $"{map}@({sfx},{sfy}) b={budget}");
+        }
+
+        [Fact]
+        public void NavDisc_SwitchBumpsVersion_AndRebuildsZone()
+        {
+            var world = new World(Wall14());
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var z1 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            int v1 = world.NavVersion;
+            world.SetNavDisc(Navigation.NavDisc.Dense025);
+            Assert.True(world.NavVersion > v1, "смена дискретизации бампает NavVersion");
+            var z2 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            Assert.NotSame(z1, z2);
+            Assert.Equal(Navigation.NavDisc.Dense025.Id, z2.Disc.Id);
+            // повторное чтение — из кеша, тот же экземпляр
+            Assert.Same(z2, world.MoveZoneMicro(7.0, 7.0, 4.0, hero));
+        }
+
+        [Fact]
+        public void Dense025_OpenField_ZoneIsCircle()
+        {
+            var world = new World(Open14());
+            world.SetNavDisc(Navigation.NavDisc.Dense025);
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            Assert.Equal("circle", z.Type);
+            Assert.True(z.CanLand(8.6, 7.4, world, hero), "точка в круге открытом поле");
+            Assert.False(z.CanLand(11.9, 7.0, world, hero), "за кругом");
+        }
+
+        [Fact]
+        public void Dense025_WallZone_LatticeDisks_RuleHolds()
+        {
+            var world = new World(Wall14());
+            world.SetNavDisc(Navigation.NavDisc.Dense025);
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
+            hero.World = world;
+            var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
+            foe.World = world;
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
+            Assert.Equal("poly", z.Type);
+            // все узловые диски сидят на решётке 0.25 м
+            foreach (var d in z.Disks)
+            {
+                double rx = d.X * 4, ry = d.Y * 4;
+                Assert.True(Math.Abs(rx - Math.Round(rx)) < 1e-9 && Math.Abs(ry - Math.Round(ry)) < 1e-9,
+                    $"диск ({d.X},{d.Y}) вне решётки 0.25");
+            }
+            // стоимости в пределах бюджета; старт — cost 0 в ближайшем узле
+            Assert.All(z.Cost.Values, c => Assert.True(c <= 4.0 + 1e-9));
+            Assert.Equal(0.0, z.Cost[(28, 28)]); // 7.0*4 = 28
+            // правило: герой садится рядом со стеной (открытая клетка), в клетку
+            // врага — нет (углы тоже); центр клетки стены накрыт дыркой
+            Assert.True(z.CanLand(6.6, 4.8, world, hero), "у стены посадка (клетка (6,4))");
+            Assert.False(z.CanLand(9.5, 6.5, world, hero), "центр клетки врага");
+            Assert.False(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага");
+            Assert.False(z.CanLand(6.5, 5.5, world, hero), "центр клетки стены (6,5) — в дырке");
+            // прореженные дискиdense-зоны: объединение = полному (тот же инвариант)
+            var pruned = z.PrunedDisks();
+            Assert.True(pruned.Count > 0 && pruned.Count < z.Disks.Count, "внутренние диски прорежены");
+            var samples = new List<(double X, double Y)>();
+            foreach (var kv in z.Cost)
+            {
+                var (bx, by) = z.NodeBoard(kv.Key);
+                samples.Add((bx, by));
+                samples.Add((bx + 0.24, by + 0.24));
+                samples.Add((bx - 0.24, by - 0.24));
+            }
+            foreach (var (px, py) in samples)
+                Assert.True(Combat.ZoneFieldAllows(z.Disks, px, py) == Combat.ZoneFieldAllows(pruned, px, py),
+                    $"({px},{py}): объединение прореженных != полному");
         }
 
         private static bool Near(double a, double b, double eps = 1e-6) => Math.Abs(a - b) < eps;
