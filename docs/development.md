@@ -96,6 +96,17 @@
 
 Сборка артефакта: `tools/ci/pages-assemble.sh`, `tools/ci/merge-preview-trees.sh`.
 
+## Cloud Agent environment (config as code)
+
+Файл `.cursor/environment.json` задаёт **`install`** для снимка VM: скрипт
+`scripts/cloud-agent-install.sh` ставит **.NET SDK 10.0** (см. `global.json`),
+делает `dotnet restore` и `Release` build solution. Полный прогон тестов в install
+не выполняется — агент запускает `node test/run-all.mjs` сам.
+
+После появления конфига в ветке, привязанной к Environment: **Builds → Trigger build**
+в [настройках окружения](https://cursor.com/docs/cloud-agent/setup). Пока нет успешного
+build, агенты сидят на default image и `dotnet` может отсутствовать.
+
 ## Инфраструктура CI (не удалять)
 
 - `ci-csharp.yml` содержит tee-логи + шаг «Errors to annotations»
