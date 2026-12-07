@@ -4,7 +4,7 @@
 
 | Ветка | Назначение | GitHub Pages |
 |--------|------------|----------------|
-| **`main`** | Стабильная демо-линия; сюда только то, что готово показать на публичном URL | **Прод:** https://yawo-hse.github.io/DivOS/csharp/ (сборка **m&lt;N&gt;** после merge PR в `main`) |
+| **`main`** | Стабильная демо-линия; сюда только то, что готово показать на публичном URL | **Прод:** https://yawo-hse.github.io/DivOS/csharp/ (сборка `m<N>` после merge PR в `main`) |
 | **`dev`** | Интеграция: фичи, багфиксы, доки в работе | **Два превью** (обновляются при пуше в `dev`): |
 | | | **Fast** (без тестов в деплое): https://yawo-hse.github.io/DivOS/preview/fast/csharp/ |
 | | | **Green** (тесты перед выкладкой): https://yawo-hse.github.io/DivOS/preview/green/csharp/ |
