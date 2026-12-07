@@ -1,3 +1,4 @@
 # Сборочные каталоги .NET. В артефакт Pages попадает только wwwroot после publish.
 **/bin/
 **/obj/
+tools/__pycache__/

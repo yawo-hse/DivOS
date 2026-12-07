@@ -1,4 +1,4 @@
-# Превью dev: сборка и выкладка без ожидания тестов (быстрый канал).
+# Превью dev: сборка и push в pages-site (без deploy — его делает Publish Pages site с main).
 # URL: https://yawo-hse.github.io/DivOS/preview/fast/csharp/
 name: Preview dev (fast)
 
@@ -9,9 +9,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
-  actions: read
 
 concurrency:
   group: preview-dev-fast
@@ -35,31 +32,23 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Prod-корень на pages-site (если ещё нет)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x tools/ci/pages-site-bootstrap-prod.sh
+          ./tools/ci/pages-site-bootstrap-prod.sh
+
       - name: Сборка дерева preview/fast (без тестов)
         env:
           RUN_ID: ${{ github.run_number }}
-          SHA_SHORT: ${{ github.sha }}
         run: |
           set -euo pipefail
           label="dev-fast-${RUN_ID}"
-          chmod +x tools/ci/pages-assemble.sh
+          chmod +x tools/ci/pages-assemble.sh tools/ci/pages-site-update.sh
           ./tools/ci/pages-assemble.sh preview/fast "/DivOS/preview/fast/csharp/" "$label" 0
 
-      - name: Обновить pages-site (только preview/fast)
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./preview/fast
-          destination_dir: preview/fast
-          publish_branch: pages-site
-          keep_files: true
-          commit_message: "preview/fast ${GITHUB_SHA}"
-
-  publish:
-    needs: build
-    uses: ./.github/workflows/pages-publish.yml
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-      actions: read
+      - name: Обновить pages-site (preview/fast)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./tools/ci/pages-site-update.sh preview/fast preview/fast "preview/fast ${GITHUB_SHA}"
