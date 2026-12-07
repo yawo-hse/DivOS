@@ -44,6 +44,72 @@ namespace DivOS.Core
         /// <summary>Радиус кривизны, считающийся «прямой» в отладочных метриках.</summary>
         public const double StraightRadius = 60;
 
+        /// <summary>
+        /// Дискретизация навигации (шаг 3 nav-refactor-plan, уровень 2 ТЗ
+        /// docs/task-meters-primary.md): равномерная решётка узлов, N узлов на
+        /// метр поля. Ключ узла (Kx, Ky) — целые единицы решётки; доска = K/N;
+        /// клетка узла = floor(K/N) — совпадает с якорем точки floor(board).
+        /// MICRO333 — историческая микро-сетка 3×3 (Mx = K+1), поведение
+        /// бит-в-бит прежнее; DENSE025 — плотная решётка 0.25 м: тот же код
+        /// Дейкстры, то же угловое правило, плавнее контур и точнее цена.
+        /// Правила (CanLand/FieldAllows/дырки) от решётки не зависят — они
+        /// на дисках и клетках. Переключение — World.SetNavDisc (bump NavVersion).
+        /// </summary>
+        public sealed class NavDisc
+        {
+            public static readonly NavDisc Micro333 = new NavDisc("micro333", 3);
+            public static readonly NavDisc Dense025 = new NavDisc("dense025", 4);
+            public static readonly List<NavDisc> All = new List<NavDisc> { Micro333, Dense025 };
+
+            public readonly string Id;
+            public readonly int N;
+
+            NavDisc(string id, int n) { Id = id; N = n; }
+
+            public static NavDisc ById(string id) =>
+                All.FirstOrDefault(d => d.Id == id) ?? Micro333;
+
+            /// <summary>Доска (метры поля) узла решётки K.</summary>
+            public double BoardOf(int k) => k / (double)N;
+
+            /// <summary>Клетка узла решётки: floor(K/N). Для MICRO333 это
+            /// MicroGrid.CellOfMicro(K+1) бит-в-бит; узел на границе клетки
+            /// (бывает только при N кратном 2) принадлежит нижней клетке —
+            /// как floor точки в AnchorCellFromBoard.</summary>
+            public int CellOf(int k) => (int)Math.Floor(k / (double)N);
+
+            /// <summary>Ближайший узел решётки к точке поля. Кламп K ∈
+            /// [0, size*N-1] — как прежний NearestNode (Mx ∈ [1, size*N]).
+            /// Округление Math.Round — для MICRO333 поведение бит-в-бит.</summary>
+            public (int Kx, int Ky) NearestNode(double bx, double by, int w, int h)
+            {
+                int kx = Math.Max(0, Math.Min(w * N - 1, (int)Math.Round(bx * N)));
+                int ky = Math.Max(0, Math.Min(h * N - 1, (int)Math.Round(by * N)));
+                return (kx, ky);
+            }
+
+            /// <summary>Длина ребра решётки в метрах (ортогональ / диагональ).
+            /// Форма УМНОЖЕНИЯ на (CELL_M/N) — как MicroGrid.EdgeMeters:
+            /// бит-в-бит паритет с прежним алгоритмом (деление даёт иной
+            /// последний бит при N=3, поймал паритет-тест).</summary>
+            public double EdgeMeters(bool diagonal) => (diagonal ? Math.Sqrt(2) : 1.0) * (Scale.CELL_M / N);
+
+            /// <summary>Узел проходим: клетка-якорь существует, ходьба (или это
+            /// СВОЯ клетка актёра — climb: герой стоит на стене), и не занята
+            /// чужим актёром. Правило то же для любой решётки.</summary>
+            public bool NodeOpen(World world, int kx, int ky, Actor self)
+            {
+                int cx = CellOf(kx), cy = CellOf(ky);
+                var t = world.Get(cx, cy);
+                if (t == null) return false;
+                bool ownCell = cx == self.X && cy == self.Y;
+                if (!ownCell && !world.CanEnter(cx, cy, "walk")) return false;
+                var occ = world.ActorAt(cx, cy);
+                if (occ != null && !ReferenceEquals(occ, self)) return false;
+                return true;
+            }
+        }
+
         /// <summary>Зона хода: правило и визуал из одного набора дисков.</summary>
         public sealed class MicroZone
         {
@@ -53,8 +119,16 @@ namespace DivOS.Core
             /// <summary>Центр и радиус для circle; Budget — метры за 1 AP.</summary>
             public double Cx, Cy, R, Budget;
 
-            /// <summary>Стоимость пути в метрах до узлов микро-сетки (узлы ≤ бюджет).</summary>
-            public Dictionary<(int Mx, int My), double> Cost = new Dictionary<(int Mx, int My), double>();
+            /// <summary>Дискретизация зоны (решётка узлов Cost).</summary>
+            public NavDisc Disc;
+
+            /// <summary>Стоимость пути в метрах до узлов решётки дискретизации:
+            /// ключ — единицы решётки (K; доска = Disc.BoardOf(K)), узлы ≤ бюджет.</summary>
+            public Dictionary<(int Kx, int Ky), double> Cost = new Dictionary<(int Kx, int Ky), double>();
+
+            /// <summary>Доска узла зоны (метры поля) по ключу решётки.</summary>
+            public (double X, double Y) NodeBoard((int Kx, int Ky) k) =>
+                (Disc.BoardOf(k.Kx), Disc.BoardOf(k.Ky));
 
             /// <summary>Диски зоны: центр = узел микро-сетки (координаты поля), R = бюджет − стоимость + Pad.</summary>
             public List<(double X, double Y, double R)> Disks = new List<(double X, double Y, double R)>();
@@ -162,65 +236,47 @@ namespace DivOS.Core
             }
         }
 
-        /// <summary>Ближайший микро-узел к точке поля.</summary>
-        public static (int Mx, int My) NearestNode(double bx, double by, int w, int h)
-        {
-            int mx = Math.Max(1, Math.Min(w * 3, (int)Math.Round(bx * 3) + 1));
-            int my = Math.Max(1, Math.Min(h * 3, (int)Math.Round(by * 3) + 1));
-            return (mx, my);
-        }
+        /// <summary>Узел решётки проходим — см. NavDisc.NodeOpen (правило
+        /// одинаково для всех решёток).</summary>
 
-        /// <summary>Узел проходим: клетка-якорь существует, ходьба (или это СВОЯ
-        /// клетка актёра — climb: герой стоит на стене), и не занята чужим актёром.</summary>
-        private static bool NodeOpen(World world, int mx, int my, Actor self)
+        /// <summary>Дейкстра по решётке дискретизации от точки стояния.
+        /// Возвращает стоимости (метры) узлов ≤ бюджет; ключи — единицы решётки.</summary>
+        public static Dictionary<(int Kx, int Ky), double> Dijkstra(World world, Actor self, double sfx, double sfy, double budget, NavDisc disc)
         {
-            int cx = MicroGrid.CellOfMicro(mx), cy = MicroGrid.CellOfMicro(my);
-            var t = world.Get(cx, cy);
-            if (t == null) return false;
-            bool ownCell = cx == self.X && cy == self.Y;
-            if (!ownCell && !world.CanEnter(cx, cy, "walk")) return false;
-            var occ = world.ActorAt(cx, cy);
-            if (occ != null && !ReferenceEquals(occ, self)) return false;
-            return true;
-        }
-
-        /// <summary>Дейкстра по микро-графу от точки стояния. Возвращает стоимости (метры) узлов ≤ бюджет.</summary>
-        public static Dictionary<(int Mx, int My), double> Dijkstra(World world, Actor self, double sfx, double sfy, double budget)
-        {
-            var cost = new Dictionary<(int Mx, int My), double>();
+            var cost = new Dictionary<(int Kx, int Ky), double>();
             int w = world.W, h = world.H;
-            var (smx, smy) = NearestNode(sfx, sfy, w, h);
-            if (!NodeOpen(world, smx, smy, self)) return cost;
-            cost[(smx, smy)] = 0;
+            var (skx, sky) = disc.NearestNode(sfx, sfy, w, h);
+            if (!disc.NodeOpen(world, skx, sky, self)) return cost;
+            cost[(skx, sky)] = 0;
             // очередь с линейным извлечением минимума: фронт ограничен бюджетом (~сотни узлов)
-            var queue = new List<(double D, int Mx, int My)> { (0, smx, smy) };
+            var queue = new List<(double D, int Kx, int Ky)> { (0, skx, sky) };
             while (queue.Count > 0)
             {
                 int bi = 0;
                 for (int i = 1; i < queue.Count; i++) if (queue[i].D < queue[bi].D) bi = i;
                 var cur = queue[bi];
                 queue.RemoveAt(bi);
-                if (cur.D > cost[(cur.Mx, cur.My)] + 1e-9) continue;
-                for (int dmy = -1; dmy <= 1; dmy++)
+                if (cur.D > cost[(cur.Kx, cur.Ky)] + 1e-9) continue;
+                for (int dky = -1; dky <= 1; dky++)
                 {
-                    for (int dmx = -1; dmx <= 1; dmx++)
+                    for (int dkx = -1; dkx <= 1; dkx++)
                     {
-                        if (dmx == 0 && dmy == 0) continue;
-                        int nmx = cur.Mx + dmx, nmy = cur.My + dmy;
-                        if (nmx < 1 || nmy < 1 || nmx > w * 3 || nmy > h * 3) continue;
-                        if (!NodeOpen(world, nmx, nmy, self)) continue;
+                        if (dkx == 0 && dky == 0) continue;
+                        int nkx = cur.Kx + dkx, nky = cur.Ky + dky;
+                        if (nkx < 0 || nky < 0 || nkx > w * disc.N - 1 || nky > h * disc.N - 1) continue;
+                        if (!disc.NodeOpen(world, nkx, nky, self)) continue;
                         // угловое правило: диагональ «через угол» запрещена —
                         // оба ортогональных партнёра должны быть открыты
-                        if (dmx != 0 && dmy != 0)
+                        if (dkx != 0 && dky != 0)
                         {
-                            if (!NodeOpen(world, cur.Mx + dmx, cur.My, self) || !NodeOpen(world, cur.Mx, cur.My + dmy, self)) continue;
+                            if (!disc.NodeOpen(world, cur.Kx + dkx, cur.Ky, self) || !disc.NodeOpen(world, cur.Kx, cur.Ky + dky, self)) continue;
                         }
-                        double nd = cur.D + MicroGrid.EdgeMeters(dmx != 0 && dmy != 0);
+                        double nd = cur.D + disc.EdgeMeters(dkx != 0 && dky != 0);
                         if (nd > budget + 1e-9) continue;
-                        if (!cost.TryGetValue((nmx, nmy), out var old) || nd < old - 1e-9)
+                        if (!cost.TryGetValue((nkx, nky), out var old) || nd < old - 1e-9)
                         {
-                            cost[(nmx, nmy)] = nd;
-                            queue.Add((nd, nmx, nmy));
+                            cost[(nkx, nky)] = nd;
+                            queue.Add((nd, nkx, nky));
                         }
                     }
                 }
@@ -229,16 +285,18 @@ namespace DivOS.Core
         }
 
         /// <summary>Зона хода по метрам пути от точки стояния.
-        /// withLoops=false — без полигона (быстрая валидация клика).</summary>
-        public static MicroZone BuildZone(World world, Actor self, double sfx, double sfy, double budget, bool withLoops = true)
+        /// withLoops=false — без полигона (быстрая валидация клика).
+        /// disc=null — дискретизация мира (World.NavDisc).</summary>
+        public static MicroZone BuildZone(World world, Actor self, double sfx, double sfy, double budget, bool withLoops = true, NavDisc disc = null)
         {
-            var z = new MicroZone { Budget = budget, Cx = sfx, Cy = sfy };
+            disc ??= world.NavDisc;
+            var z = new MicroZone { Budget = budget, Cx = sfx, Cy = sfy, Disc = disc };
             int w = world.W, h = world.H;
             // Дейкстра с запасом Pad: нужно знать достижимость клеток в кольце
             // (budget, budget+Pad] — диски огибающей достают именно туда, и без
             // slack эти клетки казались бы «недостижимыми» дырками в открытом
             // поле. Cost — только узлы в пределах бюджета.
-            var slack = Dijkstra(world, self, sfx, sfy, budget + Pad + 0.3); // +0.3: узел решётки может быть на ~0.24 дальше клетки
+            var slack = Dijkstra(world, self, sfx, sfy, budget + Pad + 0.3, disc); // +0.3: узел решётки может быть на ~0.24 дальше клетки
             z.Cost = slack.Where(kv => kv.Value <= budget)
                 .ToDictionary(kv => kv.Key, kv => kv.Value);
             z.R = budget + 0.72;
@@ -257,7 +315,7 @@ namespace DivOS.Core
 
             // Якорные клетки достижимых узлов + прыжковые — НЕ дырки.
             var anchors = new HashSet<(int X, int Y)>();
-            foreach (var kv in slack) anchors.Add((MicroGrid.CellOfMicro(kv.Key.Mx), MicroGrid.CellOfMicro(kv.Key.My)));
+            foreach (var kv in slack) anchors.Add((disc.CellOf(kv.Key.Kx), disc.CellOf(kv.Key.Ky)));
             var jumpSet = new HashSet<(int X, int Y)>(z.JumpCells);
 
             // Препятствия: стены/пустота/враги (герой — не дырка: он ходит внутри зоны)
@@ -313,7 +371,7 @@ namespace DivOS.Core
             z.Type = "poly";
             foreach (var kv in z.Cost)
             {
-                double bx = MicroGrid.BoardFromMicro(kv.Key.Mx), by = MicroGrid.BoardFromMicro(kv.Key.My);
+                double bx = disc.BoardOf(kv.Key.Kx), by = disc.BoardOf(kv.Key.Ky);
                 z.Disks.Add((bx, by, budget - kv.Value + Pad));
             }
             foreach (var j in z.JumpCells)

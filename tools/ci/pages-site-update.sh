@@ -45,6 +45,20 @@ fi
 
 git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
   commit -m "$MSG"
-git push "$auth" "$BRANCH"
+
+# Превью (fast/green) пишут в pages-site ОДНОВРЕМЕННО: push может быть
+# отклонён гонкой (non-fast-forward). Повторяем с rebase — поддеревья
+# preview/* не пересекаются, конфликтов нет.
+pushed=0
+for attempt in 1 2 3 4 5; do
+  if git push "$auth" "$BRANCH" 2>/dev/null; then pushed=1; break; fi
+  echo "pages-site: push отклонён (гонка), попытка $attempt — rebase и повтор"
+  git fetch origin "$BRANCH" || break
+  git rebase "origin/$BRANCH" || { git rebase --abort; break; }
+done
+if [ "$pushed" != 1 ]; then
+  echo "pages-site: push не прошёл после повторов"
+  exit 1
+fi
 
 echo "pages-site: pushed ($DEST_SUB)"

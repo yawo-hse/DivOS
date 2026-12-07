@@ -25,7 +25,7 @@ def build_slug():
           pos=(0, P["torso_y"] + 0.10 * s, P["back_z"] - 0.10 * s))
     b.add(torus(0.18 * s, 0.015 * s, (0.55, 0.42, 0.20), sides=20, roughness=0.45,
                 name="shell_ridge"),
-          pos=(0, P["torso_y"] + 0.10 * s, P["back_z"] - 0.10 * s), rot=(np.pi / 2, 0, 0))
+          pos=(0, P["torso_y"] + 0.10 * s, P["back_z"] - 0.10 * s))
     for dy in (0.0, 0.08 * s):
         b.add(sph(0.04 * s, (0.55, 0.85, 0.60), roughness=0.2, name="drip"),
               pos=(0.16 * s, P["shoulder_y"] - dy, 0.02 * s))
@@ -117,7 +117,7 @@ def build_goblin_archer():
     add_boots(b, P, color=(0.24, 0.16, 0.10))
     bow = (0.55, 0.40, 0.20)
     b.add(torus(0.20 * s, 0.012 * s, bow, sides=18, name="bow_limbs"),
-          pos=(P["hand_l"][0], P["hand_l"][1] + 0.05 * s, 0.05 * s), rot=(0, np.pi / 2, 0))
+          pos=(P["hand_l"][0], P["hand_l"][1] + 0.05 * s, 0.05 * s), rot=(0, 0, np.pi / 2))
     b.add(cyl(0.003 * s, 0.40 * s, (0.95, 0.95, 0.92), name="bowstring"),
           pos=(P["hand_l"][0], P["hand_l"][1] + 0.05 * s, 0.05 * s))
     return b
