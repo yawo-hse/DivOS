@@ -1,4 +1,4 @@
-# Превью dev: сборка и выкладка без ожидания тестов (быстрый канал).
+# Превью dev: сборка и push в pages-site (без deploy — его делает Publish Pages site с main).
 # URL: https://yawo-hse.github.io/DivOS/preview/fast/csharp/
 name: Preview dev (fast)
 
@@ -9,9 +9,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
-  actions: read
 
 concurrency:
   group: preview-dev-fast
@@ -55,35 +52,3 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./tools/ci/pages-site-update.sh preview/fast preview/fast "preview/fast ${GITHUB_SHA}"
-
-  upload:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout pages-site
-        uses: actions/checkout@v4
-        with:
-          ref: pages-site
-          fetch-depth: 1
-
-      - name: Настройка Pages
-        uses: actions/configure-pages@v5
-
-      - name: Загрузка артефакта
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: .
-
-  deploy:
-    needs: upload
-    runs-on: ubuntu-latest
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Деплой
-        id: deployment
-        uses: actions/deploy-pages@v4
