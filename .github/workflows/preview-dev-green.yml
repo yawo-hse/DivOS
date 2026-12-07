@@ -1,4 +1,4 @@
-# Превью dev: тесты node + xUnit, затем выкладка (честный канал).
+# Превью dev: тесты, сборка, push в pages-site (deploy — Publish Pages site с main).
 # URL: https://yawo-hse.github.io/DivOS/preview/green/csharp/
 name: Preview dev (green)
 
@@ -9,9 +9,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
-  actions: read
 
 concurrency:
   group: preview-dev-green
@@ -38,30 +35,23 @@ jobs:
       - name: Тесты ядра (node + xUnit)
         run: node test/run-all.mjs
 
+      - name: Prod-корень на pages-site (если ещё нет)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x tools/ci/pages-site-bootstrap-prod.sh
+          ./tools/ci/pages-site-bootstrap-prod.sh
+
       - name: Сборка дерева preview/green
         env:
           RUN_ID: ${{ github.run_number }}
         run: |
           set -euo pipefail
           label="dev-green-${RUN_ID}"
-          chmod +x tools/ci/pages-assemble.sh
+          chmod +x tools/ci/pages-assemble.sh tools/ci/pages-site-update.sh
           ./tools/ci/pages-assemble.sh preview/green "/DivOS/preview/green/csharp/" "$label" 0
 
-      - name: Обновить pages-site (только preview/green)
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./preview/green
-          destination_dir: preview/green
-          publish_branch: pages-site
-          keep_files: true
-          commit_message: "preview/green ${GITHUB_SHA}"
-
-  publish:
-    needs: build
-    uses: ./.github/workflows/pages-publish.yml
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-      actions: read
+      - name: Обновить pages-site (preview/green)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./tools/ci/pages-site-update.sh preview/green preview/green "preview/green ${GITHUB_SHA}"

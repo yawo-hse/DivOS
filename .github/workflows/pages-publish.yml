@@ -1,9 +1,15 @@
-# Публикует на GitHub Pages содержимое ветки pages-site (прод + preview/*).
+# Публикует на GitHub Pages содержимое ветки pages-site.
+# Запуск с main (workflow_run после превью на dev или вручную): окружение github-pages
+# разрешает деплой только с default branch.
 name: Publish Pages site
 
 on:
-  workflow_call:
   workflow_dispatch:
+  workflow_run:
+    workflows:
+      - Preview dev (fast)
+      - Preview dev (green)
+    types: [completed]
 
 permissions:
   contents: read
@@ -17,6 +23,11 @@ concurrency:
 
 jobs:
   upload:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.name == 'Preview dev (fast)' ||
+        github.event.workflow_run.name == 'Preview dev (green)'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout pages-site
@@ -35,6 +46,7 @@ jobs:
 
   deploy:
     needs: upload
+    if: success()
     runs-on: ubuntu-latest
     environment:
       name: github-pages
