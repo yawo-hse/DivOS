@@ -1,0 +1,689 @@
+:root {
+    color-scheme: dark;
+    --bg: #141820;
+    --panel: #1e2430;
+    --ink: #e7ecf5;
+    --muted: #a7b0c0;
+    --line: #313848;
+    --ok: #9ddeaf;
+    --bad: #ffb4a8;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+
+body { padding: 24px 16px 48px; }
+
+article {
+    max-width: 920px;
+    margin: 0 auto;
+}
+
+h1 {
+    font-size: 1.6rem;
+    margin: 0 0 0.4rem;
+}
+
+.lead, .legend, .loading {
+    color: var(--muted);
+}
+
+code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.92em;
+}
+
+dl {
+    display: grid;
+    grid-template-columns: 11rem 1fr;
+    gap: 0.35rem 1rem;
+    margin: 1.2rem 0;
+    padding: 1rem 1.1rem;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+}
+
+dt { color: var(--muted); }
+dd { margin: 0; }
+
+.ok { color: var(--ok); }
+.bad { color: var(--bad); white-space: pre-wrap; }
+
+ul {
+    padding-left: 1.2rem;
+    margin: 0.4rem 0 1.2rem;
+}
+
+.grid {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: max-content;
+    padding: 8px;
+    background: #0d1016;
+    border-radius: 8px;
+}
+
+.row { display: flex; gap: 2px; }
+
+.cell {
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.85);
+    font: 12px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    border-radius: 2px;
+}
+
+a { color: #9ec1ff; }
+
+#blazor-error-ui {
+    display: none;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0.7rem 1.2rem;
+    background: #4a1c1c;
+    color: #fff;
+    z-index: 1000;
+}
+
+#blazor-error-ui .dismiss {
+    cursor: pointer;
+    position: absolute;
+    right: 0.8rem;
+    top: 0.55rem;
+}
+
+.ui-fallback {
+    margin: 1rem;
+    padding: 1rem 1.2rem;
+    background: #2a1a1a;
+    border: 1px solid #6a3030;
+    border-radius: 10px;
+    color: #f0d8d8;
+    max-width: 36rem;
+}
+.ui-fallback-title { font-weight: 600; margin: 0 0 0.4rem; color: #ffb4a8; }
+.ui-fallback-text { margin: 0 0 0.8rem; font-size: 0.92rem; line-height: 1.45; }
+
+/* ============================================================
+   DivOS.Web — игровая вёрстка (bridge.js строит DOM внутри #game-host)
+   ============================================================ */
+
+.csharp-root {
+    min-height: 100vh;
+    background: #14181f;
+    color: #d8dce4;
+}
+
+.class-select {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 3rem 1.2rem;
+}
+
+.class-select h1 {
+    margin: 0 0 0.5rem;
+    color: #ffd98a;
+}
+
+.class-select .lead {
+    color: #9aa3b2;
+    margin-bottom: 2rem;
+}
+
+.class-cards {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.class-card {
+    flex: 1 1 240px;
+    background: #1d232e;
+    border: 1px solid #2c3542;
+    border-radius: 12px;
+    padding: 1.2rem;
+    cursor: pointer;
+    color: inherit;
+    text-align: left;
+    transition: border-color 0.15s, transform 0.15s;
+}
+
+.class-card:hover {
+    border-color: #ffd98a;
+    transform: translateY(-2px);
+}
+
+.class-card .cc-name {
+    font-size: 1.2rem;
+    color: #ffd98a;
+    margin-bottom: 0.5rem;
+}
+
+.class-card .cc-desc {
+    color: #9aa3b2;
+    min-height: 3.2em;
+}
+
+.class-card .cc-tags {
+    margin-top: 0.8rem;
+    color: #6fd37a;
+}
+
+.bad { color: #ff8f7a; }
+
+/* ---- Игровая сцена ---- */
+
+.dgame {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: #14181f;
+}
+
+.dgame-top {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.4rem 0.8rem;
+    background: #1d232e;
+    border-bottom: 1px solid #2c3542;
+    position: relative;
+    min-height: 2.2rem;
+}
+
+.dweather { font-size: 0.95rem; color: #cfe0ff; }
+
+.dhint {
+    font-size: 0.72rem;
+    color: #6d7887;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.toast {
+    position: absolute;
+    top: 110%;
+    right: 0.8rem;
+    background: #2b3542;
+    color: #fff;
+    padding: 0.35rem 0.8rem;
+    border-radius: 8px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+    z-index: 30;
+}
+
+.toast.show { opacity: 1; }
+
+.dgame-main {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+#game {
+    flex: 1;
+    min-width: 0;
+    display: block;
+}
+
+.dside {
+    width: 280px;
+    background: #1d232e;
+    border-left: 1px solid #2c3542;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.dhero {
+    padding: 0.7rem 0.8rem;
+    border-bottom: 1px solid #2c3542;
+    font-size: 0.85rem;
+}
+
+.dhero .hero-name { font-weight: 600; color: #ffe9b0; }
+.dhero .lv { color: #8fa0b8; font-weight: 400; }
+.dhero .god-badge { color: #ffd98a; }
+.dhero .class-tag, .dhero .ap { color: #8fa0b8; margin-top: 0.3rem; }
+
+.bar {
+    height: 14px;
+    background: #12161d;
+    border-radius: 7px;
+    margin: 0.3rem 0;
+    overflow: hidden;
+    position: relative;
+}
+
+.bar-fill {
+    height: 100%;
+    border-radius: 7px;
+    font-size: 0.65rem;
+    line-height: 14px;
+    text-align: center;
+    color: #0d1117;
+    white-space: nowrap;
+}
+
+.bar-fill.hp { background: #e05a3a; }
+.bar-fill.mp { background: #4a7de0; }
+.bar-fill.xp { background: #c9b458; }
+
+.dhero .stats {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    color: #8fa0b8;
+}
+
+.dspells {
+    padding: 0.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    border-bottom: 1px solid #2c3542;
+}
+
+.dspells .spell {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: #12161d;
+    border: 1px solid #2c3542;
+    color: #d8dce4;
+    border-radius: 8px;
+    padding: 0.3rem 0.55rem;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+.dspells .spell.active { border-color: #ffd98a; }
+.dspells .spell.dis { opacity: 0.45; cursor: default; }
+.dspells .spell-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.dspells .spell-cost { color: #6d7887; }
+.dspells .empty { color: #6d7887; font-size: 0.8rem; }
+
+.dbuttons {
+    display: flex;
+    gap: 0.4rem;
+    padding: 0.5rem;
+}
+
+.dbtn {
+    flex: 1;
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    color: #d8dce4;
+    border-radius: 8px;
+    padding: 0.4rem;
+    cursor: pointer;
+}
+
+.dbtn:hover { border-color: #ffd98a; }
+
+.dbtn.sm { padding: 0.25rem 0.5rem; font-size: 0.78rem; flex: none; }
+
+.dgame-btns {
+    display: flex;
+    gap: 0.3rem;
+}
+
+/* ---- Полный экран: спрятать боковую панель и мастера ---- */
+
+.ds-fullscreen .dside { display: none; }
+.ds-fullscreen .ddm { display: none; }
+.ds-fullscreen .dhint { display: none; }
+
+.dlog-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+}
+
+.dlog {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0.5rem 0.8rem;
+    font-size: 0.75rem;
+    line-height: 1.5;
+}
+
+.log-line { color: #9aa3b2; }
+.log-hit, .log-kill { color: #ff8f7a; }
+.log-combo { color: #ffd98a; font-weight: 600; }
+.log-spell { color: #9ec1ff; }
+.log-heal { color: #6fd37a; }
+.log-dm, .log-script { color: #c9a0ff; }
+.log-xp { color: #c9b458; }
+.log-effect { color: #7ec8e0; }
+.log-pose { color: #ffb4a8; }
+.log-move { color: #6d7887; }
+.log-tick { color: #e0a03a; }
+.log-status { color: #e0a03a; }
+
+/* ---- Мастер ---- */
+
+.ddm {
+    border-top: 1px solid #2c3542;
+    background: #1d232e;
+}
+
+.ddm-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.3rem 0.8rem;
+}
+
+.dm-status { font-size: 0.8rem; color: #8fa0b8; }
+.dm-status.scripted, .dm-status.offline { color: #c9a0ff; }
+.dm-status.online { color: #6fd37a; }
+.dm-status.thinking { color: #ffd98a; }
+
+.dback { color: #6d7887; font-size: 0.75rem; }
+
+.ddm-chat {
+    height: 92px;
+    overflow-y: auto;
+    padding: 0.3rem 0.8rem;
+    font-size: 0.8rem;
+    line-height: 1.45;
+}
+
+.dm-msg { margin-bottom: 0.25rem; color: #c3cad6; }
+.dm-llm { color: #c9a0ff; }
+.dm-script { color: #9aa3b2; }
+
+.ddm-input {
+    display: flex;
+    gap: 0.4rem;
+    padding: 0.4rem 0.8rem 0.6rem;
+}
+
+.ddm-input input {
+    flex: 1;
+    background: #12161d;
+    border: 1px solid #2c3542;
+    border-radius: 8px;
+    color: #d8dce4;
+    padding: 0.4rem 0.6rem;
+}
+
+/* ---- Оверлей исхода боя ---- */
+
+.over-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 10, 14, 0.72);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+}
+
+.over-overlay.show { display: flex; }
+
+.over-box {
+    background: #1d232e;
+    border: 1px solid #3a4656;
+    border-radius: 16px;
+    padding: 2rem 3rem;
+    text-align: center;
+}
+
+.over-title {
+    font-size: 1.6rem;
+    color: #ffd98a;
+    margin-bottom: 0.6rem;
+}
+
+.over-text { color: #9aa3b2; margin-bottom: 1.4rem; }
+
+.over-btn {
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    color: #ffd98a;
+    border-radius: 10px;
+    padding: 0.55rem 1.6rem;
+    cursor: pointer;
+}
+
+.over-btn:hover { border-color: #ffd98a; }
+
+/* ---- Экран запуска ---- */
+
+.ds-start {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    background: linear-gradient(135deg, #161a23 0%, #1d232e 100%);
+}
+
+.ds-start-card {
+    text-align: center;
+    max-width: 460px;
+    padding: 2.5rem;
+}
+
+.ds-start-logo { font-size: 3rem; margin-bottom: 0.3rem; }
+.ds-start-title { font-size: 2.2rem; font-weight: 700; color: #ffd98a; }
+.ds-start-sub { color: #6b7280; margin-bottom: 1.2rem; font-size: 0.9rem; }
+.ds-start-text { color: #9aa3b2; line-height: 1.6; margin-bottom: 1.8rem; }
+.ds-start-text code { background: #2b3542; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.85rem; }
+
+.ds-start-actions {
+    display: flex;
+    gap: 0.8rem;
+    justify-content: center;
+    margin-bottom: 1.5rem;
+}
+
+.ds-start-build {
+    margin-top: 1.1rem;
+    font-size: 0.78rem;
+    color: #5c6573;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    letter-spacing: 0.02em;
+}
+.ds-start-link { color: #6b7280; font-size: 0.85rem; text-decoration: none; margin-top: 0.65rem; display: inline-block; }
+.ds-start-link:hover { color: #9aa3b2; }
+
+/* ---- Кнопки ---- */
+
+.ds-btn {
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    color: #c5cdda;
+    border-radius: 10px;
+    padding: 0.55rem 1.4rem;
+    cursor: pointer;
+    font-size: 0.95rem;
+    transition: border-color 0.15s, background 0.15s;
+}
+.ds-btn:hover { border-color: #5a6a7e; background: #323e4d; }
+.ds-btn.primary { background: #3a5a3a; border-color: #4a7a4a; color: #dfe; }
+.ds-btn.primary:hover { background: #446a44; border-color: #6a9a6a; }
+.ds-btn.ghost { background: transparent; border-color: #2a3340; color: #6b7280; }
+.ds-btn.ghost:hover { color: #9aa3b2; border-color: #3a4656; }
+
+/* ---- Выбор класса ---- */
+
+.ds-class-select {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 2rem;
+    background: #161a23;
+}
+.ds-class-select h1 { color: #ffd98a; margin-bottom: 0.3rem; }
+.ds-lead { color: #6b7280; margin-bottom: 1.5rem; }
+
+.ds-class-cards {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-bottom: 1.5rem;
+}
+
+.ds-class-card {
+    background: #1d232e;
+    border: 1px solid #2a3340;
+    border-radius: 12px;
+    padding: 1.2rem;
+    width: 220px;
+    cursor: pointer;
+    text-align: center;
+    transition: border-color 0.15s, transform 0.1s;
+}
+.ds-class-card:hover { border-color: #ffd98a; transform: translateY(-2px); }
+.ds-class-card .cc-name { font-size: 1.2rem; color: #ffd98a; margin-bottom: 0.4rem; }
+.ds-class-card .cc-desc { color: #9aa3b2; font-size: 0.85rem; line-height: 1.4; margin-bottom: 0.6rem; }
+.ds-class-card .cc-tags { color: #6b7280; font-size: 0.8rem; }
+
+/* ---- Модалка настроек ---- */
+
+.ds-modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+}
+.ds-modal-overlay.show { display: flex; }
+
+.ds-modal-card {
+    background: #1d232e;
+    border: 1px solid #3a4656;
+    border-radius: 16px;
+    padding: 1.8rem 2rem;
+    max-width: 520px;
+    width: 90%;
+    max-height: 85vh;
+    overflow-y: auto;
+}
+.ds-modal-card h2 { color: #ffd98a; margin-bottom: 1rem; }
+
+.ds-set-section {
+    border-top: 1px solid #2a3340;
+    padding-top: 1rem;
+    margin-bottom: 1rem;
+}
+.ds-set-section:first-of-type { border-top: none; padding-top: 0; }
+
+.ds-set-title {
+    color: #6b7280;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 0.6rem;
+}
+
+.ds-field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.5rem;
+}
+.ds-field span { color: #c5cdda; font-size: 0.9rem; }
+.ds-field input[type="text"], .ds-field select {
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    color: #c5cdda;
+    border-radius: 6px;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.9rem;
+    flex: 1;
+    max-width: 240px;
+}
+.ds-field input[type="range"] { flex: 1; max-width: 200px; }
+.ds-field input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
+
+.ds-set-hint { color: #6b7280; font-size: 0.8rem; margin-top: 0.3rem; }
+
+.ds-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.5rem;
+}
+
+/* ---- Модалка выбора модели ---- */
+
+.ds-model-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-bottom: 0.8rem;
+}
+
+.ds-model-card {
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    border-radius: 10px;
+    padding: 0.8rem;
+    width: 140px;
+    cursor: pointer;
+    text-align: center;
+    color: inherit;
+    transition: border-color 0.15s;
+}
+.ds-model-card:hover { border-color: #ffd98a; }
+.ds-model-card .cc-name { font-size: 0.95rem; color: #ffd98a; margin-bottom: 0.3rem; }
+.ds-model-card .cc-desc { color: #9aa3b2; font-size: 0.75rem; line-height: 1.35; }
+
+/* ---- Модалка помощи ---- */
+
+.ds-help-list {
+    padding-left: 1.2rem;
+    color: #c5cdda;
+    font-size: 0.88rem;
+    line-height: 1.6;
+}
+.ds-help-list li { margin-bottom: 0.5rem; }
+.ds-help-list ul { padding-left: 1rem; margin: 0.3rem 0; }
+.ds-help-list ul li { font-size: 0.82rem; color: #9aa3b2; }
+
+/* ---- Редактор карты (ds-editor) ---- */
+.ds-editor { display: flex; flex-direction: column; gap: 10px; max-width: 96vw; margin: 0 auto; padding: 14px; background: #1a1e26; border: 1px solid #3a4150; border-radius: 10px; }
+.ds-ed-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ds-ed-head h2 { margin: 0; font-size: 18px; color: #e8e8f0; }
+.ds-ed-hint { font-size: 12px; color: #9aa2b1; }
+.ds-ed-flex { flex: 1; }
+.ds-ed-size { font-size: 12px; color: #9aa2b1; display: flex; align-items: center; gap: 6px; }
+.ds-ed-size input { width: 48px; background: #10131a; color: #e8e8f0; border: 1px solid #3a4150; border-radius: 4px; padding: 3px 5px; }
+.ds-ed-body { display: flex; gap: 12px; min-height: 0; }
+.ds-ed-palette { width: 170px; display: flex; flex-direction: column; gap: 6px; }
+.ds-ed-pal-title { font-size: 11px; color: #9aa2b1; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 4px; }
+.ds-ed-pal-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.ds-ed-swatch { width: 30px; height: 30px; border-radius: 5px; border: 2px solid transparent; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; text-shadow: 0 1px 2px rgba(0,0,0,0.7); }
+.ds-ed-swatch.active { border-color: #fff; box-shadow: 0 0 6px rgba(255,255,255,0.5); }
+.ds-ed-grid-wrap { overflow: auto; max-height: 70vh; background: #10131a; border-radius: 8px; padding: 6px; }
+.ds-ed-grid { display: grid; gap: 1px; cursor: crosshair; user-select: none; width: max-content; }
+.ds-ed-cell { width: 26px; height: 26px; border-radius: 2px; position: relative; }
+.ds-ed-badge { position: absolute; inset: 3px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.8); pointer-events: none; }
+.ds-ed-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ds-ed-errors { font-size: 12px; color: #ff8a7a; font-weight: 600; }
+.ds-ed-ok { font-size: 12px; color: #7fc98a; }

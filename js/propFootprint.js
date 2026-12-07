@@ -1,0 +1,40 @@
+// =============================================================
+// Силуэты у основания и на «крыше» — совпадают с мешами в view3d.js
+// (_makeCrate: 0.86 м, _makeBarrel: r 0.34/0.38).
+// =============================================================
+import { TILES } from './config.js';
+
+export { platformSurfaceM } from './world.js?v=bootstrap-6';
+
+export const TILE_ID = {
+  STONE: TILES.STONE.id,
+  CRATE: TILES.CRATE.id,
+  BARREL: TILES.BARREL.id,
+  CRYSTAL: TILES.CRYSTAL.id,
+  BUSH: TILES.BUSH.id,
+};
+
+export function tileId(tile) {
+  return tile?.id;
+}
+
+/** Дырка в контуре хода (пол / основание). */
+export function footHoleSpec(tile) {
+  const id = tileId(tile);
+  if (id === TILE_ID.BARREL) return { kind: 'circle', r: 0.38 };
+  // Основание меша 0.86 м (не вся клетка): как у бочки r=0.38 оставляет полосу для hover.
+  if (id === TILE_ID.CRATE) return { kind: 'roundRect', halfW: 0.43, halfH: 0.43, cornerR: 0.04 };
+  if (id === TILE_ID.CRYSTAL) return { kind: 'roundRect', halfW: 0.34, halfH: 0.34, cornerR: 0.08 };
+  if (id === TILE_ID.STONE) return { kind: 'roundRect', halfW: 0.48, halfH: 0.48, cornerR: 0.03 };
+  return null;
+}
+
+/** Площадка прыжка / лазания наверху. */
+export function platformSpecForTile(tile) {
+  const id = tileId(tile);
+  if (id === TILE_ID.BARREL) return { kind: 'circle', r: 0.34 };
+  if (id === TILE_ID.CRATE) return { kind: 'roundRect', halfW: 0.43, halfH: 0.43, cornerR: 0.05 };
+  if (id === TILE_ID.CRYSTAL) return { kind: 'roundRect', halfW: 0.32, halfH: 0.32, cornerR: 0.08 };
+  if (id === TILE_ID.STONE) return { kind: 'roundRect', halfW: 0.44, halfH: 0.44, cornerR: 0.02 };
+  return { kind: 'roundRect', halfW: 0.41, halfH: 0.41, cornerR: 0.05 };
+}
