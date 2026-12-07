@@ -32,9 +32,9 @@
 
 ## Запуск
 
-**Онлайн:** игра опубликована на GitHub Pages —
-**https://yawo-hse.github.io/DivOS/** (обновляется автоматически при каждом
-пуше в `main`).
+**Онлайн (прод):** **https://yawo-hse.github.io/DivOS/** → Blazor при каждом merge в **`main`**.
+
+**Превью ветки `dev`:** [fast](https://yawo-hse.github.io/DivOS/preview/fast/csharp/) (сборка без ожидания тестов в деплое) и [green](https://yawo-hse.github.io/DivOS/preview/green/csharp/) (тесты перед выкладкой). Подробности — [AGENTS.md](AGENTS.md).
 
 **C#-версия:** ядро логики перенесено в C# (`csharp/DivOS.Core`, без
 веб-зависимостей, готово к переезду в Unity) и играет в браузере через

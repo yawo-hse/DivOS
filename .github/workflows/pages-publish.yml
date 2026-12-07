@@ -1,0 +1,45 @@
+# Публикует на GitHub Pages содержимое ветки pages-site (прод + preview/*).
+name: Publish Pages site
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout pages-site
+        uses: actions/checkout@v4
+        with:
+          ref: pages-site
+          fetch-depth: 1
+
+      - name: Настройка Pages
+        uses: actions/configure-pages@v5
+
+      - name: Загрузка артефакта
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: .
+
+  deploy:
+    needs: upload
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Деплой
+        id: deployment
+        uses: actions/deploy-pages@v4

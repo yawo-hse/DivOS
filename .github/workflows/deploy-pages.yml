@@ -1,25 +1,11 @@
 # Деплой DivOS на GitHub Pages через Actions (actions/deploy-pages).
 #
-# Источник Pages — «GitHub Actions» (build_type: workflow). Режим «Deploy from
-# a branch» (main / корень, workflow pages-build-deployment) больше не
-# используем: он публикует сырой репозиторий без собранного WASM, а
-# actions/deploy-pages в этом режиме артефакт не выкладывает.
+# Пуш в main: тесты → прод на корне сайта + подмешивание preview/* с ветки pages-site.
+# Превью dev: preview-dev-fast.yml / preview-dev-green.yml обновляют pages-site и зовут pages-publish.yml.
 #
-# Пуш в main запускает этот workflow сам. JS-тесты и publish WASM идут до
-# upload-pages-artifact: упавший шаг на сайт не попадает. workflow_dispatch
-# оставлен для ручного повтора.
-#
-# Артефакт один на репозиторий. Корень сайта — редирект на Blazor-версию
-# (решение docs/development.md: JS-режим снят с сайта, ядро C# — единственный
-# игровой путь; js/ остаётся в репозитории для тестов и заморожено).
-# Blazor WASM публикуется в подпапку csharp/:
-# https://yawo-hse.github.io/DivOS/csharp/
-# .nojekyll в корне артефакта обязателен: иначе Pages/Jekyll не отдаст _framework.
-# Корневой 404.html не добавляем — он общий для всего сайта и перехватил бы
-# промахи JS-версии. Заготовка без клиентского роутера открывается по /csharp/.
-#
-# Сборка и deploy-pages — разные jobs: иначе deploy иногда стартует до
-# репликации артефакта «github-pages» в API (0 артефактов сразу после upload).
+# Прод: https://yawo-hse.github.io/DivOS/csharp/
+# Dev fast: https://yawo-hse.github.io/DivOS/preview/fast/csharp/
+# Dev green: https://yawo-hse.github.io/DivOS/preview/green/csharp/
 name: Deploy to GitHub Pages
 
 on:
@@ -28,13 +14,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
-  # deploy-pages v4+ читает артефакт workflow run через API Actions
   actions: read
 
-# Быстрые мерджи подряд: не обрывать upload→deploy (иначе артефакт есть, деплой — нет).
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -45,13 +29,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      # Веб — net10.0 (global.json: 10.0.x). wasm-tools не ставим: для интерпретатора
-      # он необязателен, publish без него проходит.
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
@@ -60,7 +44,6 @@ jobs:
       - name: Тесты ядра (node + xUnit)
         run: node test/run-all.mjs
 
-      # Публичный номер сборки = m{номер PR}. Совпадает с подписью на стартовом экране.
       - name: Номер сборки из слияния (PR)
         id: build_id
         env:
@@ -69,7 +52,6 @@ jobs:
           set -euo pipefail
           pr=$(printf '%s' "$COMMIT_MSG" | sed -n 's/^Merge pull request #\([0-9][0-9]*\).*/\1/p')
           if [ -z "$pr" ]; then
-            # grep без совпадений = exit 1; при pipefail весь шаг падает до fallback на run_number
             pr=$(printf '%s' "$COMMIT_MSG" | grep -oE '\(#[0-9]+\)' 2>/dev/null | tail -1 | tr -d '(#)' || true)
           fi
           if [ -z "$pr" ]; then
@@ -79,78 +61,33 @@ jobs:
           echo "merge=$pr" >> "$GITHUB_OUTPUT"
           echo "label=m${pr}" >> "$GITHUB_OUTPUT"
 
-      - name: Публикация Blazor WASM
-        env:
-          BUILD_LABEL: ${{ steps.build_id.outputs.label }}
-        run: dotnet publish csharp/DivOS.Web/DivOS.Web.csproj -c Release -o /tmp/divos-wasm -p:InformationalVersion=0.1.0+${BUILD_LABEL}
-
-      # wwwroot кладётся в csharp/ поверх исходников: /csharp/index.html — это
-      # приложение, а исходники рядом на работу сайта не влияют. bin/obj в
-      # артефакт не берём. base href в репозитории «/» (так живёт dotnet run).
-      - name: WASM в подпапку csharp/
+      - name: Публикация Blazor WASM (prod)
         env:
           BUILD_LABEL: ${{ steps.build_id.outputs.label }}
           MERGE_PR: ${{ steps.build_id.outputs.merge }}
         run: |
           set -euo pipefail
-          root=/tmp/divos-wasm/wwwroot
-          test -f "$root/index.html"
-          test -f "$root/_framework/blazor.webassembly.js"
-          find "$root/_framework" -name 'DivOS.Core*.wasm' | grep -q .
-          if find "$root" \( -name '*.br' -o -name '*.gz' \) | grep -q .; then
-            echo "В publish остались .br/.gz — Pages не отдаёт для них Content-Encoding."
-            find "$root" \( -name '*.br' -o -name '*.gz' \)
-            exit 1
-          fi
-          cp -a "$root"/. csharp/
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          import json, os
-          path = Path("csharp/index.html")
-          text = path.read_text(encoding="utf-8")
-          old = '<base href="/" />'
-          new = '<base href="/DivOS/csharp/" />'
-          if old not in text:
-              raise SystemExit("В csharp/index.html нет <base href=\"/\" />")
-          text = text.replace(old, new, 1)
-          build = os.environ.get("BUILD_LABEL", "dev")
-          merge = int(os.environ.get("MERGE_PR", "0") or "0")
-          if 'content="dev"' not in text or "css/app.css?v=dev" not in text:
-              raise SystemExit("В index.html нет плейсхолдеров dev для cache-bust")
-          text = text.replace('content="dev"', f'content="{build}"', 1)
-          text = text.replace("css/app.css?v=dev", f"css/app.css?v={build}", 1)
-          path.write_text(text, encoding="utf-8")
-          Path("csharp/build.json").write_text(
-              json.dumps({"id": build, "pr": merge}, ensure_ascii=False) + "\n",
-              encoding="utf-8",
-          )
-          ver = re.compile(r"\?v=[\w.-]+")
-          for jsdir in (Path("js"), Path("csharp/js")):
-              if not jsdir.is_dir():
-                  continue
-              for fp in jsdir.rglob("*.js"):
-                  raw = fp.read_text(encoding="utf-8")
-                  bumped = ver.sub(f"?v={build}", raw)
-                  bumped = bumped.replace("RAGDOLL_BUILD = 'dev'", f"RAGDOLL_BUILD = '{build}'")
-                  if bumped != raw:
-                      fp.write_text(bumped, encoding="utf-8")
-          stripped = re.sub(r"<!--.*?-->", "", path.read_text(encoding="utf-8"), flags=re.S)
-          if new not in stripped or old in stripped:
-              raise SystemExit("base href для Pages не подменился")
-          PY
-          find csharp -type d \( -name bin -o -name obj \) -prune -exec rm -rf {} +
-          test -f .nojekyll || : > .nojekyll
+          chmod +x tools/ci/pages-assemble.sh tools/ci/merge-preview-trees.sh
+          ./tools/ci/pages-assemble.sh "." "/DivOS/csharp/" "$BUILD_LABEL" "$MERGE_PR"
+          ./tools/ci/merge-preview-trees.sh
 
       - name: Настройка Pages
         uses: actions/configure-pages@v5
 
-      # Сайт — вся статика репозитория (index.html, js/, css/, assets/, audio/)
-      # плюс опубликованный WASM в csharp/. .nojekyll отключает Jekyll.
       - name: Загрузка артефакта
         uses: actions/upload-pages-artifact@v4
         with:
           path: .
+
+      - name: Синхронизация ветки pages-site
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: .
+          destination_dir: .
+          publish_branch: pages-site
+          keep_files: true
+          commit_message: "prod main ${GITHUB_SHA}"
 
   deploy:
     needs: build
