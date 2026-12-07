@@ -231,12 +231,26 @@ public class World
 
     public void BumpNavVersion() { NavVersion++; _zoneCache.Clear(); }
 
-    readonly Dictionary<(int actorId, double sfx, double sfy, double budget), Navigation.MicroZone> _zoneCache
-        = new Dictionary<(int, double, double, double), Navigation.MicroZone>();
+    /// <summary>Дискретизация навигации (шаг 3, уровень 2 ТЗ
+    /// docs/task-meters-primary.md): решётка узлов зоны/пути. По умолчанию
+    /// микро-сетка 3×3; переключение — SetNavDisc (инвалидация кеша зон).</summary>
+    public Navigation.NavDisc NavDisc { get; private set; } = Navigation.NavDisc.Micro333;
+
+    /// <summary>Смена дискретизации навигации: зона хода и кеш перестраиваются
+    /// (BumpNavVersion), правила и клеточная семантика не меняются.</summary>
+    public void SetNavDisc(Navigation.NavDisc disc)
+    {
+        if (disc == null || ReferenceEquals(disc, NavDisc)) return;
+        NavDisc = disc;
+        BumpNavVersion();
+    }
+
+    readonly Dictionary<(int actorId, double sfx, double sfy, double budget, string discId), Navigation.MicroZone> _zoneCache
+        = new Dictionary<(int, double, double, double, string), Navigation.MicroZone>();
 
     public Navigation.MicroZone MoveZoneMicro(double sfx, double sfy, double budget, Actor self, bool withLoops = true)
     {
-        var key = (self?.Id ?? 0, sfx, sfy, budget);
+        var key = (self?.Id ?? 0, sfx, sfy, budget, NavDisc.Id);
         if (_zoneCache.TryGetValue(key, out var cached))
         {
             if (withLoops && !cached.LoopsBuilt && cached.Type == "poly")
@@ -246,7 +260,7 @@ public class World
             }
             return cached;
         }
-        var z = Navigation.BuildZone(this, self, sfx, sfy, budget, withLoops: false);
+        var z = Navigation.BuildZone(this, self, sfx, sfy, budget, withLoops: false, disc: NavDisc);
         if (withLoops && z.Type == "poly")
         {
             z.Loops = Navigation.BuildOutline(z.Disks, z.Holes, sfx, sfy);
