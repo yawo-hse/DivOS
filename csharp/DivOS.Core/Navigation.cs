@@ -88,8 +88,11 @@ namespace DivOS.Core
                 return (kx, ky);
             }
 
-            /// <summary>Длина ребра решётки в метрах (ортогональ / диагональ).</summary>
-            public double EdgeMeters(bool diagonal) => (diagonal ? Math.Sqrt(2) : 1.0) / N;
+            /// <summary>Длина ребра решётки в метрах (ортогональ / диагональ).
+            /// Форма УМНОЖЕНИЯ на (CELL_M/N) — как MicroGrid.EdgeMeters:
+            /// бит-в-бит паритет с прежним алгоритмом (деление даёт иной
+            /// последний бит при N=3, поймал паритет-тест).</summary>
+            public double EdgeMeters(bool diagonal) => (diagonal ? Math.Sqrt(2) : 1.0) * (Scale.CELL_M / N);
 
             /// <summary>Узел проходим: клетка-якорь существует, ходьба (или это
             /// СВОЯ клетка актёра — climb: герой стоит на стене), и не занята
