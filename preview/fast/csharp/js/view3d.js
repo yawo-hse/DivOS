@@ -1,0 +1,3699 @@
+// =============================================================
+// DivOS — простая 3D-сцена (Three.js)
+// Правила боя этот модуль не знают: сюда приходят уже готовые
+// клетки, актёры и подсветка. Замена картинки (Godot, нативный
+// клиент) не должна трогать physics/combat/world.
+// =============================================================
+import * as THREE from './vendor/three.module.js';
+import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
+import { ELEMENTS, TILES } from './config.js';
+import {
+  actorHeightM, ACTOR_RIG_REF_M, CELL_M, CRATE_MESH_BEVEL_M, eyeHeightM, FLOOR_TOP_M, MOVE_MS_PER_CELL,
+  TILE_TOPS,
+} from './scale.js';
+import {
+  collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
+} from './liquidMesh.js';
+import { isMovableProp, isSceneObject, PropSlide } from './props.js';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-2';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-2';
+import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
+import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-2';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-2';
+import {
+  acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
+  jumpHoverFromDirectPick, slabPickMeta,
+} from './hoverPick.js?v=dev-fast-2';
+import {
+  holeField, holeForTile, platformFillContour, platformLoop, platformSpec,
+} from './zoneShapes.js';
+import {
+  cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
+  loadHeroGltf,
+} from './heroModel.js';
+
+const TILE = CELL_M;
+
+function tileHeight(t) {
+  return meshTop(t);
+}
+
+/** Y стоп (м): логический z или верх пола/настила, чтобы ноги не уходили в слой. */
+function actorFootY(world, actor, pos) {
+  const z = pos.z || 0;
+  if (z > 0) return z;
+  const t = world?.get(actor.x, actor.y);
+  if (!t || t.destroyed) return FLOOR_TOP_M;
+  if (t.tile?.solid && t.tile.standM != null) return t.tile.standM;
+  return FLOOR_TOP_M;
+}
+
+function hexColor(hex) {
+  try { return new THREE.Color(hex); }
+  catch { return new THREE.Color('#888888'); }
+}
+
+export class BoardView {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.w = canvas?.clientWidth || 800;
+    this.h = canvas?.clientHeight || 600;
+    this.dpr = 1;
+
+    this.zoom = 1;
+    this.rot = 0;
+    this.yawDrag = 0;
+    this.pitchDrag = 0;
+    this.yaw0 = Math.PI / 4;
+    this.pitch0 = 0.92;
+    this.baseDistance = 22;
+    this.mode = 'tactical';
+    this.follow = null;
+    this.followDist = 4.2;
+    this.fpFov = 68;
+    /** Страж позы (poseGuard.js); снимается в настройках «Использовать position guard». */
+    this.poseGuardEnabled = true;
+    // Сглаженный угол поворота камеры по направлению героя (facing). В 1-м/3-м
+    // лице камера следует за ходом героя, но плавно (ease), а не мгновенным
+    // рывком, как было, когда yaw брался напрямую из who.facing. yawDrag
+    // (drag пользователя) по-прежнему применяется синхронно.
+    this._smoothFacingYaw = 0;
+    this._smoothFacingStale = true;
+
+    this.target = new THREE.Vector3();
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#8ec8ef');
+    this.camera = new THREE.PerspectiveCamera(42, this.w / this.h, 0.05, 200);
+    this.raycaster = new THREE.Raycaster();
+    this._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    this._hit = new THREE.Vector3();
+    this._ndc = new THREE.Vector2();
+    this._dummy = new THREE.Object3D();
+    this._fieldColors = new Map();
+
+    this.world = null;
+    this.renderer = null;
+    this._slabs = [];
+    this._tileOf = new Map();
+    this._slabKey = '';
+    this._actors = new Map();
+    this._markers = new Map();
+    this._floats = new Map();
+    this._label = null;
+    this._textures = {};
+    this._cliff = null;
+    this._skyMat = null;
+    this._waterPlane = null;
+    // Декор объектов поля (куст, ящик, бочка, кристалл, вода, нефть) —
+    // отдельные меши со своими текстурами и плавной геометрией.
+    this._objects = new THREE.Group();
+    this._objMeshes = new Map();
+    this._propSlides = new Map();
+    this._waterMeshes = [];
+    this._liquids = new THREE.Group();
+    this._liquidMeshes = [];
+    this._liquidKey = '';
+
+    this._geos = {
+      field: new THREE.BoxGeometry(0.86, 0.07, 0.86),
+      hl: new THREE.BoxGeometry(1, 0.04, 1),
+      body: new THREE.CapsuleGeometry(0.28, 0.4, 4, 8),
+      head: new THREE.SphereGeometry(0.2, 12, 10),
+      bar: new THREE.BoxGeometry(0.46, 0.06, 0.08),
+      cone: new THREE.ConeGeometry(0.13, 0.32, 6),
+      ring: new THREE.TorusGeometry(0.22, 0.035, 6, 14),
+      sphere: new THREE.SphereGeometry(0.18, 10, 8),
+    };
+
+    const hemi = new THREE.HemisphereLight(0xe8eeff, 0x3a342c, 0.95);
+    const sun = new THREE.DirectionalLight(0xfff6ea, 1.25);
+    sun.position.set(8, 14, 6);
+    const fill = new THREE.DirectionalLight(0x9db4ff, 0.35);
+    fill.position.set(-6, 8, -4);
+    this.scene.add(hemi, sun, fill);
+
+    this.env = new THREE.Group();
+    this.scene.add(this.env);
+    this.board = new THREE.Group();
+    this.scene.add(this.board);
+    this._wallDecor = new THREE.Group();
+    this.board.add(this._wallDecor);
+    this.board.add(this._objects);
+    this.board.add(this._liquids);
+    this._moveHl = new THREE.Group();
+    this._moveJumpHl = new THREE.Group();
+    this._moveHlKey = '';
+    this.labelAtTileCenter = false;
+    this._moveHlMat = null;
+    this._moveJumpFillMat = null;
+    this._moveWalkFillMat = null;
+    this.scene.add(this._moveHl);
+    this.scene.add(this._moveJumpHl);
+    this.fx = new THREE.Group();
+    this.scene.add(this.fx);
+    this._buildEnvironment();
+
+    this._moveInst = this._makeInstances(0x5dff9a, 0.55);
+    this._spellInst = this._makeInstances(0xffffff, 0.28);
+    this._aoeInst = this._makeInstances(0xffb347, 0.5);
+    this.scene.add(this._moveInst, this._spellInst, this._aoeInst);
+
+    // Курсор наведения — мягкий круг (диск + кольцо), а не квадрат клетки:
+    // квадрат выдаёт сетку даже там, где её не должно быть видно.
+    this._hover = new THREE.Group();
+    const hoverDisc = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.4, 0.4, 0.03, 24),
+      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false }),
+    );
+    const hoverRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.36, 0.44, 32),
+      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false }),
+    );
+    hoverRing.rotation.x = -Math.PI / 2;
+    hoverDisc.renderOrder = 6;
+    hoverRing.renderOrder = 6;
+    hoverDisc.raycast = () => {};
+    hoverRing.raycast = () => {};
+    this._hover.add(hoverDisc, hoverRing);
+    this._hover.renderOrder = 6;
+    this._hover.visible = false;
+    this.scene.add(this._hover);
+
+    this._heroGltf = null;
+    this._heroModelId = HERO_DEFAULT_MODEL;
+    this.setHeroModel(HERO_DEFAULT_MODEL);
+
+    // Skinned-модели врагов (спеки visual в enemyModels.js): предзагрузка
+    // с кэшем loadHeroGltf. Когда шаблон готов, _actorModelKind начинает
+    // возвращать 'heroGltf' и группа пересобирается сама (проверка kind).
+    this._enemyGltfs = {};
+    for (const spec of Object.values(ENEMY_SPECS)) {
+      const v = spec.visual;
+      if (!v || this._enemyGltfs[v.modelId]) continue;
+      loadHeroGltf(v.modelId).then((t) => {
+        if (t) this._enemyGltfs[v.modelId] = t;
+      });
+    }
+
+    this._tryRenderer();
+    this.syncCamera();
+    this._ensureBuildBadge();
+  }
+
+  /** Штамп сборки всегда на экране: по нему видно, что подтянулся новый ragdoll.js, а не кэш. */
+  _ensureBuildBadge() {
+    if (this._debugBadge || typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.id = 'divos-build';
+    el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:40;font:12px/1.35 ui-monospace,monospace;color:#e8f6ff;background:rgba(8,16,28,.88);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre;max-width:42vw';
+    document.body.appendChild(el);
+    this._debugBadge = el;
+    this._debug = false;
+    this._debugLow = new Map();
+    try { this._debug = localStorage.getItem('divosDebug') === '1'; } catch { /* storage может быть закрыт */ }
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'F8') return;
+      e.preventDefault();
+      this.setDebug(!this._debug);
+    });
+    this._refreshBuildBadge([]);
+  }
+
+  setDebug(on) {
+    this._debug = !!on;
+    try { localStorage.setItem('divosDebug', this._debug ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    this._refreshBuildBadge([]);
+  }
+
+  _refreshBuildBadge(actors) {
+    const el = this._debugBadge;
+    if (!el) return;
+    const build = Ragdoll.build || 'ragdoll.js из кэша';
+    const lines = [`сборка ${build}`];
+    const lastPose = this.poseLog?.[this.poseLog.length - 1];
+    if (lastPose && this._debug) lines.push(lastPose.text);
+    if (this._debug) {
+      lines.push('отладка F8: вкл');
+      for (const a of actors || []) {
+        if (a.isPlayer) continue;
+        const key = a.id != null ? `id:${a.id}` : `p:${a.x},${a.y},${a.name}`;
+        const group = this._actors?.get(key);
+        if (!group) continue;
+        const minY = this._actorMeshMinY(group);
+        const low = Math.min(this._debugLow.get(key) ?? minY, minY);
+        this._debugLow.set(key, low);
+        const rag = this._ragdoll?.activeFor?.(a) ? 'ragdoll' : 'стойка';
+        const under = minY < 0.02;
+        lines.push(`${a.template || a.name} ${rag} minY=${minY.toFixed(3)} low=${low.toFixed(3)} groupY=${group.position.y.toFixed(3)}${under ? ' ПОД ПОЛОМ' : ''}`);
+      }
+    }
+    el.textContent = lines.join('\n');
+    el.style.color = lines.some((l) => l.includes('ПОД ПОЛОМ') || l.includes('кэша')) ? '#ffb4a8' : '#e8f6ff';
+  }
+
+  /**
+   * Страж позы: переворот и тело под полом не остаются на экране.
+   * Строка уходит в лог боя не чаще раза в две секунды на актёра.
+   */
+  _keepActorPose(actor, group) {
+    if (this.poseGuardEnabled === false) return;
+    const note = enforceActorPose(group, {
+      name: actor.name || actor.template || 'актёр',
+      now: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+    });
+    if (!note) return;
+    (this.poseLog || (this.poseLog = [])).push({ text: note, kind: 'pose' });
+    if (this.poseLog.length > 40) this.poseLog.shift();
+    this.onPoseLog?.(note);
+  }
+
+  /** Нижняя точка меша в мире. Для кожи — вершины после костей, не bind-бокс. */
+  _actorMeshMinY(group) {
+    let min = Infinity;
+    const v = new THREE.Vector3();
+    group.updateMatrixWorld(true);
+    group.traverse((o) => {
+      if (!o.isMesh || o.userData?._accessory) return;
+      if (o === group.userData.hp || o === group.userData.ring) return;
+      const pos = o.geometry?.attributes?.position;
+      if (!pos) return;
+      const step = Math.max(1, Math.floor(pos.count / 180));
+      for (let i = 0; i < pos.count; i += step) {
+        v.fromBufferAttribute(pos, i);
+        if (o.isSkinnedMesh) o.applyBoneTransform(i, v);
+        v.applyMatrix4(o.matrixWorld);
+        if (v.y < min) min = v.y;
+      }
+    });
+    return Number.isFinite(min) ? min : group.position.y;
+  }
+
+  _makeInstances(color, opacity) {
+    const mat = new THREE.MeshLambertMaterial({
+      color, transparent: true, opacity, depthWrite: false,
+    });
+    const mesh = new THREE.InstancedMesh(this._geos.hl, mat, 400);
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 5;
+    return mesh;
+  }
+
+  _tryRenderer() {
+    const canvas = this.canvas;
+    if (!canvas || typeof canvas.getContext !== 'function') return;
+    if (typeof WebGLRenderingContext === 'undefined') return;
+    let gl = null;
+    try {
+      gl = canvas.getContext('webgl2', { antialias: true, alpha: false })
+        || canvas.getContext('webgl', { antialias: true, alpha: false });
+    } catch { return; }
+    if (!gl || typeof gl.getParameter !== 'function') return;
+    try {
+      this.renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: true, alpha: false });
+      this.renderer.setPixelRatio(this.dpr);
+      this.renderer.setSize(this.w, this.h, false);
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    } catch {
+      this.renderer = null;
+    }
+  }
+
+  resize(w, h, dpr = 1) {
+    this.w = Math.max(1, w);
+    this.h = Math.max(1, h);
+    this.dpr = dpr;
+    this.camera.aspect = this.w / this.h;
+    this.camera.updateProjectionMatrix();
+    if (this.renderer) {
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.setSize(this.w, this.h, false);
+    }
+    this.syncCamera();
+  }
+
+  setWorld(world) {
+    this.world = world;
+    this._clearBoard();
+    if (!world) return;
+    if (this._cliff) {
+      this._cliff.scale.set(world.w + 0.7, 1, world.h + 0.7);
+    }
+    this.baseDistance = Math.max(12, Math.hypot(world.w, world.h) * 0.92);
+    this.target.set(0, 0, 0);
+    this._slabKey = '';
+    this._rebuildSlabs();
+    for (let y = 0; y < world.h; y++) {
+      for (let x = 0; x < world.w; x++) this._syncField(x, y, world.get(x, y), tileHeight(world.get(x, y)));
+    }
+    this.syncCamera();
+  }
+
+  _clearBoard() {
+    for (const mesh of this._slabs) {
+      this.board.remove(mesh);
+      mesh.geometry?.dispose?.();
+      mesh.material?.dispose?.();
+    }
+    this._slabs = [];
+    this._tileOf.clear();
+    this._slabKey = '';
+    this._clearWallDecor();
+    for (const group of this._actors.values()) this.board.remove(group);
+    for (const mesh of this._markers.values()) this.board.remove(mesh);
+    this._actors.clear();
+    this._markers.clear();
+    this._fieldColors.clear();
+    this._disposeFloats();
+    this._clearObjects();
+    this._clearMoveHighlight();
+  }
+
+  _clearObjects() {
+    for (const mesh of this._objMeshes.values()) {
+      this._objects.remove(mesh);
+      mesh.traverse((o) => {
+        if (o.isMesh) {
+          o.geometry?.dispose?.();
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
+          else o.material?.dispose?.();
+        }
+      });
+    }
+    this._objMeshes.clear();
+    this._propSlides.clear();
+    this._clearLiquids();
+    this._waterMeshes.length = 0;
+  }
+
+  _clearLiquids() {
+    this._disposeLiquidMeshes();
+    this._liquidKey = '';
+  }
+
+  _clearWallDecor() {
+    if (!this._wallDecor) return;
+    while (this._wallDecor.children.length) {
+      const child = this._wallDecor.children.pop();
+      child.geometry?.dispose?.();
+      child.material?.dispose?.();
+    }
+  }
+
+  _buildEnvironment() {
+    // Скальный утёс под ареной, чтобы замок возвышался над водой
+    this._cliff = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 1.9, 1),
+      new THREE.MeshLambertMaterial({ color: 0x3b424d }),
+    );
+    this._cliff.position.set(0, -0.95, 0);
+    this._cliff.scale.set(20.7, 1, 14.7);
+    this._cliff.raycast = () => {};
+    this.env.add(this._cliff);
+
+    if (typeof document === 'undefined') return;
+
+    const skyTex = this._makePanoramaTexture();
+    const waterTex = this._makeWaterTexture();
+
+    // Панорамный спрайт-цилиндр/сфера неба, гор, облаков и водных массивов
+    this._skyMat = new THREE.MeshBasicMaterial({
+      map: skyTex,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(96, 36, 22), this._skyMat);
+    skyDome.position.set(0, 4, 0);
+    skyDome.raycast = () => {};
+    this.env.add(skyDome);
+
+    // Равнина вокруг замка и одна река. Океан в виде сверху закрывал весь горизонт.
+    const groundTex = this._makeGroundTexture();
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(80, 64),
+      new THREE.MeshLambertMaterial({ map: groundTex, color: 0xffffff }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = 0.02;
+    ground.raycast = () => {};
+    this.env.add(ground);
+
+    const riverMap = waterTex.clone();
+    riverMap.repeat.set(1.2, 14);
+    riverMap.needsUpdate = true;
+    const river = new THREE.Mesh(
+      new THREE.PlaneGeometry(64, 2.6),
+      new THREE.MeshLambertMaterial({ map: riverMap, color: 0xd8f2ff }),
+    );
+    river.rotation.x = -Math.PI / 2;
+    river.position.set(0, 0.05, -16.5);
+    river.raycast = () => {};
+    this.env.add(river);
+
+    // Горы (и объёмные, и плоские спрайты) в виде сверху прячем: сверху они мешают полю.
+    this._overheadMountains = new THREE.Group();
+    this._overheadMountains.visible = this.mode !== 'tactical';
+    this.env.add(this._overheadMountains);
+    this._addCloseMountains();
+
+    const ridgeTex = this._makeMountainSpriteTexture();
+    const cloudTex = this._makeCloudSpriteTexture();
+    // Ближние облака над хребтом — их видно и сверху, и из-за стены.
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2 + 0.3;
+      const dist = 15.5 + (i % 3) * 1.4;
+      const cl = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: cloudTex,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+      }));
+      cl.scale.set(7 + (i % 3) * 2.2, 2.6, 1);
+      cl.position.set(Math.cos(ang) * dist, 6.2 + (i % 3) * 0.7, Math.sin(ang) * dist * 0.82);
+      cl.raycast = () => {};
+      this.env.add(cl);
+    }
+    // Дальний ряд гор и облаков — для вида от первого и третьего лица.
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const dist = 28 + (i % 3) * 5;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: ridgeTex,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      }));
+      sp.scale.set(16 + (i % 3) * 4, 7 + (i % 2) * 2, 1);
+      sp.position.set(Math.cos(ang) * dist, 2.4, Math.sin(ang) * dist);
+      sp.raycast = () => {};
+      this._overheadMountains.add(sp);
+    }
+  }
+
+  _addCloseMountains() {
+    const rockMat = new THREE.MeshLambertMaterial({ color: 0x8ea0b8 });
+    const rockDark = new THREE.MeshLambertMaterial({ color: 0x667892 });
+    const snowMat = new THREE.MeshLambertMaterial({ color: 0xf5f9ff });
+    // x, высота, z, радиус основания — эллипс сразу за прямоугольным утёсом
+    const peaks = [
+      [-13.4, 6.6, 1.2, 2.5],
+      [13.6, 5.8, -1.6, 2.2],
+      [0.6, 7.4, -11.0, 2.7],
+      [-1.4, 6.2, 10.6, 2.3],
+      [-12.6, 8.2, -8.2, 2.9],
+      [12.4, 7.0, 7.8, 2.6],
+      [-7.2, 5.4, -11.2, 2.1],
+      [6.8, 5.6, 10.8, 2.2],
+      [14.8, 5.2, 4.6, 2.0],
+      [-14.6, 6.4, 5.4, 2.3],
+      [5.2, 7.6, -12.0, 2.5],
+      [-6.0, 5.2, 11.6, 2.0],
+    ];
+    const add = (mesh) => {
+      mesh.raycast = () => {};
+      this._overheadMountains.add(mesh);
+    };
+    for (const [x, h, z, r] of peaks) {
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(r, h, 7),
+        (x + z) > 0 ? rockMat : rockDark,
+      );
+      cone.position.set(x, 0.02 + h / 2, z);
+      add(cone);
+      const capH = h * 0.3;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.46, capH, 7), snowMat);
+      cap.position.set(x, 0.02 + h - capH * 0.32, z);
+      add(cap);
+    }
+  }
+
+  _makePanoramaTexture() {
+    if (this._textures.sky) return this._textures.sky;
+    const c = document.createElement('canvas');
+    c.width = 1024;
+    c.height = 512;
+    const ctx = c.getContext('2d');
+
+    // Небо: от глубокого сапфирового зенита к тёплому золотистому горизонту и водной глади
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, 512);
+    skyGrad.addColorStop(0.0, '#1d4e86');
+    skyGrad.addColorStop(0.22, '#4d8ec4');
+    skyGrad.addColorStop(0.42, '#9fd4f2');
+    skyGrad.addColorStop(0.52, '#f2d2a8');
+    skyGrad.addColorStop(0.58, '#6eb0d4');
+    skyGrad.addColorStop(0.74, '#3d86b8');
+    skyGrad.addColorStop(1.0, '#2f74a8');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, 1024, 512);
+
+    // Солнце / закатный диск
+    const sunGrad = ctx.createRadialGradient(260, 232, 6, 260, 232, 90);
+    sunGrad.addColorStop(0, 'rgba(255, 244, 210, 0.95)');
+    sunGrad.addColorStop(0.3, 'rgba(255, 198, 130, 0.45)');
+    sunGrad.addColorStop(1, 'rgba(255, 198, 130, 0)');
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(150, 130, 220, 220);
+
+    // Облака в верхнем небе
+    for (let i = 0; i < 24; i++) {
+      const cx = (i * 97) % 1024;
+      const cy = 95 + ((i * 53) % 120);
+      const rx = 50 + (i % 4) * 28;
+      const ry = 12 + (i % 3) * 6;
+      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, rx);
+      cg.addColorStop(0, 'rgba(255, 246, 238, 0.45)');
+      cg.addColorStop(1, 'rgba(255, 246, 238, 0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Дальние горные хребты
+    const drawRange = (baseY, amp, step, fill, snow) => {
+      ctx.beginPath();
+      ctx.moveTo(0, baseY + 80);
+      for (let x = 0; x <= 1024; x += step) {
+        const y = baseY - Math.abs(Math.sin(x * 0.015 + baseY) * amp + Math.cos(x * 0.037) * amp * 0.45);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(1024, baseY + 80);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (snow) {
+        ctx.fillStyle = 'rgba(235, 244, 255, 0.55)';
+        for (let x = step; x < 1024; x += step * 2) {
+          const py = baseY - Math.abs(Math.sin(x * 0.015 + baseY) * amp + Math.cos(x * 0.037) * amp * 0.45);
+          ctx.beginPath();
+          ctx.moveTo(x, py);
+          ctx.lineTo(x - 14, py + 18);
+          ctx.lineTo(x + 14, py + 18);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    };
+    drawRange(272, 52, 24, '#415b7c', true);
+    drawRange(284, 34, 18, '#2b425e', false);
+
+    // Блики воды и водные массивы ниже горизонта
+    for (let i = 0; i < 90; i++) {
+      const wx = (i * 131) % 1024;
+      const wy = 305 + ((i * 29) % 160);
+      ctx.fillStyle = 'rgba(195, 226, 255, 0.16)';
+      ctx.fillRect(wx, wy, 28 + (i % 5) * 14, 2);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.sky = tex;
+    return tex;
+  }
+
+  _makeWaterTexture() {
+    if (this._textures.water) return this._textures.water;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, 256, 256);
+    g.addColorStop(0, '#3f97c9');
+    g.addColorStop(0.5, '#2f7eb4');
+    g.addColorStop(1, '#4aa6d4');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 48; i++) {
+      const x = (i * 41) % 256;
+      const y = (i * 67) % 256;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(214, 240, 255, 0.38)' : 'rgba(18, 70, 110, 0.16)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 22 + (i % 4) * 10, 3.5, i * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(16, 16);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.water = tex;
+    return tex;
+  }
+
+  _makeGroundTexture() {
+    if (this._textures.ground) return this._textures.ground;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#6d8a48';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 90; i++) {
+      const x = (i * 47) % 256;
+      const y = (i * 83) % 256;
+      ctx.fillStyle = i % 4 === 0 ? 'rgba(92, 74, 42, 0.28)' : 'rgba(186, 214, 120, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 10 + (i % 5) * 6, 6 + (i % 3) * 3, i * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(18, 18);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.ground = tex;
+    return tex;
+  }
+
+  /** Мелкая трава и песок без крупных пятен — иначе они читаются как круги в лужах. */
+  _makeTerrainTexture() {
+    if (this._textures.terrain) return this._textures.terrain;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#6a8448';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 900; i++) {
+      const x = (i * 47) % 256;
+      const y = (i * 83) % 256;
+      const sand = i % 11 === 0;
+      ctx.fillStyle = sand ? 'rgba(176, 148, 96, 0.35)' : `rgba(${70 + (i % 5) * 8}, ${110 + (i % 7) * 4}, 48, 0.28)`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+    for (let g = 0; g < 220; g++) {
+      const px = (g * 19) % 256;
+      const py = (g * 29) % 256;
+      ctx.strokeStyle = `rgba(${46 + (g % 4) * 10}, ${96 + (g % 5) * 6}, 40, 0.4)`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + Math.sin(g) * 3, py - 4);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.terrain = tex;
+    return tex;
+  }
+
+  _makeMountainSpriteTexture() {
+    if (this._textures.ridge) return this._textures.ridge;
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    // Задний горный силуэт
+    ctx.beginPath();
+    ctx.moveTo(0, 210);
+    ctx.lineTo(75, 110);
+    ctx.lineTo(145, 165);
+    ctx.lineTo(245, 52);
+    ctx.lineTo(340, 145);
+    ctx.lineTo(425, 86);
+    ctx.lineTo(512, 210);
+    ctx.closePath();
+    const g1 = ctx.createLinearGradient(0, 50, 0, 210);
+    g1.addColorStop(0, '#5a789d');
+    g1.addColorStop(1, '#294462');
+    ctx.fillStyle = g1;
+    ctx.fill();
+
+    // Снежная вершина
+    ctx.fillStyle = 'rgba(236, 245, 255, 0.85)';
+    ctx.beginPath();
+    ctx.moveTo(245, 52);
+    ctx.lineTo(212, 95);
+    ctx.lineTo(242, 88);
+    ctx.lineTo(278, 96);
+    ctx.closePath();
+    ctx.fill();
+
+    // Водное отражение/береговая дымка у подножия гор
+    const waterG = ctx.createLinearGradient(0, 198, 0, 256);
+    waterG.addColorStop(0, 'rgba(65, 125, 175, 0.85)');
+    waterG.addColorStop(1, 'rgba(40, 95, 140, 0)');
+    ctx.fillStyle = waterG;
+    ctx.fillRect(0, 198, 512, 58);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.ridge = tex;
+    return tex;
+  }
+
+  _makeCloudSpriteTexture() {
+    if (this._textures.cloud) return this._textures.cloud;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    const blobs = [[85, 68, 48], [130, 52, 56], [176, 68, 44], [125, 76, 62]];
+    for (const [bx, by, br] of blobs) {
+      const g = ctx.createRadialGradient(bx, by, 6, bx, by, br);
+      g.addColorStop(0, 'rgba(244, 249, 255, 0.72)');
+      g.addColorStop(1, 'rgba(244, 249, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.cloud = tex;
+    return tex;
+  }
+
+  _makeStoneTexture() {
+    if (this._textures.stone) return this._textures.stone;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#4e5560';
+    ctx.fillRect(0, 0, 128, 128);
+    // Каменная кладка замка: светлые блоки и тёмный шов
+    const rows = 4;
+    const rh = 128 / rows;
+    for (let r = 0; r < rows; r++) {
+      const offset = (r % 2) * 32;
+      for (let col = -1; col < 3; col++) {
+        const bx = col * 64 + offset;
+        const by = r * rh;
+        const shade = ((r * 7 + col * 13) & 3) * 10;
+        ctx.fillStyle = `rgb(${168 + shade}, ${174 + shade}, ${184 + shade})`;
+        ctx.fillRect(bx + 3, by + 3, 58, rh - 6);
+        if ((r + col) % 3 === 0) {
+          ctx.fillStyle = 'rgba(62, 92, 58, 0.28)';
+          ctx.fillRect(bx + 8, by + rh - 11, 18, 5);
+        }
+      }
+    }
+    ctx.strokeStyle = '#3a404a';
+    ctx.lineWidth = 3;
+    for (let r = 0; r <= rows; r++) {
+      ctx.beginPath();
+      ctx.moveTo(0, r * rh);
+      ctx.lineTo(128, r * rh);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.stone = tex;
+    return tex;
+  }
+
+  // Дерево для ящиков и бочек: волокна, узлы, тёмные швы.
+  _makeWoodTexture() {
+    if (this._textures.wood) return this._textures.wood;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#8a5a30';
+    ctx.fillRect(0, 0, 128, 128);
+    // Волокна
+    for (let i = 0; i < 140; i++) {
+      const x = Math.random() * 128;
+      const y = Math.random() * 128;
+      const len = 10 + Math.random() * 40;
+      const ang = (Math.random() - 0.5) * 0.5;
+      ctx.strokeStyle = `rgba(${60 + Math.random() * 30}, ${36 + Math.random() * 20}, ${16 + Math.random() * 14}, ${0.18 + Math.random() * 0.25})`;
+      ctx.lineWidth = 0.6 + Math.random() * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+    // Доски: светлые полосы и тёмные швы
+    ctx.fillStyle = 'rgba(150, 96, 50, 0.35)';
+    ctx.fillRect(0, 31, 128, 2);
+    ctx.fillRect(0, 64, 128, 2);
+    ctx.fillRect(0, 97, 128, 2);
+    ctx.fillStyle = 'rgba(50, 30, 14, 0.5)';
+    ctx.fillRect(0, 33, 128, 1);
+    ctx.fillRect(0, 66, 128, 1);
+    ctx.fillRect(0, 99, 128, 1);
+    // Узлы
+    for (let i = 0; i < 4; i++) {
+      const kx = 16 + Math.random() * 96;
+      const ky = 16 + Math.random() * 96;
+      const g = ctx.createRadialGradient(kx, ky, 2, kx, ky, 7);
+      g.addColorStop(0, 'rgba(40, 24, 12, 0.8)');
+      g.addColorStop(1, 'rgba(40, 24, 12, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(kx, ky, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.wood = tex;
+    return tex;
+  }
+
+  // Листва куста: зелёный шум с пятнами светлых и тёмных листьев.
+  _makeFoliageTexture() {
+    if (this._textures.foliage) return this._textures.foliage;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#3c5a2a';
+    ctx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 220; i++) {
+      const x = Math.random() * 128;
+      const y = Math.random() * 128;
+      const r = 3 + Math.random() * 9;
+      const dark = Math.random() < 0.5;
+      ctx.fillStyle = dark
+        ? `rgba(${28 + Math.random() * 20}, ${60 + Math.random() * 30}, ${24 + Math.random() * 20}, 0.6)`
+        : `rgba(${120 + Math.random() * 60}, ${170 + Math.random() * 50}, ${70 + Math.random() * 40}, 0.5)`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Повисшие тени
+    for (let i = 0; i < 30; i++) {
+      ctx.fillStyle = `rgba(20, 40, 18, ${0.1 + Math.random() * 0.15})`;
+      ctx.beginPath();
+      ctx.ellipse(Math.random() * 128, Math.random() * 128, 8 + Math.random() * 10, 3, Math.random(), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.foliage = tex;
+    return tex;
+  }
+
+  // Нефть: тёмная гладкая поверхность с радужным блеском и разводами.
+  _makeOilTexture() {
+    if (this._textures.oil) return this._textures.oil;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#1a1a22';
+    ctx.fillRect(0, 0, 128, 128);
+    // Радужные разводы
+    const sheens = ['rgba(120,90,160,0.25)', 'rgba(60,120,170,0.22)', 'rgba(170,120,60,0.2)', 'rgba(90,160,120,0.18)'];
+    for (let i = 0; i < 26; i++) {
+      ctx.fillStyle = sheens[i % sheens.length];
+      ctx.beginPath();
+      ctx.ellipse(Math.random() * 128, Math.random() * 128, 14 + Math.random() * 22, 4 + Math.random() * 8, Math.random() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Тёмные пятна
+    for (let i = 0; i < 18; i++) {
+      const g = ctx.createRadialGradient(Math.random() * 128, Math.random() * 128, 1, Math.random() * 128, Math.random() * 128, 10);
+      g.addColorStop(0, 'rgba(0,0,0,0.5)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(Math.random() * 128, Math.random() * 128, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._textures.oil = tex;
+    return tex;
+  }
+
+  // Плавный плавучий ящик: rounded-rect + chamfer через ExtrudeGeometry.
+  // ExtrudeGeometry выдавливает вдоль Z — вращаем, чтобы высота шла вдоль Y.
+  _makeCrateGeometry(w, h, d, bevel = 0.05) {
+    const shape = new THREE.Shape();
+    const x = -w / 2, y = -d / 2;
+    const r = Math.min(bevel, w / 2, d / 2);
+    shape.moveTo(x + r, y);
+    shape.lineTo(x + w - r, y);
+    shape.quadraticCurveTo(x + w, y, x + w, y + r);
+    shape.lineTo(x + w, y + d - r);
+    shape.quadraticCurveTo(x + w, y + d, x + w - r, y + d);
+    shape.lineTo(x + r, y + d);
+    shape.quadraticCurveTo(x, y + d, x, y + d - r);
+    shape.lineTo(x, y + r);
+    shape.quadraticCurveTo(x, y, x + r, y);
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: h, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, steps: 1,
+    });
+    geo.translate(0, 0, -h / 2);
+    geo.rotateX(-Math.PI / 2); // высота (бывший Z) → Y
+    geo.translate(0, h / 2, 0); // донашиваем до низа в y=0
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  cellPos(x, y, lift = 0) {
+    const w = this.world?.w || 1;
+    const h = this.world?.h || 1;
+    return new THREE.Vector3(
+      (x - (w - 1) / 2) * TILE,
+      lift,
+      (y - (h - 1) / 2) * TILE,
+    );
+  }
+
+  worldToCell(wx, wz) {
+    const w = this.world?.w || 1;
+    const h = this.world?.h || 1;
+    return {
+      x: Math.round(wx / TILE + (w - 1) / 2),
+      y: Math.round(wz / TILE + (h - 1) / 2),
+    };
+  }
+
+  setMode(mode) {
+    this.mode = mode === 'first' || mode === 'third' ? mode : 'tactical';
+    this.yawDrag = 0;
+    this.pitchDrag = 0;
+    // При входе в 1-е/3-е лицо подставим текущее направление героя, чтобы
+    // не было рывка из старого угла — сглаживание начинается с правильного
+    // значения и плавно следует за последующим изменением facing (ходьба).
+    if (this.mode === 'first' || this.mode === 'third') {
+      this._smoothFacingYaw = this._facingAngle(this.follow?.facing ?? 0);
+      this._smoothFacingStale = false;
+    }
+    this._syncVista();
+    this.syncCamera();
+  }
+
+  // Плоские спрайты гор смотрят в камеру и в виде сверху выглядят как карточки.
+  _syncVista() {
+    if (this._overheadMountains) this._overheadMountains.visible = this.mode !== 'tactical';
+  }
+
+  _followPoint() {
+    const a = this.follow;
+    if (!a) return null;
+    const p = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
+    return { x: p.x, y: p.y, z: p.z || 0, facing: a.facing ?? 0, actor: a };
+  }
+
+  _facingAngle(facing) {
+    // 8 направлений, шаг 45°: 0=север, 2=восток, 4=юг, 6=запад (нечётные — диагонали).
+    // Углы эквивалентны старой таблице {0:0, 2:PI/2, 4:PI, 6:-PI/2} по модулю 2PI;
+    // _easeAngle всегда доворачивает по кратчайшей дуге, так что скачка не видно.
+    const f = ((Math.round(facing) % 8) + 8) % 8;
+    return f * (Math.PI / 4);
+  }
+
+  _facingYaw(facing) {
+    return this._facingAngle(facing) + this.yawDrag;
+  }
+
+  // Плавное приближение угла по кратчайшей дуге (без переворота через ±PI).
+  _easeAngle(current, target, factor) {
+    let d = target - current;
+    d = ((d + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+    return current + d * factor;
+  }
+
+  // Угол камеры в 1-м/3-м лице: сглаженный facing + мгновенный yawDrag.
+  _camYaw(facing) {
+    if (this._smoothFacingStale) {
+      this._smoothFacingYaw = this._facingAngle(facing);
+      this._smoothFacingStale = false;
+    }
+    this._smoothFacingYaw = this._easeAngle(
+      this._smoothFacingYaw, this._facingAngle(facing), 0.25);
+    return this._smoothFacingYaw + this.yawDrag;
+  }
+
+  _applyLens(fov) {
+    if (this.camera.fov !== fov) this.camera.fov = fov;
+    this.camera.near = this.mode === 'tactical' ? 0.1 : 0.05;
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+  }
+
+  syncCamera() {
+    const who = this._followPoint();
+    if (this.mode === 'first' && who) this._syncFirst(who);
+    else if (this.mode === 'third' && who) this._syncThird(who);
+    else this._syncTactical();
+  }
+
+  _syncTactical() {
+    const pitch = Math.max(0.35, Math.min(1.25, this.pitch0 + this.pitchDrag));
+    const yaw = this.yaw0 + this.rot * (Math.PI / 2) + this.yawDrag;
+    const dist = this.baseDistance / this.zoom;
+    this.camera.position.set(
+      this.target.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+      this.target.y + Math.sin(pitch) * dist,
+      this.target.z + Math.cos(yaw) * Math.cos(pitch) * dist,
+    );
+    this.camera.lookAt(this.target);
+    this._applyLens(42);
+  }
+
+  _syncFirst(who) {
+    const actor = who.actor || this.follow;
+    const footZ = who.z || 0;
+    const eye = this.cellPos(who.x, who.y, eyeHeightM(actor) + footZ);
+    const yaw = this._camYaw(who.facing);
+    const pitch = Math.max(-0.15, Math.min(0.9, 0.28 + this.pitchDrag));
+    const dir = new THREE.Vector3(
+      Math.sin(yaw) * Math.cos(pitch),
+      -Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch),
+    );
+    this.camera.position.copy(eye);
+    this.camera.lookAt(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+    this._applyLens(this.fpFov);
+  }
+
+  _syncThird(who) {
+    const actor = who.actor || this.follow;
+    const footZ = who.z || 0;
+    const focus = this.cellPos(who.x, who.y, (actorHeightM(actor) * 0.55) + footZ);
+    const yaw = this._camYaw(who.facing);
+    const pitch = Math.max(0.18, Math.min(1.15, 0.48 + this.pitchDrag));
+    const dist = Math.max(1.8, Math.min(8, this.followDist));
+    const horiz = Math.cos(pitch) * dist;
+    const backX = -Math.sin(yaw);
+    const backZ = Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = Math.sin(yaw);
+    const desired = new THREE.Vector3(
+      focus.x + backX * horiz + rightX * 0.42,
+      focus.y + Math.sin(pitch) * dist,
+      focus.z + backZ * horiz + rightZ * 0.42,
+    );
+    this.camera.position.copy(this._pullOutOfWalls(focus, desired));
+    this.camera.lookAt(focus.x - backX * 0.9, focus.y + 0.15, focus.z - backZ * 0.9);
+    this._applyLens(52);
+  }
+
+  _pullOutOfWalls(from, to) {
+    if (!this._slabs.length) return to;
+    this.board.updateMatrixWorld(true);
+    const dir = to.clone().sub(from);
+    const len = dir.length();
+    if (len < 0.2) return to;
+    dir.multiplyScalar(1 / len);
+    const prev = this.raycaster.far;
+    this.raycaster.set(from, dir);
+    this.raycaster.far = len;
+    const hits = this.raycaster.intersectObjects(this._slabs, false);
+    this.raycaster.far = prev;
+    if (!hits.length || hits[0].distance >= len - 0.15) return to;
+    return hits[0].point.clone().addScaledVector(dir, -0.35);
+  }
+
+  clampTarget() {
+    if (!this.world) return;
+    const limX = this.world.w * 0.55;
+    const limZ = this.world.h * 0.55;
+    this.target.x = Math.max(-limX, Math.min(limX, this.target.x));
+    this.target.z = Math.max(-limZ, Math.min(limZ, this.target.z));
+    this.target.y = 0;
+    this.zoom = Math.max(0.45, Math.min(3.2, this.zoom));
+  }
+
+  project(x, y, lift = 0) {
+    this.syncCamera();
+    const v = this.cellPos(x, y, lift).project(this.camera);
+    return {
+      x: (v.x * 0.5 + 0.5) * this.w,
+      y: (-v.y * 0.5 + 0.5) * this.h,
+    };
+  }
+
+  _setRay(sx, sy) {
+    this._ndc.set((sx / this.w) * 2 - 1, -(sy / this.h) * 2 + 1);
+    this.raycaster.setFromCamera(this._ndc, this.camera);
+  }
+
+  hitGround(sx, sy) {
+    this.syncCamera();
+    this._setRay(sx, sy);
+    const hit = this.raycaster.ray.intersectPlane(this._ground, this._hit);
+    return hit ? hit.clone() : null;
+  }
+
+  // Дробная точка поля под курсором: луч → плоскость земли, обратное
+  // преобразование cellPos (x = wx/TILE + (w-1)/2). Уровень 2: клик и
+  // курсор посадки работают с точкой, а не с целой клеткой.
+  pickPoint(sx, sy) {
+    const hit = this.hitGround(sx, sy);
+    if (!hit) return null;
+    const w = this.world?.w || 1;
+    const h = this.world?.h || 1;
+    return { fx: hit.x / TILE + (w - 1) / 2, fy: hit.z / TILE + (h - 1) / 2 };
+  }
+
+  pick(sx, sy) {
+    if (!this.world) return null;
+    this.syncCamera();
+    this.board.updateMatrixWorld(true);
+    this._setRay(sx, sy);
+    // В тактике приоритет у плоскости земли — иначе боковины/верхи высоких стен ломают углы карты.
+    if (this.mode === 'tactical') {
+      const groundHit = this.raycaster.ray.intersectPlane(this._ground, this._hit);
+      if (groundHit) return this.worldToCell(groundHit.x, groundHit.z);
+    }
+    const solids = [...this._slabs, ...this._actors.values()];
+    const hits = this.raycaster.intersectObjects(solids, true);
+    for (const hit of hits) {
+      // Боковины высоких стен (2.8 м) иначе дают неверную клетку на углах карты.
+      if (hit.face?.normal) {
+        const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+        if (n.y < 0.55) continue;
+      }
+      let o = hit.object;
+      while (o && !o.userData.cell && !o.userData.slab && o.parent) o = o.parent;
+      if (o?.userData.cell) return { ...o.userData.cell };
+      if (o?.userData.slab) return this.worldToCell(hit.point.x, hit.point.z);
+    }
+    const ground = this.raycaster.ray.intersectPlane(this._ground, this._hit);
+    if (!ground) return null;
+    return this.worldToCell(ground.x, ground.z);
+  }
+
+  _pickHoverRoot(hit) {
+    let o = hit.object;
+    while (o) {
+      if (o.userData?.key && this._actors?.has(o.userData.key)) return { kind: 'actor', root: o };
+      if (o.userData?.cellX != null && o.userData?.cellY != null) return { kind: 'prop', root: o };
+      if (o.userData?.slab) return { kind: 'slab', root: o };
+      o = o.parent;
+    }
+    return null;
+  }
+
+  _faceNormalWorld(hit) {
+    if (!hit.face?.normal) return { ny: 0, horiz: 1 };
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    return { ny: n.y, horiz: Math.hypot(n.x, n.z) };
+  }
+
+  /**
+   * Hover/указатель: луч в актёров, объекты, плиты/стены; затем пол.
+   * Работает в тактике, 3-м и 1-м лице.
+   */
+  pickHover(sx, sy) {
+    if (!this.world) return null;
+    this.syncCamera();
+    this.camera.updateMatrixWorld(true);
+    this.board.updateMatrixWorld(true);
+    this._objects?.updateMatrixWorld?.(true);
+    this._setRay(sx, sy);
+    const pickables = [...this._actors.values(), ...this._objMeshes.values(), ...this._slabs];
+    const w = this.world.w;
+    const h = this.world.h;
+    if (pickables.length) {
+      const hits = this.raycaster.intersectObjects(pickables, true);
+      for (const hit of hits) {
+        const { ny, horiz } = this._faceNormalWorld(hit);
+        const root = this._pickHoverRoot(hit);
+        if (!root) continue;
+        const { fx, fy } = boardPointFromWorld(hit.point.x, hit.point.z, w, h);
+        if (root.kind === 'actor') {
+          const c = root.root.userData.cell;
+          if (!c) continue;
+          const actor = root.root.userData.actorRef;
+          if (actor?.isPlayer && this.mode === 'first') continue;
+          return { x: c.x, y: c.y, fx, fy, kind: 'actor', pickDirect: true };
+        }
+        if (root.kind === 'prop') {
+          if (!acceptsPropHoverFace(ny, horiz)) continue;
+          return {
+            x: root.root.userData.cellX,
+            y: root.root.userData.cellY,
+            fx,
+            fy,
+            kind: 'prop',
+            pickDirect: true,
+          };
+        }
+        const cell = this.worldToCell(hit.point.x, hit.point.z);
+        const tile = this._tileAtCell(cell.x, cell.y);
+        if (!acceptsSlabHoverFace(ny, horiz, tile)) continue;
+        const meta = slabPickMeta(tile, ny, horiz);
+        return {
+          x: cell.x,
+          y: cell.y,
+          fx,
+          fy,
+          kind: meta.kind,
+          pickDirect: meta.pickDirect,
+        };
+      }
+    }
+    const ground = this.raycaster.ray.intersectPlane(this._ground, this._hit);
+    if (!ground) return null;
+    const cell = this.worldToCell(ground.x, ground.z);
+    const { fx, fy } = boardPointFromWorld(ground.x, ground.z, w, h);
+    return { x: cell.x, y: cell.y, fx, fy, kind: 'ground', pickDirect: false };
+  }
+
+  panBy(dx, dy) {
+    if (this.mode !== 'tactical') {
+      this.orbitBy(dx, dy);
+      return;
+    }
+    const a = this.hitGround(this.w / 2, this.h / 2);
+    const b = this.hitGround(this.w / 2 + dx, this.h / 2 + dy);
+    if (!a || !b) return;
+    this.target.add(a.sub(b));
+    this.clampTarget();
+    this.syncCamera();
+  }
+
+  zoomBy(factor, sx, sy) {
+    if (this.mode === 'third') {
+      this.followDist = Math.max(1.8, Math.min(8, this.followDist / factor));
+      this.syncCamera();
+      return;
+    }
+    if (this.mode === 'first') {
+      this.fpFov = Math.max(46, Math.min(85, this.fpFov / factor));
+      this.syncCamera();
+      return;
+    }
+    const before = this.hitGround(sx, sy);
+    const next = Math.max(0.45, Math.min(3.2, this.zoom * factor));
+    if (next === this.zoom) return;
+    this.zoom = next;
+    this.syncCamera();
+    const after = this.hitGround(sx, sy);
+    if (before && after) {
+      this.target.add(before.sub(after));
+      this.clampTarget();
+      this.syncCamera();
+    }
+  }
+
+  orbitBy(dx, dy) {
+    if (this.mode === 'tactical') {
+      this.yawDrag -= dx * 0.008;
+      this.pitchDrag = Math.max(-0.5, Math.min(0.28, this.pitchDrag - dy * 0.004));
+    } else {
+      this.yawDrag -= dx * 0.006;
+      const lim = this.mode === 'first' ? 0.7 : 0.55;
+      this.pitchDrag = Math.max(-lim, Math.min(lim, this.pitchDrag - dy * 0.004));
+    }
+    this.syncCamera();
+  }
+
+  rotateSteps(dir) {
+    if (this.mode !== 'tactical') {
+      this.yawDrag += (dir < 0 ? -1 : 1) * (Math.PI / 2);
+      this.syncCamera();
+      return;
+    }
+    const anchor = this.pick(this.w / 2, this.h / 2);
+    if (anchor && this.world?.get(anchor.x, anchor.y)) {
+      const p = this.cellPos(anchor.x, anchor.y, 0);
+      this.target.set(p.x, 0, p.z);
+    }
+    this.rot = ((this.rot + dir) % 4 + 4) % 4;
+    // yawDrag не стираем: это пользовательский облёт, заданный наклоном
+    // (wheel/orbit). Поворот должен влиять только на ориентацию решетки,
+    // не обнулять вектор наклона камеры.
+    this.clampTarget();
+    this.syncCamera();
+  }
+
+  reset() {
+    this.yawDrag = 0;
+    this.pitchDrag = 0;
+    if (this.mode !== 'tactical') {
+      this.followDist = 4.2;
+      this.fpFov = 68;
+      this.syncCamera();
+      return;
+    }
+    this.zoom = 1;
+    this.rot = 0;
+    this.target.set(0, 0, 0);
+    this.clampTarget();
+    this.syncCamera();
+  }
+
+  _cellSig(x, y) {
+    const t = this.world.get(x, y);
+    // Объектные клетки (куст, ящик, бочка, кристалл, вода, нефть) рисуются
+    // как ровное основание — сам объект выставляется отдельной сеткой.
+    if (t && (isSceneObject(t) || t.id === TILES.WATER.id || t.id === TILES.OIL.id)) {
+      return { h: FLOOR_TOP_M, color: TILES.FLOOR.color, key: `${FLOOR_TOP_M}|${TILES.FLOOR.color}` };
+    }
+    const h = tileHeight(t);
+    const color = t?.destroyed ? TILES.FLOOR.color : (t?.tile?.color || '#5d6b47');
+    return { h, color, key: `${h}|${color}` };
+  }
+
+  // Соседние клетки одного цвета — одна сетка: общие рёбра, без внутренних стенок и щелей.
+  _rebuildSlabs() {
+    if (!this.world) return;
+    const w = this.world.w;
+    const h = this.world.h;
+    const parts = [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const sig = this._cellSig(x, y);
+        parts.push(`${x},${y},${sig.key}`);
+      }
+    }
+    const key = parts.join(';');
+    if (key === this._slabKey) {
+      // Объекты (бочка, ящик) на плите того же цвета/высоты — key не меняется,
+      // но позиция меша в _objMeshes должна обновиться (телекинез и т.п.).
+      this._rebuildObjects();
+      this._rebuildLiquids();
+      return;
+    }
+    this._slabKey = key;
+
+    for (const mesh of this._slabs) {
+      this.board.remove(mesh);
+      mesh.geometry?.dispose?.();
+      mesh.material?.dispose?.();
+    }
+    this._slabs = [];
+    this._tileOf.clear();
+
+    const groups = new Map();
+    const heightAt = (x, y) => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return 0;
+      return this._cellSig(x, y).h;
+    };
+    const terrainTex = this._makeTerrainTexture();
+    const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, uScale = 1, vScale = 1, reverse = false, uvRect = null) => {
+      const base = g.pos.length / 3;
+      g.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
+      g.nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      if (uvRect) {
+        g.uv.push(uvRect.u0, uvRect.v0, uvRect.u1, uvRect.v0, uvRect.u1, uvRect.v1, uvRect.u0, uvRect.v1);
+      } else {
+        g.uv.push(0, 0, uScale, 0, uScale, vScale, 0, vScale);
+      }
+      // Боковые квады собраны по часовой — без reverse FrontSide выкидывает грань,
+      // которая смотрит в камеру, и стена/бочка/куст теряют ближнюю стенку.
+      if (reverse) g.idx.push(base, base + 3, base + 2, base, base + 2, base + 1);
+      else g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const sig = this._cellSig(x, y);
+        let g = groups.get(sig.color);
+        if (!g) {
+          g = { pos: [], nrm: [], uv: [], idx: [] };
+          groups.set(sig.color, g);
+        }
+        const c = this.cellPos(x, y, 0);
+        const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
+        const y1 = sig.h;
+        const ground = sig.color === TILES.FLOOR.color && terrainTex;
+        const uvScale = 0.42;
+        const uvRect = ground
+          ? { u0: x0 * uvScale, v0: z1 * uvScale, u1: x1 * uvScale, v1: z0 * uvScale }
+          : null;
+        push(g, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0, 1, 1, false, uvRect);
+        const sides = [
+          [1, 0, x1, z0, x1, z1, 1, 0],
+          [-1, 0, x0, z1, x0, z0, -1, 0],
+          [0, 1, x1, z1, x0, z1, 0, 1],
+          [0, -1, x0, z0, x1, z0, 0, -1],
+        ];
+        for (const [dx, dy, ax, az, bx, bz, nx, nz] of sides) {
+          const nh = heightAt(x + dx, y + dy);
+          if (nh >= y1 - 0.001) continue;
+          push(g, ax, nh, az, bx, nh, bz, bx, y1, bz, ax, y1, az, nx, 0, nz, 1, Math.max(0.3, y1 - nh), true);
+        }
+      }
+    }
+    const stoneTex = this._makeStoneTexture();
+    for (const [color, g] of groups) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.nrm, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
+      geo.setIndex(g.idx);
+      geo.computeBoundingSphere();
+      const matOpts = { color: hexColor(color) };
+      if (color === TILES.FLOOR.color && terrainTex) {
+        matOpts.map = terrainTex;
+        matOpts.color = new THREE.Color('#ffffff');
+      } else if (color === TILES.STONE.color && stoneTex) {
+        matOpts.map = stoneTex;
+        matOpts.color = new THREE.Color('#ffffff');
+      }
+      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial(matOpts));
+      mesh.userData.slab = true;
+      this.board.add(mesh);
+      this._slabs.push(mesh);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (this._cellSig(x, y).color === color) this._tileOf.set(`${x},${y}`, mesh);
+        }
+      }
+    }
+    this._rebuildCastleWalls();
+    this._rebuildObjects();
+    this._rebuildLiquids();
+  }
+
+  _computeLiquidKey() {
+    if (!this.world) return '';
+    const parts = [];
+    for (let y = 0; y < this.world.h; y++) {
+      for (let x = 0; x < this.world.w; x++) {
+        const lk = liquidKindAt(this.world.get(x, y));
+        if (lk) parts.push(`${x},${y}:${lk}`);
+      }
+    }
+    return parts.join(';');
+  }
+
+  _disposeLiquidMeshes() {
+    for (const mesh of this._liquidMeshes) {
+      this._liquids.remove(mesh);
+      mesh.geometry?.dispose?.();
+      if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose?.());
+      else mesh.material?.dispose?.();
+    }
+    this._liquidMeshes.length = 0;
+    this._waterMeshes.length = 0;
+  }
+
+  _rebuildLiquids() {
+    if (!this.world) return;
+    const key = this._computeLiquidKey();
+    if (key === this._liquidKey) return;
+    this._liquidKey = key;
+    this._disposeLiquidMeshes();
+    const waterTex = this._makeWaterTexture();
+    const oilTex = this._makeOilTexture();
+  for (const kind of LIQUID_KINDS) {
+      const cells = collectLiquidCells(this.world, kind);
+      if (!cells.length) continue;
+      for (const comp of liquidComponents(cells)) {
+        const centers = comp.map(({ x, y }) => this.cellPos(x, y, 0));
+        const pad = 0.95;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const c of centers) {
+          minX = Math.min(minX, c.x);
+          maxX = Math.max(maxX, c.x);
+          minZ = Math.min(minZ, c.z);
+          maxZ = Math.max(maxZ, c.z);
+        }
+        minX -= pad;
+        maxX += pad;
+        minZ -= pad;
+        maxZ += pad;
+        const width = Math.max(0.4, maxX - minX);
+        const depth = Math.max(0.4, maxZ - minZ);
+        const step = 0.12;
+        const geo = new THREE.PlaneGeometry(
+          width, depth,
+          Math.max(6, Math.ceil(width / step)),
+          Math.max(6, Math.ceil(depth / step)),
+        );
+        geo.rotateX(-Math.PI / 2);
+        geo.translate((minX + maxX) / 2, kind === 'water' ? 0.08 : 0.072, (minZ + maxZ) / 2);
+        const pos = geo.attributes.position;
+        const cols = new Float32Array(pos.count * 4);
+        for (let i = 0; i < pos.count; i++) {
+          const a = liquidAlpha(liquidField(pos.getX(i), pos.getZ(i), centers));
+          cols[i * 4] = 1;
+          cols[i * 4 + 1] = 1;
+          cols[i * 4 + 2] = 1;
+          cols[i * 4 + 3] = a;
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(cols, 4));
+        const mat = kind === 'water'
+          ? new THREE.MeshLambertMaterial({
+            color: 0x8ec8ee,
+            map: waterTex,
+            vertexColors: true,
+            transparent: true,
+            depthWrite: true,
+            alphaTest: 0.4,
+            emissive: 0x184a6a,
+            emissiveIntensity: 0.18,
+          })
+          : new THREE.MeshLambertMaterial({
+            color: 0x2a2a32,
+            map: oilTex || undefined,
+            vertexColors: true,
+            transparent: true,
+            depthWrite: true,
+            alphaTest: 0.4,
+            emissive: 0x0a0a12,
+            emissiveIntensity: 0.2,
+          });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.liquid = kind;
+        mesh.userData.basePos = geo.attributes.position.array.slice(0);
+        mesh.renderOrder = 1;
+        this._liquids.add(mesh);
+        this._liquidMeshes.push(mesh);
+        if (kind === 'water') this._waterMeshes.push(mesh);
+      }
+    }
+  }
+
+  _objectMeshKey(cell, x, y) {
+    if (isMovableProp(cell) && cell.oid != null) return `oid:${cell.oid}`;
+    return `${x},${y}`;
+  }
+
+  /** Меш объекта на клетке (для тестов и отладки). */
+  objectMeshAt(x, y) {
+    for (const mesh of this._objMeshes.values()) {
+      if (mesh.userData.cellX === x && mesh.userData.cellY === y) return mesh;
+    }
+    return this._objMeshes.get(`${x},${y}`) || null;
+  }
+
+  /** Плавный сдвиг ящика/бочки после телекинеза (логика клетки уже обновлена). */
+  startPropPush(pushed) {
+    if (!pushed?.oid || !pushed.path?.length) return;
+    let slide = this._propSlides.get(pushed.oid);
+    if (!slide) {
+      slide = new PropSlide();
+      this._propSlides.set(pushed.oid, slide);
+    }
+    slide.play(pushed.path);
+    this._rebuildObjects();
+  }
+
+  _placeObjectMesh(mesh, x, y) {
+    const base = this.cellPos(x, y, 0);
+    mesh.position.x = base.x;
+    mesh.position.z = base.z;
+    mesh.position.y = mesh.userData.baseY ?? 0.05;
+    mesh.rotation.set(0, 0, 0);
+  }
+
+  _tagObjectMesh(mesh, cell, x, y) {
+    mesh.userData.cellX = x;
+    mesh.userData.cellY = y;
+    mesh.userData.oid = isMovableProp(cell) ? cell.oid : null;
+  }
+
+  _syncPropMeshes() {
+    for (const mesh of this._objMeshes.values()) {
+      if (mesh.userData.cellX == null) continue;
+      const oid = mesh.userData.oid;
+      const lx = mesh.userData.cellX;
+      const ly = mesh.userData.cellY;
+      const slide = oid != null ? this._propSlides.get(oid) : null;
+      const r = slide ? slide.renderPos(lx, ly) : { x: lx, y: ly, hop: 0, spin: 0, rollAxis: null };
+      const base = this.cellPos(r.x, r.y, 0);
+      mesh.position.x = base.x;
+      mesh.position.z = base.z;
+      mesh.position.y = (mesh.userData.baseY ?? 0.05) + (r.hop || 0);
+      if (mesh.userData.obj === 'barrel' && r.rollAxis) {
+        const { dx, dy } = r.rollAxis;
+        if (dx !== 0) mesh.rotation.z = (r.spin || 0) * (dx > 0 ? 1 : -1);
+        else if (dy !== 0) mesh.rotation.x = (r.spin || 0) * (dy > 0 ? -1 : 1);
+      } else if (mesh.userData.obj === 'crate' && r.spin) {
+        mesh.rotation.y = r.spin * 0.35;
+      } else if (!slide?.isAnimating()) {
+        mesh.rotation.set(0, 0, 0);
+      }
+    }
+  }
+
+  // ---- Объекты поля: текстурные меши с плавной геометрией ----
+  _rebuildObjects() {
+    if (!this.world) return;
+    const w = this.world.w;
+    const h = this.world.h;
+    const wanted = new Map();
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const t = this.world.get(x, y);
+        if (t && isSceneObject(t)) {
+          const key = this._objectMeshKey(t, x, y);
+          wanted.set(key, { x, y, t, key });
+        }
+      }
+    }
+    for (const [key, mesh] of this._objMeshes) {
+      if (!wanted.has(key)) {
+        this._objects.remove(mesh);
+        mesh.traverse((o) => {
+          if (o.isMesh) {
+            o.geometry?.dispose?.();
+            if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
+            else o.material?.dispose?.();
+          }
+        });
+        if (mesh.userData.oid != null) this._propSlides.delete(mesh.userData.oid);
+        this._objMeshes.delete(key);
+      }
+    }
+    for (const [key, item] of wanted) {
+      let mesh = this._objMeshes.get(key);
+      if (mesh) {
+        this._tagObjectMesh(mesh, item.t, item.x, item.y);
+        const slide = item.t.oid != null ? this._propSlides.get(item.t.oid) : null;
+        if (!slide?.isAnimating()) this._placeObjectMesh(mesh, item.x, item.y);
+        continue;
+      }
+      mesh = this._makeObjectMesh(item.t, item.x, item.y);
+      if (mesh) {
+        this._tagObjectMesh(mesh, item.t, item.x, item.y);
+        this._objects.add(mesh);
+        this._objMeshes.set(key, mesh);
+      }
+    }
+    this._waterMeshes.length = 0;
+    for (const mesh of this._objMeshes.values()) {
+      if (mesh.userData.obj === 'water') this._waterMeshes.push(mesh);
+    }
+    this._syncPropMeshes();
+  }
+
+  _makeObjectMesh(t, x, y) {
+    const id = t.tile.id;
+    const pos = this.cellPos(x, y, 0);
+    if (id === TILES.BUSH.id) return this._makeBush(pos, t);
+    if (id === TILES.CRATE.id) return this._makeCrate(pos, t);
+    if (id === TILES.BARREL.id) return this._makeBarrel(pos, t);
+    if (id === TILES.CRYSTAL.id) return this._makeCrystal(pos, t);
+    return null;
+  }
+
+  // Куст: куча сфер-листьёв с текстурой листва (не куб, а плавные объёмы).
+  _makeBush(pos, t) {
+    const group = new THREE.Group();
+    const foliage = this._makeFoliageTexture();
+    const baseMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: foliage || undefined,
+      emissive: 0x14230c, emissiveIntensity: 0.2,
+    });
+    const leafMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: foliage || undefined,
+      emissive: 0x1a2e0e, emissiveIntensity: 0.25,
+    });
+    // 3–5 сфер, слегка чередуясь — плавная кустовая форма.
+    const blobs = [
+      [0.0, 0.42, 0.0, 0.46],
+      [0.24, 0.5, 0.1, 0.34],
+      [-0.24, 0.5, -0.1, 0.34],
+      [0.1, 0.66, -0.18, 0.28],
+      [-0.12, 0.66, 0.16, 0.28],
+    ];
+    blobs.forEach(([bx, by, bz, br], i) => {
+      const m = i === 0 ? baseMat : leafMat;
+      const s = new THREE.Mesh(this._geos.sphere, m);
+      s.position.set(bx, by, bz);
+      s.scale.set(br, br * 0.85, br);
+      s.rotation.y = i * 0.9;
+      group.add(s);
+    });
+    // тонкий стебель/корень
+    const stem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.06, 0.3, 6),
+      new THREE.MeshLambertMaterial({ color: 0x4a3a22 }),
+    );
+    stem.position.y = 0.15;
+    group.add(stem);
+    group.position.copy(pos);
+    group.userData.obj = 'bush';
+    group.userData.baseY = group.position.y;
+    return group;
+  }
+
+  // Ящик: скруглённый, чуть ниже исходной высоты.
+  _makeCrate(pos, t) {
+    const topM = (t.tile.topM || TILE_TOPS.CRATE) * 0.9;
+    const geo = this._makeCrateGeometry(0.86, topM, 0.86, CRATE_MESH_BEVEL_M);
+    const wood = this._makeWoodTexture();
+    const mat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: wood || undefined,
+      emissive: 0x2a1a08, emissiveIntensity: 0.15,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.position.y = 0.05;
+    mesh.userData.obj = 'crate';
+    mesh.userData.baseY = mesh.position.y;
+    // Деревянная стяжка-обод (прочность/декор) — локальная позиция.
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(0.88, 0.05, 0.88),
+      new THREE.MeshLambertMaterial({ color: 0x4a3018 }),
+    );
+    band.position.set(0, topM * 0.5, 0);
+    mesh.add(band);
+    return mesh;
+  }
+
+  // Бочка: цилиндр с деревом и металлическими обручами.
+  _makeBarrel(pos, t) {
+    const topM = t.tile.topM || TILE_TOPS.BARREL;
+    const geo = new THREE.CylinderGeometry(0.34, 0.38, topM, 14, 1);
+    const wood = this._makeWoodTexture();
+    const mat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: wood || undefined,
+      emissive: 0x241408, emissiveIntensity: 0.12,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.position.y = 0.05 + topM / 2;
+    mesh.userData.obj = 'barrel';
+    mesh.userData.baseY = mesh.position.y;
+    const metalMat = new THREE.MeshLambertMaterial({ color: 0x6a6a72, emissive: 0x222228, emissiveIntensity: 0.3 });
+    for (const by of [-0.35, 0, 0.35]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.022, 6, 14), metalMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = by;
+      mesh.add(ring);
+    }
+    return mesh;
+  }
+
+  // Кристалл: сглаженные многогранники.
+  _makeCrystal(pos, t) {
+    const topM = t.tile.topM || TILE_TOPS.CRYSTAL;
+    const group = new THREE.Group();
+    const geo = new THREE.IcosahedronGeometry(0.34, 1);
+    const mat = new THREE.MeshLambertMaterial({
+      color: 0xb9a3ff, emissive: 0x6a4cc4, emissiveIntensity: 0.55,
+      transparent: true, opacity: 0.85,
+    });
+    const main = new THREE.Mesh(geo, mat);
+    main.scale.set(0.7, topM / 0.64, 0.7);
+    main.position.y = topM / 2 + 0.05;
+    group.add(main);
+    // Вспомогательный кристалл
+    const small = new THREE.Mesh(geo, mat);
+    small.scale.set(0.4, 0.55, 0.4);
+    small.position.set(0.2, 0.3 + 0.05, 0.1);
+    small.rotation.z = 0.3;
+    group.add(small);
+    group.position.copy(pos);
+    group.userData.obj = 'crystal';
+    return group;
+  }
+
+  // Вода (клетка): плоскость с подструктурой и водной текстурой, лёгкая волна.
+  _makeWaterTile(pos, t) {
+    const geo = new THREE.PlaneGeometry(0.94, 0.94, 8, 8);
+    geo.rotateX(-Math.PI / 2);
+    const waterTex = this._makeWaterTexture();
+    const mat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: waterTex, transparent: true, opacity: 0.82,
+      emissive: 0x184a6a, emissiveIntensity: 0.25,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.position.y = 0.07;
+    mesh.userData.obj = 'water';
+    mesh.userData.basePos = geo.attributes.position.array.slice(0);
+    this._waterMeshes.push(mesh);
+    return mesh;
+  }
+
+  // Нефть (клетка): плоская тёмная поверхность с радужным блеском.
+  _makeOilTile(pos, t) {
+    const geo = new THREE.CircleGeometry(0.46, 18);
+    geo.rotateX(-Math.PI / 2);
+    const oilTex = this._makeOilTexture();
+    const mat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, map: oilTex || undefined, transparent: true, opacity: 0.92,
+      emissive: 0x0a0a12, emissiveIntensity: 0.3,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.position.y = 0.065;
+    mesh.userData.obj = 'oil';
+    return mesh;
+  }
+
+  // Декор замка на каменных стенах: зубцы (мерлоны) и угловые башни с факелами
+  _rebuildCastleWalls() {
+    this._clearWallDecor();
+    if (!this.world || !this._wallDecor) return;
+    const w = this.world.w;
+    const h = this.world.h;
+    const stoneTex = this._makeStoneTexture();
+    const wallMat = new THREE.MeshLambertMaterial(
+      stoneTex ? { color: 0xffffff, map: stoneTex } : { color: 0xb7bec8 }
+    );
+    const roofMat = new THREE.MeshLambertMaterial({ color: 0x3f4c68 });
+    const torchMat = new THREE.MeshLambertMaterial({ color: 0xffb347, emissive: 0xff6a2b, emissiveIntensity: 0.7 });
+    const merlonGeo = new THREE.BoxGeometry(0.36, 0.46, 0.28);
+    const towerGeo = new THREE.CylinderGeometry(0.58, 0.68, 1.7, 8);
+    const roofGeo = new THREE.ConeGeometry(0.78, 0.82, 8);
+    const torchGeo = new THREE.SphereGeometry(0.12, 8, 6);
+
+    const isStone = (x, y) => {
+      const t = this.world.get(x, y);
+      return t && !t.destroyed && t.tile === TILES.STONE;
+    };
+    const corners = new Set([`0,0`, `${w - 1},0`, `0,${h - 1}`, `${w - 1},${h - 1}`]);
+    const addDeco = (mesh, x, y, z) => {
+      mesh.position.set(x, y, z);
+      mesh.raycast = () => {};
+      this._wallDecor.add(mesh);
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!isStone(x, y)) continue;
+        const wallTop = TILE_TOPS.STONE;
+        const p = this.cellPos(x, y, wallTop);
+        if (corners.has(`${x},${y}`)) {
+          const tower = new THREE.Mesh(towerGeo, wallMat);
+          addDeco(tower, p.x, wallTop + 0.35, p.z);
+          const roof = new THREE.Mesh(roofGeo, roofMat);
+          addDeco(roof, p.x, wallTop + 2.0, p.z);
+          const torch = new THREE.Mesh(torchGeo, torchMat);
+          const inwardX = x === 0 ? 0.55 : -0.55;
+          const inwardZ = y === 0 ? 0.55 : -0.55;
+          addDeco(torch, p.x + inwardX, wallTop + 1.1, p.z + inwardZ);
+          continue;
+        }
+        // Зубцы по внешнему краю: щель между ними читается как бойница
+        if (y === 0 || y === h - 1) {
+          const zEdge = y === 0 ? -0.34 : 0.34;
+          addDeco(new THREE.Mesh(merlonGeo, wallMat), p.x - 0.22, p.y + 0.2, p.z + zEdge);
+          addDeco(new THREE.Mesh(merlonGeo, wallMat), p.x + 0.22, p.y + 0.2, p.z + zEdge);
+        } else if (x === 0 || x === w - 1) {
+          const xEdge = x === 0 ? -0.34 : 0.34;
+          const m1 = new THREE.Mesh(merlonGeo, wallMat);
+          m1.rotation.y = Math.PI / 2;
+          addDeco(m1, p.x + xEdge, p.y + 0.2, p.z - 0.22);
+          const m2 = new THREE.Mesh(merlonGeo, wallMat);
+          m2.rotation.y = Math.PI / 2;
+          addDeco(m2, p.x + xEdge, p.y + 0.2, p.z + 0.22);
+        }
+      }
+    }
+  }
+
+  _ensureTile(x, y, rebuildSlabs = true) {
+    if (rebuildSlabs) this._rebuildSlabs();
+    const t = this.world.get(x, y);
+    this._syncField(x, y, t, tileHeight(t));
+  }
+
+  _syncField(x, y, t, top) {
+    const key = `${x},${y}`;
+    const f = t?.field;
+    const el = f?.el;
+    if (!el || !ELEMENTS[el]) {
+      this._fieldColors.delete(key);
+      const old = this._markers.get(key);
+      if (old) { this.board.remove(old); this._markers.delete(key); }
+      return;
+    }
+    const spec = ELEMENTS[el];
+    const kind = f.lava || el === 'lava'
+      ? 'lava'
+      : (f.obscure ? `cloud:${el}:${f.fireBoost ? 'steam' : 'fog'}` : (f.slow && el === 'earth' ? 'mud' : (el === 'fire' ? 'fire:smoke' : el)));
+    this._fieldColors.set(key, spec.color);
+    let marker = this._markers.get(key);
+    if (!marker || marker.userData.kind !== kind) {
+      if (marker) this.board.remove(marker);
+      marker = this._fieldMarker(el, spec, f);
+      marker.userData.el = el;
+      marker.userData.kind = kind;
+      marker.userData.cell = { x, y };
+      this.board.add(marker);
+      this._markers.set(key, marker);
+    }
+    const p = this.cellPos(x, y, top + 0.06);
+    marker.position.copy(p);
+  }
+
+  _fieldMarker(el, spec, f = null) {
+    const group = new THREE.Group();
+
+    // Пар и туман — столбом над клеткой. Синяя лужа под паром делала его неотличимым от воды.
+    if (f?.obscure) {
+      const isSteam = !!f.fireBoost;
+      const isDust = el === 'earth' || el === 'air';
+      const cloudColor = isSteam ? 0xf7fbff : (isDust ? 0xe8d3a8 : 0xd5e4f6);
+      const puffs = isSteam
+        ? [
+            [0, 0.55, 0, 0.55],
+            [0.04, 1.05, 0.02, 0.75],
+            [-0.22, 1.7, 0.16, 1.35],
+            [0.26, 1.85, -0.14, 1.25],
+            [0.02, 2.25, 0.04, 1.15],
+          ]
+        : [
+            [0, 1.05, 0, 1.4],
+            [-0.22, 0.95, 0.14, 1.1],
+            [0.24, 1.15, -0.12, 1.15],
+          ];
+      for (const [px, py, pz, s] of puffs) {
+        const puff = new THREE.Mesh(
+          this._geos.sphere,
+          new THREE.MeshLambertMaterial({
+            color: cloudColor,
+            emissive: isSteam ? 0xd0e6ff : 0x263448,
+            emissiveIntensity: isSteam ? 0.35 : 0.18,
+            transparent: true,
+            opacity: isSteam ? 0.8 : 0.58,
+          }),
+        );
+        puff.position.set(px, py, pz);
+        puff.scale.set(s * 1.15, s * 0.7, s * 1.15);
+        group.add(puff);
+      }
+      group.userData.floating = true;
+      return group;
+    }
+
+    if (el === 'water' || el === 'oil') {
+      group.userData.liquidField = true;
+      return group;
+    }
+
+    const isLava = !!(f?.lava || el === 'lava');
+    const puddle = new THREE.Mesh(
+      this._geos.field,
+      new THREE.MeshLambertMaterial({
+        color: hexColor(isLava ? '#ff4518' : (f?.slow && el === 'earth' ? '#6b4c28' : spec.color)),
+        emissive: isLava ? hexColor('#ff3300') : 0x000000,
+        emissiveIntensity: isLava ? 0.5 : 0,
+        transparent: true,
+        opacity: el === 'oil' || isLava ? 0.92 : 0.78,
+      }),
+    );
+    group.add(puddle);
+
+    if (isLava) {
+      const bubble = new THREE.Mesh(
+        this._geos.sphere,
+        new THREE.MeshLambertMaterial({ color: 0xffb347, emissive: 0xff5a1f, emissiveIntensity: 0.7 }),
+      );
+      bubble.position.y = 0.08;
+      bubble.scale.set(0.9, 0.4, 0.9);
+      group.add(bubble);
+    } else if (el === 'fire') {
+      const flame = new THREE.Mesh(
+        this._geos.cone,
+        new THREE.MeshLambertMaterial({ color: hexColor(spec.glow), emissive: hexColor(spec.color), emissiveIntensity: 0.4 }),
+      );
+      flame.position.y = 0.2;
+      group.add(flame);
+      // Дымовая шапка — те же полупрозрачные «пухи», что у пара/облаков поля.
+      const smokePuffs = [
+        [0, 0.45, 0.02, 0.36],
+        [-0.09, 0.75, -0.05, 0.46],
+        [0.11, 0.92, 0.06, 0.5],
+        [-0.05, 1.18, 0.03, 0.58],
+        [0.13, 1.38, -0.07, 0.66],
+        [0.02, 1.62, 0.05, 0.62],
+      ];
+      for (const [px, py, pz, s] of smokePuffs) {
+        const puff = new THREE.Mesh(
+          this._geos.sphere,
+          new THREE.MeshLambertMaterial({
+            color: 0x9da3ad,
+            emissive: 0x242428,
+            emissiveIntensity: 0.12,
+            transparent: true,
+            opacity: 0.4,
+            depthWrite: false,
+          }),
+        );
+        puff.position.set(px, py, pz);
+        puff.scale.set(s * 1.12, s * 0.68, s * 1.12);
+        puff.renderOrder = 5;
+        group.add(puff);
+      }
+      group.userData.floating = true;
+    } else if (el === 'poison') {
+      const fume = new THREE.Mesh(
+        this._geos.sphere,
+        new THREE.MeshLambertMaterial({ color: 0x9cff7a, transparent: true, opacity: 0.5 }),
+      );
+      fume.position.y = 0.3;
+      fume.scale.set(1.1, 0.65, 1.1);
+      group.add(fume);
+    }
+    return group;
+  }
+
+  fieldColor(x, y) {
+    return this._fieldColors.get(`${x},${y}`) || null;
+  }
+
+  tileMesh(x, y) {
+    return this._tileOf.get(`${x},${y}`) || null;
+  }
+
+  _clearMoveHighlight() {
+    if (!this._moveHl) return;
+    for (const mesh of this._moveHl.children) mesh.geometry?.dispose?.();
+    this._moveHl.clear();
+    this._clearWalkZoneFill();
+    this._moveHlKey = '';
+  }
+
+  /** Мета тайла для подсветки: shadowWorld из bridge иногда без jumpable в cell.tile. */
+  _tileAtCell(x, y) {
+    const cell = this.world?.get(x, y);
+    if (!cell) return null;
+    if (cell.tile) return cell.tile;
+    if (cell.id != null) {
+      for (const t of Object.values(TILES)) {
+        if (t.id === cell.id) return t;
+      }
+    }
+    return null;
+  }
+
+  _clearJumpHighlights() {
+    if (!this._moveJumpHl) return;
+    for (const mesh of this._moveJumpHl.children) mesh.geometry?.dispose?.();
+    this._moveJumpHl.clear();
+  }
+
+  _syncMoveHighlight(zone, hoverKeys, jumpKeys, climbKeys) {
+    const zonePart = !zone ? '' : (zone.loops && zone.loops.length
+      ? `p:${zone.loops.length}:${zone.loops[0].length}:${(zone.loops[0][0] || []).join(',')}`
+      : zone.type === 'circle'
+        ? `c:${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r.toFixed(3)}`
+        : `k:${[...(zone.res?.dist?.keys() || [])].sort().join(';')}`);
+    const jumpPart = (jumpKeys || []).slice().sort().join('|');
+    const climbPart = (climbKeys || []).slice().sort().join('|');
+    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}`;
+    this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
+    this._moveJumpKeys = jumpKeys || [];
+    this._moveClimbKeys = climbKeys || [];
+    if (key === this._moveHlKey) return;
+    try {
+      this._rebuildMoveHighlight(zone, key, jumpKeys, climbKeys);
+    } catch (err) {
+      // Перестройка зоны не должна ломать кадровый цикл: без зоны игра жива.
+      console.error('moveHighlight rebuild failed:', err);
+      this._clearMoveHighlight();
+      this._moveHlKey = null;
+    }
+  }
+
+  _rebuildMoveHighlight(zone, key, jumpKeys, climbKeys) {
+    this._clearMoveHighlight();
+    this._moveHlKey = key;
+    if (!zone) {
+      this._rebuildPlatformHighlights(jumpKeys, climbKeys);
+      return;
+    }
+    if (!this._moveHlMat) {
+      this._moveHlMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      });
+    }
+    if (!this._moveWalkFillMat) {
+      this._moveWalkFillMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.17,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.DoubleSide,
+      });
+    }
+    let geo = null;
+    if (zone.loops && zone.loops.length) {
+      // ЗОНА ИЗ CORE (3.0): контур уже посчитан в C# (микро-граф, метры
+      // пути) и пришёл готовыми замкнутыми полилиниями — рендер только
+      // рисует ленту. Правило хода (Combat) и линия построены из одного
+      // набора дисков: правило = визуал по построению.
+      this._moveHlLoops = zone.loops;
+      geo = this._ribbonGeometry(zone.loops);
+      this._rebuildWalkZoneFill(zone.loops);
+    } else if (zone.type === 'circle') {
+      // Большая белая окружность (открытая площадка): тонкое кольцо 7 см,
+      // радиус = бюджет метров + 0.5 (до внешних граней клеток зоны).
+      const shape = new THREE.Shape();
+      shape.absarc(0, 0, zone.r + 0.035, 0, Math.PI * 2, false);
+      const hole = new THREE.Path();
+      hole.absarc(0, 0, zone.r - 0.035, 0, Math.PI * 2, true);
+      shape.holes.push(hole);
+      geo = new THREE.ShapeGeometry(shape, 64);
+      geo.rotateX(-Math.PI / 2);
+      const hc = this.world.get(Math.round(zone.cx), Math.round(zone.cy));
+      const p = this.cellPos(zone.cx, zone.cy, walkRibbonHeight(hc) + 0.12);
+      geo.translate(p.x, p.y, p.z);
+      this._rebuildWalkZoneFillDisc(zone.cx, zone.cy, zone.r);
+    } else {
+      geo = this._buildSmoothZoneOutline(zone);
+      if (this._moveHlLoops) this._rebuildWalkZoneFill(this._moveHlLoops);
+    }
+    if (geo) {
+      const mesh = new THREE.Mesh(geo, this._moveHlMat);
+      mesh.renderOrder = 6;
+      mesh.raycast = () => {};
+      this._moveHl.add(mesh);
+    }
+    // Площадки прыжка — всегда (не зависят от успеха ленты ходьбы).
+    this._rebuildPlatformHighlights(jumpKeys, climbKeys);
+  }
+
+  _clearWalkZoneFill() {
+    const old = this._moveWalkFill;
+    if (old) {
+      old.geometry?.dispose?.();
+      this._moveHl.remove(old);
+      this._moveWalkFill = null;
+    }
+  }
+
+  _ringArea(pts) {
+    let a = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[(i + 1) % pts.length];
+      a += x1 * y2 - x2 * y1;
+    }
+    return Math.abs(a) * 0.5;
+  }
+
+  /** Лёгкая заливка внутри внешнего контура зоны хода (как у прыжковых площадок). */
+  _rebuildWalkZoneFill(loops) {
+    this._clearWalkZoneFill();
+    if (!loops?.length || !this._moveWalkFillMat) return;
+    let outer = loops[0];
+    let best = this._ringArea(outer);
+    for (const lp of loops) {
+      const a = this._ringArea(lp);
+      if (a > best) { best = a; outer = lp; }
+    }
+    if (outer.length < 3) return;
+    const contour = outer.map((p) => new THREE.Vector2(p[0], p[1]));
+    let signed = 0;
+    for (let i = 0; i < contour.length; i++) {
+      const a = contour[i];
+      const b = contour[(i + 1) % contour.length];
+      signed += a.x * b.y - b.x * a.y;
+    }
+    if (signed < 0) contour.reverse();
+    const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+    if (!tris.length) return;
+    const lift = FLOOR_TOP_M + 0.11;
+    const pos = [];
+    for (let t = 0; t < tris.length; t++) {
+      for (const idx of tris[t]) {
+        const p = contour[idx];
+        const c = this.cellPos(p.x, p.y, lift);
+        pos.push(c.x, c.y, c.z);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const mesh = new THREE.Mesh(geo, this._moveWalkFillMat);
+    mesh.renderOrder = 5;
+    mesh.raycast = () => {};
+    this._moveWalkFill = mesh;
+    this._moveHl.add(mesh);
+  }
+
+  _rebuildWalkZoneFillDisc(cx, cy, r) {
+    this._clearWalkZoneFill();
+    if (!this._moveWalkFillMat || !Number.isFinite(r) || r <= 0) return;
+    const hc = this.world.get(Math.round(cx), Math.round(cy));
+    const lift = walkRibbonHeight(hc) + 0.11;
+    const center = this.cellPos(cx, cy, lift);
+    const geo = new THREE.CircleGeometry(r, 48);
+    geo.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, this._moveWalkFillMat);
+    mesh.position.copy(center);
+    mesh.renderOrder = 5;
+    mesh.raycast = () => {};
+    this._moveWalkFill = mesh;
+    this._moveHl.add(mesh);
+  }
+
+  /**
+   * Заливка + белая лента по контуру в координатах поля (как зона ходьбы).
+   * @param {number[][]} loop — замкнутая полилиния board XY
+   * @param {number} liftY — высота в метрах
+   * @param {THREE.Group} parent
+   */
+  _addBoardZoneHighlight(loop, liftY, parent) {
+    if (!loop?.length || loop.length < 3) return;
+    if (!this._moveHlMat) {
+      this._moveHlMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false,
+      });
+    }
+    if (!this._moveWalkFillMat) {
+      this._moveWalkFillMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.17,
+        depthWrite: false, depthTest: true, side: THREE.DoubleSide,
+      });
+    }
+    const contour = loop.map((p) => new THREE.Vector2(p[0], p[1]));
+    let signed = 0;
+    for (let i = 0; i < contour.length; i++) {
+      const a = contour[i];
+      const b = contour[(i + 1) % contour.length];
+      signed += a.x * b.y - b.x * a.y;
+    }
+    if (signed < 0) contour.reverse();
+    const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+    if (tris.length) {
+      const fpos = [];
+      for (let ti = 0; ti < tris.length; ti++) {
+        for (const idx of tris[ti]) {
+          const p = contour[idx];
+          const c = this.cellPos(p.x, p.y, liftY);
+          fpos.push(c.x, c.y, c.z);
+        }
+      }
+      const fillGeo = new THREE.BufferGeometry();
+      fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
+      const fill = new THREE.Mesh(fillGeo, this._moveWalkFillMat);
+      fill.renderOrder = 6;
+      fill.raycast = () => {};
+      parent.add(fill);
+    }
+    const ribbonLift = liftY + 0.02;
+    const ribbonGeo = this._ribbonGeometry([loop], 0.05, ribbonLift);
+    if (ribbonGeo) {
+      const ribbon = new THREE.Mesh(ribbonGeo, this._moveHlMat);
+      ribbon.renderOrder = 8;
+      ribbon.raycast = () => {};
+      parent.add(ribbon);
+    }
+  }
+
+  /** Контур и заливка на jumpable/climb-клетках (тот же стиль, что зона ходьбы). */
+  _rebuildPlatformHighlights(jumpKeys, climbKeys) {
+    this._clearJumpHighlights();
+    const keys = [...(jumpKeys || []), ...(climbKeys || [])];
+    if (!keys.length) return;
+    const fillLift = 0.012;
+    const seen = new Set();
+    for (const key of keys) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const [sx, sy] = key.split(',');
+      const x = Number(sx);
+      const y = Number(sy);
+      const tile = this._tileAtCell(x, y);
+      if (!tile) continue;
+      if (!shouldHighlightPlatform(key, tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
+      const spec = platformSpec(tile);
+      const surfaceY = platformSurfaceM(tile);
+      const liftY = surfaceY + fillLift;
+      const loop = platformLoop(x, y, spec);
+      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl);
+    }
+  }
+
+  /**
+   * Гладкая граница области достижимости (зона «cells»).
+   * Поле F(p): внутри клеток зоны — максимум «запаса» дисков
+   * (центр — клетка зоны, радиус = budget − метры + 0.72, чтобы каждая
+   * клетка зоны была ПОЛНОСТЬЮ внутри белой линии, включая углы; диск
+   * вокруг каждой прыжковой клетки — тоже), вне зоны — −1. Контур F=0
+   * снимается marching squares (шаг 0.2), сглаживается Chaikin (×2) и
+   * превращается в ленту ~0.1 м. Препятствия (враги/стены) — «дырки»,
+   * контур сам обтекает их плавно — куча скруглений, никаких прямых
+   * углов, как у hover-курсора.
+   */
+  _buildSmoothZoneOutline(zone) {
+    // Шаг 0.06: поле разрывно на границах клеток (in-set → диски, иначе −1);
+    // на грубой сетке линейная интерполяция «съедает» до 0.15 м внутри клетки
+    // (углы правил-квадратов выпадали). 0.06 даёт ошибку ≤ 0.05 м; пересчёт
+    // только при смене зоны (~30 мс на клик).
+    const STEP = 0.06, HALF_W = 0.05;
+    // ДИСКИ ПРИХОДЯТ ИЗ moveZone. Внешний контур = ЧИСТАЯ огибающая дисков
+    // (гладкая кривая «в N метрах от героя с учётом препятствий»; клип поля
+    // по клеткам прижимал дуги к граням клеток = лестница из метровых
+    // отрезков). Препятствия (стены/враги) — «минус-диски» R=0.62 вокруг
+    // центров: F = min(огибающая, −дырочное поле) — дырки тоже гладкие дуги;
+    // углы ходибельных квадратов у стены (0.715 от центра) не съедаются.
+    const disks = zone.disks || [];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const d of disks) {
+      if (d.x - d.r - 1 < minX) minX = d.x - d.r - 1; if (d.y - d.r - 1 < minY) minY = d.y - d.r - 1;
+      if (d.x + d.r + 1 > maxX) maxX = d.x + d.r + 1; if (d.y + d.r + 1 > maxY) maxY = d.y + d.r + 1;
+    }
+    const holes = [];
+    for (let by = Math.max(0, Math.floor(minY)); by <= Math.min(this.world.h - 1, Math.ceil(maxY)); by++) {
+      for (let bx = Math.max(0, Math.floor(minX)); bx <= Math.min(this.world.w - 1, Math.ceil(maxX)); bx++) {
+        const t = this.world.get(bx, by);
+        const occ = this.world.actorAt(bx, by);
+        // Герой — НЕ дырка: он ходит внутри своей зоны (иначе его клетка
+        // вырезалась из его же зоны).
+        if (!t || !this.world.canEnter(bx, by, 'walk') || (occ && !occ.isPlayer)) {
+          const base = holeForTile(t?.tile ?? null, bx, by, { enemy: !!(occ && !occ.isPlayer) });
+          // Замороженный JS-путь: диски зоны сдвинуты на +0.5 относительно Core.
+          holes.push({ ...base, x: base.x + 0.5, y: base.y + 0.5 });
+        }
+      }
+    }
+    if (!disks.length) return null;
+    const nx = Math.ceil((maxX - minX) / STEP) + 1;
+    const ny = Math.ceil((maxY - minY) / STEP) + 1;
+    const F = new Float32Array(nx * ny);
+    for (let iy = 0; iy < ny; iy++) {
+      const py = minY + iy * STEP;
+      for (let ix = 0; ix < nx; ix++) {
+        const px = minX + ix * STEP;
+        let m = -Infinity;
+        for (const d of disks) {
+          const dd = d.r - Math.hypot(px - d.x, py - d.y);
+          if (dd > m) m = dd;
+        }
+        let h = -Infinity;
+        for (const b of holes) {
+          const hd = holeField(b, px, py);
+          if (hd > h) h = hd;
+        }
+        // Мягкий минимум (log-sum-exp, κ=0.12): жёсткий min давал РОВНЫЕ
+        // долины между огибающей и полем дырок — изолиния шла вдоль них
+        // прямыми хордами (артефакт «прямых отрезков»). Softmin скругляет
+        // долины; уровень нуля и дырки остаются на месте (|a−b|≫κ → min).
+        const K = 0.12;
+        const ex1 = Math.exp(-m / K), ex2 = Math.exp(h / K); // min(m, −h)
+        // Микро-возмущение ±0.03: ломает ТОЧНУЮ планарность поля (изолиния
+        // местами шла идеально прямой хордой ~0.7 м — артефакт «отрезков»);
+        // 3 см << запаса дисков 0.14, покрытие правил-квадратов не трогает.
+        const wobble = 0.03 * Math.sin(px * 7.31 + 1.7) * Math.sin(py * 6.13 + 0.9);
+        F[iy * nx + ix] = -K * Math.log(ex1 + ex2) + wobble;
+      }
+    }
+    // МОРФОЛОГИЯ (лечит артефакты касаний): изолинии дырок и внешнего
+    // контура местами касаются (седловая неоднозначность marching squares)
+    // → сборка склеивала их в «подковы»-спирали и «гребёнки», обрывки петель
+    // давали мелкие точки. Открытие (эрозия+дилатация, 1 узел) рвёт тонкие
+    // мостики ≤ 2 узлов; box blur 3×3 делает переходы линейными — saddles
+    // устойчивы, все контуры замкнуты.
+    const IN = new Uint8Array(nx * ny);
+    for (let i = 0; i < IN.length; i++) IN[i] = F[i] > 0 ? 1 : 0;
+    // Открытие радиусом 2 (эрозия×2 + дилатация×2): рвёт мосты до 4 узлов
+    // (седловые перемычки давали плоские хорды на контуре).
+    const er = new Uint8Array(nx * ny), tmp = new Uint8Array(nx * ny);
+    er.set(IN);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let iy = 0; iy < ny; iy++) {
+        for (let ix = 0; ix < nx; ix++) {
+          const i = iy * nx + ix;
+          tmp[i] = (er[i]
+            && (ix > 0 ? er[i - 1] : 0) && (ix < nx - 1 ? er[i + 1] : 0)
+            && (iy > 0 ? er[i - nx] : 0) && (iy < ny - 1 ? er[i + nx] : 0)) ? 1 : 0;
+        }
+      }
+      er.set(tmp);
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      for (let iy = 0; iy < ny; iy++) {
+        for (let ix = 0; ix < nx; ix++) {
+          const i = iy * nx + ix;
+          tmp[i] = (er[i]
+            || (ix > 0 && er[i - 1]) || (ix < nx - 1 && er[i + 1])
+            || (iy > 0 && er[i - nx]) || (iy < ny - 1 && er[i + nx])) ? 1 : 0;
+        }
+      }
+      er.set(tmp);
+    }
+    for (let i = 0; i < IN.length; i++) IN[i] = er[i];
+    const F2 = new Float32Array(nx * ny);
+    for (let iy = 0; iy < ny; iy++) {
+      for (let ix = 0; ix < nx; ix++) {
+        let s = 0, n = 0;
+        for (let oy = -1; oy <= 1; oy++) {
+          const yy = iy + oy;
+          if (yy < 0 || yy >= ny) continue;
+          for (let ox = -1; ox <= 1; ox++) {
+            const xx = ix + ox;
+            if (xx < 0 || xx >= nx) continue;
+            s += IN[yy * nx + xx]; n++;
+          }
+        }
+        F2[iy * nx + ix] = s / n;
+      }
+    }
+    // marching squares: сегменты изолинии F2=0.5
+    const segs = [];
+    for (let iy = 0; iy < ny - 1; iy++) {
+      for (let ix = 0; ix < nx - 1; ix++) {
+        const a = F2[iy * nx + ix], b = F2[iy * nx + ix + 1];
+        const c = F2[(iy + 1) * nx + ix + 1], d = F2[(iy + 1) * nx + ix];
+        const idx = (a > 0.5 ? 1 : 0) | (b > 0.5 ? 2 : 0) | (c > 0.5 ? 4 : 0) | (d > 0.5 ? 8 : 0);
+        if (idx === 0 || idx === 15) continue;
+        const x0 = minX + ix * STEP, y0 = minY + iy * STEP;
+        const top = [x0 + STEP * ((a - 0.5) / (a - b)), y0];
+        const right = [x0 + STEP, y0 + STEP * ((b - 0.5) / (b - c))];
+        const bottom = [x0 + STEP * ((d - 0.5) / (d - c)), y0 + STEP];
+        const left = [x0, y0 + STEP * ((a - 0.5) / (a - d))];
+        const add = (p, q) => segs.push([p, q]);
+        // Седла (диагонально противоположные знаки): пары сегментов выбираем
+        // по знаку поля в ЦЕНТРЕ клетки — иначе контур «перескакивает» между
+        // внешней границей и дыркой (дырки терялись).
+        const centerIn = (a + b + c + d) / 4 > 0.5;
+        switch (idx) {
+          case 1: case 14: add(left, top); break;
+          case 2: case 13: add(top, right); break;
+          case 3: case 12: add(left, right); break;
+          case 4: case 11: add(right, bottom); break;
+          case 6: case 9: add(top, bottom); break;
+          case 7: case 8: add(left, bottom); break;
+          case 5: if (centerIn) { add(top, right); add(left, bottom); } else { add(left, top); add(right, bottom); } break;
+          case 10: if (centerIn) { add(left, top); add(right, bottom); } else { add(top, right); add(left, bottom); } break;
+        }
+      }
+    }
+    // сборка сегментов в замкнутые полилинии: сегменты ориентированы
+    // произвольно, поэтому ищем продолжение и по началу, и по концу.
+    const keyOf = (p) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
+    const starts = new Map(), ends = new Map();
+    segs.forEach(([p, q], si) => {
+      const kp = keyOf(p), kq = keyOf(q);
+      let a = starts.get(kp); if (!a) { a = []; starts.set(kp, a); } a.push(si);
+      let b = ends.get(kq); if (!b) { b = []; ends.set(kq, b); } b.push(si);
+    });
+    const pickUnused = (map, k) => {
+      for (const si of map.get(k) || []) if (!used.has(si)) return si;
+      return -1;
+    };
+    const used = new Set();
+    const loops = [];
+    for (let si = 0; si < segs.length; si++) {
+      if (used.has(si)) continue;
+      used.add(si);
+      const startKey = keyOf(segs[si][0]);
+      const poly = [segs[si][0], segs[si][1]];
+      let ok = false;
+      for (let g = 0; g < 30000; g++) {
+        const endKey = keyOf(poly[poly.length - 1]);
+        if (poly.length > 2 && endKey === startKey) { poly.pop(); ok = true; break; }
+        let nsi = pickUnused(starts, endKey);
+        let pt = null;
+        if (nsi >= 0) pt = segs[nsi][1];
+        else { nsi = pickUnused(ends, endKey); if (nsi >= 0) pt = segs[nsi][0]; }
+        if (nsi < 0) break;
+        used.add(nsi);
+        poly.push(pt);
+      }
+      if (ok && poly.length >= 10) {
+        // шумовые точки (обрывки в пару узлов) — не петли
+        let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+        for (const [px, py] of poly) {
+          if (px < bx0) bx0 = px; if (py < by0) by0 = py;
+          if (px > bx1) bx1 = px; if (py > by1) by1 = py;
+        }
+        if (bx1 - bx0 > 0.25 || by1 - by0 > 0.25) loops.push(poly);
+      }
+    }
+    if (!loops.length) return null;
+    // ФИЛЬТР ВЫБРОСОВ сборки: настоящие точки контура лежат на изолинии
+    // (F2 ≈ 0.5 по построению); точки «спайков» (перемоты сборки через
+    // седловые мосты) сидят глубоко внутри/снаружи поля. Выбрасываем их —
+    // петля замыкается по настоящему контуру, плоские хорды исчезают.
+    const sampleF2 = (px, py) => {
+      const gx = (px - minX) / STEP, gy = (py - minY) / STEP;
+      const ix = Math.max(0, Math.min(nx - 2, Math.floor(gx)));
+      const iy = Math.max(0, Math.min(ny - 2, Math.floor(gy)));
+      const fx = Math.max(0, Math.min(1, gx - ix)), fy = Math.max(0, Math.min(1, gy - iy));
+      const a = F2[iy * nx + ix], b = F2[iy * nx + ix + 1];
+      const c = F2[(iy + 1) * nx + ix + 1], d = F2[(iy + 1) * nx + ix];
+      return a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + d * (1 - fx) * fy + c * fx * fy;
+    };
+    const clean = [];
+    for (const pts of loops) {
+      const kept = pts.filter((p) => { const v = sampleF2(p[0], p[1]); return v > 0.42 && v < 0.58; });
+      clean.push(kept.length >= 10 ? kept : pts);
+    }
+    loops.length = 0;
+    loops.push(...clean);
+    // Chaikin ×2 — скругления всех углов
+    const chaikin = (pts) => {
+      for (let it = 0; it < 2; it++) {
+        const out = [];
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i], b = pts[(i + 1) % pts.length];
+          out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+          out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+        }
+        pts = out;
+      }
+      return pts;
+    };
+    this._moveHlLoops = loops.map(chaikin);
+    return this._ribbonGeometry(this._moveHlLoops, HALF_W);
+  }
+
+  /** Точка внутри замкнутых полилиний (even-odd, координаты поля). */
+  _pointInLoops(px, py, loops) {
+    let cross = 0;
+    for (const pts of loops) {
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % n];
+        if ((y1 > py) !== (y2 > py) && px < ((x2 - x1) * (py - y1)) / (y2 - y1) + x1) cross++;
+      }
+    }
+    return cross % 2 === 1;
+  }
+
+  /**
+   * Лента ~0.1 м вдоль замкнутых полилиний (в координатах поля — board).
+   * Используется и для зоны из Core (_rebuildMoveHighlight), и для
+   * локального пайплайна замороженного JS-режима.
+   */
+  _ribbonGeometry(loops, halfW = 0.05, liftAt = null) {
+    const pos = [];
+    const push = (p) => {
+      let lift;
+      if (liftAt != null) {
+        lift = typeof liftAt === 'function' ? liftAt(p[0], p[1]) : liftAt;
+      } else {
+        const t = this.world.get(Math.floor(p[0]), Math.floor(p[1]));
+        lift = (t ? walkRibbonHeight(t) : FLOOR_TOP_M) + 0.12;
+      }
+      const c = this.cellPos(p[0], p[1], lift);
+      pos.push(c.x, c.y, c.z);
+    };
+    for (const pts of loops) {
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const a = pts[i], b = pts[(i + 1) % n];
+        let dx = b[0] - a[0], dy = b[1] - a[1];
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len; dy /= len;
+        const ox = -dy * halfW, oy = dx * halfW;
+        push([a[0] + ox, a[1] + oy]); push([b[0] + ox, b[1] + oy]); push([b[0] - ox, b[1] - oy]);
+        push([a[0] + ox, a[1] + oy]); push([b[0] - ox, b[1] - oy]); push([a[0] - ox, a[1] - oy]);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    return geo;
+  }
+
+
+
+  _paintInstances(inst, cells, yLift, colorHex) {
+    const use = Math.min(cells.length, 400);
+    if (colorHex) inst.material.color.set(colorHex);
+    for (let i = 0; i < use; i++) {
+      const t = cells[i];
+      const tile = this.world?.get(t.x, t.y);
+      const top = tileHeight(tile);
+      const p = this.cellPos(t.x, t.y, top + yLift);
+      this._dummy.position.copy(p);
+      this._dummy.scale.set(1, 1, 1);
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.updateMatrix();
+      inst.setMatrixAt(i, this._dummy.matrix);
+    }
+    inst.count = use;
+    inst.instanceMatrix.needsUpdate = true;
+  }
+
+  sync(state) {
+    if (!this.world) return;
+    const time = state.time || 0;
+    this._rebuildSlabs();
+    for (let y = 0; y < this.world.h; y++) {
+      for (let x = 0; x < this.world.w; x++) this._ensureTile(x, y, false);
+    }
+    for (const marker of this._markers.values()) {
+      if (marker.userData.floating && marker.userData.cell) {
+        const { x, y } = marker.userData.cell;
+        const top = tileHeight(this.world.get(x, y));
+        marker.position.y = top + 0.06 + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
+      }
+    }
+    if (this._textures.water) {
+      this._textures.water.offset.x = (time * 0.015) % 1;
+      this._textures.water.offset.y = (time * 0.008) % 1;
+    }
+    // Волна только вверх-вниз в пределах зазора над полом.
+    // Пол на FLOOR_TOP_M (0.05), вода на 0.08: амплитуда больше ~0.02
+    // уводит вершины под землю, и в луже появляются дыры. У нефти волны нет.
+    if (this._waterMeshes.length) {
+      const floorClear = FLOOR_TOP_M + 0.012;
+      for (const m of this._waterMeshes) {
+        const geo = m.geometry;
+        const arr = geo.attributes.position.array;
+        const base = m.userData.basePos;
+        const cx = m.position.x;
+        const cz = m.position.z;
+        for (let i = 0; i < arr.length; i += 3) {
+          const dx = base[i] + cx;
+          const dz = base[i + 2] + cz;
+          const ripple = Math.sin(time * 2.2 + dx * 3 + dz * 3) * 0.008
+            + Math.sin(time * 1.4 + dx * 5 - dz * 4) * 0.004;
+          arr[i + 1] = Math.max(floorClear, base[i + 1] + ripple);
+        }
+        geo.attributes.position.needsUpdate = true;
+      }
+    }
+    if (this._skyMat && state.weather) {
+      const tint = {
+        clear: '#ffffff',
+        rain: '#9cb8d6',
+        storm: '#6d7fa3',
+        drought: '#ffd6ad',
+        fog: '#cfdbe6',
+        snow: '#e3f0ff',
+      }[state.weather] || '#ffffff';
+      this._skyMat.color.set(tint);
+    }
+    this._paintInstances(this._moveInst, [], 0.05, '#5dff9a');
+    this._syncMoveHighlight(state.moveZone, state.moveHoverKeys, state.moveJumpKeys, state.moveClimbKeys);
+    this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
+    this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aimColor || '#ffb347');
+
+    const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
+    // Круг посадки — маркер «сюда можно шагнуть»: правило посадки из Core
+    // (CanLand-паритет, шаг 2 плана nav-refactor-plan.md) — точка в поле
+    // зоны (диски минус дырки, zone.contains от bridge) и клетка свободна.
+    // Fallback замороженного JS-режима — старая проверка по полигону/якорям.
+    let showHover = !!hover;
+    if (showHover && !state.targeting) {
+      const z = state.moveZone;
+      const hx0 = Number.isFinite(hover.fx) ? hover.fx : hover.x;
+      const hy0 = Number.isFinite(hover.fy) ? hover.fy : hover.y;
+      const heroA = (state.actors || []).find((a) => a.isPlayer);
+      const ownCell = !!heroA && heroA.x === hover.x && heroA.y === hover.y;
+      const occupied = (state.actors || []).some((a) =>
+        (!heroA || a !== heroA) && a.x === hover.x && a.y === hover.y);
+      const directJump = jumpHoverFromDirectPick({
+        pickDirect: !!hover.pickDirect,
+        x: hover.x,
+        y: hover.y,
+        jumpKeys: this._moveJumpKeys || [],
+        climbKeys: this._moveClimbKeys || [],
+        occupied,
+        ownCell,
+      });
+      if (directJump === true) {
+        showHover = true;
+      } else if (directJump === false) {
+        showHover = false;
+      } else if (z && z.ruleCore) {
+        showHover = ownCell || (!occupied && typeof z.contains === 'function' && z.contains(hx0, hy0));
+      } else if (this._moveHlSet && this._moveHlSet.size > 0
+          && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
+        const zl = z && z.loops;
+        showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
+      }
+      // Занятая клетка (кроме своей) — посадки нет: шаг 0 плана
+      // nav-refactor-plan.md (в правиле это проверяет CanLand).
+      if (occupied && !ownCell) showHover = false;
+    }
+    this._hover.visible = showHover;
+    let hoverPlacement = null;
+    let hoverRingY = null;
+    if (hover && showHover) {
+      const ht = this.world.get(hover.x, hover.y);
+      const tile = this._tileAtCell(hover.x, hover.y) ?? ht?.tile;
+      hoverPlacement = hoverBoardPosition({
+        hover,
+        tile,
+        jumpKeys: this._moveJumpKeys,
+        climbKeys: this._moveClimbKeys,
+      });
+      hoverRingY = hoverRingHeightM(ht, tile, hoverPlacement.onPlatform);
+      const hero = (state.actors || []).find((a) => a.isPlayer);
+      const p = this.cellPos(hoverPlacement.hx, hoverPlacement.hy, hoverRingY);
+      if (hero && hoverPlacement.applyActorOffset) p.add(this._actorVisualOffset(hero));
+      this._hover.position.copy(p);
+    }
+
+    this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
+    this._syncPropMeshes();
+    this._syncFx(state, time);
+    this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
+    if (this.renderer) this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Позиция покоя актёра в мире: его логическая клетка (куда пришёл
+   *  толчок/шаг) и высота ног в ней. Ровно сюда обычная синхронизация
+   *  поставит группу после ragdoll, поэтому возврат из физики в rest
+   *  не даёт рывка. Отличается от `cellPos(renderPos())`, пока идёт
+   *  интерполяция шага (первые MOVE_MS_PER_CELL мс). */
+  /**
+   * Стояночный офсет модели (визуальный): детерминированный сдвиг от центра
+   * клетки, свой у каждого актёра (хеш по id). Логика занятости клеток не
+   * меняется — глаз перестаёт видеть решётку из ровных центров. Радиус
+   * ограничен, чтобы модель не «въезжала» в соседние клетки визуально.
+   */
+  _actorVisualOffset(a) {
+    const s = String(a.id ?? `${a.x},${a.y},${a.name}`);
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    const u1 = ((h >>> 0) % 1000) / 1000;
+    const u2 = ((Math.imul(h ^ 0x9e3779b9, 2654435761) >>> 0) % 1000) / 1000;
+    let ang = u1 * Math.PI * 2;
+    const rad = 0.10 + u2 * 0.14; // 0.10–0.24 м
+    // Враг в соседней клетке с героем не встаёт в трети, обращённые к герою:
+    // направление офсета — в полуплоскость «от героя» (±55° от вектора прочь).
+    const hero = this._heroSpot;
+    if (hero && !a.isPlayer) {
+      const dx = hero.x - a.x, dy = hero.y - a.y;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) <= 1) {
+        ang = Math.atan2(a.y - hero.y, a.x - hero.x) + (u1 - 0.5) * (110 * Math.PI / 180);
+      }
+    }
+    return new THREE.Vector3(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+  }
+
+  _actorRestPos(a) {
+    // Rest для ragdoll включает стояночный офсет: возврат из физики попадает
+    // ровно в ту же точку, куда обычная синхронизация ставит группу — стык без рывка.
+    // Уровень 2 (микро-сетка): rest — логическая точка посадки слэма (payload.to,
+    // дробные метры). Не центр якорной клетки (рывок ⅓ м на стыке) и не renderPos:
+    // в первый кадр слэма путь только начался, renderPos ≈ from — тела получили
+    // rest = from, кламп пускал их на ±0.25 м и весь перелёт ломался.
+    const pl = a.anim?.ragdoll;
+    const rp = (pl && pl.to) ? pl.to : (a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 });
+    const lift = actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 });
+    return this.cellPos(rp.x, rp.y, lift).add(this._actorVisualOffset(a));
+  }
+
+  _syncActors(actors, time, flashes, dt = 0.016) {
+    // Стоянка героя (дробная) для офсетов врагов: враги держатся подальше
+    // от героя (см. _actorVisualOffset).
+    const heroA = actors.find((x) => x.isPlayer);
+    if (heroA) {
+      const hrp = heroA.renderPos?.() || { x: heroA.x, y: heroA.y };
+      this._heroSpot = { x: hrp.x, y: hrp.y };
+    } else {
+      this._heroSpot = null;
+    }
+    // Ragdoll-модуль: шаг физики раз в кадр (ленивая инициализация).
+    if (!this._ragdoll) {
+      Ragdoll.init({
+        cellPos: (x, y, lift = 0) => this.cellPos(x, y, lift),
+        obstacleHeightAt: (x, y) => this.world?.get(x, y)?.tile?.topM ?? 1.4,
+        tileM: TILE,
+      });
+      this._ragdoll = Ragdoll;
+    }
+    try {
+      this._ragdoll.update(dt);
+    } catch (err) {
+      console.error(err);
+      this._ragdoll.clearAll();
+    }
+
+    const alive = new Set();
+    for (const a of actors) {
+      const key = a.id != null ? `id:${a.id}` : `p:${a.x},${a.y},${a.name}`;
+      alive.add(key);
+      const wantKind = this._actorModelKind(a);
+      let group = this._actors.get(key);
+      if (group && wantKind !== group.userData.modelKind) {
+        this.board.remove(group);
+        group.userData.mixer?.stopAllAction?.();
+        this._actors.delete(key);
+        group = null;
+      }
+      if (!group) {
+        group = this._makeActor(a);
+        this.board.add(group);
+        this._actors.set(key, group);
+        this._decorateEnemy(a, group); // детальные аксессуары врагов (оружие/одежда/глаза)
+      }
+      // Домашняя поза — до ragdoll и до процедурного завала, иначе страж
+      // запомнит уже сломанный скелет.
+      if (!group.userData.poseHome) capturePoseHome(group);
+      const pos = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
+      const phase = a.anim?.bob || 0;
+      const walking = !!(a._movePath && a._movePath.length >= 2);
+      const act = a.anim?.act || 0;
+      const hurtAmt = a.anim?.hurt || 0;
+      const bob = Math.sin(time * (walking ? 6.5 : 2) + phase) * (walking ? 0.04 : 0.012);
+      const footY = actorFootY(this.world, a, pos);
+      const p = this.cellPos(pos.x, pos.y, footY);
+
+      // Ragdoll (гибрид «hit-react»): физика ведёт позу на время слэма,
+      // затем плавный возврат. Обычная процедурная анимация пропускается.
+      // Rest — ЛОГИЧЕСКАЯ клетка актёра (итог толчка), а не текущая
+      // интерполированная renderPos: на первом кадре слэма группа ещё стоит
+      // в клетке «откуда», и возврат в неё после ragdoll был бы рывком в
+      // итоговую клетку на следующем же кадре.
+      let ragdollOn = false;
+      try {
+        ragdollOn = this._ragdoll.syncActor(a, group, this._actorRestPos(a));
+      } catch (err) {
+        console.error(err);
+        this._ragdoll.clearAll();
+      }
+      if (ragdollOn) {
+        const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
+        this._setActorHurtTint(group, hurt, a.color || '#dddddd');
+        const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
+        group.userData.hp.scale.x = Math.max(0.05, ratio);
+        group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
+        group.userData.cell = { x: a.x, y: a.y };
+        group.userData.actorRef = a;
+        group.userData.key = key;
+        this._keepActorPose(a, group);
+        continue;
+      }
+
+      // Плавный поворот: при ходьбе — по направлению сегмента пути, иначе к facing.
+      let targetYaw = Math.PI - this._facingAngle(a.facing ?? 0);
+      const path = a._movePath;
+      if (walking && path?.length >= 2) {
+        const u = Math.min(1, (Date.now() - (a._moveStart || 0)) / (a._moveMs || MOVE_MS_PER_CELL));
+        const n = path.length - 1;
+        const t = u * n;
+        const i = Math.min(n - 1, Math.floor(t));
+        const seg = path[i + 1];
+        const from = path[i];
+        const dx = seg.x - from.x;
+        const dy = seg.y - from.y;
+        if (dx || dy) targetYaw = Math.PI - Math.atan2(dx, -dy);
+      }
+      if (group.userData.visualYaw == null) group.userData.visualYaw = targetYaw;
+      group.userData.visualYaw = this._easeAngle(group.userData.visualYaw, targetYaw, 0.17);
+      // Курс — только yaw. Наклон всей группы вокруг ног (старый слэм до ~81°)
+      // кладёт дикаря и слизня под пол: ступни остаются на оси, тело уходит вниз.
+      group.rotation.set(0, group.userData.visualYaw, 0);
+
+      // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
+      const lunge = act * 0.28;
+      const recoil = hurtAmt * 0.12;
+      const vOff = this._actorVisualOffset(a); // стояночный офсет (визуальный)
+      // Офсет может смениться (враг «отсаживается» от подошедшего героя) —
+      // сглаживаем, чтобы модель не телепортировалась.
+      const uv = group.userData;
+      if (uv.vOffX == null) { uv.vOffX = vOff.x; uv.vOffZ = vOff.z; }
+      uv.vOffX += (vOff.x - uv.vOffX) * 0.18;
+      uv.vOffZ += (vOff.z - uv.vOffZ) * 0.18;
+      group.position.set(p.x + uv.vOffX, p.y, p.z + uv.vOffZ);
+      group.translateZ(lunge - recoil);
+      if (group.userData.torso) {
+        group.userData.torso.position.y = (group.userData.hipY ?? 0) + bob;
+        if (group.userData.pelvis) {
+          group.userData.pelvis.position.y = (group.userData.pelvisRestY ?? 0) + bob;
+        }
+      } else if (group.userData.blob) {
+        group.userData.blob.position.y = (group.userData.blobRestY ?? 0) + bob;
+      } else if (group.userData.core) {
+        group.userData.core.position.y = (group.userData.coreRestY ?? 0) + bob;
+      }
+
+      // Конечности: idle / walk / attack (только у гуманоидов).
+      if (group.userData.legs?.length) {
+        const [hipL, hipR] = group.userData.legs;
+        const [shL, shR] = group.userData.arms;
+        const swing = walking ? Math.sin(time * 7.2 + phase) * 0.48 : Math.sin(time * 1.6 + phase) * 0.08;
+        const armAct = act * 1.1;
+        hipL.rotation.x = swing;
+        hipR.rotation.x = -swing;
+        shL.rotation.x = -swing * 0.85 - armAct * 0.35;
+        shR.rotation.x = swing * 0.85 - armAct * 0.9;
+      }
+      if (group.userData.head) {
+        const rest = group.userData.headRestLocalY ?? (group.userData.headRestY ?? ACTOR_RIG_REF_M * 0.9);
+        group.userData.head.position.y = rest + Math.sin(time * 1.8 + phase) * 0.015;
+      }
+      if (group.userData.blob) {
+        const squash = 1 + Math.sin(time * 3 + phase) * (walking ? 0.12 : 0.06);
+        group.userData.blob.scale.set(1, squash, 1);
+      }
+      if (group.userData.core) {
+        group.userData.core.rotation.y = time * (group.userData.spin || 1.2);
+      }
+      if (group.userData.modelKind === 'heroGltf') {
+        this._updateHeroGltfAnim(group, walking, act, dt);
+      }
+
+      group.userData.cell = { x: a.x, y: a.y };
+      group.userData.actorRef = a;
+      group.userData.key = key;
+      const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
+      this._setActorHurtTint(group, hurt, a.color || '#dddddd');
+      const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
+      group.userData.hp.scale.x = Math.max(0.05, ratio);
+      group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
+      group.userData.ring.visible = (!!a.isPlayer || !!a.isAlly) && !(this.mode === 'first' && a.isPlayer);
+      group.userData.ring.material.color.set(a.isPlayer ? '#ffe28a' : '#5dff9a');
+      group.visible = !(this.mode === 'first' && a.isPlayer);
+      this._keepActorPose(a, group);
+    }
+    this._refreshBuildBadge?.(actors);
+    for (const [key, group] of this._actors) {
+      if (!alive.has(key)) {
+        this.board.remove(group);
+        this._actors.delete(key);
+      }
+    }
+  }
+
+  /** Выбор модели героя: загружает (с кэшированием) и пересоздаёт героя. */
+  setHeroModel(modelId) {
+    this._heroModelId = modelId;
+    const model = getHeroModel(modelId);
+    if (!model.path) {
+      this._heroGltf = null;
+      this._rebuildPlayerActors();
+      return;
+    }
+    loadHeroGltf(modelId).then((t) => {
+      if (this._heroModelId !== modelId) return;
+      this._heroGltf = t;
+      this._rebuildPlayerActors();
+    });
+  }
+
+  /** Текущий id модели героя. */
+  getHeroModel() {
+    return this._heroModelId;
+  }
+
+  _rebuildPlayerActors() {
+    for (const [key, group] of this._actors) {
+      if (!group.userData.isPlayer) continue;
+      this.board.remove(group);
+      group.userData.mixer?.stopAllAction?.();
+      this._actors.delete(key);
+    }
+  }
+
+  _actorModelKind(a) {
+    const t = a.template || '';
+    if (t === 'slime') return 'slime';
+    if (t.includes('elemental')) return 'elemental';
+    if (a.isPlayer && getHeroModel(this._heroModelId).procedural) return 'capsule';
+    if (a.isPlayer && this._heroGltf) return 'heroGltf';
+    // Враги-гуманоиды со skinned-моделью уровня героя (visual в enemyModels.js):
+    // тот же пайплайн, что у героя; пока шаблон не загружен — процедурный fallback.
+    if (!a.isPlayer) {
+      const vis = getEnemySpec(t)?.visual;
+      if (vis && this._enemyGltfs[vis.modelId]) return 'heroGltf';
+    }
+    return 'humanoid';
+  }
+
+  /**
+   * Детальные аксессуары врагов (оружие, одежда, глаза — спеки из
+   * enemyModels.js). Вызывается один раз при создании группы, поэтому
+   * работает и в чистом JS-режиме, и под Blazor: bridge.js проверяет тот же
+   * флаг _decorated и пропускает уже декорированные группы. Новые меши
+   * помечаются _accessory — ragdoll не включает их в физический bbox.
+   */
+  _decorateEnemy(a, group) {
+    if (group.userData.isPlayer || group.userData._decorated) return;
+    const kind = group.userData.modelKind;
+    if (kind === 'heroGltf') {
+      // Skinned-враг: аксессуар из спека (лук лучника) в ноду-слот/руку.
+      decorateHeroGltfEnemy(group, a.template);
+      group.userData._decorated = true;
+      return;
+    }
+    if (kind !== 'humanoid' && kind !== 'slime') return;
+    const before = new Set();
+    group.traverse((o) => before.add(o));
+    if (kind === 'humanoid') decorateHumanoid(group, a.template);
+    else if (group.userData.blob) decorateSlime(group, group.userData.blob);
+    group.traverse((o) => {
+      if (!before.has(o) && o.isMesh) o.userData._accessory = true;
+    });
+    group.userData._decorated = true;
+  }
+
+  _makeActor(a) {
+    const kind = this._actorModelKind(a);
+    if (kind === 'heroGltf') return this._makeHeroGltfActor(a);
+    if (kind === 'capsule') return this._makeCapsuleActor(a);
+    if (kind === 'slime') return this._makeSlimeActor(a);
+    if (kind === 'elemental') return this._makeElementalActor(a);
+    return this._makeHumanoidActor(a);
+  }
+
+  _makeCapsuleActor(a) {
+    const group = new THREE.Group();
+    const H = actorHeightM(a);
+    const col = hexColor(a.color || '#d8d8e8');
+    const radius = H * 0.16;
+    const bodyH = H * 0.62;
+    const cyl = Math.max(0.05, bodyH - radius * 2);
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(radius, cyl, 6, 12),
+      new THREE.MeshLambertMaterial({ color: col, emissive: 0x000000 }),
+    );
+    body.position.y = (cyl + radius * 2) / 2;
+    group.add(body);
+    const headR = H * 0.13;
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(headR, 14, 12),
+      new THREE.MeshLambertMaterial({ color: col }),
+    );
+    head.position.y = body.position.y + cyl / 2 + radius + headR * 0.72;
+    group.add(head);
+    group.userData.modelKind = 'capsule';
+    group.userData.blob = body;
+    group.userData.blobRestY = body.position.y;
+    group.userData.head = head;
+    group.userData.headRestLocalY = head.position.y;
+    return this._attachActorBasics(group, a, body, head.position.y, head.position.y + headR + H * 0.06);
+  }
+
+  _makeHeroGltfActor(a) {
+    const group = new THREE.Group();
+    // Игрок — выбранная модель героя; враг со спеком visual — его skinned-модель.
+    const vis = a.isPlayer ? null : (getEnemySpec(a.template)?.visual || null);
+    const tpl = a.isPlayer ? this._heroGltf : this._enemyGltfs[vis?.modelId];
+    if (!tpl) return this._makeHumanoidActor(a); // шаблон ещё не готов — процедурный fallback
+    const cfg = tpl.config;
+    const model = cloneHeroScene(tpl);
+    model.traverse((o) => {
+      if (o.isCamera || o.isLight) o.visible = false;
+      // Скрыть запечённые ноды из спека (лишние щиты/мечи у врага).
+      if (vis?.hide?.includes(o.name)) o.visible = false;
+    });
+    const height = actorHeightM(a);
+    model.scale.setScalar((height / cfg.heightM) * cfg.scale * (vis?.scaleMul ?? 1));
+    model.rotation.y = cfg.yaw;
+    group.add(model);
+    // Тинт врага: клонируем материалы (шаблон общий!) и умножаем цвет текстуры.
+    if (vis?.tint) {
+      const tint = new THREE.Color(vis.tint);
+      const tintOne = (m) => { const c = m.clone(); if (c.color) c.color.multiply(tint); return c; };
+      model.traverse((o) => {
+        if (o.isMesh && o.material) {
+          o.material = Array.isArray(o.material)
+            ? o.material.map(tintOne)
+            : tintOne(o.material);
+        }
+      });
+    }
+    model.updateMatrixWorld(true);
+    const footBox = new THREE.Box3().setFromObject(model);
+    model.position.y = -footBox.min.y;
+
+    // Рука/слот под аксессуары (лук лучника из enemyAccessories).
+    let handR = null, weaponSlot = null;
+    model.traverse((o) => {
+      const n = (o.name || '').replace(/^mixamorig:/, '').toLowerCase();
+      if (!handR && ['hand.r', 'hand_r', 'palm.r', 'palm_r', 'righthand'].includes(n)) handR = o;
+      if (vis?.weaponSlot && (o.name || '') === vis.weaponSlot) weaponSlot = o;
+    });
+
+    const mixer = new THREE.AnimationMixer(model);
+    const anims = tpl.animations;
+    const clips = {
+      idle: findAnimation(anims, HERO_ANIM_NAMES.idle),
+      walk: findAnimation(anims, HERO_ANIM_NAMES.walk),
+      attack: findAnimation(anims, HERO_ANIM_NAMES.attack),
+    };
+    const actions = {};
+    for (const [key, clip] of Object.entries(clips)) {
+      if (!clip) continue;
+      const action = mixer.clipAction(clip);
+      if (key === 'attack') {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      } else {
+        action.setLoop(THREE.LoopRepeat, Infinity);
+      }
+      actions[key] = action;
+    }
+    if (actions.idle) actions.idle.play();
+    if (a.isPlayer && typeof console !== 'undefined' && console.debug) {
+      console.debug('Hero clips:', Object.fromEntries(
+        Object.entries(actions).map(([k, a]) => [k, a.getClip().name]),
+      ));
+    }
+
+    const box = new THREE.Box3().setFromObject(model);
+    const barY = box.max.y + height * 0.04;
+
+    const hp = new THREE.Mesh(
+      new THREE.BoxGeometry(ACTOR_RIG_REF_M * 0.26, ACTOR_RIG_REF_M * 0.035, ACTOR_RIG_REF_M * 0.045),
+      new THREE.MeshLambertMaterial({ color: 0x5fd35f }),
+    );
+    hp.position.y = barY;
+    group.add(hp);
+    const ring = new THREE.Mesh(
+      this._geos.ring,
+      new THREE.MeshLambertMaterial({ color: 0xffe28a }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.03;
+    group.add(ring);
+
+    group.userData.modelKind = 'heroGltf';
+    group.userData.isPlayer = !!a.isPlayer;
+    group.userData.model = model;
+    group.userData.mixer = mixer;
+    group.userData.animActions = actions;
+    group.userData.animState = actions.idle ? 'idle' : null;
+    group.userData.walkSpeed = cfg.walkSpeed;
+    group.userData.body = model;
+    group.userData.hp = hp;
+    group.userData.ring = ring;
+    group.userData.cell = { x: a.x, y: a.y };
+    group.userData.key = a.id ?? `${a.x},${a.y},${a.name}`;
+    group.userData.meshes = [];
+    model.traverse((o) => { if (o.isMesh) group.userData.meshes.push(o); });
+    group.userData.handR = handR;
+    group.userData.weaponSlot = weaponSlot;
+    group.userData.visualModelId = vis?.modelId ?? null;
+    return group;
+  }
+
+  _updateHeroGltfAnim(group, walking, act, dt) {
+    const { mixer, animActions } = group.userData;
+    if (!mixer || !animActions) return;
+    const delta = Math.max(0, dt || 0.016);
+    mixer.update(delta);
+    const now = Date.now();
+    const attackUntil = group.userData.attackUntil || 0;
+    const playingAttack = attackUntil > 0 && now < attackUntil;
+
+    const walkSpeed = group.userData.walkSpeed || 1.55;
+    let next = walking ? 'walk' : 'idle';
+    const wantAttack = !walking && act > 0.25 && animActions.attack;
+    if (wantAttack) next = 'attack';
+
+    if (playingAttack && next === 'attack') return;
+
+    if (next === 'attack') {
+      const { animState } = group.userData;
+      if (animState !== 'attack' || now >= attackUntil) {
+        const to = animActions.attack;
+        const from = animState ? animActions[animState] : null;
+        if (from && from !== to) from.fadeOut(0.08);
+        const speed = 1.35;
+        to.reset().setEffectiveTimeScale(speed).fadeIn(0.08).play();
+        group.userData.animState = 'attack';
+        group.userData.attackUntil = now + (to.getClip().duration / speed) * 1000;
+      }
+      return;
+    }
+
+    if (attackUntil && now >= attackUntil) group.userData.attackUntil = 0;
+    if (!animActions[next]) return;
+    const { animState } = group.userData;
+    if (animState === 'walk' && animActions.walk) {
+      animActions.walk.setEffectiveTimeScale(walkSpeed);
+    }
+    if (next === animState) return;
+    const to = animActions[next];
+    const from = animState ? animActions[animState] : null;
+    const speed = next === 'walk' ? walkSpeed : 1;
+    to.reset().setEffectiveTimeScale(speed).fadeIn(0.1).play();
+    if (from && from !== to) from.fadeOut(0.1);
+    group.userData.animState = next;
+  }
+
+  _setActorHurtTint(group, hurt, baseHex) {
+    if (group.userData.modelKind === 'heroGltf') {
+      for (const m of group.userData.meshes || []) {
+        if (!m.material) continue;
+        if (hurt) {
+          m.material.emissive?.set('#ff3300');
+          if (m.material.emissiveIntensity != null) m.material.emissiveIntensity = 0.45;
+        } else {
+          m.material.emissive?.set('#000000');
+          if (m.material.emissiveIntensity != null) m.material.emissiveIntensity = 0;
+        }
+      }
+      return;
+    }
+    group.userData.body?.material?.color?.set(hurt ? '#ff6b6b' : (baseHex || '#dddddd'));
+    group.userData.body?.material?.emissive?.set(hurt ? '#ff3300' : '#000000');
+  }
+
+  _attachActorBasics(group, a, body, headY, barY) {
+    const hp = new THREE.Mesh(
+      new THREE.BoxGeometry(ACTOR_RIG_REF_M * 0.26, ACTOR_RIG_REF_M * 0.035, ACTOR_RIG_REF_M * 0.045),
+      new THREE.MeshLambertMaterial({ color: 0x5fd35f }),
+    );
+    hp.position.y = barY;
+    group.add(hp);
+    const ring = new THREE.Mesh(
+      this._geos.ring,
+      new THREE.MeshLambertMaterial({ color: a.isPlayer ? 0xffe28a : 0x5dff9a }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.03;
+    ring.visible = !!a.isPlayer || !!a.isAlly;
+    group.add(ring);
+    group.userData.body = body;
+    group.userData.hp = hp;
+    group.userData.ring = ring;
+    group.userData.cell = { x: a.x, y: a.y };
+    group.userData.key = a.id ?? `${a.x},${a.y},${a.name}`;
+    group.userData.isPlayer = !!a.isPlayer;
+    if (headY != null) group.userData.headRestY = headY;
+    return group;
+  }
+
+  _jointBall(r, color) {
+    return new THREE.Mesh(
+      new THREE.SphereGeometry(r, 8, 6),
+      new THREE.MeshLambertMaterial({ color }),
+    );
+  }
+
+  _makeHumanoidActor(a) {
+    const group = new THREE.Group();
+    const isGoblin = a.template === 'goblin';
+    const H = actorHeightM(a);
+    const ref = ACTOR_RIG_REF_M;
+    group.scale.setScalar(H / ref);
+
+    // У гоблинов ноги заметно короче при том же росте.
+    const legLen = ref * (isGoblin ? 0.34 : 0.48);
+    const legSpread = ref * (isGoblin ? 0.1 : 0.09);
+    const bodyRadius = ref * (isGoblin ? 0.085 : 0.08);
+    const bodyCyl = ref * (isGoblin ? 0.2 : 0.22);
+    const torsoH = bodyRadius * 2 + bodyCyl;
+    const jointR = ref * 0.058;
+    const hipY = legLen + jointR;
+    const shoulderY = hipY + torsoH - bodyRadius * 0.55;
+    const armLen = ref * 0.26;
+    // Плечи у поверхности капсулы, не в воздухе по бокам.
+    const armSpread = bodyRadius * 1.08;
+    const armHangAngle = 0.22; // низ руки наружу от торса (знак rotation.z разный слева/справа)
+    const headY = hipY + torsoH + bodyRadius * 0.65;
+    const headR = ref * (isGoblin ? 0.09 : 0.075);
+    const barY = headY + headR + ref * 0.05;
+    const col = hexColor(a.color || '#dddddd');
+    const jointCol = isGoblin ? col : new THREE.Color(col).multiplyScalar(0.82);
+
+    const legGeo = new THREE.CylinderGeometry(ref * 0.045, ref * 0.05, legLen, 6);
+    const legMat = new THREE.MeshLambertMaterial({ color: isGoblin ? 0x3d5038 : 0x2a2a3a });
+
+    const hipL = new THREE.Group();
+    hipL.position.set(-legSpread, hipY, ref * 0.02);
+    hipL.add(this._jointBall(jointR, jointCol));
+    const legL = new THREE.Mesh(legGeo, legMat);
+    legL.position.y = -jointR - legLen / 2;
+    hipL.add(legL);
+
+    const hipR = new THREE.Group();
+    hipR.position.set(legSpread, hipY, ref * 0.02);
+    hipR.add(this._jointBall(jointR, jointCol));
+    const legR = new THREE.Mesh(legGeo, legMat);
+    legR.position.y = -jointR - legLen / 2;
+    hipR.add(legR);
+    group.add(hipL, hipR);
+
+    const pelvis = new THREE.Mesh(
+      new THREE.BoxGeometry(legSpread * 2.35, ref * 0.09, ref * 0.13),
+      new THREE.MeshLambertMaterial({ color: isGoblin ? col : 0x3a3a48 }),
+    );
+    const pelvisRestY = hipY - ref * 0.02;
+    pelvis.position.set(0, pelvisRestY, ref * 0.02);
+    group.add(pelvis);
+
+    const torso = new THREE.Group();
+    torso.position.y = hipY;
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(bodyRadius, bodyCyl, 4, 8),
+      new THREE.MeshLambertMaterial({ color: col, emissive: 0x000000 }),
+    );
+    body.position.y = torsoH / 2;
+    torso.add(body);
+
+    const armGeo = new THREE.CylinderGeometry(ref * 0.026, ref * 0.029, armLen, 6);
+    const armMat = new THREE.MeshLambertMaterial({ color: col });
+    const shoulderLocalY = shoulderY - hipY;
+    const shL = new THREE.Group();
+    shL.position.set(-armSpread, shoulderLocalY, ref * 0.02);
+    shL.rotation.z = -armHangAngle;
+    shL.add(this._jointBall(jointR * 1.08, jointCol));
+    const armL = new THREE.Mesh(armGeo, armMat);
+    armL.position.set(-ref * 0.015, -jointR - armLen / 2, 0);
+    shL.add(armL);
+    const shR = new THREE.Group();
+    shR.position.set(armSpread, shoulderLocalY, ref * 0.02);
+    shR.rotation.z = armHangAngle;
+    shR.add(this._jointBall(jointR * 1.08, jointCol));
+    const armR = new THREE.Mesh(armGeo, armMat);
+    armR.position.set(ref * 0.015, -jointR - armLen / 2, 0);
+    shR.add(armR);
+    torso.add(shL, shR);
+
+    const headLocalY = shoulderY - hipY + bodyRadius * 0.85;
+    const headGroup = new THREE.Group();
+    headGroup.position.y = headLocalY;
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(headR, 12, 10),
+      new THREE.MeshLambertMaterial({ color: col }),
+    );
+    headGroup.add(head);
+    if (isGoblin) {
+      const earMat = new THREE.MeshLambertMaterial({ color: col });
+      for (const side of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(headR * 0.38, headR * 0.95, 4), earMat);
+        ear.position.set(side * headR * 1.02, headR * 0.15, 0);
+        ear.rotation.z = side * 0.65;
+        ear.rotation.x = -0.25;
+        headGroup.add(ear);
+      }
+    }
+    torso.add(headGroup);
+    group.add(torso);
+
+    this._attachActorBasics(group, a, body, headY, barY);
+    group.userData.head = headGroup;
+    group.userData.headRestLocalY = headLocalY;
+    group.userData.legs = [hipL, hipR];
+    group.userData.arms = [shL, shR];
+    group.userData.torso = torso;
+    group.userData.hipY = hipY;
+    group.userData.pelvis = pelvis;
+    group.userData.pelvisRestY = pelvisRestY;
+    group.userData.modelKind = 'humanoid';
+    return group;
+  }
+
+  _makeSlimeActor(a) {
+    const group = new THREE.Group();
+    const H = actorHeightM(a);
+    const r = H * 0.45;
+    const col = hexColor(a.color || '#6abf8a');
+    const blob = new THREE.Mesh(
+      new THREE.SphereGeometry(r, 14, 12),
+      new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.08 }),
+    );
+    const blobRestY = r * 0.82;
+    blob.position.y = blobRestY;
+    blob.scale.set(1.15, 0.75, 1.15);
+    group.add(blob);
+    const barY = H * 0.95;
+    this._attachActorBasics(group, a, blob, null, barY);
+    group.userData.blob = blob;
+    group.userData.blobRestY = blobRestY;
+    group.userData.modelKind = 'slime';
+    return group;
+  }
+
+  _makeElementalActor(a) {
+    const group = new THREE.Group();
+    const H = actorHeightM(a);
+    const ref = ACTOR_RIG_REF_M;
+    group.scale.setScalar(H / ref);
+    const t = a.template || 'fire_elemental';
+    const col = hexColor(a.color || '#ff6a2b');
+    const core = new THREE.Group();
+    const coreRestY = ref * 0.42;
+    core.position.y = coreRestY;
+
+    if (t.includes('fire')) {
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(ref * 0.12, 10, 8),
+        new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.65 }),
+      );
+      core.add(orb);
+      for (let i = 0; i < 4; i++) {
+        const flame = new THREE.Mesh(
+          new THREE.ConeGeometry(ref * 0.09, ref * 0.38, 5),
+          new THREE.MeshLambertMaterial({ color: col, emissive: '#ffb347', emissiveIntensity: 0.4 }),
+        );
+        const ang = (i / 4) * Math.PI * 2;
+        flame.position.set(Math.cos(ang) * ref * 0.16, ref * 0.22, Math.sin(ang) * ref * 0.16);
+        core.add(flame);
+      }
+      group.userData.spin = 1.6;
+    } else if (t.includes('water')) {
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(ref * 0.2, 12, 10),
+        new THREE.MeshLambertMaterial({ color: col, emissive: '#8fd0ff', emissiveIntensity: 0.25, transparent: true, opacity: 0.88 }),
+      );
+      core.add(orb);
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(ref * 0.26, ref * 0.04, 6, 16),
+        new THREE.MeshLambertMaterial({ color: '#8fd0ff' }),
+      );
+      ring.rotation.x = Math.PI / 2;
+      core.add(ring);
+      group.userData.spin = 0.7;
+    } else {
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(ref * 0.16, 10, 8),
+        new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.35, transparent: true, opacity: 0.75 }),
+      );
+      core.add(orb);
+      for (let i = 0; i < 3; i++) {
+        const puff = new THREE.Mesh(
+          new THREE.SphereGeometry(ref * 0.1, 8, 6),
+          new THREE.MeshLambertMaterial({ color: col, transparent: true, opacity: 0.5 }),
+        );
+        puff.position.set((i - 1) * ref * 0.18, ref * 0.2, 0);
+        core.add(puff);
+      }
+      group.userData.spin = 1.1;
+    }
+    group.add(core);
+    const barY = ref * 0.98;
+    this._attachActorBasics(group, a, core.children[0], null, barY);
+    group.userData.core = core;
+    group.userData.coreRestY = coreRestY;
+    group.userData.modelKind = 'elemental';
+    return group;
+  }
+
+  _syncFx(state, time) {
+    this._clearFx();
+    for (const e of state.effects || []) {
+      if (e.kind === 'burst' || e.kind === 'boom') {
+        const mesh = new THREE.Mesh(
+          this._geos.sphere,
+          new THREE.MeshLambertMaterial({
+            color: hexColor(e.color || '#ffb347'),
+            transparent: true,
+            opacity: Math.max(0, e.life) * 0.55,
+          }),
+        );
+        const p = this.cellPos(e.x, e.y, 0.4);
+        mesh.position.copy(p);
+        const s = (e.radius || 1) * (1.4 - e.life);
+        mesh.scale.setScalar(Math.max(0.2, s));
+        this.fx.add(mesh);
+      } else if (e.kind === 'beam') {
+        const a = this.cellPos(e.x, e.y, 0.5);
+        const b = this.cellPos(e.tx, e.ty, 0.5);
+        const dir = b.clone().sub(a);
+        const len = dir.length();
+        const mesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.05, 0.05, Math.max(0.1, len), 5),
+          new THREE.MeshLambertMaterial({ color: hexColor(e.color || '#fff'), emissive: hexColor(e.color || '#fff'), emissiveIntensity: 0.3 }),
+        );
+        mesh.position.copy(a).addScaledVector(dir, 0.5);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        mesh.userData.disposeGeo = true;
+        this.fx.add(mesh);
+      } else if (e.kind === 'shot') {
+        // Нож: тонкий прямоугольный лезвие + рукоять. Лёгкий эмиссив.
+        const group = new THREE.Group();
+        const bladeLen = 0.45, bladeW = 0.06, bladeT = 0.015;
+        const handleLen = 0.18, handleR = 0.035;
+
+        const blade = new THREE.Mesh(
+          new THREE.BoxGeometry(bladeW, bladeT, bladeLen),
+          new THREE.MeshLambertMaterial({
+            color: hexColor(e.color || '#e8e8e8'),
+            emissive: hexColor(e.color || '#fff'),
+            emissiveIntensity: 0.3,
+          }),
+        );
+        blade.position.set(0, 0, -bladeLen / 2);
+        group.add(blade);
+
+        const handle = new THREE.Mesh(
+          new THREE.CylinderGeometry(handleR, handleR, handleLen, 6),
+          new THREE.MeshLambertMaterial({ color: '#3a2a1a' }),
+        );
+        handle.position.set(0, 0, handleLen / 2);
+        group.add(handle);
+
+        group.position.copy(this.cellPos(e.x, e.y, e.z ?? 0.55));
+        // Ориентируем к цели: Z лезвия по направлению полёта, если задан e.tx/e.ty.
+        if (e.tx !== undefined && e.ty !== undefined) {
+          const from = this.cellPos(e.x, e.y, e.z ?? 0.55);
+          const to = this.cellPos(e.tx, e.ty, e.z ?? 0.55);
+          const dir = to.clone().sub(from).normalize();
+          group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
+        }
+        this.fx.add(group);
+      } else if (e.kind === 'death') {
+        for (let i = 0; i < 5; i++) {
+          const bit = new THREE.Mesh(
+            this._geos.head,
+            new THREE.MeshLambertMaterial({ color: hexColor(e.color || '#fff') }),
+          );
+          const ang = (i / 5) * Math.PI * 2 + time;
+          const p = this.cellPos(e.x, e.y, 0.4);
+          bit.position.set(p.x + Math.cos(ang) * (1 - e.life), p.y, p.z + Math.sin(ang) * (1 - e.life));
+          bit.scale.setScalar(0.35 * e.life);
+          this.fx.add(bit);
+        }
+      }
+    }
+    for (const c of state.comboFlash || []) {
+      const ring = new THREE.Mesh(
+        this._geos.ring,
+        new THREE.MeshLambertMaterial({ color: hexColor(c.color || '#fff') }),
+      );
+      ring.rotation.x = Math.PI / 2;
+      const p = this.cellPos(c.x, c.y, 0.2);
+      ring.position.copy(p);
+      ring.scale.setScalar(1.2 + (1 - c.life) * 1.5);
+      this.fx.add(ring);
+    }
+    this._syncFloats(state.floats || []);
+  }
+
+  _clearFx() {
+    while (this.fx.children.length) {
+      const child = this.fx.children.pop();
+      if (child.userData.disposeGeo) child.geometry?.dispose?.();
+      child.material?.dispose?.();
+    }
+  }
+
+  _syncFloats(floats) {
+    if (typeof document === 'undefined') return;
+    const keep = new Set();
+    floats.forEach((f, i) => {
+      const id = f.id ?? i;
+      keep.add(id);
+      let sprite = this._floats.get(id);
+      if (!sprite || sprite.userData.text !== f.text) {
+        sprite = this._textSprite(f.text, ELEMENTS[f.el]?.color || '#ffffff');
+        sprite.userData.text = f.text;
+        this.scene.add(sprite);
+        this._floats.set(id, sprite);
+      }
+      const p = this.cellPos(f.x, f.y, 0.9 + (f.rise || 0));
+      sprite.position.copy(p);
+      sprite.material.opacity = Math.max(0, Math.min(1, f.life * 1.4));
+    });
+    for (const [i, sprite] of this._floats) {
+      if (!keep.has(i)) {
+        this.scene.remove(sprite);
+        sprite.material.map?.dispose();
+        sprite.material.dispose();
+        this._floats.delete(i);
+      }
+    }
+  }
+
+  _disposeFloats() {
+    for (const sprite of this._floats.values()) {
+      this.scene.remove(sprite);
+      sprite.material.map?.dispose();
+      sprite.material.dispose();
+    }
+    this._floats.clear();
+  }
+
+  _textSprite(text, color) {
+    // Шире холст, чтобы длинные строки типа "Земля · Огонь" не обрезались.
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 84;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 256, 84);
+    ctx.font = 'bold 36px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+    ctx.strokeText(text, 128, 42);
+    ctx.fillStyle = color;
+    ctx.fillText(text, 128, 42);
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    const sprite = new THREE.Sprite(mat);
+    // Масштаб пополам по ширине, чтобы на экране оставался прежний размер, но текст влез.
+    sprite.scale.set(0.9, 0.45, 1);
+    return sprite;
+  }
+
+  _syncLabel(text, hover, placement, hoverRingY, actors) {
+    if (!text || !hover || typeof document === 'undefined') {
+      if (this._label) this._label.visible = false;
+      return;
+    }
+    if (!this._label || this._label.userData.text !== text) {
+      if (this._label) {
+        this.scene.remove(this._label);
+        this._label.material.map?.dispose();
+        this._label.material.dispose();
+      }
+      this._label = this._textSprite(text, '#ffffff');
+      this._label.userData.text = text;
+      this._label.scale.set(1.6, 0.5, 1);
+      this._label.renderOrder = 10;
+      this.scene.add(this._label);
+    }
+    const anchor = this._labelAnchorPos(hover, actors);
+    if (anchor) {
+      this._label.position.copy(anchor);
+    } else if (this.labelAtTileCenter) {
+      const top = tileHeight(this.world.get(hover.x, hover.y));
+      this._label.position.copy(this.cellPos(hover.x, hover.y, top + 0.55));
+    } else {
+      const lx = placement?.hx ?? hover.fx ?? hover.x;
+      const ly = placement?.hy ?? hover.fy ?? hover.y;
+      const y = (hoverRingY ?? walkRibbonHeight(this.world.get(hover.x, hover.y)) + 0.1) + 0.35;
+      this._label.position.copy(this.cellPos(lx, ly, y));
+    }
+    this._label.visible = true;
+    this._label.material.opacity = 1;
+  }
+
+  /** Подпись над объектом/врагом при прямом попадании луча, не над кольцом курсора. */
+  _labelAnchorPos(hover, actors) {
+    if (!hover?.pickDirect || hover.kind === 'ground') return null;
+    if (hover.kind === 'actor') {
+      const list = actors || [];
+      const onCell = list.filter((a) => !a.isDead && a.x === hover.x && a.y === hover.y);
+      const a = onCell.find((x) => !x.isPlayer) || onCell[0];
+      if (!a) return this.cellPos(hover.x, hover.y, 1.1);
+      const rp = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
+      return this.cellPos(rp.x, rp.y, actorHeightM(a) + (rp.z || 0) + 0.38);
+    }
+    const cell = this.world.get(hover.x, hover.y);
+    const tile = this._tileAtCell(hover.x, hover.y);
+    if (hover.kind === 'prop' || (tile?.jumpable && hover.pickDirect)) {
+      const y = (tile ? platformSurfaceM(tile) : FLOOR_TOP_M) + 0.42;
+      return this.cellPos(hover.x, hover.y, y);
+    }
+    if (hover.kind === 'wall' || hover.kind === 'slab') {
+      const top = tileHeight(cell);
+      return this.cellPos(hover.x, hover.y, top + 0.55);
+    }
+    return null;
+  }
+
+  renderFrame() {
+    if (this.renderer) this.renderer.render(this.scene, this.camera);
+  }
+}

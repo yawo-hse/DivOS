@@ -1,0 +1,897 @@
+// =============================================================
+// DivOS.Web — мост Blazor WASM → существующие JS-модули.
+// C#-ядро (DivOS.Core) ведёт бой и пушит состояние; здесь строятся
+// «тени» мира и актёров, которые рисуют js/ui.js + js/view3d.js без
+// изменений. Звук — js/sound.js. Игровых правил в этом файле нет:
+// только доставка данных и JS-анимации (шаг, снаряд).
+// Модули грузятся по ../js/… — на GitHub Pages это исходный корень
+// сайта (без копирования), локально — копия в wwwroot/js.
+// =============================================================
+
+import { UI } from '../js/ui.js?v=dev-fast-2';
+import { MICRO, microToBoard } from '../js/microgrid.js';
+import { SoundEngine } from '../js/sound.js';
+import { HERO_MODELS } from '../js/heroModel.js';
+import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
+import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
+import { landingPadsFromJumpCells } from '../js/zoneShapes.js?v=dev-fast-2';
+
+let ui = null;
+let audio = null;
+let dotnet = null;
+let shadowWorld = null;
+let heroShadow = null;
+const shadows = new Map();
+
+// Контур зоны (полилинии) кешируется по версии мира: один и тот же экземпляр
+// массива отдаётся в view3d каждый пуш, пока зона не сменилась — ключ
+// пересборки ленты стабилен, геометрия не перестраивается впустую.
+let _zoneLoopsCache = { key: '', loops: null };
+
+const mirror = {
+  spells: {},
+  elements: {},
+  tiles: {},
+  className: '',
+  log: [],
+  canMove: false,
+  selectedSpell: null,
+  shapePreview: {},
+  turn: 0,
+};
+
+// ---- Тени мира и актёров ----------------------------------
+
+class ShadowActor {
+  constructor(dto) {
+    this.id = dto.id;
+    this.anim = { bob: Math.random() * Math.PI * 2, act: 0, hurt: 0, slam: 0 };
+    this._movePath = null;
+    this._moveStart = 0;
+    this._moveMs = 300;
+    this._moveStamp = -1;
+    this.apply(dto);
+  }
+
+  apply(dto) {
+    this.name = dto.name;
+    this.x = dto.x;
+    this.y = dto.y;
+    // Непрерывная микро-позиция (уровень 2.1): отдых в точке посадки,
+    // а не в центре якорной клетки. Нет в DTO — центр клетки (ИИ/спавны).
+    this.mx = Number.isFinite(dto.mx) ? dto.mx : this.x * MICRO + 1;
+    this.my = Number.isFinite(dto.my) ? dto.my : this.y * MICRO + 1;
+    this.z = dto.z || 0;
+    this.facing = dto.facing || 0;
+    this.isPlayer = !!dto.isPlayer;
+    this.isAlly = !!dto.isAlly;
+    this.isSummon = !!dto.isSummon;
+    this.team = dto.team;
+    this.template = dto.template || '';
+    this.color = dto.color || '#8a8a8a';
+    this.hp = dto.hp;
+    this.maxHp = dto.maxHp;
+    this.mp = dto.mp;
+    this.maxMp = dto.maxMp;
+    this.level = dto.level;
+    this.xp = dto.xp;
+    this.str = dto.str;
+    this.dex = dto.dex;
+    this.int = dto.int;
+    this.armor = dto.armor;
+    this.ap = dto.ap;
+    this.movePerAp = dto.movePerAp;
+    this.godMode = !!dto.godMode;
+    this.heightM = dto.heightM;
+    this.spells = dto.spells || [];
+  }
+
+  // Порт Actor.renderPos из js/actors.js: интерполяция по пути.
+  // Точка стояния на поле (дробная) — центр круга зоны хода (2.2).
+  get standPoint() { return { x: microToBoard(this.mx), y: microToBoard(this.my) }; }
+
+  renderPos() {
+    const rest = { x: microToBoard(this.mx), y: microToBoard(this.my), z: this.z || 0 };
+    const path = this._movePath;
+    if (!path || path.length < 2) return rest;
+    const u = Math.min(1, (Date.now() - this._moveStart) / this._moveMs);
+    if (u >= 1) {
+      this._movePath = null;
+      return rest;
+    }
+    const n = path.length - 1;
+    // Easing на весь путь (разгон → круиз → торможение): послегментный
+    // smoothstep давал «остановку» в каждой клетке — движение читалось шагами.
+    const ue = u * u * (3 - 2 * u);
+    const t = ue * n;
+    const i = Math.min(n - 1, Math.floor(t));
+    const f = t - i;
+    const a = path[i];
+    const b = path[i + 1];
+    return {
+      x: a.x + (b.x - a.x) * f,
+      y: a.y + (b.y - a.y) * f,
+      z: (a.z || 0) + ((b.z || 0) - (a.z || 0)) * f,
+    };
+  }
+
+  xpToNext() { return 20 + this.level * 18; }
+}
+
+class ShadowWorld {
+  constructor(w, h) {
+    this.w = w;
+    this.h = h;
+    this.tiles = [];
+    for (let y = 0; y < h; y++) {
+      const row = [];
+      for (let x = 0; x < w; x++) row.push(null);
+      this.tiles.push(row);
+    }
+    this.actors = [];
+    this.weather = 'clear';
+    this.nextWeather = 'rain';
+    this.wind = { dx: 1, dy: 0, name: 'Восток', arrow: '→' };
+    this.lastEnvEvents = [];
+  }
+
+  get(x, y) {
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) return null;
+    return this.tiles[y][x];
+  }
+
+  isSolid(x, y) {
+    const t = this.get(x, y);
+    if (!t || t.destroyed) return true;
+    return !!t.tile?.solid;
+  }
+
+  canWalk(x, y) {
+    const t = this.get(x, y);
+    if (!t || t.destroyed) return false;
+    return !t.tile?.solid;
+  }
+
+  // Порт World.canEnter: ходьба и прыжок.
+  canEnter(x, y, mode = 'walk') {
+    if (mode === 'walk') return this.canWalk(x, y);
+    if (mode === 'jump') {
+      const t = this.get(x, y);
+      if (!t || t.destroyed || this.actorAt(x, y)) return false;
+      return !!t.tile?.jumpable;
+    }
+    return false;
+  }
+
+  actorAt(x, y) {
+    return this.actors.find((a) => a.x === x && a.y === y) || null;
+  }
+
+  actorsAt(x, y) {
+    return this.actors.filter((a) => a.x === x && a.y === y);
+  }
+
+  allActors() {
+    return this.actors.slice();
+  }
+
+  walkableNeighbors(x, y) {
+    const out = [];
+    const ortho = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const diag = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const open = (nx, ny) => this.canEnter(nx, ny, 'walk') && !this.actorAt(nx, ny);
+    for (const [dx, dy] of ortho) {
+      const nx = x + dx, ny = y + dy;
+      if (open(nx, ny)) out.push({ x: nx, y: ny });
+    }
+    for (const [dx, dy] of diag) {
+      const nx = x + dx, ny = y + dy;
+      if (!open(nx, ny)) continue;
+      if (!open(x + dx, y) || !open(x, y + dy)) continue;
+      out.push({ x: nx, y: ny });
+    }
+    return out;
+  }
+
+  // Порт World.reachable (BFS) — только для подсветки хода.
+  reachable(x, y, maxSteps) {
+    const out = [];
+    if (maxSteps <= 0) return out;
+    const seen = new Set([`${x},${y}`]);
+    const queue = [{ x, y, d: 0 }];
+    while (queue.length) {
+      const cur = queue.shift();
+      if (cur.d > 0) out.push(cur);
+      if (cur.d >= maxSteps) continue;
+      for (const n of this.walkableNeighbors(cur.x, cur.y)) {
+        const k = `${n.x},${n.y}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        queue.push({ x: n.x, y: n.y, d: cur.d + 1 });
+      }
+    }
+    return out;
+  }
+
+  // Зона хода в метрах пути (2.2): Дейкстра, вес ребра = евклид между
+  // центрами; враги/стены/занятые клетки обходятся (walkableNeighbors).
+  reachableMeters(sx, sy, maxMeters) {
+    const dist = new Map();
+    if (!this.get(sx, sy) || !(maxMeters > 0)) return { dist, cells: [] };
+    dist.set(`${sx},${sy}`, 0);
+    const queue = [{ x: sx, y: sy, d: 0 }];
+    while (queue.length) {
+      let bi = 0;
+      for (let i = 1; i < queue.length; i++) if (queue[i].d < queue[bi].d) bi = i;
+      const cur = queue.splice(bi, 1)[0];
+      if (cur.d > (dist.get(`${cur.x},${cur.y}`) ?? Infinity) + 1e-9) continue;
+      for (const n of this.walkableNeighbors(cur.x, cur.y)) {
+        if (this.actorAt(n.x, n.y)) continue;
+        const nd = cur.d + Math.hypot(n.x - cur.x, n.y - cur.y);
+        if (nd > maxMeters + 1e-9) continue;
+        const nk = `${n.x},${n.y}`;
+        if (nd < (dist.get(nk) ?? Infinity) - 1e-9) { dist.set(nk, nd); queue.push({ x: n.x, y: n.y, d: nd }); }
+      }
+    }
+    const cells = [];
+    for (const [k, d] of dist) { const [x, y] = k.split(',').map(Number); cells.push({ x, y, d }); }
+    return { dist, cells };
+  }
+
+  // Круг (открытая площадка) или контур; диски — общий источник правила
+  // (contains) и визуала (view3d). Прыжковые клетки — отдельными дисками.
+  moveZone(sx, sy, budget, sfx = sx, sfy = sy) {
+    const res = this.reachableMeters(sx, sy, budget);
+    let circle = true;
+    const rad = Math.ceil(budget + 1);
+    outer:
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        if (Math.hypot(dx, dy) > budget + 1e-9) continue;
+        if (dx === 0 && dy === 0) continue;
+        const x = sx + dx, y = sy + dy;
+        const t = this.get(x, y);
+        if (!t || !this.canEnter(x, y, 'walk') || this.actorAt(x, y) || !res.dist.has(`${x},${y}`)) { circle = false; break outer; }
+      }
+    }
+    const jumpCells = [];
+    for (let y = 0; y < this.h; y++) {
+      for (let x = 0; x < this.w; x++) {
+        const d = Math.max(Math.abs(x - sx), Math.abs(y - sy));
+        if (d < 1 || d > 2) continue;
+        if (!this.canEnter(x, y, 'jump')) continue;
+        jumpCells.push({ x, y });
+      }
+    }
+    const PAD = 0.85;
+    const disks = [];
+    // БАЗИС ПРАВИЛА: клетка точки = floor(bx) — борд [x, x+1); hover виден
+    // ровно над такими квадратами → диски в (x+0.5, y+0.5).
+    for (const c of res.cells) disks.push({ x: c.x + 0.5, y: c.y + 0.5, r: budget - c.d + PAD });
+    for (const j of jumpCells) disks.push({ x: j.x + 0.5, y: j.y + 0.5, r: PAD });
+    const contains = circle
+      ? (px, py) => Math.hypot(px - sfx, py - sfy) <= budget + 0.72 + 1e-6
+      : (px, py) => {
+          let m = -Infinity;
+          for (const d of disks) { const v = d.r - Math.hypot(px - d.x, py - d.y); if (v > m) m = v; }
+          return m > 0;
+        };
+    if (circle) return { type: 'circle', cx: sfx, cy: sfy, r: budget + 0.72, budget, res, disks, jumpCells, contains };
+    return { type: 'cells', cx: sfx, cy: sfy, r: 0, budget, res, disks, jumpCells, contains };
+  }
+
+}
+
+// ---- Callbacks для ui.js -----------------------------------
+
+const cb = {
+  getPlayer: () => heroShadow,
+  canMove: () => mirror.canMove,
+  onClick: (x, y, fx, fy) => dotnet?.invokeMethodAsync('OnClick', x, y,
+    Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y),
+  onSpell: (id) => dotnet?.invokeMethodAsync('OnSpell', id),
+  getLog: () => mirror.log,
+  getClassName: () => mirror.className || '',
+  getSpell: (id) => mirror.spells[id],
+  getSelectedSpell: () => mirror.selectedSpell,
+  elementColor: (el) => (mirror.elements[el] || {}).glow || '#fff',
+  previewTiles: (x, y) => mirror.shapePreview[`${x},${y}`] || [],
+};
+
+const WIND_ARROWS = { '1,0': '→', '0,1': '↓', '-1,0': '←', '0,-1': '↑' };
+const WIND_NAMES = { '1,0': 'Восток', '0,1': 'Юг', '-1,0': 'Запад', '0,-1': 'Север' };
+
+function windKey(w) { return `${w[0]},${w[1]}`; }
+
+// ---- Инициализация -----------------------------------------
+
+export function init(containerId, dotnetRef) {
+  dotnet = dotnetRef;
+  const host = document.getElementById(containerId);
+  if (!host) throw new Error(`Нет контейнера #${containerId}`);
+  host.innerHTML = `
+    <div class="dgame">
+      <div class="dgame-top">
+        <span id="weatherBadge" class="dweather" title=""></span>
+        <div class="dgame-btns">
+          <button id="btnGod" class="dbtn sm" title="Бог-режим (G)">Бог</button>
+          <button id="btnDebug" class="dbtn sm" title="Отладка ragdoll (F8)">Отладка</button>
+          <button id="btnModel" class="dbtn sm" title="Модель героя (M)">🗡</button>
+          <button id="btnFull" class="dbtn sm" title="Полный экран (F)">⛶</button>
+          <button id="btnSettings" class="dbtn sm" title="Настройки">⚙</button>
+          <button id="btnHelp" class="dbtn sm" title="Как играть">?</button>
+          <button id="btnRestart" class="dbtn sm" title="Заново">↻</button>
+        </div>
+        <span class="dhint">Правая кнопка — облёт · Shift+правая/WASD — сдвиг · колесо — зум · Q/E — поворот · V — вид · 1–9 — заклинания · Пробел — отдых</span>
+        <div id="toast" class="toast"></div>
+      </div>
+      <div class="dgame-main">
+        <canvas id="game"></canvas>
+        <aside class="dside">
+          <div id="hero" class="dhero"></div>
+          <div id="spells" class="dspells"></div>
+          <div class="dbuttons">
+            <button id="btnRest" class="dbtn">Отдых</button>
+            <button id="btnPotion" class="dbtn">Зелье</button>
+          </div>
+          <div class="dlog-wrap">
+            <div id="log" class="dlog"></div>
+          </div>
+        </aside>
+      </div>
+      <div class="ddm">
+        <div class="ddm-head">
+          <span id="dmStatus" class="dm-status">Мастер: ожидание</span>
+          <a class="dback" href="../">JS-версия</a>
+        </div>
+        <div id="dmChat" class="ddm-chat"></div>
+        <div class="ddm-input">
+          <input id="dmInput" placeholder="Спросить мастера…" />
+          <button id="btnAsk" class="dbtn">→</button>
+        </div>
+      </div>
+    </div>`;
+
+  const canvas = host.querySelector('#game');
+  const els = {
+    toast: host.querySelector('#toast'),
+    log: host.querySelector('#log'),
+    hero: host.querySelector('#hero'),
+    spells: host.querySelector('#spells'),
+    dmChat: host.querySelector('#dmChat'),
+    dmStatus: host.querySelector('#dmStatus'),
+    canvas,
+  };
+
+  shadows.clear();
+  heroShadow = null;
+  // Размер мира берётся из состояния (Custom maps из редактора могут быть
+  // других размеров). До первого state используем размер стартовой карты.
+  shadowWorld = new ShadowWorld(20, 14);
+  mirror.log = [];
+  mirror.canMove = false;
+  mirror.selectedSpell = null;
+  mirror.shapePreview = {};
+
+  audio = new SoundEngine();
+  applyAudio(); // применить сохранённые настройки громкости
+  ui = new UI(canvas, els, cb);
+  ui.setWorld(shadowWorld);
+  ui.resize();
+  ui.start();
+  applyViewSettings(savedSettings || loadSettings());
+  // Ввод с канваса: клики, орбита камеры, WASD-панорама (как в js/main.js).
+  ui.bind();
+
+  // Звук требует жеста пользователя (как в js/main.js).
+  const unlock = () => audio.unlock();
+  document.addEventListener('pointerdown', unlock);
+  document.addEventListener('keydown', unlock);
+
+  // Кнопки и ввод мастера
+  host.querySelector('#btnRest').addEventListener('click', () => dotnet.invokeMethodAsync('Rest'));
+  host.querySelector('#btnPotion').addEventListener('click', () => dotnet.invokeMethodAsync('UsePotion'));
+  const dmInput = host.querySelector('#dmInput');
+  const ask = () => {
+    const text = dmInput.value.trim();
+    if (!text) return;
+    dmInput.value = '';
+    dotnet.invokeMethodAsync('AskDM', text);
+  };
+  dmInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); ask(); }
+  });
+  host.querySelector('#btnAsk').addEventListener('click', ask);
+
+  // ---- Кнопки шапки (порт JS main.js bindPanel) ----
+  host.querySelector('#btnGod').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleGodMode'));
+  host.querySelector('#btnDebug').addEventListener('click', () => ui.view?.setDebug?.(!ui.view._debug));
+  host.querySelector('#btnModel').addEventListener('click', () => showModelSelect());
+  host.querySelector('#btnFull').addEventListener('click', () => toggleFullscreen());
+  host.querySelector('#btnSettings').addEventListener('click', () => dotnet.invokeMethodAsync('ShowSettingsInGame'));
+  host.querySelector('#btnHelp').addEventListener('click', () => showHelp());
+  host.querySelector('#btnRestart').addEventListener('click', () => dotnet.invokeMethodAsync('RestartGame'));
+
+  // Отладочный хэндл: состояние моста в консоли браузера.
+  window.__divos = {
+    get ui() { return ui; },
+    get mirror() { return mirror; },
+    get shadows() { return shadows; },
+    get world() { return shadowWorld; },
+  };
+
+  // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
+  window.addEventListener('keydown', (e) => {
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+    if (e.key === ' ') { e.preventDefault(); dotnet.invokeMethodAsync('Rest'); return; }
+    if (e.key === 'Escape') { dotnet.invokeMethodAsync('CancelSpell'); return; }
+    if (e.code === 'KeyG' && !e.repeat) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleGodMode'); return; }
+    if (e.code === 'KeyM' && !e.repeat) { e.preventDefault(); showModelSelect(); return; }
+    if (e.code === 'KeyF' && !e.repeat) { e.preventDefault(); toggleFullscreen(); return; }
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= 9 && heroShadow?.spells?.[n - 1]) {
+      dotnet.invokeMethodAsync('OnSpell', heroShadow.spells[n - 1]);
+    }
+  });
+}
+
+// ---- Метаданные (один раз после init) -----------------------
+
+export function meta(m) {
+  mirror.spells = m.spells || {};
+  mirror.elements = m.elements || {};
+  mirror.tiles = m.tiles || {};
+  mirror.className = m.className || '';
+}
+
+// ---- Состояние игры (каждый SyncUi) -------------------------
+
+function movableOidMap() {
+  const map = new Map();
+  if (!shadowWorld?.tiles) return map;
+  for (let y = 0; y < shadowWorld.h; y++) {
+    const row = shadowWorld.tiles[y];
+    if (!row) continue;
+    for (let x = 0; x < row.length; x++) {
+      const oid = row[x]?.oid;
+      if (oid != null) map.set(oid, { x, y });
+    }
+  }
+  return map;
+}
+
+// Отрезок толчка ящика или бочки: мост узнаёт о сдвиге только по новым
+// клеткам, поэтому путь собирается здесь, а не в ядре.
+function propPushPath(from, to) {
+  const path = [{ x: from.x, y: from.y }];
+  const sx = Math.sign(to.x - from.x);
+  const sy = Math.sign(to.y - from.y);
+  let x = from.x;
+  let y = from.y;
+  for (let n = 0; n < 8 && (x !== to.x || y !== to.y); n++) {
+    if (x !== to.x) x += sx;
+    if (y !== to.y) y += sy;
+    path.push({ x, y });
+  }
+  return path;
+}
+
+function applyCell(c) {
+  let cell = shadowWorld.tiles[c.y][c.x];
+  const tileMeta = mirror.tiles[c.id] ?? mirror.tiles[String(c.id)] ?? {
+    id: c.id, name: '?', color: '#5d6b47', solid: false, topM: 0.05,
+  };
+  if (!cell) {
+    cell = { x: c.x, y: c.y, flash: 0, elevation: 0 };
+    shadowWorld.tiles[c.y][c.x] = cell;
+  }
+  cell.id = c.id;
+  cell.tile = tileMeta;
+  cell.hp = c.hp;
+  cell.destroyed = c.destroyed;
+  cell.oid = c.oid || undefined;
+  cell.field = c.field ? {
+    el: c.field.el,
+    turns: c.field.turns,
+    power: c.field.power,
+    obscure: c.field.obscure,
+    fireBoost: c.field.fireBoost,
+    slow: c.field.slow,
+    dot: c.field.dot,
+    lava: c.field.lava,
+  } : null;
+}
+
+function applyActor(dto) {
+  let a = shadows.get(dto.id);
+  if (!a) {
+    a = new ShadowActor(dto);
+    shadows.set(dto.id, a);
+    shadowWorld.actors.push(a);
+  } else {
+    a.apply(dto);
+  }
+  // Анимация шага: штамп сменился — запускаем интерполяцию заново.
+  if (dto.moveStamp !== a._moveStamp) {
+    a._moveStamp = dto.moveStamp;
+    if (dto.movePath && dto.movePath.length >= 2) {
+      a._movePath = dto.movePath.map((p) => ({ x: p[0], y: p[1], z: p[2] || 0 }));
+      a._moveStart = Date.now();
+      a._moveMs = dto.moveMs || 300;
+    } else {
+      a._movePath = null;
+    }
+  }
+  // Импульсы анимации (one-shot из C#: ядро сбрасывает их после пуша).
+  if (dto.anim) {
+    const imp = (k) => Number(dto.anim[k] ?? dto.anim[k[0].toUpperCase() + k.slice(1)]) || 0;
+    const act = imp('act');
+    const hurt = imp('hurt');
+    const slam = imp('slam');
+    if (act > 0) a.anim.act = Math.max(a.anim.act, act);
+    if (hurt > 0) a.anim.hurt = Math.max(a.anim.hurt, hurt);
+    if (slam > 0) a.anim.slam = Math.max(a.anim.slam, slam);
+    if (dto.anim.ragdoll) {
+      // DTO из C# (camelCase) -> формат js/ragdoll.js: dir/from/to — точки,
+      // obstacle — клетка статик-препятствия или null, flight — свободный полёт.
+      const r = dto.anim.ragdoll;
+      a.anim.ragdoll = {
+        dir: { x: r.dirX || 0, y: r.dirY || 0 },
+        remaining: r.remaining ?? 1,
+        from: { x: r.fromX ?? a.x, y: r.fromY ?? a.y },
+        to: { x: r.toX ?? a.x, y: r.toY ?? a.y },
+        obstacle: (r.obstacleX != null && r.obstacleY != null)
+          ? { x: r.obstacleX, y: r.obstacleY }
+          : null,
+        flight: !!r.flight,
+      };
+      if (a.anim.ragdoll.dir.x === 0 && a.anim.ragdoll.dir.y === 0) a.anim.ragdoll.dir.y = 1;
+    }
+  }
+  return a;
+}
+
+export function state(s) {
+  if (!ui || !shadowWorld) { console.error('DivOS state: bridge не инициализирован'); return; }
+  try {
+    applyStateInner(s);
+  } catch (e) {
+    console.error('DivOS state: ошибка применения состояния', e, s);
+  }
+}
+
+function applyStateInner(s) {
+  // Размер мира мог измениться (другая карта из редактора): перестроить тень.
+  if (s && s.W && s.H && (shadowWorld.w !== s.W || shadowWorld.h !== s.H)) {
+    shadowWorld = new ShadowWorld(s.W, s.H);
+    shadows.clear();
+    heroShadow = null;
+    shadowWorld.actors.length = 0;
+    ui.setWorld(shadowWorld);
+  }
+  const beforeProps = movableOidMap();
+  for (const c of s.cells || []) applyCell(c);
+  const propPushes = [];
+  if (beforeProps.size) {
+    for (const [oid, to] of movableOidMap()) {
+      const from = beforeProps.get(oid);
+      if (from && (from.x !== to.x || from.y !== to.y)) {
+        propPushes.push({ oid, path: propPushPath(from, to) });
+      }
+    }
+  }
+
+  const seen = new Set();
+  for (const dto of s.actors || []) {
+    applyActor(dto);
+    seen.add(dto.id);
+  }
+  shadowWorld.actors = shadowWorld.actors.filter((a) => seen.has(a.id));
+  heroShadow = s.heroId ? shadows.get(s.heroId) || null : null;
+
+  mirror.log = s.log || [];
+  mirror.canMove = !!s.canMove;
+  mirror.selectedSpell = s.selectedSpell;
+  mirror.shapePreview = s.shapePreview || {};
+  mirror.turn = s.turn;
+
+  shadowWorld.weather = s.weather || 'clear';
+  shadowWorld.nextWeather = s.nextWeather || 'rain';
+  const wk = windKey(s.wind || [1, 0]);
+  shadowWorld.wind = { dx: s.wind[0], dy: s.wind[1], name: WIND_NAMES[wk] || 'Восток', arrow: WIND_ARROWS[wk] || '→' };
+
+  ui.targeting = s.selectedSpell ? (mirror.spells[s.selectedSpell] || null) : null;
+  ui.spellTiles = (s.spellTiles || []).map((t) => ({ x: t.x, y: t.y }));
+  ui.aoeTiles = [];
+  if (s.selectedSpell) {
+    ui.moveTiles = [];
+  } else {
+    ui.moveTiles = (s.moveTiles || []).map((t) => ({ x: t.x, y: t.y }));
+  }
+
+  ui.renderLog();
+  if (heroShadow) {
+    ui.renderHero(heroShadow);
+    ui.renderSpells(heroShadow);
+  }
+  ui.renderWeather(shadowWorld);
+  for (const pushed of propPushes) ui.view?.startPropPush?.(pushed);
+  ui.refresh();
+
+  // Зона хода уровня 3.0: правило посадки — C# (CanLand по полю дисков минус
+  // дырки + занятость); в снапшот едут те же диски (прореженные, объединение
+  // равно полному) и дырки. Контур строится ЗДЕСЬ из этих же данных
+  // (~10 мс, кеш по версии мира) — правило = визуал по построению, а
+  // C#-растр из живого пути уходит. Ставится ПОСЛЕ ui.refresh() (иначе
+  // локальный highlightMove замороженного JS-пути перезапишет).
+  if (s.moveZoneType && !s.selectedSpell) {
+    ui._externalZone = true;
+    const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
+    const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
+    const landingPads = landingPadsFromJumpCells(s.moveJumpCells, (x, y) => shadowWorld?.get(x, y)?.tile);
+    if (s.moveZoneType === 'circle') {
+      const circle = { type: 'circle', cx: s.moveZoneCx, cy: s.moveZoneCy, r: s.moveZoneR, budget: s.moveZoneBudget,
+        loops: [], jumpKeys, climbKeys, landingPads, ruleCore: true };
+      // CanLand-паритет для hover: круг = евклид ≤ R (как PointInZone в C#)
+      circle.contains = (px, py) => zoneAllows(circle, px, py);
+      ui.moveZone = circle;
+    } else {
+      const disks = (s.moveZoneDisks || []).map((d) => ({ x: d.x, y: d.y, r: d.r }));
+      const holes = (s.moveZoneHoles || []).map((h) => ({
+        x: h.x, y: h.y, kind: h.kind, r: h.r,
+        halfW: h.halfW, halfH: h.halfH, cornerR: h.cornerR,
+      }));
+      const cacheKey = `${s.moveZoneVersion}:${s.moveZoneCx.toFixed(3)},${s.moveZoneCy.toFixed(3)}:${s.moveZoneBudget}:${holes.length}`;
+      if (_zoneLoopsCache.key !== cacheKey || !_zoneLoopsCache.loops) {
+        _zoneLoopsCache = { key: cacheKey, loops: buildZoneOutline(disks, holes, s.moveZoneHoleR) };
+      }
+      const zone = {
+        type: 'poly', budget: s.moveZoneBudget, cx: s.moveZoneCx, cy: s.moveZoneCy,
+        disks, holes, holeR: s.moveZoneHoleR, landingPads, ruleCore: true,
+        loops: _zoneLoopsCache.loops, jumpKeys, climbKeys,
+        // стабильный ключ для view3d, если контур не построился (пустые диски)
+        res: { dist: new Map(disks.map((d) => [`${d.x},${d.y}`, d.r])) },
+      };
+      // CanLand-паритет для hover: то же поле дисков минус дырки (занятость
+      // и своё-клетку view3d проверяет по state.actors, как Combat).
+      zone.contains = (px, py) => zoneAllows(zone, px, py);
+      ui.moveZone = zone;
+    }
+    ui.moveHoverKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
+    ui.moveJumpKeys = jumpKeys;
+    ui.moveClimbKeys = climbKeys;
+    ui.view?._syncMoveHighlight?.(ui.moveZone, ui.moveHoverKeys, jumpKeys, climbKeys);
+  } else {
+    ui._externalZone = false;
+    ui.moveZone = null;
+    ui.moveHoverKeys = [];
+    ui.moveJumpKeys = [];
+    ui.moveClimbKeys = [];
+  }
+
+  // Украшаем новых актёров-врагов аксессуарами (оружие, одежда, глаза).
+  // Декорация одноразовая: флаг _decorated не даёт повторно навешивать
+  // меши на уже собранную модель.
+  const actorMap = ui.view?._actors;
+  if (actorMap) {
+    for (const [id, group] of actorMap) {
+      if (group.userData._decorated || group.userData.isPlayer) continue;
+      const actor = shadows.get(id);
+      if (!actor) continue;
+      if (group.userData.modelKind === 'humanoid') decorateHumanoid(group, actor.template);
+      else if (group.userData.modelKind === 'slime') decorateSlime(group, group.userData.blob);
+      group.userData._decorated = true;
+    }
+  }
+}
+
+// ---- Одноразовые события ------------------------------------
+
+export function fx(f) {
+  if (!ui) return;
+  const life = f.life ?? 1;
+  if (f.kind === 'flash' || f.kind === 'status') {
+    const actor = shadows.get(f.actorId);
+    if (!actor) return;
+    ui.effects.push({ kind: f.kind, actor, x: actor.x, y: actor.y, el: f.el || 'physical', life });
+  } else if (f.kind === 'beam') {
+    ui.effects.push({ kind: 'beam', x: f.x, y: f.y, tx: f.tx, ty: f.ty, color: f.color || '#fff', life });
+  } else if (f.kind === 'burst') {
+    ui.effects.push({ kind: 'burst', x: f.x, y: f.y, color: f.color || '#fff', radius: f.radius || 1, life });
+  } else if (f.kind === 'death') {
+    ui.effects.push({ kind: 'death', x: f.x, y: f.y, color: f.color || '#fff', life });
+  }
+}
+
+export function combo(x, y, color) {
+  if (!ui) return;
+  ui.comboFlash.push({ x, y, color: color || '#fff', life: 1 });
+  ui.effects.push({ kind: 'boom', x, y, color: color || '#fff', life: 1 });
+}
+
+export function float(f) {
+  if (!ui) return;
+  ui.floats.push({
+    id: ++ui._floatSeq,
+    x: f.x, y: f.y, rise: f.rise ?? 0.15,
+    text: f.text, el: f.el || 'physical', life: 1,
+  });
+}
+
+// Снаряд (метательный нож): летит по отрезку, потом гаснет.
+// Урон уже применён в C# — это чистая анимация.
+export function shot(s) {
+  if (!ui) return;
+  const fxObj = {
+    kind: 'shot', x: s.fromX, y: s.fromY, z: 0.55,
+    color: s.color || '#e8e8e8', life: 1, hold: true,
+    tx: s.toX, ty: s.toY,
+  };
+  ui.effects.push(fxObj);
+  const steps = 6;
+  let i = 0;
+  const timer = setInterval(() => {
+    i += 1;
+    fxObj.x = s.fromX + (s.toX - s.fromX) * (i / steps);
+    fxObj.y = s.fromY + (s.toY - s.fromY) * (i / steps);
+    if (i >= steps) {
+      fxObj.hold = false;
+      clearInterval(timer);
+    }
+  }, 60);
+}
+
+// Конец хода героя: ядро (Combat.AfterAction) сообщает, что АП кончились —
+// мост возвращает управление в Blazor-компонент, тот запускает раунд.
+export function endPlayerTurn() { dotnet?.invokeMethodAsync('EndPlayerTurn'); }
+
+export function toast(msg) { ui?.toast?.(msg); }
+
+export function dmMessage(text, source) { ui?.addDMMessage?.(text, source); }
+
+export function dmStatus(status) { ui?.setDMStatus?.(status); }
+
+// ---- Звук ----------------------------------------------------
+
+export function sfx(name) { audio?.sfx?.(name); }
+
+export function spellSfx(id, element) {
+  audio?.spellSfx?.({ id, element });
+}
+
+export function voice(name) { audio?.voice?.(name); }
+
+export function playMaster(voiceKey) {
+  audio?.playMaster?.({ voice: voiceKey });
+}
+
+// ---- Кнопки шапки: модалки и полный экран -------------------
+// Модель и помощь — JS-модалки (данные в браузере, ядро не участвует).
+// Полный экран — CSS-класс на .dgame: прячет боковую панель и мастера.
+
+let fullscreen = false;
+
+function toggleFullscreen() {
+  fullscreen = !fullscreen;
+  const dgame = document.querySelector('.dgame');
+  if (dgame) dgame.classList.toggle('ds-fullscreen', fullscreen);
+  ui?.resize?.();
+}
+
+function showModelSelect() {
+  let modal = document.getElementById('dsModelModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'dsModelModal';
+    modal.className = 'ds-modal-overlay';
+    const grid = HERO_MODELS.map((m) =>
+      `<button class="ds-model-card" data-id="${m.id}">
+        <div class="cc-name">${m.name}</div>
+        <div class="cc-desc">${m.desc || ''}</div>
+      </button>`
+    ).join('');
+    modal.innerHTML = `
+      <div class="ds-modal-card">
+        <h2>Модель героя</h2>
+        <p class="ds-set-hint">Выберите внешность персонажа. Можно менять в любой момент.</p>
+        <div class="ds-model-grid">${grid}</div>
+        <div class="ds-modal-actions">
+          <button class="ds-btn" data-close="1">Закрыть</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal || e.target.dataset.close) modal.classList.remove('show');
+      const card = e.target.closest('.ds-model-card');
+      if (card) {
+        ui.view?.setHeroModel?.(card.dataset.id);
+        modal.classList.remove('show');
+        ui.toast?.(`Модель: ${HERO_MODELS.find((m) => m.id === card.dataset.id)?.name || card.dataset.id}`);
+      }
+    });
+  }
+  modal.classList.add('show');
+}
+
+function showHelp() {
+  let modal = document.getElementById('dsHelpModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'dsHelpModal';
+    modal.className = 'ds-modal-overlay';
+    modal.innerHTML = `
+      <div class="ds-modal-card">
+        <h2>Как играть</h2>
+        <ul class="ds-help-list">
+          <li><b>Ход:</b> у героя 3 действия (АП). Перемещение — 1 АП, атака — 1 АП, заклинание — 1–2 АП. Клик по соседнему ящику или бочке — прыжок на крышку.</li>
+          <li><b>Комбинации стихий</b> — суть игры. Нанесите один элемент, потом второй на ту же клетку:
+            <ul>
+              <li>Огонь + Вода = <b>Пар</b> (обзор падает, огонь бьёт сильнее)</li>
+              <li>Огонь + Нефть = <b>Взрыв</b> (урон и отбрасывание)</li>
+              <li>Вода + Электричество = <b>Молния</b> (цепь по врагам)</li>
+              <li>Огонь + Яд = <b>Токсичное облако</b></li>
+              <li>Вода + Земля = <b>Грязь</b> (замедление)</li>
+            </ul>
+          </li>
+          <li><b>Управление:</b> клик по клетке, цифры 1–9 — заклинания, Esc — отмена, Пробел — отдых.</li>
+          <li><b>Камера:</b> правая кнопка — облёт, Shift+правая/WASD — сдвиг, колесо — зум, Q/E — поворот, V — вид.</li>
+          <li><b>G</b> — бог-режим, <b>F</b> — полный экран, <b>M</b> — выбор модели героя.</li>
+          <li><b>Дружественный огонь:</b> зоны заклинаний и комбо бьют всех в зоне, включая союзников.</li>
+        </ul>
+        <div class="ds-modal-actions">
+          <button class="ds-btn" data-close="1">Понятно</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal || e.target.dataset.close) modal.classList.remove('show');
+    });
+  }
+  modal.classList.add('show');
+}
+
+// ---- Настройки (localStorage) --------------------------------
+// Сохраняются между сессиями. applyAudio вызывается из Game.razor
+// после загрузки и после сохранения настроек; в init() — повторно,
+// когда SoundEngine уже создан.
+
+let savedSettings = null;
+
+export function loadSettings() {
+  try {
+    const raw = localStorage.getItem('divos_settings');
+    if (!raw) return null;
+    const s = JSON.parse(raw);
+    savedSettings = s;
+    return s;
+  } catch { return null; }
+}
+
+export function saveSettings(s) {
+  savedSettings = s;
+  try {
+    localStorage.setItem('divos_settings', JSON.stringify(s));
+  } catch {}
+  applyViewSettings(s);
+}
+
+/** Клиентские настройки сцены (не ядро C#). */
+export function applyViewSettings(s) {
+  if (s) savedSettings = { ...(savedSettings || {}), ...s };
+  const on = savedSettings?.poseGuard ?? savedSettings?.PoseGuard ?? true;
+  if (ui?.view) ui.view.poseGuardEnabled = !!on;
+  const labelCenter = savedSettings?.hoverLabelAtTileCenter ?? savedSettings?.HoverLabelAtTileCenter ?? false;
+  if (ui?.view) ui.view.labelAtTileCenter = !!labelCenter;
+}
+
+export function applyAudio(s) {
+  if (s) savedSettings = s;
+  if (!audio) return;
+  const muted = savedSettings?.audioMuted ?? false;
+  const sfxVol = (savedSettings?.sfxVolumePct ?? 55) / 100;
+  const voiceVol = (savedSettings?.voiceVolumePct ?? 90) / 100;
+  audio.setMuted?.(muted);
+  audio.setSfxVolume?.(sfxVol);
+  audio.setVoiceVolume?.(voiceVol);
+}
