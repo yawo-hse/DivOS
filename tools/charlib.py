@@ -32,8 +32,10 @@ def box(extents, color, metallic=0.0, roughness=0.85, name="box"):
 
 
 def cyl(radius, height, color, sections=14, metallic=0.0, roughness=0.85, name="cyl"):
-    return _vis(trimesh.creation.cylinder(radius=radius, height=height, sections=sections),
-                color, metallic, roughness, name)
+    g = trimesh.creation.cylinder(radius=radius, height=height, sections=sections)
+    # Выравниваем ось цилиндра с Z на Y (перпендикулярно земле)
+    g.apply_transform(rotation_matrix(-np.pi / 2, [1, 0, 0]))
+    return _vis(g, color, metallic, roughness, name)
 
 
 def sph(radius, color, subdivisions=2, metallic=0.0, roughness=0.85, name="sph"):
@@ -42,14 +44,18 @@ def sph(radius, color, subdivisions=2, metallic=0.0, roughness=0.85, name="sph")
 
 
 def cone(radius, height, color, sections=14, metallic=0.0, roughness=0.85, name="cone"):
-    return _vis(trimesh.creation.cone(radius=radius, height=height, sections=sections),
-                color, metallic, roughness, name)
+    g = trimesh.creation.cone(radius=radius, height=height, sections=sections)
+    # Выравниваем остриё конуса с +Z на +Y
+    g.apply_transform(rotation_matrix(-np.pi / 2, [1, 0, 0]))
+    return _vis(g, color, metallic, roughness, name)
 
 
 def torus(major, tube, color, sides=16, metallic=0.0, roughness=0.85, name="torus"):
-    return _vis(trimesh.creation.torus(major_radius=major, minor_radius=tube,
-                                       major_sections=sides, minor_sections=sides),
-                color, metallic, roughness, name)
+    g = trimesh.creation.torus(major_radius=major, minor_radius=tube,
+                               major_sections=sides, minor_sections=sides)
+    # Выравниваем плоскость тора с XY на XZ (ось симметрии вдоль Y)
+    g.apply_transform(rotation_matrix(-np.pi / 2, [1, 0, 0]))
+    return _vis(g, color, metallic, roughness, name)
 
 
 def tf(pos=(0, 0, 0), rot=(0, 0, 0)):
