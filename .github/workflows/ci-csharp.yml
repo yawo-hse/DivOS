@@ -6,7 +6,7 @@ name: CI (C#)
 on:
   workflow_dispatch: # ручной запуск на любой ветке (отладка CI)
   push:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - 'csharp/**'
       - '**/*.cs'
@@ -19,7 +19,7 @@ on:
       - '**/Directory.Packages.props'
       - '.github/workflows/ci-csharp.yml'
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - 'csharp/**'
       - '**/*.cs'

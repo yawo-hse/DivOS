@@ -84,6 +84,18 @@
 (замкнутые петли, нет обрывков, герой внутри, враг — в дырке, покрытие
 правил-квадратов 210/210).
 
+## Ветки и GitHub Pages
+
+| Ветка | Деплой |
+|--------|--------|
+| `main` | Прод после тестов: `/DivOS/csharp/`, сборка **m&lt;PR&gt;** |
+| `dev` | Два URL превью при каждом пуше: **fast** (сборка сразу) и **green** (с тестами) — см. [AGENTS.md](../AGENTS.md) |
+
+Служебная ветка `pages-site` хранит полное дерево, которое уходит в Pages (прод +
+`preview/fast`, `preview/green`). Её обновляют только Actions.
+
+Сборка артефакта: `tools/ci/pages-assemble.sh`, `tools/ci/merge-preview-trees.sh`.
+
 ## Инфраструктура CI (не удалять)
 
 - `ci-csharp.yml` содержит tee-логи + шаг «Errors to annotations»

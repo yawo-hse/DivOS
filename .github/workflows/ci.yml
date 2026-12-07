@@ -1,13 +1,12 @@
-# CI: тесты ядра DivOS на каждый пуш в main и каждый PR.
-# Сайт при этом деплоится GitHub Pages автоматически (режим «Deploy from a
-# branch»: пуш в main → pages-build-deployment). Тесты здесь — сигнал:
-# красный крест = в main попала поломка, её нужно чинить следующим коммитом.
+# CI: тесты ядра DivOS на пуш/PR в main и dev.
+# Прод-деплой: deploy-pages.yml (main). Превью dev: preview-dev-*.yml.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
+    branches: [main, dev]
 
 permissions:
   contents: read
