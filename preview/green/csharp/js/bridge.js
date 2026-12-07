@@ -8,13 +8,13 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-green-3';
+import { UI } from '../js/ui.js?v=dev-green-4';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells } from '../js/zoneShapes.js?v=dev-green-3';
+import { landingPadsFromJumpCells } from '../js/zoneShapes.js?v=dev-green-4';
 
 let ui = null;
 let audio = null;
