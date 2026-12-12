@@ -1,17 +1,16 @@
-// Локальный Blazor: после сборки bridge.js и копии ../../js должны лежать в bin/wwwroot/js.
-// Иначе Kestrel отдаёт ui.js из bin, а bridge — из другого корня; часто 404 и
-// «Failed to fetch dynamically imported module: …/js/bridge.js».
-import { existsSync, readFileSync } from 'fs';
+// Локальный Blazor: MaterializeLinkedWwwroot должен дать физические js/* в wwwroot
+// (dev-server отдаёт пустое тело, если файл только в MSBuild Link). Publish — как Pages.
+import { existsSync, readFileSync, mkdtempSync } from 'fs';
 import { execFileSync } from 'child_process';
-import { dirname, join } from 'path';
+import { join } from 'path';
 import { pathToFileURL } from 'url';
+import { tmpdir } from 'os';
 import { register } from 'node:module';
 
 register(new URL('./strip-query-hook.mjs', import.meta.url), import.meta.url);
 
-const WWWROOT_JS = 'csharp/DivOS.Web/bin/Release/net10.0/wwwroot/js';
 const WWWROOT_SRC_JS = 'csharp/DivOS.Web/wwwroot/js';
-const BRIDGE = `${WWWROOT_JS}/bridge.js`;
+const BRIDGE_SRC = `${WWWROOT_SRC_JS}/bridge.js`;
 const REQUIRED = ['ui.js', 'view3d.js', 'sound.js', 'microgrid.js', 'vendor/three.module.js'];
 
 let failed = 0;
@@ -24,7 +23,7 @@ function check(name, cond) {
 }
 
 function ensureReleaseBuild() {
-  if (existsSync(BRIDGE) && existsSync(`${WWWROOT_JS}/ui.js`)) return;
+  if (existsSync(BRIDGE_SRC) && existsSync(`${WWWROOT_SRC_JS}/ui.js`)) return;
   console.log('  … dotnet build csharp/DivOS.Web -c Release');
   execFileSync(
     'dotnet',
@@ -33,21 +32,29 @@ function ensureReleaseBuild() {
   );
 }
 
-console.log('1) bin/wwwroot/js после сборки');
+console.log('1) wwwroot/js после MaterializeLinkedWwwroot (dotnet run читает отсюда)');
 ensureReleaseBuild();
-check('bridge.js в output', existsSync(BRIDGE));
+check('bridge.js', existsSync(BRIDGE_SRC));
 for (const rel of REQUIRED) {
-  check(rel, existsSync(join(WWWROOT_JS, rel)));
+  check(rel, existsSync(join(WWWROOT_SRC_JS, rel)));
 }
 
-console.log('1b) физический wwwroot/js (dev-server читает ContentRoot 0)');
+console.log('2) publish/wwwroot/js (как tools/ci/pages-assemble.sh)');
+const publishDir = mkdtempSync(join(tmpdir(), 'divos-blazor-static-'));
+execFileSync(
+  'dotnet',
+  ['publish', 'csharp/DivOS.Web/DivOS.Web.csproj', '-c', 'Release', '-o', publishDir, '-v', 'q', '/nologo'],
+  { stdio: 'inherit' },
+);
+const PUB_JS = join(publishDir, 'wwwroot', 'js');
+check('publish bridge.js', existsSync(join(PUB_JS, 'bridge.js')));
 for (const rel of REQUIRED) {
-  check(`source wwwroot/js/${rel}`, existsSync(join(WWWROOT_SRC_JS, rel)));
+  check(`publish ${rel}`, existsSync(join(PUB_JS, rel)));
 }
 
-console.log('2) импорты bridge.js указывают на файлы в том же wwwroot/js');
+console.log('3) импорты bridge.js → файлы в wwwroot/js');
 {
-  const src = readFileSync(BRIDGE, 'utf8');
+  const src = readFileSync(BRIDGE_SRC, 'utf8');
   const re = /from\s+['"]([^'"]+)['"]/g;
   let m;
   let importMiss = 0;
@@ -55,8 +62,8 @@ console.log('2) импорты bridge.js указывают на файлы в �
     const spec = m[1].replace(/\?v=[\w.-]+/, '');
     if (!spec.startsWith('../js/') && !spec.startsWith('./')) continue;
     const base = spec.startsWith('../js/')
-      ? join(WWWROOT_JS, spec.slice('../js/'.length))
-      : join(WWWROOT_JS, spec.slice(2));
+      ? join(WWWROOT_SRC_JS, spec.slice('../js/'.length))
+      : join(WWWROOT_SRC_JS, spec.slice(2));
     if (!existsSync(base)) {
       importMiss++;
       console.error(`  FAIL import ${m[1]} → нет файла ${base}`);
@@ -66,17 +73,17 @@ console.log('2) импорты bridge.js указывают на файлы в �
   else console.log('  OK   все относительные импорты bridge.js на диске');
 }
 
-console.log('3) цепочка ES-модулей из output (как в браузере при dotnet run)');
+console.log('4) цепочка ES-модулей из wwwroot (как в браузере при dotnet run)');
 try {
-  await import(pathToFileURL(BRIDGE).href);
-  check('import bridge.js из bin/wwwroot/js', true);
+  await import(pathToFileURL(BRIDGE_SRC).href);
+  check('import bridge.js', true);
 } catch (e) {
   check(`import bridge.js (${e.message})`, false);
 }
 
 const baseUrl = process.env.DIVOS_BASE_URL?.replace(/\/$/, '');
 if (baseUrl) {
-  console.log(`4) HTTP ${baseUrl} (DIVOS_BASE_URL)`);
+  console.log(`5) HTTP ${baseUrl} (DIVOS_BASE_URL)`);
   const buildId = process.env.DIVOS_BUILD_ID || 'dev';
   const bridgeUrl = `${baseUrl}/js/bridge.js?v=${buildId}`;
   const res = await fetch(bridgeUrl);
