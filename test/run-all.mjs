@@ -11,6 +11,7 @@ const tests = [
   'test/microgrid.test.mjs',
   'test/smoke.mjs',
   'test/bridge_syntax.test.mjs',
+  'test/blazor_dev_static.test.mjs',
   'test/game_boot_modules.test.mjs',
   'test/audio_master.test.mjs',
   'test/mechanics.test.mjs',

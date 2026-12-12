@@ -24,15 +24,35 @@
     <ProjectReference Include="..\DivOS.Core\DivOS.Core.csproj" />
   </ItemGroup>
 
-  <!-- JS-модули, ассеты и звук из корня репозитория копируются в wwwroot
-       при сборке и публикации. На GitHub Pages bridge.js всё равно берёт
-       модули по ../js/… из корня сайта (переиспользование без копий),
-       здесь копия нужна для локального dotnet run / dotnet serve.
-       main.js исключён: он самостоятельно стартует JS-версию игры. -->
+  <!-- js/assets/audio из корня репо попадают в wwwroot через MaterializeLinkedWwwroot (ниже).
+       Link= в Content давал «призраки» в static web assets (HTTP 200, тело 0 байт) и дубли с копиями.
+       main.js не копируем — стартует отдельную JS-версию. На Pages bridge всё ещё тянет ../js/… с корня сайта. -->
   <ItemGroup>
-    <Content Include="..\..\js\**\*.*" Exclude="..\..\js\main.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="wwwroot\js\%(RecursiveDir)%(Filename)%(Extension)" Visible="false" />
-    <Content Include="..\..\assets\**\*.*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="wwwroot\assets\%(RecursiveDir)%(Filename)%(Extension)" Visible="false" />
-    <Content Include="..\..\audio\**\*.*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="wwwroot\audio\%(RecursiveDir)%(Filename)%(Extension)" Visible="false" />
+    <Content Update="wwwroot\js\bridge.js">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
+
+  <!-- Физические файлы в wwwroot до ResolveProjectStaticWebAssets (dotnet run / publish). -->
+  <Target Name="MaterializeLinkedWwwroot" BeforeTargets="ResolveProjectStaticWebAssets">
+    <PropertyGroup>
+      <_RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))</_RepoRoot>
+    </PropertyGroup>
+    <ItemGroup>
+      <_MatJs Include="$(_RepoRoot)\js\**\*.*" Exclude="$(_RepoRoot)\js\main.js" />
+      <_MatAssets Include="$(_RepoRoot)\assets\**\*.*" />
+      <_MatAudio Include="$(_RepoRoot)\audio\**\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_MatJs)"
+          DestinationFiles="@(_MatJs->'$(MSBuildProjectDirectory)\wwwroot\js\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_MatAssets)"
+          DestinationFiles="@(_MatAssets->'$(MSBuildProjectDirectory)\wwwroot\assets\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_MatAudio)"
+          DestinationFiles="@(_MatAudio->'$(MSBuildProjectDirectory)\wwwroot\audio\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>
