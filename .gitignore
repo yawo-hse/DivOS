@@ -2,3 +2,9 @@
 **/bin/
 **/obj/
 tools/__pycache__/
+
+# Копии корневых js/assets/audio в DivOS.Web/wwwroot (MaterializeLinkedWwwroot для dotnet run).
+csharp/DivOS.Web/wwwroot/js/*
+!csharp/DivOS.Web/wwwroot/js/bridge.js
+csharp/DivOS.Web/wwwroot/assets/
+csharp/DivOS.Web/wwwroot/audio/
