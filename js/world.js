@@ -122,11 +122,26 @@ export class World {
   isSolid(x, y) { const t = this.get(x, y); if (!t || t.destroyed) return true; return !!t.tile?.solid; }
   canWalk(x, y) { const t = this.get(x, y); if (!t || t.destroyed) return false; return !t.tile?.solid; }
 
+  // Минимальная и максимальная высота для лазания (плечевая высота ~1.3–1.4 м).
+  // Ящики (0.8 м) и бочки (1.05 м) — поднимаются до плеч, можно забраться наверх.
+  // Каменные стены (2.8 м) — полноценные стены, лазание по верху требует отдельного разрешения.
+  static CLIMB_MIN_TOP_M = 0.7;
+  static CLIMB_MAX_TOP_M = 1.5;
+
   canClimb(x, y) {
     const t = this.get(x, y);
     if (!t || t.destroyed || this.actorAt(x, y)) return false;
     const tile = t.tile;
-    if (!tile?.solid || tile.destructible) return false;
+    if (!tile?.solid) return false;
+    
+    const topM = tile.topM ?? tile.standM ?? 0;
+    // Разрешаем лазание на деструктивные объекты плечевой высоты (ящики, бочки)
+    // И на неразрушаемые стены (камень) — для вертикальности 1Б.
+    if (tile.destructible) {
+      if (topM >= World.CLIMB_MIN_TOP_M && topM <= World.CLIMB_MAX_TOP_M) return true;
+      return false;
+    }
+    // Неразрушаемые стены — всегда лазецкие (для будущей вертикальности 1Б)
     return true;
   }
 

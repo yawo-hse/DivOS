@@ -145,6 +145,7 @@ public class ClimbTests
     }
 
     // CanClimb проверяет: стена + нет актёра + не разрушена.
+    // §5А: теперь также разрешает лазание на деструктивные объекты плечевой высоты (ящики, бочки).
     [Fact]
     public void CanClimb_Stone_Wall_True()
     {
@@ -163,13 +164,33 @@ public class ClimbTests
     public void CanClimb_Crate_True()
     {
         var w = new World(STARTER_MAP);
-        // Ящик (4,2) — solid + destructible + jumpable. CanClimb должен вернуть false:
-        // ящики — jumpable, а climb только для неразрушимых стен.
+        // §5А: ящик (4,2) — solid + destructible + TopM=0.8m (плечевая высота).
+        // Теперь CanClimb должен вернуть true для плечевых объектов.
         var crate = w.Get(4, 2);
         if (crate?.Tile?.Solid == true)
         {
-            Assert.False(w.CanClimb(4, 2), "ящик — разрушаемый, нельзя лезть (только прыжок)");
+            Assert.True(w.CanClimb(4, 2), "ящик — плечевая высота, можно лезть (§5А)");
         }
+    }
+
+    [Fact]
+    public void CanClimb_Barrel_True()
+    {
+        var w = new World(STARTER_MAP);
+        // §5А: бочка (5,5) — solid + destructible + TopM=1.05m (плечевая высота).
+        var barrel = w.Get(5, 5);
+        if (barrel?.Tile?.Solid == true)
+        {
+            Assert.True(w.CanClimb(5, 5), "бочка — плечевая высота, можно лезть (§5А)");
+        }
+    }
+
+    [Fact]
+    public void CanClimb_Stone_Wall_Tall_True()
+    {
+        var w = new World(STARTER_MAP);
+        // Каменная стена (2.8м) — неразрушаемая, всегда лазецкая (вертикальность 1Б).
+        Assert.True(w.CanClimb(0, 1), "каменная стена — неразрушаемая, можно лезть");
     }
 
     [Fact]

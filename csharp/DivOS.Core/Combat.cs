@@ -160,8 +160,20 @@ public class Combat
 
     public void DoClimb(Actor actor, int x, int y)
     {
+        var tile = World.Get(x, y);
+        double topM = tile?.Tile?.TopM != 0 ? tile.Tile.TopM : (tile?.Tile?.StandM ?? 0);
+        
+        // Лазание на вершину: перемещаем актёра в целевую клетку и поднимаем Z до StandM/TopM
         actor.MoveTo(x, y, World, new List<Point> { new Point(actor.X, actor.Y), new Point(x, y) });
-        SpendAp(actor, 1); AddLog($"{actor.Name} лезёт по стене", "move"); ResolveDeaths(null);
+        
+        // После MoveTo поднимаем Z на высоту верха объекта
+        if (topM > 0)
+        {
+            actor.Z = topM + Scale.FLOOR_TOP_M; // ноги на уровне StandM/TopM
+        }
+        
+        SpendAp(actor, 1); AddLog($"{actor.Name} забрался на {tile?.Tile?.Name ?? "объект"}", "move"); 
+        ResolveDeaths(null);
         if (actor.IsDead || Over) return; AfterAction(actor);
     }
 

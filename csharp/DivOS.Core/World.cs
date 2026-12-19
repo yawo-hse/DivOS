@@ -76,10 +76,27 @@ public class World
         return false;
     }
 
+    // Минимальная и максимальная высота для лазания (плечевая высота ~1.3–1.4 м).
+    // Ящики (0.8 м) и бочки (1.05 м) — поднимаются до плеч, можно забраться наверх.
+    // Каменные стены (2.8 м) — полноценные стены, лазание по верху требует отдельного разрешения.
+    public const double CLIMB_MIN_TOP_M = 0.7;
+    public const double CLIMB_MAX_TOP_M = 1.5;
+
     public bool CanClimb(int x, int y)
     {
         var t = Get(x, y); if (t == null || t.Destroyed) return false; if (ActorAt(x, y) != null) return false;
-        var tile = t.Tile; if (tile == null) return false; if (tile.Solid != true) return false; if (tile.Destructible) return false; return true;
+        var tile = t.Tile; if (tile == null) return false; if (tile.Solid != true) return false;
+        
+        double topM = tile.TopM != 0 ? tile.TopM : (tile.StandM ?? 0);
+        // Разрешаем лазание на деструктивные объекты плечевой высоты (ящики, бочки)
+        // И на неразрушаемые стены (камень) — для вертикальности 1Б.
+        if (tile.Destructible)
+        {
+            if (topM >= CLIMB_MIN_TOP_M && topM <= CLIMB_MAX_TOP_M) return true;
+            return false;
+        }
+        // Неразрушаемые стены — всегда лазецкие (для будущей вертикальности 1Б)
+        return true;
     }
 
     public List<Point> WalkableNeighbors(int x, int y)
