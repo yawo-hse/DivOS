@@ -239,6 +239,8 @@ public static class Config
 
     // ---- Карта первой миссии ----
     // 0 floor, 1 stone, 2 water, 3 oil, 4 crate, 5 barrel, 6 bush, 7 ice, 8 bridge, 9 crystal
+    // Карта без изменений для вертикальности — CanClimb работает на любых тайлах
+    // с TopM в диапазоне 0.7–1.5 (ящики 0.8м, бочки 1.05м)
     public static readonly string[] STARTER_MAP = new[]
     {
         "11111111111111111111",
