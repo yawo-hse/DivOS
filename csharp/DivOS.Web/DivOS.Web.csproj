@@ -26,7 +26,7 @@
 
   <!-- js/assets/audio из корня репо попадают в wwwroot через MaterializeLinkedWwwroot (ниже).
        Link= в Content давал «призраки» в static web assets (HTTP 200, тело 0 байт) и дубли с копиями.
-       main.js не копируем — стартует отдельную JS-версию. На Pages bridge всё ещё тянет ../js/… с корня сайта. -->
+       На Pages bridge тянет ../js/… с корня сайта. -->
   <ItemGroup>
     <Content Update="wwwroot\js\bridge.js">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -40,7 +40,7 @@
       <_RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))</_RepoRoot>
     </PropertyGroup>
     <ItemGroup>
-      <_MatJs Include="$(_RepoRoot)\js\**\*.*" Exclude="$(_RepoRoot)\js\main.js" />
+      <_MatJs Include="$(_RepoRoot)\js\**\*.*" />
       <_MatAssets Include="$(_RepoRoot)\assets\**\*.*" />
       <_MatAudio Include="$(_RepoRoot)\audio\**\*.*" />
     </ItemGroup>

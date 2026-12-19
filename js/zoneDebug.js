@@ -1,0 +1,130 @@
+// =============================================================
+// DivOS — диагностика зоны хода (смещение контура, circle vs poly).
+// Чистый JS: ring-buffer, localStorage, опционально POST на relay.
+// =============================================================
+
+const MAX_ENTRIES = 100;
+const LS_KEY = 'divosZoneDebugLog';
+const LS_RELAY_KEY = 'divosZoneRelay';
+const RELAY_URL = 'http://127.0.0.1:9876/zone-debug';
+
+/** @type {{ ts: number, tag: string, data: object }[]} */
+let entries = [];
+
+function loadFromStorage() {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) entries = parsed.slice(-MAX_ENTRIES);
+  } catch { /* ignore */ }
+}
+
+function saveToStorage() {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify(entries.slice(-MAX_ENTRIES)));
+  } catch { /* quota */ }
+}
+
+loadFromStorage();
+
+function relayEnabled() {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    if (localStorage.getItem(LS_RELAY_KEY) === '0') return false;
+  } catch { return false; }
+  if (typeof location !== 'undefined' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    return true;
+  }
+  try { return localStorage.getItem(LS_RELAY_KEY) === '1'; } catch { return false; }
+}
+
+function postRelay(entry) {
+  if (!relayEnabled() || typeof fetch === 'undefined') return;
+  fetch(RELAY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(entry),
+    keepalive: true,
+  }).catch(() => { /* relay не запущен */ });
+}
+
+/**
+ * @param {string} tag
+ * @param {Record<string, unknown>} data
+ */
+export function zoneDebugPush(tag, data = {}) {
+  const entry = { ts: Date.now(), tag, data };
+  entries.push(entry);
+  if (entries.length > MAX_ENTRIES) entries = entries.slice(-MAX_ENTRIES);
+  saveToStorage();
+  postRelay(entry);
+  if (typeof console !== 'undefined') {
+    console.info(`[DivOS-Zone] ${tag}`, data);
+  }
+  return entry;
+}
+
+export function zoneDebugEntries() {
+  return entries.slice();
+}
+
+export function zoneDebugClear() {
+  entries = [];
+  saveToStorage();
+}
+
+/** Короткие строки для оверлея (F8). */
+export function zoneDebugDisplayLines(max = 14) {
+  const last = entries.filter((e) =>
+    e.tag === 'zone:snapshot' || e.tag === 'zone:render').slice(-2);
+  if (!last.length) return ['зона: (нет записей — сделай ход на ящике)'];
+  const lines = [];
+  for (const e of last) {
+    const d = e.data || {};
+  if (e.tag === 'zone:snapshot') {
+      lines.push(`снапшот ${new Date(e.ts).toLocaleTimeString()}`);
+      if (d.coreLines) for (const L of d.coreLines) lines.push(`  core: ${L}`);
+      lines.push(`  srv type=${d.moveZoneType} useCircle=${d.useCircleZone}`);
+      lines.push(`  hero (${d.heroX},${d.heroY}) z=${d.heroZ} solid=${d.heroSolid} climbTile=${d.heroOnClimbTile}`);
+      lines.push(`  disks=${d.diskCount} holes=${d.holeCount} climbCells=${d.climbCount} loopsCache=${d.loopsLen}`);
+      if (d.firstHole) lines.push(`  hole[0] ${d.firstHole}`);
+      if (d.firstDisk) lines.push(`  disk[0] ${d.firstDisk}`);
+    }
+    if (e.tag === 'zone:render') {
+      lines.push(`рендер ${new Date(e.ts).toLocaleTimeString()}`);
+      lines.push(`  path=${d.renderPath} loopsFrom=${d.loopsFrom} loops=${d.loopCount} verts=${d.outerVerts}`);
+      if (d.circleCenter) lines.push(`  circle @ ${d.circleCenter} r=${d.circleR}`);
+      if (d.syncKey) lines.push(`  syncKey=${d.syncKey}`);
+    }
+  }
+  return lines.slice(0, max);
+}
+
+export function installZoneDebugGlobal() {
+  if (typeof window === 'undefined') return;
+  const api = {
+    push: zoneDebugPush,
+    entries: zoneDebugEntries,
+    clear: zoneDebugClear,
+    display: zoneDebugDisplayLines,
+    downloadJsonl() {
+      const blob = new Blob(
+        entries.map((e) => `${JSON.stringify(e)}\n`),
+        { type: 'application/x-ndjson' },
+      );
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `divos-zone-debug-${Date.now()}.jsonl`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    },
+    setRelay(on) {
+      try { localStorage.setItem(LS_RELAY_KEY, on ? '1' : '0'); } catch { /* */ }
+    },
+  };
+  window.__divosZoneDebug = api;
+  if (window.__divos) window.__divos.zoneDebug = api;
+}

@@ -27,6 +27,8 @@ public static class Scale
         ["BARREL"] = 1.05,
         ["BUSH"] = 1.0,
         ["ICE"] = FLOOR_TOP_M,
+        ["LOW_WALL"] = 1.3,
+        ["LOW_WALL_TALL"] = 1.8,
         ["BRIDGE"] = 0.22,
         ["CRYSTAL"] = 1.75,
     };
@@ -36,6 +38,8 @@ public static class Scale
     {
         ["CRATE"] = TILE_TOPS["CRATE"],
         ["BARREL"] = TILE_TOPS["BARREL"],
+        ["LOW_WALL"] = TILE_TOPS["LOW_WALL"],
+        ["LOW_WALL_TALL"] = TILE_TOPS["LOW_WALL_TALL"],
         ["CRYSTAL"] = TILE_TOPS["CRYSTAL"],
         ["BRIDGE"] = 0.15,
     };

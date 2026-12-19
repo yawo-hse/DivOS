@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DivOS.Core\DivOS.Core.csproj" />
+    <ProjectReference Include="..\DivOS.Web\DivOS.Web.csproj" />
   </ItemGroup>
 
 </Project>

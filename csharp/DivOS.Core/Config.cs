@@ -172,6 +172,8 @@ public static class Config
         ["ICE"]     = new() { Id = 7, Name = "Лед",      Color = "#bfe8ff", TopM = Scale.TILE_TOPS["ICE"],     Solid = false, Meltable = true, Element = "ice" },
         ["BRIDGE"]  = new() { Id = 8, Name = "Мост",     Color = "#8a6a3a", TopM = Scale.TILE_TOPS["BRIDGE"], StandM = Scale.TILE_STAND["BRIDGE"], Solid = false, Destructible = true, Hp = 40, Element = null },
         ["CRYSTAL"] = new() { Id = 9, Name = "Кристалл", Color = "#7a5cc4", TopM = Scale.TILE_TOPS["CRYSTAL"], StandM = Scale.TILE_STAND["CRYSTAL"], Solid = true, Jumpable = true, Element = "arcane" },
+        ["LOW_WALL"] = new() { Id = 10, Name = "Невысокая стена", Color = "#8b7355", TopM = Scale.TILE_TOPS["LOW_WALL"], StandM = Scale.TILE_STAND["LOW_WALL"], Solid = true, Destructible = true, Hp = 50 },
+        ["LOW_WALL_TALL"] = new() { Id = 11, Name = "Невысокая стена (1,8 м)", Color = "#7a6a52", TopM = Scale.TILE_TOPS["LOW_WALL_TALL"], StandM = Scale.TILE_STAND["LOW_WALL_TALL"], Solid = true, Destructible = true, Hp = 60 },
     };
 
     // ---- Состояния (станы) ----
@@ -238,21 +240,19 @@ public static class Config
     };
 
     // ---- Карта первой миссии ----
-    // 0 floor, 1 stone, 2 water, 3 oil, 4 crate, 5 barrel, 6 bush, 7 ice, 8 bridge, 9 crystal
-    // Карта без изменений для вертикальности — CanClimb работает на любых тайлах
-    // с TopM в диапазоне 0.7–1.5 (ящики 0.8м, бочки 1.05м)
+    // 0 floor, 1 stone, …, L/l low wall 1.3m, H/h low wall 1.8m (лазать без перчаток)
     public static readonly string[] STARTER_MAP = new[]
     {
         "11111111111111111111",
         "1..................1",
         "1..44..22..33......1",
-        "1..44....22.33.....1",
+        "1..44...L22.33.....1",
         "1..................1",
-        "1.....5.....4......1",
-        "1..................1",
+        "1.....5.....4......H",
+        "1...L..............1",
         "1..6....5.....6....1",
         "1..................1",
-        "1....77..33..22....1",
+        "1....77..33..22....H",
         "1....88..33..22....1",
         "1..................1",
         "1..................1",

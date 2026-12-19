@@ -6,6 +6,7 @@
 // и высотное преимущество для атак.
 // =============================================================
 
+using System.Linq;
 using DivOS.Core;
 using static DivOS.Core.Config;
 
@@ -38,9 +39,9 @@ public class ClimbTests
         int x0 = game.Hero.X, y0 = game.Hero.Y;
         // Ставим героя рядом со стеной
         game.Hero.X = 1; game.Hero.Y = 1;
-        // (0,1) — каменная стена
+        // (0,1) — камень по левому периметру
         var wall = game.World.Get(0, 1);
-        Assert.True(wall.Tile?.Solid, "(0,1) должна быть стеной");
+        Assert.Equal(TILES["STONE"], wall.Tile);
         // Кликаем на стену
         game.HandleClick(0, 1);
         Assert.Equal(0, game.Hero.X);
@@ -51,15 +52,17 @@ public class ClimbTests
         Assert.Equal(2, game.Hero.Ap);
     }
 
-    // Без перчаток лазать нельзя.
+    // Без перчаток лазать на высоких стенах нельзя.
     [Fact]
-    public void Climb_WithoutGloves_Does_Not_Move()
+    public void Climb_WithoutGloves_Does_Not_Move_On_High_Wall()
     {
         var game = NewGame();
         game.StartGame("warrior", new GameOptions { StickyGloves = false });
+        // На стартовой карте каменные стены по периметру: (0,0) — камень
         game.Hero.X = 1; game.Hero.Y = 1;
         game.Hero.Ap = 3;
-        game.HandleClick(0, 1); // стена
+        // (0,0) — каменная стена (по периметру карты)
+        game.HandleClick(0, 0); // камняя стена — требует липких перчаток
         // Герой не должен был переместиться
         Assert.Equal(1, game.Hero.X);
         Assert.Equal(1, game.Hero.Y);
@@ -144,13 +147,31 @@ public class ClimbTests
         Assert.Contains(game.Combat.Log, l => l.Text.Contains("сверху") || l.Text.Contains("высот"));
     }
 
-    // CanClimb проверяет: стена + нет актёра + не разрушена.
-    // §5А: теперь также разрешает лазание на деструктивные объекты плечевой высоты (ящики, бочки).
     [Fact]
-    public void CanClimb_Stone_Wall_True()
+    public void Climb_WithoutGloves_Moves_To_Crate()
+    {
+        var game = NewGame();
+        game.StartGame("warrior", new GameOptions { StickyGloves = false });
+        game.Hero.X = 3; game.Hero.Y = 2;
+        game.Hero.Ap = 3;
+        game.HandleClick(4, 2); // ящик
+        Assert.Equal(4, game.Hero.X);
+        Assert.Equal(2, game.Hero.Y);
+        Assert.Equal(2, game.Hero.Ap);
+    }
+
+    [Fact]
+    public void CanClimb_Stone_Wall_True_With_Gloves()
     {
         var w = new World(STARTER_MAP);
-        Assert.True(w.CanClimb(0, 1), "каменная стена — можно лезть");
+        Assert.True(w.CanClimb(0, 0, hasStickyGloves: true), "камень 2.8м — с перчатками");
+    }
+
+    [Fact]
+    public void CanClimb_Stone_Wall_False_Without_Gloves()
+    {
+        var w = new World(STARTER_MAP);
+        Assert.False(w.CanClimb(0, 0, hasStickyGloves: false), "камень 2.8м — без перчаток");
     }
 
     [Fact]
@@ -186,11 +207,19 @@ public class ClimbTests
     }
 
     [Fact]
-    public void CanClimb_Stone_Wall_Tall_True()
+    public void CanClimb_Low_Wall_True_Without_Gloves()
     {
         var w = new World(STARTER_MAP);
-        // Каменная стена (2.8м) — неразрушаемая, всегда лазецкая (вертикальность 1Б).
-        Assert.True(w.CanClimb(0, 1), "каменная стена — неразрушаемая, можно лезть");
+        Assert.True(w.CanClimb(8, 3, hasStickyGloves: false), "невысокая стена — без перчаток");
+    }
+
+    [Fact]
+    public void CanClimb_Low_Wall_Tall_1_8m_Without_Gloves()
+    {
+        var w = new World(STARTER_MAP);
+        Assert.Equal(TILES["LOW_WALL_TALL"], w.Get(19, 5)?.Tile);
+        Assert.True(w.CanClimb(19, 5, hasStickyGloves: false), "стена 1.8м на периметре — без перчаток");
+        Assert.True(w.CanClimb(19, 9, hasStickyGloves: false), "вторая стена 1.8м — без перчаток");
     }
 
     [Fact]
@@ -207,5 +236,38 @@ public class ClimbTests
         var game = NewGame();
         game.StartGame("warrior", new GameOptions { StickyGloves = false });
         Assert.False(game.Hero.Items.ContainsKey("stickyGloves"));
+    }
+
+    [Fact]
+    public void MoveZone_From_Crate_Top_Is_Poly_Not_Translated_Circle()
+    {
+        var game = NewGame();
+        game.StartGame("warrior", new GameOptions());
+        game.Hero.X = 4;
+        game.Hero.Y = 2;
+        game.Hero.Z = Scale.FLOOR_TOP_M + 0.85;
+        game.Hero.EnsureMicroAnchor();
+        var (bx, by) = game.Hero.StandingBoard();
+        var zone = game.World.MoveZoneMicro(bx, by, game.Hero.MovePerAp, game.Hero, withLoops: false);
+        Assert.Equal("poly", zone.Type);
+    }
+
+    public void MoveZone_Reachable_Across_Crate_Row_From_Floor()
+    {
+        var game = NewGame();
+        game.StartGame("warrior", new GameOptions());
+        game.Hero.X = 2;
+        game.Hero.Y = 2;
+        game.Hero.Z = 0;
+        game.Hero.EnsureMicroAnchor();
+        var (bx, by) = game.Hero.StandingBoard();
+        var zone = game.World.MoveZoneMicro(bx, by, game.Hero.MovePerAp, game.Hero, withLoops: false);
+        Assert.True(zone.CanLand(3.5, 2.5, game.World, game.Hero), "первый ящик в ряду");
+        Assert.True(zone.CanLand(4.5, 2.5, game.World, game.Hero), "второй ящик в ряду");
+        Assert.Contains(zone.ClimbCells, c => c.X == 3 && c.Y == 2);
+        var path = game.World.FindPath(2, 2, 4, 2, game.Hero);
+        Assert.NotNull(path);
+        Assert.Equal(4, path[^1].X);
+        Assert.Equal(2, path[^1].Y);
     }
 }

@@ -137,7 +137,8 @@ public class GameLoop
     }
 
     public void ToggleSpell(string id) { if (_roundRunning || Combat.Over) return; if (Combat.SelectedSpell == id) Combat.CancelSpell(); else Combat.SelectSpell(id); SyncUi(); }
-    public void CancelSpell() { if (_roundRunning) return; Combat.CancelSpell(); SyncUi(); }
+    public void ToggleJump() { if (_roundRunning || Combat.Over) return; if (Combat.JumpMode) Combat.CancelJump(); else Combat.SelectJump(); SyncUi(); }
+    public void CancelSpell() { if (_roundRunning) return; Combat.CancelSpell(); Combat.CancelJump(); SyncUi(); }
 
     public void Rest()
     {
@@ -196,7 +197,7 @@ public class GameLoop
         World.BumpNavVersion();
         Combat.Turn = snap.Turn; World.Weather = snap.Weather; World.NextWeather = snap.NextWeather;
         if (World.Wind != null) { World.Wind.Dx = snap.WindDx; World.Wind.Dy = snap.WindDy; }
-        Combat.Over = false; Combat.Busy = false; Combat.SelectedSpell = null;
+        Combat.Over = false; Combat.Busy = false; Combat.SelectedSpell = null; Combat.CancelJump();
         Finished = false; Outcome = null; _roundRunning = false;
         ControlledActor = null; Combat.PlayerActorOverride = null;
         if (Hero != null && !Hero.IsDead) Hero.Ap = 3;

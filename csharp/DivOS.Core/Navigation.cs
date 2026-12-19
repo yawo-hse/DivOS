@@ -103,7 +103,7 @@ namespace DivOS.Core
                 var t = world.Get(cx, cy);
                 if (t == null) return false;
                 bool ownCell = cx == self.X && cy == self.Y;
-                if (!ownCell && !world.CanEnter(cx, cy, "walk")) return false;
+                if (!ownCell && !world.CanStand(cx, cy, self)) return false;
                 var occ = world.ActorAt(cx, cy);
                 if (occ != null && !ReferenceEquals(occ, self)) return false;
                 return true;
@@ -135,6 +135,9 @@ namespace DivOS.Core
 
             /// <summary>Прыжковые клетки (Chebyshev 1..2, CanEnter('jump')).</summary>
             public List<(int X, int Y)> JumpCells = new List<(int X, int Y)>();
+
+            /// <summary>Достижимые площадки лазания (ящики/низкие стены).</summary>
+            public List<(int X, int Y)> ClimbCells = new List<(int X, int Y)>();
 
             /// <summary>Контур зоны: замкнутые полилинии в координатах поля (внешний контур + дырки).</summary>
             public List<List<(double X, double Y)>> Loops = new List<List<(double X, double Y)>>();
@@ -199,6 +202,7 @@ namespace DivOS.Core
                 if (!PointInZone(px, py)) return false;
                 int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
                 if (world?.Get(cx, cy) == null) return false;
+                if (!world.CanStand(cx, cy, self)) return false;
                 var occ = world.ActorAt(cx, cy);
                 return occ == null || ReferenceEquals(occ, self);
             }
@@ -317,6 +321,13 @@ namespace DivOS.Core
             var anchors = new HashSet<(int X, int Y)>();
             foreach (var kv in slack) anchors.Add((disc.CellOf(kv.Key.Kx), disc.CellOf(kv.Key.Ky)));
             var jumpSet = new HashSet<(int X, int Y)>(z.JumpCells);
+            foreach (var a in anchors)
+            {
+                if (world.CanWalk(a.X, a.Y)) continue;
+                if (world.CanClimb(a.X, a.Y, Combat.HasStickyGloves(self)))
+                    z.ClimbCells.Add(a);
+            }
+            var climbSet = new HashSet<(int X, int Y)>(z.ClimbCells);
 
             // Препятствия: стены/пустота/враги (герой — не дырка: он ходит внутри зоны)
             var holes = new List<ZoneHole>();
@@ -329,7 +340,7 @@ namespace DivOS.Core
                 {
                     var t = world.Get(bx, by);
                     var occ = world.ActorAt(bx, by);
-                    bool blocked = t == null || !world.CanEnter(bx, by, "walk") || (occ != null && !ReferenceEquals(occ, self));
+                    bool blocked = t == null || !world.CanStand(bx, by, self) || (occ != null && !ReferenceEquals(occ, self));
                     // Центр тайла на поле — целое (bx, by): туда же cellPos ставит
                     // меш и центральный микро-узел. (bx+0.5, by+0.5) — угол тайла,
                     // из-за него вырез уезжал от модели на полклетки.
@@ -337,6 +348,15 @@ namespace DivOS.Core
                     double eu = Math.Sqrt((bx - sfx) * (bx - sfx) + (by - sfy) * (by - sfy));
                     if (!blocked)
                     {
+                        // Достижимая площадка лазания: дырка у основания (как у
+                        // solid до §5А), площадка наверху — как у прыжка (CanLand).
+                        if (climbSet.Contains((bx, by)) && t.Tile != null)
+                        {
+                            holes.Add(ZoneHole.ForCell(t, bx, by, false, false));
+                            z.LandingPads.Add(ZoneHole.ForPlatform(t.Tile, bx, by));
+                            if (eu <= budget + 1.2) circle = false;
+                            continue;
+                        }
                         // Недостижимая (за стеной/за врагом) клетка ПОБЛИЗОСТИ —
                         // тоже дырка: иначе диски зоны «протекают» сквозь стены
                         // (клетки за стеной: евклид мал, пути нет). Клетки просто
@@ -359,10 +379,21 @@ namespace DivOS.Core
                 }
             }
 
+            // Режим circle в клиенте — кольцо с translate в (Cx,Cy), не контур карты.
+            // С ящика/стены или при дробной микро-позиции вся подсветка «плывёт».
+            var heroTile = world.Get(self.X, self.Y);
+            if (heroTile?.Tile?.Solid == true) circle = false;
+            else if (!world.CanWalk(self.X, self.Y)) circle = false;
+            else if (self.Z > Scale.FLOOR_TOP_M + 0.12) circle = false;
+            else if (Math.Abs(sfx - self.X) > 0.05 || Math.Abs(sfy - self.Y) > 0.05) circle = false;
+            else if (climbSet.Count > 0) circle = false;
+
             if (circle)
             {
                 // Открытая площадка: чистая окружность (правило = евклид от точки стояния)
                 z.Type = "circle";
+                z.Cx = self.X;
+                z.Cy = self.Y;
                 z.Disks.Add((sfx, sfy, budget + Pad));
                 z.LoopsBuilt = true; // строить нечего
                 return z;

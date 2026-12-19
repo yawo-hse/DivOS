@@ -5,6 +5,9 @@ import { MAP_W, MAP_H, TILES, WEATHER, WIND_DIRS } from './config.js';
 import { applyStatus, makeField } from './physics.js';
 import { ensurePropId, isMovableProp, transferPropId } from './props.js';
 import { CRATE_MESH_BEVEL_M, FLOOR_TOP_M, STONE_TOP_M, TILE_TOPS } from './scale.js';
+import {
+  jumpImpulseAllows, jumpSearchRadiusCells, jumpSegmentClear,
+} from './jumpReach.js';
 
 export { STONE_TOP_M as STONE_TOP };
 
@@ -122,13 +125,20 @@ export class World {
   isSolid(x, y) { const t = this.get(x, y); if (!t || t.destroyed) return true; return !!t.tile?.solid; }
   canWalk(x, y) { const t = this.get(x, y); if (!t || t.destroyed) return false; return !t.tile?.solid; }
 
+  canStand(x, y, actor = null) {
+    if (this.canWalk(x, y)) return true;
+    const gloves = actor?.items?.stickyGloves > 0;
+    return this.canClimb(x, y, gloves);
+  }
+
   // Минимальная и максимальная высота для лазания (плечевая высота ~1.3–1.4 м).
   // Ящики (0.8 м) и бочки (1.05 м) — поднимаются до плеч, можно забраться наверх.
   // Каменные стены (2.8 м) — полноценные стены, лазание по верху требует отдельного разрешения.
   static CLIMB_MIN_TOP_M = 0.7;
-  static CLIMB_MAX_TOP_M = 1.5;
+  static CLIMB_NO_GLOVES_MAX_TOP_M = 1.85;
+  static CLIMB_GLOVES_REQUIRED_TOP_M = 1.5;
 
-  canClimb(x, y) {
+  canClimb(x, y, hasStickyGloves = false) {
     const t = this.get(x, y);
     if (!t || t.destroyed || this.actorAt(x, y)) return false;
     const tile = t.tile;
@@ -138,10 +148,9 @@ export class World {
     // Разрешаем лазание на деструктивные объекты плечевой высоты (ящики, бочки)
     // И на неразрушаемые стены (камень) — для вертикальности 1Б.
     if (tile.destructible) {
-      if (topM >= World.CLIMB_MIN_TOP_M && topM <= World.CLIMB_MAX_TOP_M) return true;
-      return false;
+      return topM >= World.CLIMB_MIN_TOP_M && topM <= World.CLIMB_NO_GLOVES_MAX_TOP_M;
     }
-    // Неразрушаемые стены — всегда лазецкие (для будущей вертикальности 1Б)
+    if (topM > World.CLIMB_GLOVES_REQUIRED_TOP_M) return hasStickyGloves;
     return true;
   }
 
@@ -149,19 +158,55 @@ export class World {
     if (mode === 'walk') return this.canWalk(x, y);
     if (mode === 'climb') return this.canClimb(x, y);
     if (mode === 'jump') {
-      const t = this.get(x, y);
-      if (!t || t.destroyed || this.actorAt(x, y)) return false;
-      if (t.tile === TILES.STONE) return false;
-      return !!t.tile?.jumpable;
+      if (this.actorAt(x, y)) return false;
+      return this.isJumpLandingSurface(x, y);
     }
     return false;
   }
 
-  walkableNeighbors(x, y) {
+  isJumpLandingSurface(x, y) {
+    const t = this.get(x, y);
+    if (!t || t.destroyed) return false;
+    if (this.canWalk(x, y)) return true;
+    return !!t.tile?.solid;
+  }
+
+  canJumpTo(actor, x, y) {
+    if (!actor) return false;
+    const t = this.get(x, y);
+    if (!t || t.destroyed) return false;
+    if (!this.isJumpLandingSurface(x, y)) return false;
+    if (!jumpSegmentClear(this, actor, x, y)) return false;
+    const occ = this.actorAt(x, y);
+    if (occ && occ !== actor && !actor.isFriendlyTo(occ)) return false;
+    const fromFx = actor.boardFx ?? actor.x;
+    const fromFy = actor.boardFy ?? actor.y;
+    const fromZ = actor.z || 0;
+    const toZ = footLift(t);
+    return jumpImpulseAllows(fromFx, fromFy, fromZ, x, y, toZ);
+  }
+
+  jumpTargets(actor) {
+    const list = [];
+    if (!actor) return list;
+    const r = jumpSearchRadiusCells();
+    const cx = actor.x;
+    const cy = actor.y;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const x = cx + dx;
+        const y = cy + dy;
+        if (this.canJumpTo(actor, x, y)) list.push({ x, y });
+      }
+    }
+    return list;
+  }
+
+  walkableNeighbors(x, y, actor = null) {
     const out = [];
     const ortho = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     const diag = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
-    const open = (nx, ny) => this.canEnter(nx, ny, 'walk') && !this.actorAt(nx, ny);
+    const open = (nx, ny) => this.canStand(nx, ny, actor) && !this.actorAt(nx, ny);
     for (const [dx, dy] of ortho) {
       const nx = x + dx, ny = y + dy;
       if (!open(nx, ny)) continue;
@@ -343,7 +388,7 @@ export class World {
   // евклид между центрами (ортогональ 1 м, диагональ √2). Противники и
   // препятствия обходятся (walkableNeighbors не пускает через занятые/стены).
   // Возвращает { dist: Map('x,y'→м), cells: [{x,y,d}] }.
-  reachableMeters(sx, sy, maxMeters) {
+  reachableMeters(sx, sy, maxMeters, actor = null) {
     const dist = new Map();
     if (!this.get(sx, sy) || !(maxMeters > 0)) return { dist, cells: [] };
     dist.set(`${sx},${sy}`, 0);
@@ -353,8 +398,7 @@ export class World {
       for (let i = 1; i < queue.length; i++) if (queue[i].d < queue[bi].d) bi = i;
       const cur = queue.splice(bi, 1)[0];
       if (cur.d > (dist.get(`${cur.x},${cur.y}`) ?? Infinity) + 1e-9) continue;
-      for (const n of this.walkableNeighbors(cur.x, cur.y)) {
-        if (this.actorAt(n.x, n.y)) continue; // враги/союзники — обходить
+      for (const n of this.walkableNeighbors(cur.x, cur.y, actor)) {
         const nd = cur.d + Math.hypot(n.x - cur.x, n.y - cur.y);
         if (nd > maxMeters + 1e-9) continue;
         const nk = `${n.x},${n.y}`;
@@ -372,8 +416,9 @@ export class World {
   // ДИСКИ (центр — клетка, радиус = budget − метры + 0.85) — общий источник
   // ПРАВИЛА (contains) и ВИЗУАЛА (view3d рисует их контур): правило = визуал
   // бит-в-бит. Прыжковые клетки включены отдельными дисками.
-  moveZone(sx, sy, budget, sfx = sx, sfy = sy) {
-    const res = this.reachableMeters(sx, sy, budget);
+  /** @deprecated Только для js/combat.js в Node-smoke. Игра — DivOS.Core. */
+  moveZone(sx, sy, budget, sfx = sx, sfy = sy, actor = null) {
+    const res = this.reachableMeters(sx, sy, budget, actor);
     let circle = true;
     const rad = Math.ceil(budget + 1);
     outer:
@@ -383,7 +428,7 @@ export class World {
         if (dx === 0 && dy === 0) continue;
         const x = sx + dx, y = sy + dy;
         const t = this.get(x, y);
-        if (!t || !this.canEnter(x, y, 'walk') || this.actorAt(x, y) || !res.dist.has(`${x},${y}`)) { circle = false; break outer; }
+        if (!t || !this.canStand(x, y, actor) || this.actorAt(x, y) || !res.dist.has(`${x},${y}`)) { circle = false; break outer; }
       }
     }
     const jumpCells = [];
@@ -413,8 +458,8 @@ export class World {
     return { type: 'cells', cx: sfx, cy: sfy, r: 0, budget, res, disks, jumpCells, contains };
   }
 
-  findPath(sx, sy, tx, ty) {
-    if (this.isSolid(tx, ty)) return null;
+  findPath(sx, sy, tx, ty, mover = null) {
+    if (!this.canStand(tx, ty, mover)) return null;
     const key = (x, y) => x * 100 + y;
     const open = new Map();
     const came = new Map();
@@ -436,14 +481,14 @@ export class World {
         }
         return path;
       }
-      const neighbors = this.walkableNeighbors(cur.x, cur.y);
+      const neighbors = this.walkableNeighbors(cur.x, cur.y, mover);
       const adx = Math.abs(cur.x - tx);
       const ady = Math.abs(cur.y - ty);
       const beside = Math.max(adx, ady) === 1;
       const cornerOpen = adx !== 1 || ady !== 1
-        || (this.canEnter(cur.x + (tx - cur.x), cur.y, 'walk') && !this.actorAt(cur.x + (tx - cur.x), cur.y)
-          && this.canEnter(cur.x, cur.y + (ty - cur.y), 'walk') && !this.actorAt(cur.x, cur.y + (ty - cur.y)));
-      if (!this.isSolid(tx, ty) && beside && cornerOpen) {
+        || (this.canStand(cur.x + (tx - cur.x), cur.y, mover) && !this.actorAt(cur.x + (tx - cur.x), cur.y)
+          && this.canStand(cur.x, cur.y + (ty - cur.y), mover) && !this.actorAt(cur.x, cur.y + (ty - cur.y)));
+      if (this.canStand(tx, ty, mover) && beside && cornerOpen) {
         neighbors.push({ x: tx, y: ty });
       }
       for (const n of neighbors) {
@@ -705,4 +750,6 @@ export class World {
 const CHAR_TILE = {
   '.': 0, '0': 0, '#': 1, '1': 1, '~': 2, '2': 2, 'o': 3, '3': 3,
   'c': 4, '4': 4, 'b': 5, '5': 5, '*': 6, '6': 6, 'i': 7, '7': 7, '=': 8, '8': 8, '^': 9, '9': 9,
+  L: 10, l: 10,
+  H: 11, h: 11,
 };

@@ -62,7 +62,7 @@ public class TileRefDto { public int X { get; set; } public int Y { get; set; } 
 public class GameStateDto
 {
     public int W { get; set; } public int H { get; set; } public int Turn { get; set; } public bool CanMove { get; set; } public bool Over { get; set; } public string Outcome { get; set; }
-    public string Weather { get; set; } public string NextWeather { get; set; } public int[] Wind { get; set; } public string HeroClass { get; set; } public int HeroId { get; set; } public string SelectedSpell { get; set; } public string DmStatus { get; set; }
+    public string Weather { get; set; } public string NextWeather { get; set; } public int[] Wind { get; set; } public string HeroClass { get; set; } public int HeroId { get; set; } public string SelectedSpell { get; set; } public bool JumpMode { get; set; } public string DmStatus { get; set; }
     public List<CellDto> Cells { get; set; } = new();
     public List<ActorDto> Actors { get; set; } = new();
     public List<LogDto> Log { get; set; } = new();
@@ -82,8 +82,11 @@ public class GameStateDto
     public double MoveZoneHoleR { get; set; } = 0.62;
     public List<ZoneDiskDto> MoveZoneDisks { get; set; } = new();
     public List<ZoneHoleDto> MoveZoneHoles { get; set; } = new();
+    public List<ZoneHoleDto> MoveZoneLandingPads { get; set; } = new();
     public List<TileRefDto> MoveJumpCells { get; set; } = new();
     public List<TileRefDto> MoveClimbCells { get; set; } = new();
+    /// <summary>Строки для окна отладки (зона хода / смещение контура).</summary>
+    public List<string> MoveZoneDebug { get; set; } = new();
 }
 
 public class ZoneHoleDto

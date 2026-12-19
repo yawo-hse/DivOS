@@ -596,6 +596,14 @@
     }
 
     [JSInvokable]
+    public Task ToggleJump()
+    {
+        try { _game?.ToggleJump(); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS ToggleJump: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
     public Task Rest()
     {
         try { _game?.Rest(); }

@@ -444,7 +444,7 @@ namespace DivOS.Core.Tests
             var t = world.Get(cx, cy);
             if (t == null) return false;
             bool ownCell = cx == self.X && cy == self.Y;
-            if (!ownCell && !world.CanEnter(cx, cy, "walk")) return false;
+            if (!ownCell && !world.CanStand(cx, cy, self)) return false;
             var occ = world.ActorAt(cx, cy);
             if (occ != null && !ReferenceEquals(occ, self)) return false;
             return true;
@@ -511,6 +511,12 @@ namespace DivOS.Core.Tests
             var anchors = new HashSet<(int X, int Y)>();
             foreach (var kv in slack) anchors.Add((MicroGrid.CellOfMicro(kv.Key.Mx), MicroGrid.CellOfMicro(kv.Key.My)));
             var jumpSet = new HashSet<(int X, int Y)>(z.JumpCells);
+            var climbSet = new HashSet<(int X, int Y)>();
+            foreach (var a in anchors)
+            {
+                if (world.CanWalk(a.X, a.Y)) continue;
+                if (world.CanClimb(a.X, a.Y, Combat.HasStickyGloves(self))) climbSet.Add(a);
+            }
             var holes = new List<ZoneHole>();
             int minX = Math.Max(0, (int)Math.Floor(sfx - budget - 1)), maxX = Math.Min(w - 1, (int)Math.Ceiling(sfx + budget + 1));
             int minY = Math.Max(0, (int)Math.Floor(sfy - budget - 1)), maxY = Math.Min(h - 1, (int)Math.Ceiling(sfy + budget + 1));
@@ -521,11 +527,18 @@ namespace DivOS.Core.Tests
                 {
                     var t = world.Get(bx, by);
                     var occ = world.ActorAt(bx, by);
-                    bool blocked = t == null || !world.CanEnter(bx, by, "walk") || (occ != null && !ReferenceEquals(occ, self));
+                    bool blocked = t == null || !world.CanStand(bx, by, self) || (occ != null && !ReferenceEquals(occ, self));
                     bool enemy = occ != null && !ReferenceEquals(occ, self);
                     double eu = Math.Sqrt((bx - sfx) * (bx - sfx) + (by - sfy) * (by - sfy));
                     if (!blocked)
                     {
+                        if (climbSet.Contains((bx, by)) && t.Tile != null)
+                        {
+                            holes.Add(ZoneHole.ForCell(t, bx, by, false, false));
+                            z.LandingPads.Add(ZoneHole.ForPlatform(t.Tile, bx, by));
+                            if (eu <= budget + 1.2) circle = false;
+                            continue;
+                        }
                         bool reachable = anchors.Contains((bx, by)) || jumpSet.Contains((bx, by));
                         if (!reachable && eu <= budget + Navigation.Pad)
                         {
@@ -538,9 +551,18 @@ namespace DivOS.Core.Tests
                     if (eu <= budget + 1.2) circle = false;
                 }
             }
+            var heroTile = world.Get(self.X, self.Y);
+            if (heroTile?.Tile?.Solid == true) circle = false;
+            else if (!world.CanWalk(self.X, self.Y)) circle = false;
+            else if (self.Z > Scale.FLOOR_TOP_M + 0.12) circle = false;
+            else if (Math.Abs(sfx - self.X) > 0.05 || Math.Abs(sfy - self.Y) > 0.05) circle = false;
+            else if (climbSet.Count > 0) circle = false;
+
             if (circle)
             {
                 z.Type = "circle";
+                z.Cx = self.X;
+                z.Cy = self.Y;
                 z.Disks.Add((sfx, sfy, budget + Navigation.Pad));
                 return z;
             }

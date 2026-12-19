@@ -15,6 +15,8 @@ public class Combat
 {
     public World World; public IUi Ui; public IAudio Audio;
     public int Turn = 0; public string SelectedSpell = null;
+    /// <summary>Режим прыжка: клик по карте — только DoJump (не ходьба).</summary>
+    public bool JumpMode = false;
     public bool Busy = false; public List<LogEntry> Log = new();
     public bool Over = false; public string Outcome = null;
     public bool SuppressTurnEnd = false;
@@ -38,8 +40,10 @@ public class Combat
         ResolveDeaths(null);
     }
 
-    public void SelectSpell(string id) { if (Busy || Over) return; var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer); if (actor == null) return; if (!actor.KnowsSpell(id)) return; var spell = SPELLS[id]; if (actor.Mp < spell.Mp) { Ui?.Toast("Недостаточно маны"); return; } SelectedSpell = id; Ui?.SetTargeting(spell); }
+    public void SelectSpell(string id) { if (Busy || Over) return; CancelJump(); var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer); if (actor == null) return; if (!actor.KnowsSpell(id)) return; var spell = SPELLS[id]; if (actor.Mp < spell.Mp) { Ui?.Toast("Недостаточно маны"); return; } SelectedSpell = id; Ui?.SetTargeting(spell); }
     public void CancelSpell() { SelectedSpell = null; Ui?.SetTargeting(null); }
+    public void SelectJump() { if (Busy || Over) return; CancelSpell(); JumpMode = true; }
+    public void CancelJump() { JumpMode = false; }
 
     public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
@@ -47,6 +51,7 @@ public class Combat
         var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer);
         if (actor == null) return;
         var tile = World.Get(x, y); if (tile == null) return;
+        if (JumpMode) { ClickJump(actor, x, y); return; }
         if (SelectedSpell == null) { ClickMoveOrAttack(actor, x, y, fx, fy); return; }
         var spell = SPELLS[SelectedSpell];
         if (actor.Mp < spell.Mp) { CancelSpell(); return; }
@@ -69,8 +74,7 @@ public class Combat
         var target = World.ActorAt(x, y);
         if (target != null && !actor.IsFriendlyTo(target) && Dist(actor, target) <= actor.Reach) { DoAttack(actor, target); return; }
         int hop = Dist(actor, x, y);
-        if (hop == 1 && World.CanClimb(x, y) && HasStickyGloves(actor)) { DoClimb(actor, x, y); return; }
-        if (hop >= 1 && hop <= World.JUMP_REACH && World.CanEnter(x, y, "jump")) { DoJump(actor, x, y); return; }
+        if (hop == 1 && World.CanClimb(x, y, HasStickyGloves(actor))) { DoClimb(actor, x, y); return; }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
         // Зона хода (3.0): правило = то, что нарисовано. Единственный валидатор
         // посадки — CanLand (шаг 1 плана nav-refactor-plan.md): поле зоны
@@ -84,6 +88,14 @@ public class Combat
         var zone = World.MoveZoneMicro(sbx, sby, actor.MovePerAp, actor, withLoops: false);
         if (zone.CanLand(pfx, pfy, World, actor)) DoMove(actor, x, y, fx, fy);
         else Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Слишком далеко");
+    }
+
+    public void ClickJump(Actor actor, int x, int y)
+    {
+        if (actor.Ap <= 0) { Ui?.Toast("Нет действий"); return; }
+        if (!JumpReach.SegmentClear(World, actor, x, y)) { Ui?.Toast("На пути препятствие"); return; }
+        if (!World.CanJumpTo(actor, x, y)) { Ui?.Toast("Сюда нельзя прыгнуть"); return; }
+        DoJump(actor, x, y);
     }
 
     public static bool HasStickyGloves(Actor actor) { return actor != null && actor.Items.TryGetValue("stickyGloves", out int n) && n > 0; }
@@ -139,7 +151,7 @@ public class Combat
         if (occ != null && !ReferenceEquals(occ, actor)) { Ui?.Toast("Клетка занята"); return; }
         // Клеточный путь — только маршрут анимации: единственное правило
         // посадки = CanLand в ClickMoveOrAttack (шаг 1 плана).
-        var path = World.FindPath(actor.X, actor.Y, x, y);
+        var path = World.FindPath(actor.X, actor.Y, x, y, actor);
         if (path == null || path.Count < 2) { Ui?.Toast("Нет пути"); return; }
         actor.MoveToMicro(mx, my, World, path);
         SpendAp(actor, 1);
@@ -152,8 +164,15 @@ public class Combat
 
     public void DoJump(Actor actor, int x, int y)
     {
-        actor.MoveTo(x, y, World, new List<Point> { new Point(actor.X, actor.Y), new Point(x, y) });
-        SpendAp(actor, 1); AddLog($"{actor.Name} запрыгивает", "move");
+        double fromZ = actor.Z;
+        double landZ = World.FootLift(World.Get(x, y));
+        double horiz = JumpReach.HorizMeters(actor.PosFx, actor.PosFy, x, y);
+        var arc = JumpReach.BuildArcPath(actor.PosFx, actor.PosFy, fromZ, x, y, landZ);
+        actor.CommitJump(x, y, landZ, World, arc, JumpReach.JumpDurationMs(horiz));
+        SpendAp(actor, 1);
+        bool down = landZ < fromZ - 0.05;
+        AddLog(down ? $"{actor.Name} спрыгивает" : $"{actor.Name} запрыгивает", "move");
+        CancelJump();
         _ApplyFieldEffect(actor, World.Get(x, y)); ResolveDeaths(null);
         if (actor.IsDead || Over) return; AfterAction(actor);
     }
@@ -322,7 +341,7 @@ public class Combat
             var step = StepTowards(actor, target);
             if (step != null)
             {
-                var path = World.FindPath(actor.X, actor.Y, step.X, step.Y);
+                var path = World.FindPath(actor.X, actor.Y, step.X, step.Y, actor);
                 actor.MoveTo(step.X, step.Y, World, path);
                 AddLog($"{actor.Name} движется к врагу", "move");
                 await Wait(Scale.MOVE_MS_PER_CELL); actor.Ap -= 1;
@@ -384,7 +403,7 @@ public class Combat
             var step = StepTowards(actor, target);
             if (step != null)
             {
-                var path = World.FindPath(actor.X, actor.Y, step.X, step.Y);
+                var path = World.FindPath(actor.X, actor.Y, step.X, step.Y, actor);
                 actor.MoveTo(step.X, step.Y, World, path);
                 AddLog($"{actor.Name} приближается", "move");
                 await Wait(Scale.MOVE_MS_PER_CELL); actor.Ap -= 1;
@@ -436,7 +455,7 @@ public class Combat
 
     public Point StepTowards(Actor actor, Actor target)
     {
-        var path = World.FindPath(actor.X, actor.Y, target.X, target.Y);
+        var path = World.FindPath(actor.X, actor.Y, target.X, target.Y, actor);
         if (path != null && path.Count >= 2) { var next = path[1]; if (World.ActorAt(next.X, next.Y) != null) return null; return next; }
         int[][] dirs = { new[] { 0, -1 }, new[] { 1, -1 }, new[] { 1, 0 }, new[] { 1, 1 }, new[] { 0, 1 }, new[] { -1, 1 }, new[] { -1, 0 }, new[] { -1, -1 } };
         Point best = default; bool hasBest = false;
