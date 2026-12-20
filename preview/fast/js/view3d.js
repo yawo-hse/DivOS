@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-43';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-43';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-44';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-44';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-43';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-43';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-44';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-44';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-43';
+} from './hoverPick.js?v=dev-fast-44';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-43';
+} from './terrainSmooth.js?v=dev-fast-44';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1481,14 +1481,19 @@ export class BoardView {
     };
     return (px, py) => {
       const cx = Math.floor(px + 0.5), cy = Math.floor(py + 0.5);
-      let hgt;
-      if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) hgt = ramp(px, py);
-      else if (zoneSet && !zoneSet.has(`${cx},${cy}`)) hgt = ramp(px, py);
-      else {
+      const inZone = !zoneSet || zoneSet.has(`${cx},${cy}`);
+      // Внутри зоны — честная поверхность (рампа/плита): заливка ДРАПИРУЕТСЯ,
+      // никак не «парит». Кламп m184 здесь поднимал заливку за гребнем на
+      // высоту вершины → щели-«осколки» между ней и дальним склоном (скрин).
+      if (inZone) {
+        if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) return ramp(px, py);
         const info = cellInfo(cx, cy);
-        hgt = info.smoothed ? ramp(px, py)
+        return info.smoothed ? ramp(px, py)
           : (Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M);
       }
+      // Вне зоны: честная рампа, зажатая в диапазон зоны — подсветка не
+      // взбирается на стену/обрыв и не ныряет за гребень.
+      let hgt = ramp(px, py);
       if (clampRange) {
         hgt = Math.min(Math.max(hgt, clampRange.min - 0.2), clampRange.max + 0.2);
       }
@@ -2445,6 +2450,9 @@ export class BoardView {
     }
     this._moveJumpHl.clear();
     this._terrainRibbonMesh = null;
+    this._terrainFillMat?.dispose?.(); // отдельный материал заливки (кэш)
+    this._terrainFillMat = null;
+    this._terrainFillMatJump = null;
   }
 
   /** Контур зоны: из снапшота или buildZoneOutline (Core-диски+дырки, без +0.5). */
@@ -2832,7 +2840,24 @@ export class BoardView {
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      const mesh = new THREE.Mesh(geo, this._moveHighlightMaterials(!!this._moveHighlightJump, 0).fill);
+      // «Поверх себя» (запрос юзера): заливка драпирована на 1-3 см над
+      // точками земли → depthTest false рисует её и за гребнем крутого
+      // холма (occlusion-«осколки» исчезли). Отдельный материал — общий
+      // .fill сцены (квады) не трогаем; кэш на стиле (jump/обычный).
+      const jumpStyle = !!this._moveHighlightJump;
+      if (!this._terrainFillMat || this._terrainFillMatJump !== jumpStyle) {
+        this._terrainFillMat?.dispose?.();
+        this._terrainFillMat = new THREE.MeshBasicMaterial({
+          color: jumpStyle ? 0x889098 : 0xffffff,
+          transparent: true,
+          opacity: jumpStyle ? 0.11 : 0.17,
+          depthWrite: false,
+          depthTest: false,
+          side: THREE.DoubleSide,
+        });
+        this._terrainFillMatJump = jumpStyle;
+      }
+      const mesh = new THREE.Mesh(geo, this._terrainFillMat);
       mesh.renderOrder = 5; // ниже ленты (6), выше земли; hover — 8
       mesh.raycast = () => {};
       this._moveJumpHl.add(mesh);
