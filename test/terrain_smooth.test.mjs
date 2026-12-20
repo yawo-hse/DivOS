@@ -7,6 +7,7 @@ import { FLOOR_TOP_M } from '../js/scale.js';
 import { hoverRingHeightM, walkRibbonHeight } from '../js/world.js';
 import { TILES } from '../js/config.js';
 import { cellsOutline } from '../js/zoneShapes.js';
+import { renderedSurfaceY } from '../js/terrainSmooth.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -151,6 +152,34 @@ console.log('6) cellsOutline: контур объединения клеток (
       const ls = cellsOutline([...diamond].reverse());
       return ls.length === 2 && ls.every((l) => l.length === 4 && closed(l));
     })());
+}
+
+console.log('7) renderedSurfaceY: разбиение как в рендере (2 треугольника, диагональ D–B)');
+{
+  // ДИАГОНАЛЬная особенность (угол плато): разрыв билинейной vs треугольников
+  // возникает только когда E(x-1,y-1)+E(x+1,y+1) ≠ E(x+1,y-1)+E(x-1,y+1);
+  // для осевых ступеней поверхности совпадают (правило диагональных углов).
+  const W2 = 7, H2 = 7;
+  const elevStep = (x, y) => (x <= 2 && y <= 2 ? 0.3 : 0);
+  const g2 = cornerHeights(W2, H2, elevStep);
+  const grid2 = { g: g2, w: W2, h: H2 };
+  const bil = smoothSurfaceY(grid2, 2.3, 3.1); // билинейная (идеальная поверхность)
+  const ren = renderedSurfaceY(grid2, 2.3, 3.1); // отрисованная (треугольники)
+  check('отрисованная ≠ билинейной у угла плато (разрыв есть)',
+    Math.abs(bil - ren) > 1e-4, `bil=${bil?.toFixed(4)} ren=${ren?.toFixed(4)}`);
+  check('разрыв ≤ |hA+hC−hB−hD|/4 ≤ 0.075', Math.abs(bil - ren) <= 0.075 + 1e-9);
+  // Осевая ступень — вырожденный случай: поверхности совпадают.
+  const elevAxis = (x, y) => (x <= 3 ? 0.3 : 0);
+  const grid3 = { g: cornerHeights(W2, H2, elevAxis), w: W2, h: H2 };
+  check('осевая ступень: отрисованная == билинейной',
+    near(renderedSurfaceY(grid3, 3.7, 3.3), smoothSurfaceY(grid3, 3.7, 3.3), 1e-9));
+  // Центр клетки лежит НА диагонали D–B: значения совпадают и равны (hB+hD)/2.
+  const cx3 = 3, cy3 = 3;
+  const cH = (a, b) => cornerHeightAt(g2, W2, H2, a, b);
+  const hB = cH(cx3 + 1, cy3), hD = cH(cx3, cy3 + 1);
+  check('центр клетки = (hB+hD)/2 (на диагонали)',
+    near(renderedSurfaceY(grid2, cx3, cy3), (hB + hD) / 2, 1e-9));
+  check('вне сетки → null', renderedSurfaceY(grid2, 99, 0) === null && renderedSurfaceY(null, 1, 1) === null);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
