@@ -144,7 +144,78 @@
 
         case Screen.Game:
             <div id="game-host"></div>
-            @if (_outcome != null)
+            <div class="dgame-top">
+                <span id="weatherBadge" class="dweather" title=""></span>
+                <div class="dgame-btns">
+                  <button id="btnGod" class="dbtn sm" title="Бог-режим (G)">Бог</button>
+                  <button id="btnAdmin" class="dbtn sm" title="Админ: константы мира и бог-инструменты">Админ</button>
+                  <button id="btnDebug" class="dbtn sm" title="Отладка F8: ragdoll + зона хода. Консоль: __divosZoneDebug">Отладка</button>
+                  <button id="btnModel" class="dbtn sm" title="Модель героя (M)">🗡</button>
+                  <button id="btnFull" class="dbtn sm" title="Полный экран (F)">⛶</button>
+                  <button id="btnSettings" class="dbtn sm" title="Настройки">⚙</button>
+                  <button id="btnHelp" class="dbtn sm" title="Как играть">?</button>
+                  <button id="btnRestart" class="dbtn sm" title="Заново">↻</button>
+                </div>
+                <span class="dhint">Правая кнопка — облёт · Shift+правая/WASD — сдвиг · колесо — зум · Q/E — поворот · V — вид · J — прыжок · 1–9 — заклинания · Пробел — отдых</span>
+            </div>
+            <div class="dgame-main">
+              <canvas id="game"></canvas>
+              <aside class="dside">
+                <div id="hero" class="dhero"></div>
+                <div id="spells" class="dspells"></div>
+                <div class="dbuttons">
+                  <button id="btnJump" class="dbtn" title="Прыжок / спрыгивание (1 АП)">Прыжок</button>
+                  <button id="btnRest" class="dbtn">Отдых</button>
+                  <button id="btnPotion" class="dbtn">Зелье</button>
+                </div>
+                <div class="dlog-wrap">
+                  <div id="log" class="dlog"></div>
+                </div>
+              </aside>
+            </div>
+            <div id="adminPanel" class="dadmin-panel hidden" aria-label="Админ-панель">
+              <header class="dadmin-head">
+                <strong>Админ</strong>
+                <button type="button" id="adminClose" class="dbtn sm" title="Закрыть">×</button>
+              </header>
+              <section class="dadmin-section">
+                <h4>Константы мира</h4>
+                <label class="dadmin-label">Импульс прыжка, м
+                  <input type="range" id="tuneJump" min="1.5" max="6" step="0.05" value="3.05" />
+                  <span id="tuneJumpVal" class="dadmin-val">3.05</span>
+                </label>
+                <label class="dadmin-label">Дырка контура (HoleR)
+                  <input type="range" id="tuneHole" min="0.35" max="1.1" step="0.01" value="0.62" />
+                  <span id="tuneHoleVal" class="dadmin-val">0.62</span>
+                </label>
+                <label class="dadmin-label">Скорость героя (клеток / АП)
+                  <input type="range" id="tuneMove" min="1" max="12" step="1" value="4" />
+                  <span id="tuneMoveVal" class="dadmin-val">4</span>
+                </label>
+                <label class="dadmin-label">Скорость анимаций (×)
+                  <input type="range" id="tuneAnim" min="0.25" max="4" step="0.05" value="1" />
+                  <span id="tuneAnimVal" class="dadmin-val">1.00×</span>
+                </label>
+                <button type="button" id="tuneApply" class="dbtn sm">Применить</button>
+              </section>
+              <section class="dadmin-section">
+                <h4>Бог-режим</h4>
+                <p class="dadmin-note">Кнопка «Бог» (G) — бессмертие. Снимки делаются каждый ход.</p>
+                <div class="dadmin-row">
+                  <label>Откат
+                    <input type="number" id="godRewindN" min="1" max="10" value="1" class="dadmin-num" />
+                  </label>
+                  <button type="button" id="godRewind" class="dbtn sm">Отмотать</button>
+                </div>
+                <p class="dadmin-meta">Снимков в памяти: <span id="snapCount">0</span></p>
+                <div class="dadmin-row">
+                  <button type="button" id="godSpawnGoblin" class="dbtn sm">+ гоблин nearby</button>
+                  <button type="button" id="godSpawnArcher" class="dbtn sm">+ лучник</button>
+                </div>
+                <button type="button" id="godEndControl" class="dbtn sm">Отпустить врага</button>
+              </section>
+            </div>
+            <div class="ddm">
             {
                 <div class="over-overlay show">
                     <div class="over-box">
@@ -155,6 +226,45 @@
                 </div>
             }
             break;
+    }
+
+    @section Scripts {
+        <script src="_framework.js" asp-append-version="true"></script>
+        <script>
+            // Админ-панель:toggle и сохранение состояния
+            document.addEventListener('DOMContentLoaded', function() {
+                const adminPanel = document.getElementById('adminPanel');
+                const adminBtn = document.getElementById('btnAdmin');
+                
+                if (adminPanel && adminBtn) {
+                    const toggleAdmin = () => {
+                        adminPanel.classList.toggle('hidden');
+                        try {
+                            localStorage.setItem('divos-admin-open', adminPanel.classList.contains('hidden') ? '0' : '1');
+                        } catch { /* ignore */ }
+                        adminBtn.classList.toggle('active', !adminPanel.classList.contains('hidden'));
+                    };
+                    
+                    adminBtn.addEventListener('click', toggleAdmin);
+                    
+                    const adminClose = document.getElementById('adminClose');
+                    if (adminClose) {
+                        adminClose.addEventListener('click', () => {
+                            adminPanel.classList.add('hidden');
+                            try { localStorage.setItem('divos-admin-open', '0'); } catch { /* ignore */ }
+                            adminBtn.classList.remove('active');
+                        });
+                    }
+                    
+                    if (adminPanel.classList.contains('hidden')) {
+                        adminBtn.classList.remove('active');
+                    } else {
+                        adminBtn.classList.add('active');
+                    }
+                }
+            });
+        </script>
+    }
     }
 
     @if (_showSettings)
