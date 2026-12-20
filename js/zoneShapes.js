@@ -173,9 +173,33 @@ export function cellsOutline(cells) {
       if (pt[0] === start[0] && pt[1] === start[1]) break;
       const k = `${pt[0]},${pt[1]}`;
       const cands = (from.get(k) || []).filter((e) => !used[e]);
-      cur = cands.length ? cands[0] : undefined;
+      if (!cands.length) { cur = undefined; break; }
+      cur = cands.length === 1
+        ? cands[0]
+        : pickBranchEdge({ d: [pt[0] - edges[cur][0][0], pt[1] - edges[cur][0][1]], p: pt }, cands, edges);
     }
     if (loop.length >= 3) loops.push(loop);
   }
   return loops;
+}
+
+/**
+ * Выбор продолжения в вершине ветвления (диагональное касание областей):
+ * «объятие внутренности» — сначала максимальный поворот ВПРАВО (cross,
+ * внутренность справа при обходе), при равенстве — «прямо» вместо разворота
+ * (dot). Иначе порядок вставки клеток может слить контуры двух областей
+ * через общую вершину (ложный мост в ленте зоны) или оставить разрыв.
+ */
+function pickBranchEdge(din, candEdges, edges) {
+  let best = candEdges[0];
+  let bestScore = -Infinity;
+  for (const e of candEdges) {
+    const [bx, by] = edges[e][1]; // конец кандидата (старт равен текущей точке)
+    const dx = bx - din.p[0], dy = by - din.p[1];
+    const cross = din.d[0] * dy - din.d[1] * dx; // поворот (y-down)
+    const dot = din.d[0] * dx + din.d[1] * dy;   // прямо лучше разворота
+    const score = cross * 4 + dot;
+    if (score > bestScore) { bestScore = score; best = e; }
+  }
+  return best;
 }

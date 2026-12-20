@@ -85,6 +85,22 @@ console.log('5) мировые высоты учитывают elevM (посад
 
 console.log('6) cellsOutline: контур объединения клеток (лента зоны)');
 {
+  // Замкнутость петли: единичные шаги + возврат в старт (углы → поле ±0.5).
+  const closed = (l) => l.length >= 3
+    && l.every((p, i) => i === 0 || (Math.abs(p[0] - l[i - 1][0]) + Math.abs(p[1] - l[i - 1][1]) === 1))
+    && (Math.abs(l[0][0] - l[l.length - 1][0]) + Math.abs(l[0][1] - l[l.length - 1][1]) === 1);
+  // Все рёбра границы использованы ровно по одному разу.
+  const boundaryE = (cells) => {
+    const inSet = new Set(cells.map((c) => `${c.x},${c.y}`));
+    let e = 0;
+    for (const c of cells) {
+      if (!inSet.has(`${c.x},${c.y - 1}`)) e++;
+      if (!inSet.has(`${c.x + 1},${c.y}`)) e++;
+      if (!inSet.has(`${c.x},${c.y + 1}`)) e++;
+      if (!inSet.has(`${c.x - 1},${c.y}`)) e++;
+    }
+    return e;
+  };
   const one = cellsOutline([{ x: 2, y: 3 }]);
   check('одна клетка — 1 петля из 4 углов', one.length === 1 && one[0].length === 4);
   const xs = one[0].map((p) => p[0]);
@@ -105,6 +121,29 @@ console.log('6) cellsOutline: контур объединения клеток (
   ]);
   check('кольцо 3×3 с дыркой — 2 петли (внешняя + дырка)', ring.length === 2);
   check('пустое множество — без петель', cellsOutline([]).length === 0);
+
+  // Регрессия щипков (диагональные касания): без направленного выбора
+  // контуры двух областей сливались в один (ложный «мост» в ленте зоны)
+  // или рвались на фрагменты — зависело от порядка вставки клеток.
+  const diagPair = [{ x: 0, y: 0 }, { x: 1, y: 1 }];
+  check('диагональная пара (обратный порядок) — 2 замкнутые петли, без моста',
+    (() => {
+      const ls = cellsOutline([...diagPair].reverse());
+      return ls.length === 2 && ls.every(closed) && ls.reduce((a, l) => a + l.length, 0) === 8;
+    })());
+  const pinchL = [{ x: 0, y: 0 }, { x: 0, y: 2 }, { x: 1, y: 0 }, { x: 1, y: 1 }];
+  check('L-щипок — 2 замкнутые петли, все 12 рёбер по разу',
+    (() => {
+      const ls = cellsOutline(pinchL);
+      return ls.length === 2 && ls.every(closed)
+        && ls.reduce((a, l) => a + l.length, 0) === boundaryE(pinchL);
+    })());
+  const diamond = [{ x: 0, y: 1 }, { x: 1, y: 0 }];
+  check('прямо-vs-разворот в щипке — 2 петли по 4 (без перемычки)',
+    (() => {
+      const ls = cellsOutline([...diamond].reverse());
+      return ls.length === 2 && ls.every((l) => l.length === 4 && closed(l));
+    })());
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');

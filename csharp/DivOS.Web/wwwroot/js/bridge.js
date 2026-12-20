@@ -768,7 +768,13 @@ function applyStateInner(s) {
     const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
     const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
     const walkKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
-    ui.moveZone = { type: 'platform', terrain: !!s.terrain, walkKeys, platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
+    const zone = { type: 'platform', terrain: !!s.terrain, walkKeys, platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
+    // CanLand-паритет для hover-гейта view3d: точка ∈ reachable-клетке
+    // (клетка из дробной точки поля — как boardCellAt). Без contains кольцо
+    // посадки в ходьбе не показывается вовсе (гейт ruleCore требует contains).
+    const hoverSet = new Set(walkKeys);
+    zone.contains = (px, py) => hoverSet.has(`${Math.floor(px + 0.5)},${Math.floor(py + 0.5)}`);
+    ui.moveZone = zone;
     ui.moveHoverKeys = walkKeys;
     ui.moveJumpKeys = jumpKeys;
     ui.moveClimbKeys = climbKeys;
