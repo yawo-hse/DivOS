@@ -244,7 +244,7 @@ check('слэм о стену: стан сохраняется при impact≥2
   const res2 = w.reachableMeters(7, 7, 4);
   check('враг: (9,7) обходом = 4 м (диагональ через угол врага режется)', Math.abs(res2.dist.get('9,7') - 4) < 1e-6);
   check('враг: (10,7) больше не достижим за 4 м', !res2.dist.has('10,7'));
-  check('враг рядом → контур (cells)', w.moveZone(7, 7, 4, 7, 7).type === 'cells');
+  check('враг рядом → cells (legacy JS mirror для combat.js)', w.moveZone(7, 7, 4, 7, 7).type === 'cells');
   // Валидация клика = визуал (круг): вне — отказ с тостом, внутри — ход
   const w2 = new World(OPEN);
   const hero2 = w2.addActor(createHero('mage', 7, 7));

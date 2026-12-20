@@ -45,8 +45,10 @@ def build_crusader():
     b.add(sph(0.035 * s, (0.20, 0.15, 0.06), metallic=0.6, name="sword_pommel"),
           pos=(P["hand_r"][0], P["hand_r"][1] + 0.11 * s, P["hand_r"][2]))
     shield = (0.45, 0.55, 0.30)
-    b.add(cone(0.20 * s, 0.50 * s, shield, sections=4, name="kite_shield"),
+    kite = cone(0.20 * s, 0.50 * s, shield, sections=4, name="kite_shield")
+    kite.apply_scale([1.0, 1.0, 0.25])
+    b.add(kite,
           pos=(P["hand_l"][0] - 0.08 * s, P["hand_l"][1] - 0.10 * s, 0.04 * s), rot=(0, 0, np.pi))
     b.add(box((0.03 * s, 0.30 * s, 0.005 * s), (0.78, 0.16, 0.16), name="shield_cross"),
-          pos=(P["hand_l"][0] - 0.08 * s, P["hand_l"][1] - 0.10 * s, 0.15 * s))
+          pos=(P["hand_l"][0] - 0.08 * s, P["hand_l"][1] - 0.10 * s, 0.08 * s))
     return b
