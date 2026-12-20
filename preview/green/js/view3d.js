@@ -15,23 +15,23 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-31';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-31';
+import { Ragdoll } from './ragdoll.js?v=dev-green-32';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-32';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-31';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-31';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-32';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-32';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-31';
+} from './hoverPick.js?v=dev-green-32';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   resampleClosedLoop, taubinSmoothClosedLoop,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-31';
+} from './terrainSmooth.js?v=dev-green-32';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2247,6 +2247,9 @@ export class BoardView {
   }
 
   _setHoverGeometry(mesh, pos, nrm, idx) {
+    // NaN в позиции ломает boundingSphere и WebGL-поток: без guard'а такое
+    // «иногда падает» (мышь ушла за сетку). Неконечные вершины отбрасываем.
+    if (!pos.length || pos.some((v) => !Number.isFinite(v)) || nrm.some((v) => !Number.isFinite(v))) return;
     mesh.geometry?.dispose?.();
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -2689,7 +2692,15 @@ export class BoardView {
       }
       if (signed < 0) contour.reverse();
       const hvecs = holes.map((h) => h.map((p) => new THREE.Vector2(p[0], p[1])));
-      const tris = THREE.ShapeUtils.triangulateShape(contour, hvecs);
+      let tris = [];
+      try {
+        // Вырожденные/самопересечённые петли (редкий артефакт сглаживания)
+        // бросают исключение — рендер зоны не должен ронять игру.
+        tris = THREE.ShapeUtils.triangulateShape(contour, hvecs);
+      } catch (err) {
+        console.warn('zone fill triangulation skipped:', err?.message || err);
+        tris = [];
+      }
       if (!tris.length) continue;
       const verts = [...contour, ...hvecs.flat()];
       const pos = [];
@@ -2740,7 +2751,8 @@ export class BoardView {
     const grid = this.world._smoothGrid;
     const liftAt = (px, py) => {
       const sy = renderedSurfaceY(grid, px, py);
-      return (sy != null ? sy : FLOOR_TOP_M) + fillLift + 0.108;
+      const h = (sy != null ? sy : FLOOR_TOP_M) + fillLift + 0.108;
+      return Number.isFinite(h) ? h : FLOOR_TOP_M + 0.108;
     };
     const geo = this._ribbonGeometry(loops, 0.05, liftAt);
     const mesh = new THREE.Mesh(geo, this._moveHighlightMaterials(!!this._moveHighlightJump, 0).line);
@@ -2762,6 +2774,7 @@ export class BoardView {
       x1, CH(x + 1, y) + lift, z0,
       x0, CH(x, y) + lift, z0,
     ];
+    if (pos.some((v) => !Number.isFinite(v))) return; // guard: NaN-геометрия роняет WebGL
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setIndex([0, 1, 2, 0, 2, 3]);

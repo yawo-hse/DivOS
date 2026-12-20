@@ -6,12 +6,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
-    <meta name="divos-build" content="dev-green-31" />
+    <meta name="divos-build" content="dev-green-32" />
     <title>DivOS — ядро C# в браузере</title>
     <!-- Локальный dotnet run отдаёт сайт из корня. Перед выкладкой на Pages CI
          подменяет эту строку на <base href="/DivOS/csharp/" />. -->
     <base href="/DivOS/preview/green/csharp/" />
-    <link rel="stylesheet" href="css/app.css?v=dev-green-31" />
+    <link rel="stylesheet" href="css/app.css?v=dev-green-32" />
     <link rel="icon" href="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'&gt;&lt;text y='.9em' font-size='90'&gt;⚔&lt;/text&gt;&lt;/svg&gt;" />
 </head>
 
@@ -21,10 +21,56 @@
     </div>
 
     <div id="blazor-error-ui">
-        Не удалось загрузить Blazor WASM (ядро в браузере). Попробуйте жёсткое обновление (Ctrl+Shift+R).
+        <span id="blazor-error-text">Не удалось загрузить Blazor WASM (ядро в браузере). Попробуйте жёсткое обновление (Ctrl+Shift+R).</span>
         <a href="" class="reload">Обновить</a>
         <a class="dismiss">✕</a>
     </div>
+    <script>
+        // Краш-диагностика: любой JS/WASM-краш сохраняется в localStorage
+        // (последние 5) и показывается в error-UI — отчёт можно скопировать
+        // и прислать (сборка, время, стек). Без лога падение не починить.
+        (function () {
+            var KEY = 'divos-crashes';
+            function save(msg, stack) {
+                try {
+                    var meta = document.querySelector('meta[name="divos-build"]');
+                    var list = JSON.parse(localStorage.getItem(KEY) || '[]');
+                    list.push({
+                        build: (meta && meta.content) || '?',
+                        time: new Date().toISOString().slice(11, 19),
+                        msg: String(msg || '').slice(0, 300),
+                        stack: String(stack || '').slice(0, 1200),
+                        ua: navigator.userAgent.slice(0, 120),
+                    });
+                    while (list.length > 5) list.shift();
+                    localStorage.setItem(KEY, JSON.stringify(list));
+                    console.error('[DivOS crash]', msg, '\n', stack || '');
+                } catch (e) { }
+            }
+            window.addEventListener('error', function (ev) {
+                save(ev.message || ev.error, (ev.error && ev.error.stack) || (ev.filename + ':' + ev.lineno));
+                var ui = document.getElementById('blazor-error-ui');
+                var t = document.getElementById('blazor-error-text');
+                if (ui && t) {
+                    ui.style.display = 'block';
+                    t.textContent = 'Сбой (сохранён в отчёт): ' + String(ev.message || '').slice(0, 160);
+                }
+            });
+            window.addEventListener('unhandledrejection', function (ev) {
+                var r = ev.reason;
+                save('rejection: ' + ((r && (r.message || r)) || '?'), r && r.stack);
+            });
+            // Отчёт о ПОСЛЕДНЕМ сбое — показываем сразу после загрузки страницы
+            // (виден в консоли и в error-UI, если он откроется).
+            try {
+                var list = JSON.parse(localStorage.getItem(KEY) || '[]');
+                if (list.length) {
+                    var last = list[list.length - 1];
+                    console.warn('[DivOS] последний сбой:', last.time, last.msg);
+                }
+            } catch (e) { }
+        })();
+    </script>
     <script>
         // На Pages: build.json и meta совпадают с артефактом деплоя; при новой сборке — перезагрузка.
         (function () {
