@@ -6,12 +6,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
-    <meta name="divos-build" content="dev-fast-33" />
+    <meta name="divos-build" content="dev-fast-34" />
     <title>DivOS — ядро C# в браузере</title>
     <!-- Локальный dotnet run отдаёт сайт из корня. Перед выкладкой на Pages CI
          подменяет эту строку на <base href="/DivOS/csharp/" />. -->
     <base href="/DivOS/preview/fast/csharp/" />
-    <link rel="stylesheet" href="css/app.css?v=dev-fast-33" />
+    <link rel="stylesheet" href="css/app.css?v=dev-fast-34" />
     <link rel="icon" href="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'&gt;&lt;text y='.9em' font-size='90'&gt;⚔&lt;/text&gt;&lt;/svg&gt;" />
 </head>
 
@@ -26,17 +26,32 @@
         <a class="dismiss">✕</a>
     </div>
     <script>
-        // Краш-диагностика: любой JS/WASM-краш сохраняется в localStorage
-        // (последние 5) и показывается в error-UI — отчёт можно скопировать
-        // и прислать (сборка, время, стек). Без лога падение не починить.
+        // Краш-диагностика ГАРАНТИРОВАННОГО вывода:
+        // 1) window.error / unhandledrejection — JS и WASM-краши;
+        // 2) console.error с abort/OOM/wasm — рантайм .NET часто пишет только в консоль;
+        // 3) MutationObserver+поллинг красной панели: отчёт инъектируется при ЛЮБОМ
+        //    её появлении (в т.ч. когда панель показал сам Blazor при фейле загрузки);
+        // 4) кнопка «Копировать отчёт» — весь список крашей в буфер обмена.
         (function () {
             var KEY = 'divos-crashes';
+            var reportShown = false;
+            function metaBuild() {
+                var m = document.querySelector('meta[name="divos-build"]');
+                return (m && m.content) || '?';
+            }
+            function load() {
+                try { return JSON.parse(localStorage.getItem(KEY) || '[]') || []; }
+                catch (e) { return []; }
+            }
+            // Оригинальный console.error ДО патча: save() обязан логировать через
+            // него — через патченный получается бесконечная рекурсия
+            // (save → console.error → save → …), найдено смоук-тестом.
+            var origError = console.error.bind(console);
             function save(msg, stack) {
                 try {
-                    var meta = document.querySelector('meta[name="divos-build"]');
-                    var list = JSON.parse(localStorage.getItem(KEY) || '[]');
+                    var list = load();
                     list.push({
-                        build: (meta && meta.content) || '?',
+                        build: metaBuild(),
                         time: new Date().toISOString().slice(11, 19),
                         msg: String(msg || '').slice(0, 300),
                         stack: String(stack || '').slice(0, 1200),
@@ -44,30 +59,80 @@
                     });
                     while (list.length > 5) list.shift();
                     localStorage.setItem(KEY, JSON.stringify(list));
-                    console.error('[DivOS crash]', msg, '\n', stack || '');
                 } catch (e) { }
+                var full = String(msg || '') + '\n' + String(stack || '');
+                origError('[DivOS crash]', full);
+            }
+            function fmt(c) {
+                return '[' + c.build + ' ' + c.time + '] ' + c.msg + (c.stack ? '\n' + c.stack : '');
+            }
+            function showInPanel(title) {
+                reportShown = true;
+                var ui = document.getElementById('blazor-error-ui');
+                if (!ui) return;
+                ui.style.display = 'block';
+                var list = load();
+                var old = document.getElementById('blazor-crash-report');
+                if (old) old.remove();
+                var block = document.createElement('div');
+                block.id = 'blazor-crash-report';
+                block.style.cssText = 'text-align:left;font:11px/1.35 monospace;background:#fff3f3;color:#8a1f1f;padding:6px 10px;margin-top:6px;border-top:1px solid #e0b4b4;white-space:pre-wrap;max-height:180px;overflow:auto;';
+                block.textContent = title + '\n\n' + (list.length ? list.map(fmt).join('\n———\n') : 'сбоев не зафиксировано');
+                var btn = document.createElement('a');
+                btn.href = 'javascript:void(0)';
+                btn.textContent = '📋 Копировать отчёт';
+                btn.style.cssText = 'margin-left:8px;';
+                btn.onclick = function () {
+                    var text = 'DivOS краш-отчёт\n' + (list.length ? list.map(fmt).join('\n———\n') : 'сбоев не зафиксировано');
+                    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text);
+                    else {
+                        var ta = document.createElement('textarea');
+                        ta.value = text; document.body.appendChild(ta); ta.select();
+                        try { document.execCommand('copy'); } catch (e) { }
+                        ta.remove();
+                    }
+                    btn.textContent = '✓ скопировано';
+                };
+                block.appendChild(document.createElement('br'));
+                block.appendChild(btn);
+                ui.appendChild(block);
             }
             window.addEventListener('error', function (ev) {
-                save(ev.message || ev.error, (ev.error && ev.error.stack) || (ev.filename + ':' + ev.lineno));
-                var ui = document.getElementById('blazor-error-ui');
-                var t = document.getElementById('blazor-error-text');
-                if (ui && t) {
-                    ui.style.display = 'block';
-                    t.textContent = 'Сбой (сохранён в отчёт): ' + String(ev.message || '').slice(0, 160);
-                }
+                save(ev.message || (ev.error && ev.error.message) || 'error', (ev.error && ev.error.stack) || (ev.filename + ':' + ev.lineno + ':' + ev.colno));
+                showInPanel('Сбой (сохранён в отчёт):');
             });
             window.addEventListener('unhandledrejection', function (ev) {
                 var r = ev.reason;
                 save('rejection: ' + ((r && (r.message || r)) || '?'), r && r.stack);
+                showInPanel('Сбой (сохранён в отчёт):');
             });
-            // Отчёт о ПОСЛЕДНЕМ сбое — показываем сразу после загрузки страницы
-            // (виден в консоли и в error-UI, если он откроется).
-            try {
-                var list = JSON.parse(localStorage.getItem(KEY) || '[]');
-                if (list.length) {
-                    var last = list[list.length - 1];
-                    console.warn('[DivOS] последний сбой:', last.time, last.msg);
+            console.error = function () {
+                var line = Array.prototype.map.call(arguments, function (a) { return String(a && a.message ? a.message : a); }).join(' ');
+                if (/abort|out of memory|unreachable|wasm|memory access|Aborted/i.test(line) && !reportShown) {
+                    save('console: ' + line, '');
+                    showInPanel('Сбой рантайма (сохранён в отчёт):');
                 }
+                return origError.apply(console, arguments);
+            };
+            // Панель могла показать САМ Blazor (фейл загрузки рантайма/несовпадение
+            // сборки): инъектируем отчёт при любом её появлении.
+            function ensureReport() {
+                var ui = document.getElementById('blazor-error-ui');
+                if (!ui) return;
+                var shown = ui.style.display === 'block' || getComputedStyle(ui).display !== 'none';
+                if (!shown) {
+                    reportShown = false; // панель скрыли (dismiss) — следующий показ перерисует отчёт
+                    return;
+                }
+                if (!reportShown) showInPanel('Сбой загрузки ядра (последний сохранённый сбой):');
+            }
+            var ui = document.getElementById('blazor-error-ui');
+            if (ui && typeof MutationObserver !== "undefined") new MutationObserver(ensureReport).observe(ui, { attributes: true, childList: true });
+            setInterval(ensureReport, 400);
+            // Отчёт о ПОСЛЕДНЕМ сбое в консоли сразу после загрузки страницы.
+            try {
+                var list = load();
+                if (list.length) console.warn('[DivOS] последний сбой:', list[list.length - 1].time, list[list.length - 1].msg);
             } catch (e) { }
         })();
     </script>
