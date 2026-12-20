@@ -47,6 +47,24 @@
             // него — через патченный получается бесконечная рекурсия
             // (save → console.error → save → …), найдено смоук-тестом.
             var origError = console.error.bind(console);
+            // Игровой контекст на момент сбоя (window.__divos ставит bridge):
+            // размер мира, хвост лога боя — без него «5–7 шагов и упало» не
+            // локализовать.
+            function gameContext() {
+                try {
+                    var d = window.__divos;
+                    if (!d) return null;
+                    var parts = [];
+                    if (d.world && d.world.w) parts.push('мир ' + d.world.w + '×' + d.world.h);
+                    if (d.mirror && d.mirror.log && d.mirror.log.length) {
+                        var tail = d.mirror.log.slice(-3).map(function (l) {
+                            return String((l && (l.text || l.Text)) || l).slice(0, 100);
+                        });
+                        parts.push('лог: ' + tail.join(' | '));
+                    }
+                    return parts.join('; ') || null;
+                } catch (e) { return null; }
+            }
             function save(msg, stack) {
                 try {
                     var list = load();
@@ -56,6 +74,7 @@
                         msg: String(msg || '').slice(0, 300),
                         stack: String(stack || '').slice(0, 1200),
                         ua: navigator.userAgent.slice(0, 120),
+                        ctx: gameContext(),
                     });
                     while (list.length > 5) list.shift();
                     localStorage.setItem(KEY, JSON.stringify(list));
@@ -64,7 +83,7 @@
                 origError('[DivOS crash]', full);
             }
             function fmt(c) {
-                return '[' + c.build + ' ' + c.time + '] ' + c.msg + (c.stack ? '\n' + c.stack : '');
+                return '[' + c.build + ' ' + c.time + '] ' + c.msg + (c.stack ? '\n' + c.stack : '') + (c.ctx ? '\nконтекст: ' + c.ctx : '');
             }
             function showInPanel(title) {
                 reportShown = true;
@@ -108,8 +127,18 @@
                 showInPanel('Сбой (сохранён в отчёт):');
             });
             console.error = function () {
-                var line = Array.prototype.map.call(arguments, function (a) { return String(a && a.message ? a.message : a); }).join(' ');
-                if (/abort|out of memory|unreachable|wasm|memory access|Aborted/i.test(line) && !reportShown) {
+                var args = Array.prototype.slice.call(arguments);
+                var line = args.map(function (a) { return String(a && a.message ? a.message : a); }).join(' ');
+                // .NET-исключения рендеринга: Blazor WASM показывает свою панель
+                // и пишет «Unhandled exception rendering component: …» в консоль
+                // — window.error при этом НЕ бывает (отчёт был «сбоев не
+                // зафиксировано» при живой игре). Стек аргументов (C#-стек)
+                // сохраняем отдельным полем.
+                if (/Unhandled exception|rendering component/i.test(line)) {
+                    var dotnetStack = args.slice(1).map(function (a) { return String(a && a.stack ? a.stack : a); }).join('\n');
+                    save('.NET: ' + line, dotnetStack);
+                    showInPanel('Сбой .NET-кода (сохранён в отчёт) — пришли этот текст:');
+                } else if (/abort|out of memory|unreachable|wasm|memory access|Aborted/i.test(line) && !reportShown) {
                     save('console: ' + line, '');
                     showInPanel('Сбой рантайма (сохранён в отчёт):');
                 }
@@ -193,7 +222,7 @@
                 block.id = 'blazor-crash-report';
                 block.style.cssText = 'text-align:left;font:11px/1.35 monospace;background:#fff3f3;color:#8a1f1f;padding:6px 10px;margin-top:6px;border-top:1px solid #e0b4b4;white-space:pre-wrap;max-height:180px;overflow:auto;';
                 block.textContent = title + '\n\n' + (list.length ? list.map(function (c) {
-                    return '[' + c.build + ' ' + c.time + '] ' + c.msg + (c.stack ? '\n' + c.stack : '');
+                    return '[' + c.build + ' ' + c.time + '] ' + c.msg + (c.stack ? '\n' + c.stack : '') + (c.ctx ? '\nконтекст: ' + c.ctx : '');
                 }).join('\n———\n') : 'сбоев не зафиксировано');
                 var btn = document.createElement('a');
                 btn.href = 'javascript:void(0)';
@@ -201,7 +230,7 @@
                 btn.style.cssText = 'margin-left:8px;';
                 btn.onclick = function () {
                     var text = 'DivOS краш-отчёт\n' + (list.length ? list.map(function (c) {
-                        return '[' + c.build + ' ' + c.time + '] ' + c.msg + (c.stack ? '\n' + c.stack : '');
+                        return '[' + c.build + ' ' + c.time + '] ' + c.msg + (c.stack ? '\n' + c.stack : '') + (c.ctx ? '\nконтекст: ' + c.ctx : '');
                     }).join('\n———\n') : 'сбоев не зафиксировано');
                     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text);
                     else {
