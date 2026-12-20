@@ -14,6 +14,7 @@ import {
 } from '../js/zoneShapes.js';
 import { fixGltfMaterials } from '../js/heroModel.js';
 import { drapeTriangle } from '../js/zoneShapes.js';
+import { splitLiquidClusters } from '../js/liquidMesh.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -506,6 +507,67 @@ console.log('18) жидкости на рельефе: зеркало на по�
   check('маркер поля на холме — на плите (не под землёй)',
     marker.position._p && marker.position._p.y > slab,
     `y=${marker.position._p ? marker.position._p.y.toFixed(3) : '—'}`);
+}
+
+console.log('19) бассейны: зеркало лужи не натягивается через уступ рельефа');
+{
+  // Кластеризация: соседи с |Δh| ≤ 0.3 — один бассейн (транзитивно), больше — разные.
+  const cells3 = [{ x: 0, y: 0 }, { x: 0, y: 1 }, { x: 0, y: 2 }];
+  const cl = splitLiquidClusters(cells3, [0, 0.2, 0.9], 0.3);
+  check('разрез по уступу: [кл1: 2 клетки] + [кл2: 1]', cl.length === 2 && cl[0].length === 2 && cl[1].length === 1);
+  check('ровные соседи объединяются транзитивно (шаг ≤ tol)', splitLiquidClusters(cells3, [0, 0.25, 0.5], 0.3).length === 1);
+  check('одиночная клетка — один бассейн', splitLiquidClusters([{ x: 1, y: 1 }], [0.4]).length === 1);
+
+  const { BoardView } = await import('../js/view3d.js');
+  const bv = Object.create(BoardView.prototype);
+  const W = 5, H = 5;
+  // Лужа дождя из двух клеток: (2,2) на холме (плита FLOOR+1.2), (2,3) на
+  // земле (FLOOR). Раньше одно зеркало через уступ → вертикальная «штора».
+  const elevOf = (x, y) => (x === 2 && y === 2 ? 1.2 : 0);
+  const cellAt = (x, y) => ({
+    x, y, id: 0, destroyed: false,
+    elevM: elevOf(x, y),
+    tile: { color: '#5d6b47', solid: false },
+    field: (x === 2 && y === 2) || (x === 2 && y === 3) ? { el: 'water', turns: 3 } : null,
+  });
+  bv.world = {
+    w: W, h: H,
+    get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? cellAt(x, y) : null),
+    _smoothGrid: { g: cornerHeights(W, H, elevOf), w: W, h: H },
+  };
+  const added = [];
+  bv._liquids = { add: (m) => added.push(m) };
+  bv._liquidMeshes = [];
+  bv._waterMeshes = [];
+  bv._makeWaterTexture = () => null;
+  bv._makeOilTexture = () => null;
+  bv._disposeLiquidMeshes = () => {};
+  bv._computeLiquidKey = () => 'k19';
+  bv._rebuildLiquids();
+  check('лужа через уступ → два бассейна (два меша)', added.length === 2, `n=${added.length}`);
+  for (const mesh of added) {
+    const lp = mesh.geometry.attributes.position;
+    const ys = [];
+    for (let i = 0; i < lp.count; i++) ys.push(lp.getY(i));
+    const ymin = Math.min(...ys), ymax = Math.max(...ys);
+    // Нет «штор»: соседние вершины плоскости не прыгают по высоте.
+    let maxJump = 0;
+    for (let i = 0; i < lp.count; i++) {
+      for (const j of [i + 1, i + 9, i + 8]) {
+        if (j < lp.count) maxJump = Math.max(maxJump, Math.abs(ys[i] - ys[j]));
+      }
+    }
+    const ok = ymin > 0.04 && ymax < 1.32 && (ymax - ymin) <= 0.05 && maxJump <= 0.06;
+    check(`бассейн плоский без штор (y ${ymin.toFixed(2)}..${ymax.toFixed(2)}, jump ${maxJump.toFixed(2)})`, ok);
+  }
+  const hillSlab = bv._cellSig(2, 2).h;
+  const onHill = added.some((mesh) => {
+    const lp = mesh.geometry.attributes.position;
+    let ymax = -Infinity;
+    for (let i = 0; i < lp.count; i++) ymax = Math.max(ymax, lp.getY(i));
+    return Math.abs(ymax - (hillSlab + 0.022)) < 0.03;
+  });
+  check('зеркало на холме — на плите клетки (вода/нефть не «под кубом»)', onHill);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
