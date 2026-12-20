@@ -447,5 +447,66 @@ console.log('17) сэмплер земли: лужа на холме — зал�
   check('_cellSmoothed: далёкий плоский пол → false', bv._cellSmoothed(0, 4) === false);
 }
 
+console.log('18) жидкости на рельефе: зеркало на поверхности, на своём месте, alpha по миру');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const bv = Object.create(BoardView.prototype);
+  const W = 5, H = 5;
+  // Нефть-ПОЛЕ на холме (3,2): клетка не сглаживается → плита FLOOR+1.2.
+  // Компонент из одной клетки: центр мира cellPos(3,2) = (1, 0) — не оригина!
+  const elevOf = (x, y) => (x === 3 && y === 2 ? 1.2 : 0);
+  const cellAt = (x, y) => ({
+    x, y, id: 0, destroyed: false,
+    elevM: elevOf(x, y),
+    tile: { color: '#5d6b47', solid: false },
+    field: (x === 3 && y === 2) ? { el: 'oil', turns: 3 } : null,
+  });
+  bv.world = {
+    w: W, h: H,
+    get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? cellAt(x, y) : null),
+    _smoothGrid: { g: cornerHeights(W, H, elevOf), w: W, h: H },
+  };
+  const added = [];
+  bv._liquids = { add: (m) => added.push(m) };
+  bv._liquidMeshes = [];
+  bv._waterMeshes = [];
+  bv._makeWaterTexture = () => null;
+  bv._makeOilTexture = () => null;
+  bv._disposeLiquidMeshes = () => {};
+  bv._computeLiquidKey = () => 'k1';
+  bv._rebuildLiquids();
+  check('зеркало нефти построено', added.length === 1 && added[0].userData.liquid === 'oil');
+  const lp = added[0].geometry.attributes.position;
+  let sumX = 0, sumZ = 0, maxY = -1e9;
+  for (let i = 0; i < lp.count; i++) {
+    sumX += lp.getX(i); sumZ += lp.getZ(i); maxY = Math.max(maxY, lp.getY(i));
+  }
+  check('зеркало перенесено к компоненту (центр ≈ (1,0), не оригина)',
+    Math.abs(sumX / lp.count - 1) < 0.01 && Math.abs(sumZ / lp.count) < 0.01,
+    `cx=${(sumX / lp.count).toFixed(3)}`);
+  const slab = bv._cellSig(3, 2).h; // FLOOR + 1.2
+  check('зеркало ЛЕЖИТ на плите лужи (не утонуло, не висит)',
+    maxY > slab && maxY < slab + 0.1, `maxY=${maxY.toFixed(3)} slab=${slab.toFixed(3)}`);
+  const cols = added[0].geometry.attributes.color;
+  let bi = 0, bd = 1e9;
+  for (let i = 0; i < lp.count; i++) {
+    const dx = lp.getX(i) - 1, dz = lp.getZ(i); // центр компоненты = (1, 0)
+    const d = dx * dx + dz * dz;
+    if (d < bd) { bd = d; bi = i; }
+  }
+  check('alpha в центре ≈ 1 (мировые координаты сошлись с центрами клеток)',
+    cols.array[bi * 4 + 3] > 0.9, `a=${cols.array[bi * 4 + 3].toFixed(2)}`);
+  // Маркер поля на холме: на плите + 0.06 (старый tileHeight топил под землю).
+  bv.board = { add() {}, remove() {} };
+  const marker = { userData: {}, position: { copy(p) { this._p = p; } } };
+  bv._markers = new Map();
+  bv._fieldColors = new Map();
+  bv._fieldMarker = () => marker;
+  bv._syncField(3, 2, bv.world.get(3, 2), bv._makeGroundSampler()(3, 2));
+  check('маркер поля на холме — на плите (не под землёй)',
+    marker.position._p && marker.position._p.y > slab,
+    `y=${marker.position._p ? marker.position._p.y.toFixed(3) : '—'}`);
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);
