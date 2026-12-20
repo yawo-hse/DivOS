@@ -401,5 +401,51 @@ console.log('16) drapeTriangle: заливка драпируется по ре�
   check('высота вершины = liftAt', Math.abs(small[2] - liftAt(0, 0)) < 1e-9);
 }
 
+console.log('17) сэмплер земли: лужа на холме — заливка не проваливается под плиту');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const bv = Object.create(BoardView.prototype);
+  // Мир 5×5: холм elev 1.2 в (2,2); лужа-поле (water) НА ХОЛМЕ — клетка не
+  // сглаживается → плоская плита на FLOOR+1.2, а рампа smoothGrid в её
+  // пределах ~FLOOR+0.3: чистая renderedSurfaceY топит заливку на 0.9 под
+  // плиту (тёмная клетка-прямоугольник на скрине). Сэмплер обязан вернуть плиту.
+  const W = 5, H = 5;
+  const elevOf = (x, y) => (x === 2 && y === 2 ? 1.2 : 0);
+  const puddle = { x: 2, y: 2 }; // лужа на самом холме
+  const cellAt = (x, y) => ({
+    x, y, id: 0, destroyed: false,
+    elevM: elevOf(x, y),
+    tile: { color: '#5d6b47', solid: false },
+    field: x === puddle.x && y === puddle.y ? { el: 'water', turns: 3 } : null,
+  });
+  bv.world = {
+    w: W, h: H,
+    get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? cellAt(x, y) : null),
+    _smoothGrid: { g: cornerHeights(W, H, elevOf), w: W, h: H },
+  };
+  const ground = bv._makeGroundSampler();
+  // Лужа на холме: плита (FLOOR+1.2), а рампа в её пределах заметно ниже.
+  // Клетка (x,y) покрывает поле [x-0.5, x+0.5): центр лужи = (2.0, 2.0).
+  const puddleGround = ground(2.0, 2.0);
+  const rampPuddle = renderedSurfaceY(bv.world._smoothGrid, 2.0, 2.0);
+  const slabPuddle = bv._cellSig(2, 2).h;
+  check('лужа на холме: рампа ниже плиты (баг воспроизведён)', rampPuddle < slabPuddle - 0.3,
+    `ramp=${rampPuddle.toFixed(3)} slab=${slabPuddle.toFixed(3)}`);
+  check('лужа на холме: сэмплер = плита (не рампа)', Math.abs(puddleGround - slabPuddle) < 1e-9,
+    `ground=${puddleGround.toFixed(3)}`);
+  // Сглаженная рампа-клетка (юг холма) — ровно по smoothGrid.
+  const rampCell = ground(2.5, 3.5);
+  check('сглаженная клетка — ровно по smoothGrid',
+    Math.abs(rampCell - renderedSurfaceY(bv.world._smoothGrid, 2.5, 3.5)) < 1e-9);
+  // Плоский пол вдали от холма — плита = FLOOR_TOP = рампа.
+  check('плоский пол — FLOOR_TOP', Math.abs(ground(0.5, 0.5) - 0.05) < 1e-9);
+  // Клетка «подножие»: рампа ≥ плиты — сэмплер = рампе (max не роняет ниже земли).
+  const footGround = ground(2.5, 1.5);
+  check('подножие: сэмплер ≥ плиты клетки', footGround >= bv._cellSig(2, 1).h - 1e-9);
+  check('_cellSmoothed: лужа → false', bv._cellSmoothed(2, 2) === false);
+  check('_cellSmoothed: рампа у холма → true', bv._cellSmoothed(2, 3) === true);
+  check('_cellSmoothed: далёкий плоский пол → false', bv._cellSmoothed(0, 4) === false);
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);
