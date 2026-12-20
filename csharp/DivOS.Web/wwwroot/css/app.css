@@ -407,6 +407,17 @@ a { color: #9ec1ff; }
     font-size: 0.72rem;
     color: #9aa5b5;
 }
+.god-num.wide {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+}
+.god-num.wide input[type="range"] { flex: 1; margin: 0 0.4rem; }
+.dadmin-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
 .god-num input {
     width: 2.6rem;
     padding: 0.2rem 0.3rem;

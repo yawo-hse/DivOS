@@ -762,6 +762,31 @@
         return Task.CompletedTask;
     }
 
+    // ---- Константы мира (админка, слайдеры) ----
+    [JSInvokable]
+    public Task TuneJump(double impulseM)
+    {
+        try { _game?.TuneJump(impulseM); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS TuneJump: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task TuneMove(int movePerAp)
+    {
+        try { _game?.TuneMove(movePerAp); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS TuneMove: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task TuneAp(int ap)
+    {
+        try { _game?.TuneAp(ap); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS TuneAp: {e}"); }
+        return Task.CompletedTask;
+    }
+
     private async Task SafeAsync(Func<Task> action)
     {
         try { await action(); }

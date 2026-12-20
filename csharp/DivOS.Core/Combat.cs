@@ -235,7 +235,7 @@ public class Combat
             }
             if (spell.Element == "air") { var wind = World.SetWindFromCast(actor.X, actor.Y, tx, ty); AddLog($"Ветер сменился: {wind.Name} {wind.Arrow}", "effect"); }
             var tiles = ShapeTiles(actor, spell, tx, ty, fx, fy);
-            var applied = DeliverSpell(actor, spell, tiles, "player");
+            var applied = DeliverSpell(actor, spell, tiles, "player", tx, ty);
             TryCastEffect(actor, spell, tx, ty, tiles); ResolveDeaths(actor);
             AddLog(spell.Power > 0 ? $"{actor.Name} применяет {spell.Name}{(applied.TotalDmg > 0 ? $" ({applied.TotalDmg})" : "")}" : $"{actor.Name} применяет {spell.Name}", "spell");
             SpendAp(actor, spell.Ap); spent = true;
@@ -246,10 +246,29 @@ public class Combat
 
     void TryCastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles) { try { Ui?.CastEffect(actor, spell, tx, ty, tiles); } catch (Exception e) { Console.Error.WriteLine($"DivOS Combat.CastEffect({spell?.Id}): {e}"); } }
 
-    public CastResult DeliverSpell(Actor actor, Spell spell, List<Cell> tiles, string who) { if (spell.Delivery == "projectile") return DeliverProjectile(actor, spell, tiles, who); return ApplyShape(actor, spell, tiles, who); }
+    public CastResult DeliverSpell(Actor actor, Spell spell, List<Cell> tiles, string who, int tx = -1, int ty = -1) { if (spell.Delivery == "projectile") return DeliverProjectile(actor, spell, tiles, who, tx, ty); return ApplyShape(actor, spell, tiles, who); }
 
-    public CastResult DeliverProjectile(Actor actor, Spell spell, List<Cell> tiles, string who)
+    public CastResult DeliverProjectile(Actor actor, Spell spell, List<Cell> tiles, string who, int tx = -1, int ty = -1)
     {
+        if (tx < 0) { tx = actor.X; ty = actor.Y; }
+        // Зонный снаряд (огненный шар): летит по прямой к точке каста, взрыв —
+        // ПОЛНАЯ форма вокруг точки попадания (препятствие на линии взрывает
+        // раньше). Линейный снаряд (нож): бьёт первую цель на переданных тайлах.
+        if (spell.Shape == "zone")
+        {
+            Cell impact = null;
+            foreach (var t in World.LineTiles(actor.X, actor.Y, tx, ty))
+            {
+                if (t == null || (t.X == actor.X && t.Y == actor.Y)) continue;
+                bool obscured = t.Field?.Obscure == true && !spell.PierceObscure;
+                bool someone = World.ActorsAt(t.X, t.Y).Any(a => a != actor && !a.IsDead);
+                bool blocked = !t.Destroyed && t.Tile?.Solid == true;
+                if (obscured || someone || blocked) { impact = t; break; }
+            }
+            impact ??= World.Get(tx, ty);
+            if (impact == null) return new CastResult { TotalDmg = 0 };
+            return ApplyShape(actor, spell, ShapeTiles(actor, spell, impact.X, impact.Y), who);
+        }
         var path = tiles.Where(t => t != null && (t.X != actor.X || t.Y != actor.Y)).ToList();
         int hitIndex = -1;
         for (int i = 0; i < path.Count; i++)
@@ -380,7 +399,7 @@ public class Combat
                     actor.Mp -= spell.Mp; actor.Facing = actor.FacingTo(x, y);
                     SuppressTurnEnd = true;
                     var tiles = ShapeTiles(actor, spell, x, y);
-                    DeliverSpell(actor, spell, tiles, "enemy");
+                    DeliverSpell(actor, spell, tiles, "enemy", x, y);
                     Ui?.CastEffect(actor, spell, x, y, tiles);
                     AddLog($"{actor.Name} колдует {spell.Name}", "spell");
                     SuppressTurnEnd = false; actor.Ap -= spell.Ap;

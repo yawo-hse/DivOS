@@ -32,7 +32,7 @@ public sealed class UiInterop : IUi
     {
         if (actor == null || spell == null) return;
         string color = ElementColor(spell.Element);
-        if (spell.Delivery == "projectile") { Fire("shot", new ShotDto { FromX = actor.X, FromY = actor.Y, ToX = tx, ToY = ty, Color = color }); return; }
+        if (spell.Delivery == "projectile") { Fire("shot", new ShotDto { FromX = actor.X, FromY = actor.Y, ToX = tx, ToY = ty, Color = color, El = spell.Element, Radius = spell.Shape == "zone" ? Math.Max(1, spell.Radius) : 0 }); return; }
         var fx = new FxDto { Kind = spell.Shape == "line" ? "beam" : "burst", X = actor.X, Y = actor.Y, Tx = tx, Ty = ty, Color = color, Radius = spell.Shape == "zone" ? Math.Max(1, spell.Radius) : 1, El = spell.Element };
         Fire("fx", fx);
     }

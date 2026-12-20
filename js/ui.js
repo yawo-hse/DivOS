@@ -19,7 +19,7 @@ export class UI {
     this.hover = null; this.targeting = null;
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
-    this.effects = []; this.floats = []; this.comboFlash = [];
+    this.effects = []; this.floats = []; this.comboFlash = []; this.animSpeed = 1;
     this._floatSeq = 0; this.time = 0;
     this.lastMouse = { x: 0, y: 0 };
     this.running = false; this.dragging = false; this.dragMode = null;
@@ -215,7 +215,11 @@ export class UI {
   }
 
   update(dt) {
-    this._frameDt = dt; this.time += dt;
+    // Скорость анимаций (админка): масштабирует таймеры анимаций и эффектов,
+    // но не облёт камеры и не clock сцены.
+    const as = this.animSpeed || 1;
+    const adt = dt * as;
+    this._frameDt = adt; this.time += dt;
     if (this._keys.size && this.world) {
       let dx = 0, dy = 0;
       const KEY_DIR = { KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
@@ -224,12 +228,12 @@ export class UI {
     }
     for (const a of this.world?.allActors?.() || []) {
       if (!a.anim) continue;
-      if (a.anim.act > 0) a.anim.act = Math.max(0, a.anim.act - dt * 3.5);
-      if (a.anim.hurt > 0) a.anim.hurt = Math.max(0, a.anim.hurt - dt * 4);
-      if (a.anim.slam > 0) a.anim.slam = Math.max(0, a.anim.slam - dt * 2.2);
+      if (a.anim.act > 0) a.anim.act = Math.max(0, a.anim.act - adt * 3.5);
+      if (a.anim.hurt > 0) a.anim.hurt = Math.max(0, a.anim.hurt - adt * 4);
+      if (a.anim.slam > 0) a.anim.slam = Math.max(0, a.anim.slam - adt * 2.2);
     }
-    for (const e of this.effects) if (!e.hold) e.life -= dt * 2.2;
-    for (const f of this.floats) { f.life -= dt * 1.1; f.rise += dt * 0.55; }
+    for (const e of this.effects) if (!e.hold) e.life -= adt * 2.2;
+    for (const f of this.floats) { f.life -= adt * 1.1; f.rise += adt * 0.55; }
     for (const c of this.comboFlash) c.life -= dt * 1.8;
     this.effects = this.effects.filter((e) => e.life > 0);
     this.floats = this.floats.filter((f) => f.life > 0);

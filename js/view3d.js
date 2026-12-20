@@ -3328,6 +3328,21 @@ export class BoardView {
         mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
         mesh.userData.disposeGeo = true;
         this.fx.add(mesh);
+      } else if (e.kind === 'shot' && e.el === 'fire') {
+        // Огненный шар: пульсирующая эмиссивная сфера (взрыв рисует 'burst' по прибытии).
+        const mesh = new THREE.Mesh(
+          this._geos.sphere,
+          new THREE.MeshLambertMaterial({
+            color: hexColor(e.color || '#ff8c3a'),
+            emissive: hexColor(e.color || '#ff8c3a'),
+            emissiveIntensity: 0.6,
+            transparent: true,
+            opacity: 0.92,
+          }),
+        );
+        mesh.position.copy(this.cellPos(e.x, e.y, e.z ?? 0.55));
+        mesh.scale.setScalar(0.2 + Math.sin(time * 18) * 0.025);
+        this.fx.add(mesh);
       } else if (e.kind === 'shot') {
         // Нож: тонкий прямоугольный лезвие + рукоять. Лёгкий эмиссив.
         const group = new THREE.Group();

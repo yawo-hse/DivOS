@@ -111,5 +111,5 @@ public class MetaDto { public string ClassName { get; set; } public Dictionary<s
 
 public class FxDto { public string Kind; public int ActorId { get; set; } public int X { get; set; } public int Y { get; set; } public int Tx { get; set; } public int Ty { get; set; } public int Radius { get; set; } public string Color { get; set; } public string El { get; set; } public double Life { get; set; } = 1; }
 public class FloatDto { public int X { get; set; } public int Y { get; set; } public string Text { get; set; } public string El { get; set; } public double Rise { get; set; } = 0.15; }
-public class ShotDto { public int FromX { get; set; } public int FromY { get; set; } public int ToX { get; set; } public int ToY { get; set; } public string Color { get; set; } }
+public class ShotDto { public int FromX { get; set; } public int FromY { get; set; } public int ToX { get; set; } public int ToY { get; set; } public string Color { get; set; } public string El { get; set; } public int Radius { get; set; } }
 }
