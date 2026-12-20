@@ -15,19 +15,22 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-17';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-17';
+import { Ragdoll } from './ragdoll.js?v=dev-green-18';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-18';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-17';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-17';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-18';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-18';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-17';
+} from './hoverPick.js?v=dev-green-18';
 import {
   holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
+import {
+  cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, smoothSurfaceY,
+} from './terrainSmooth.js?v=dev-green-18';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -42,11 +45,20 @@ function tileHeight(t) {
   return meshTop(t);
 }
 
-/** Y стоп (м): логический z или верх пола/настила, чтобы ноги не уходили в слой. */
-function actorFootY(world, actor, pos) {
+/**
+ * Y стоп (м): логический z или верх пола/настила, чтобы ноги не уходили в слой.
+ * На рельефной карте пол сглажен визуально (билинейные углы) — grounded-актёр
+ * на полу встаёт на сглаженную поверхность (логический Z ядра не трогаем);
+ * на объектах/в прыжке логический Z точен.
+ */
+function actorFootY(world, actor, pos, grounded = true) {
   const z = pos.z || 0;
-  if (z > 0) return z;
   const t = world?.get(actor.x, actor.y);
+  if (grounded && world?._smoothGrid && t && !t.destroyed && !(t.tile?.solid)) {
+    const sy = smoothSurfaceY(world._smoothGrid, pos.x, pos.y);
+    if (sy != null) return sy;
+  }
+  if (z > 0) return z;
   if (!t || t.destroyed) return FLOOR_TOP_M;
   if (t.tile?.solid && t.tile.standM != null) return t.tile.standM;
   return FLOOR_TOP_M;
@@ -1148,9 +1160,31 @@ export class BoardView {
     this.raycaster.setFromCamera(this._ndc, this.camera);
   }
 
+  /**
+   * Луч по фактической поверхности рельефа (плиты пола со сглаживанием):
+   * верхние грани приоритетны, боковые — запасной вариант. null — нет рельефа.
+   */
+  _terrainSlabHit() {
+    if (!this._hasTerrain || !this._slabs?.length) return null;
+    const hits = this.raycaster.intersectObjects(this._slabs, false);
+    let any = null;
+    for (const hit of hits) {
+      if (hit.face?.normal) {
+        const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+        if (n.y >= 0.55) return hit; // верх/скат — то, куда целимся
+        if (!any) any = hit;
+      }
+    }
+    return any;
+  }
+
   hitGround(sx, sy) {
     this.syncCamera();
     this._setRay(sx, sy);
+    // Рельеф: клик/наведение по фактической поверхности (иначе луч уходит
+    // «за» холм и клетка resolve'ится позади видимой точки).
+    const th = this._terrainSlabHit();
+    if (th) return th.point.clone();
     const hit = this.raycaster.ray.intersectPlane(this._ground, this._hit);
     return hit ? hit.clone() : null;
   }
@@ -1171,8 +1205,11 @@ export class BoardView {
     this.syncCamera();
     this.board.updateMatrixWorld(true);
     this._setRay(sx, sy);
-    // В тактике приоритет у плоскости земли — иначе боковины/верхи высоких стен ломают углы карты.
+    // В тактике приоритет у плоскости земли — иначе боковины/верхи высоких стен
+    // ломают углы карты. На рельефе наоборот: сначала фактическая поверхность.
     if (this.mode === 'tactical') {
+      const th = this._terrainSlabHit();
+      if (th) return this.worldToCell(th.point.x, th.point.z);
       const groundHit = this.raycaster.ray.intersectPlane(this._ground, this._hit);
       if (groundHit) return this.worldToCell(groundHit.x, groundHit.z);
     }
@@ -1374,6 +1411,13 @@ export class BoardView {
     if (!this.world) return;
     const w = this.world.w;
     const h = this.world.h;
+    // Рельеф есть? Пикинг лучом идёт по плитам пола, а не по плоской плоскости.
+    this._hasTerrain = false;
+    for (let y = 0; y < h && !this._hasTerrain; y++) {
+      for (let x = 0; x < w; x++) {
+        if ((this.world.get(x, y)?.elevM || 0) > 0) { this._hasTerrain = true; break; }
+      }
+    }
     const parts = [];
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -1390,6 +1434,7 @@ export class BoardView {
       return;
     }
     this._slabKey = key;
+    this.world._smoothGrid = null; // пересчёт: сетка появится ниже (если рельеф)
 
     for (const mesh of this._slabs) {
       this.board.remove(mesh);
@@ -1403,6 +1448,35 @@ export class BoardView {
     const heightAt = (x, y) => {
       if (x < 0 || y < 0 || x >= w || y >= h) return 0;
       return this._cellSig(x, y).h;
+    };
+    // --- Рельеф: визуальное сглаживание (билинейные углы, шаг сетки = 1 м) ---
+    // Логика остаётся ступенчатой (ElevM на центре клетки точен); геометрия
+    // между центрами интерполируется (js/terrainSmooth.js). Клетка рендерится
+    // сглаженной, если в её 3×3-окрестности есть рельеф (заразность до плит).
+    const elevAt = (x, y) => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return 0;
+      return this.world.get(x, y)?.elevM || 0;
+    };
+    const chGrid = cornerHeights(w, h, elevAt);
+    // Сетка живёт на world — actorFootY сажает стопы на сглаженную поверхность.
+    this.world._smoothGrid = this._hasTerrain ? { g: chGrid, w, h } : null;
+    const CH = (cx, cy) => cornerHeightAt(chGrid, w, h, cx, cy);
+    const CN = (cx, cy) => {
+      const n = cornerNormalAt(chGrid, w, h, cx, cy);
+      return new THREE.Vector3(n.x, n.y, n.z);
+    };
+    const smoothCell = (x, y) => {
+      if (!nearTerrain(x, y, w, h, elevAt)) return false;
+      const sg = this._cellSig(x, y);
+      return sg.color === TILES.FLOOR.color;
+    };
+    const pushQuad4 = (g, vs, ns, uvs, reverse = false) => {
+      const base = g.pos.length / 3;
+      for (const v of vs) g.pos.push(v[0], v[1], v[2]);
+      for (const n of ns) g.nrm.push(n.x, n.y, n.z);
+      for (const uv of uvs) g.uv.push(uv[0], uv[1]);
+      if (reverse) g.idx.push(base, base + 3, base + 2, base, base + 2, base + 1);
+      else g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     };
     const terrainTex = this._makeTerrainTexture();
     const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, uScale = 1, vScale = 1, reverse = false, uvRect = null) => {
@@ -1435,6 +1509,40 @@ export class BoardView {
         const uvRect = ground
           ? { u0: x0 * uvScale, v0: z1 * uvScale, u1: x1 * uvScale, v1: z0 * uvScale }
           : null;
+        if (smoothCell(x, y)) {
+          // Сглаженный верх: 4 угла = среднее рельефа 4 смежных клеток,
+          // нормали по градиенту сетки; центры клеток дают точный ElevM.
+          const hA = CH(x, y), hB = CH(x + 1, y), hC = CH(x + 1, y + 1), hD = CH(x, y + 1);
+          pushQuad4(g,
+            [[x0, hD, z1], [x1, hC, z1], [x1, hB, z0], [x0, hA, z0]],
+            [CN(x, y + 1), CN(x + 1, y + 1), CN(x + 1, y), CN(x, y)],
+            uvRect
+              ? [[uvRect.u0, uvRect.v0], [uvRect.u1, uvRect.v0], [uvRect.u1, uvRect.v1], [uvRect.u0, uvRect.v1]]
+              : [[0, 0], [1, 0], [1, 1], [0, 1]]);
+          // Юбки только к несглаженным соседям (камень/край карты/плита):
+          // сглаженные стыкуются на общих углах без швов.
+          const edges = [
+            [1, 0, x1, z0, x1, z1, 1, 0, hB, hC],
+            [-1, 0, x0, z1, x0, z0, -1, 0, hD, hA],
+            [0, 1, x1, z1, x0, z1, 0, 1, hC, hD],
+            [0, -1, x0, z0, x1, z0, 0, -1, hA, hB],
+          ];
+          const sideN = new THREE.Vector3();
+          for (const [dx, dy, ax, az, bx, bz, nx, nz, ha, hb] of edges) {
+            const gx = x + dx, gy = y + dy;
+            const nIn = gx >= 0 && gy >= 0 && gx < w && gy < h;
+            if (nIn && smoothCell(gx, gy)) continue;
+            const nh = nIn ? this._cellSig(gx, gy).h : 0;
+            if (nh >= Math.min(ha, hb) - 0.001) continue;
+            const vS = Math.max(0.3, Math.max(ha, hb) - nh);
+            sideN.set(nx, 0, nz);
+            pushQuad4(g,
+              [[ax, nh, az], [bx, nh, bz], [bx, hb, bz], [ax, ha, az]],
+              [sideN, sideN, sideN, sideN],
+              [[0, 0], [1, 0], [1, vS], [0, vS]], true);
+          }
+          continue;
+        }
         push(g, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0, 1, 1, false, uvRect);
         const sides = [
           [1, 0, x1, z0, x1, z1, 1, 0],
@@ -1612,7 +1720,7 @@ export class BoardView {
     const base = this.cellPos(x, y, 0);
     mesh.position.x = base.x;
     mesh.position.z = base.z;
-    mesh.position.y = mesh.userData.baseY ?? 0.05;
+    mesh.position.y = (mesh.userData.baseY ?? 0.05) + (this.world.get(x, y)?.elevM || 0); // НА рельефе
     mesh.rotation.set(0, 0, 0);
   }
 
@@ -1633,7 +1741,7 @@ export class BoardView {
       const base = this.cellPos(r.x, r.y, 0);
       mesh.position.x = base.x;
       mesh.position.z = base.z;
-      mesh.position.y = (mesh.userData.baseY ?? 0.05) + (r.hop || 0);
+      mesh.position.y = (mesh.userData.baseY ?? 0.05) + (r.hop || 0) + (this.world.get(r.x, r.y)?.elevM || 0);
       if (mesh.userData.obj === 'barrel' && r.rollAxis) {
         const { dx, dy } = r.rollAxis;
         if (dx !== 0) mesh.rotation.z = (r.spin || 0) * (dx > 0 ? 1 : -1);
@@ -2133,16 +2241,20 @@ export class BoardView {
         : `k:${[...(zone.res?.dist?.keys() || [])].sort().join(';')}`);
     const jumpPart = (jumpKeys || []).slice().sort().join('|');
     const climbPart = (climbKeys || []).slice().sort().join('|');
+    const walkPart = (zone?.walkKeys || []).slice().sort().join('|');
     // Цены поверхностей (вариант A): входят в ключ кеша (слайдер АП меняет градиент).
     const pc = zone?.platformCosts;
     const pcPart = pc && pc.size
       ? [...pc.entries()].map(([k, v]) => `${k}:${v.ap.toFixed(2)}:${v.mode?.[0] || 'w'}`).sort().join(';')
       : '';
-    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}`;
+    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}#t:${zone?.terrain ? 1 : 0}#w:${walkPart}`;
     this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
     this._moveJumpKeys = jumpKeys || [];
     this._moveClimbKeys = climbKeys || [];
     this._movePlatformCosts = pc || null;
+    // Рельефная карта: квад-зона по всем reachable-поверхностям (включая пол).
+    this._terrainZone = !!zone?.terrain;
+    this._zoneWalkKeys = zone?.walkKeys || null;
     if (key === this._moveHlKey) return;
     try {
       this._rebuildMoveHighlight(zone, key, jumpKeys, climbKeys);
@@ -2220,7 +2332,7 @@ export class BoardView {
       this._moveHl.add(mesh);
     }
     // Площадки прыжка — всегда (не зависят от успеха ленты ходьбы).
-    this._rebuildPlatformHighlights(jumpKeys, climbKeys);
+    this._rebuildPlatformHighlights(jumpKeys, climbKeys, zone?.walkKeys);
 
     let renderPath = 'none';
     let loopsFrom = 'none';
@@ -2364,10 +2476,14 @@ export class BoardView {
     }
   }
 
-  /** Контур и заливка на jumpable/climb-клетках (тот же стиль, что зона ходьбы). */
-  _rebuildPlatformHighlights(jumpKeys, climbKeys) {
+  /**
+   * Контур и заливка на jumpable/climb-клетках (тот же стиль, что зона ходьбы).
+   * На рельефной карте (walkKeys + _terrainZone) квад-зона рисуется и по
+   * walk-клеткам пола — иначе достижимости не видно (пол не «крыша»).
+   */
+  _rebuildPlatformHighlights(jumpKeys, climbKeys, walkKeys = null) {
     this._clearJumpHighlights();
-    const keys = [...(jumpKeys || []), ...(climbKeys || [])];
+    const keys = [...(walkKeys || []), ...(climbKeys || []), ...(jumpKeys || [])];
     if (!keys.length) return;
     const fillLift = 0.012;
     const seen = new Set();
@@ -2379,13 +2495,16 @@ export class BoardView {
       const y = Number(sy);
       const tile = this._tileAtCell(x, y);
       if (!tile) continue;
-      if (!shouldHighlightPlatform(key, tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
+      if (!walkKeys?.includes(key)
+        && !shouldHighlightPlatform(key, tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
       // Клетки пола/воды/масла в прыжке не рисуем квадами — их достижимость
       // показывает окружность-конверт (как зона хода на земле). Квады —
-      // только на крышах объектов (градиент АП).
-      if (platformSurfaceM(tile) <= FLOOR_TOP_M + 0.02) continue;
+      // только на крышах объектов (градиент АП). На рельефе исключение:
+      // пол сам поверхность — квад на каждой reachable-клетке.
+      const cellElev = this.world.get(x, y)?.elevM || 0;
+      if (!this._terrainZone && platformSurfaceM(tile) + cellElev <= FLOOR_TOP_M + 0.02) continue;
       const spec = platformSpec(tile);
-      const surfaceY = platformSurfaceM(tile) + (this.world.get(x, y)?.elevM || 0); // крыша НА рельефе
+      const surfaceY = platformSurfaceM(tile) + cellElev; // крыша НА рельефе
       const liftY = surfaceY + fillLift;
       const loop = platformLoop(x, y, spec);
       const cost = this._movePlatformCosts?.get(key); // {ap, mode} | undefined
@@ -2624,7 +2743,7 @@ export class BoardView {
     // rest = from, кламп пускал их на ±0.25 м и весь перелёт ломался.
     const pl = a.anim?.ragdoll;
     const rp = (pl && pl.to) ? pl.to : (a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 });
-    const lift = actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 });
+    const lift = actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 }, true);
     return this.cellPos(rp.x, rp.y, lift).add(this._actorVisualOffset(a));
   }
 
@@ -2684,7 +2803,7 @@ export class BoardView {
       const act = a.anim?.act || 0;
       const hurtAmt = a.anim?.hurt || 0;
       const bob = Math.sin(time * (walking ? 6.5 : jumping ? 3.2 : 2) + phase) * (walking ? 0.04 : jumping ? 0.008 : 0.012);
-      const footY = actorFootY(this.world, a, pos);
+      const footY = actorFootY(this.world, a, pos, !jumping);
       const p = this.cellPos(pos.x, pos.y, footY);
 
       // Ragdoll (гибрид «hit-react»): физика ведёт позу на время слэма,

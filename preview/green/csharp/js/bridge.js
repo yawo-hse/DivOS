@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-green-17';
+import { UI } from '../js/ui.js?v=dev-green-18';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-17';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-17';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-18';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-18';
 
 let ui = null;
 let audio = null;
@@ -762,11 +762,14 @@ function applyStateInner(s) {
   } else if (s.zoneOnObject && s.canMove && !s.selectedSpell) {
     // Актёр стоит НА объекте (origin — поверхность под ногами, земляная зона
     // подавлена в ядре): зона = верхние поверхности + лазание + спрыгивание.
+    // На рельефной карте (terrain) reachable — ВСЕ поверхности, включая пол:
+    // квад-зона рисуется и по walk-клеткам (градиент АП), иначе зоны не видно.
     ui._externalZone = true;
     const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
     const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
-    ui.moveZone = { type: 'platform', platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
-    ui.moveHoverKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
+    const walkKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
+    ui.moveZone = { type: 'platform', terrain: !!s.terrain, walkKeys, platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
+    ui.moveHoverKeys = walkKeys;
     ui.moveJumpKeys = jumpKeys;
     ui.moveClimbKeys = climbKeys;
     ui.view?._syncMoveHighlight?.(ui.moveZone, ui.moveHoverKeys, jumpKeys, climbKeys, { externalZone: true });
