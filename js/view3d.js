@@ -370,8 +370,11 @@ export class BoardView {
     this.target.set(0, 0, 0);
     this._slabKey = '';
     this._rebuildSlabs();
+    // Маркеры полей (огонь/лужи/туман) стоят на ОТРИСОВАННОЙ поверхности:
+    // tileHeight без elevM топил маркер под плиту холма.
+    const groundAt = this._makeGroundSampler();
     for (let y = 0; y < world.h; y++) {
-      for (let x = 0; x < world.w; x++) this._syncField(x, y, world.get(x, y), tileHeight(world.get(x, y)));
+      for (let x = 0; x < world.w; x++) this._syncField(x, y, world.get(x, y), groundAt(x, y));
     }
     this.syncCamera();
   }
@@ -1435,12 +1438,14 @@ export class BoardView {
   }
 
   /**
-   * Сэмплер ОТРИСОВАННОЙ поверхности земли (per-cell мемо). Сглаженные клетки —
-   * билинейно/треугольниками по smoothGrid; несглаженные (лужи, объекты,
-   * камень) — плоская плита на sig.h. Заливка зоны и лента обязаны идти по
-   * ЭТОЙ поверхности: по чистой smoothGrid они проваливаются под плоскую
-   * плиту лужи на склоне (плита выше рампы на нижней половине клетки —
-   * тёмный прямоугольник-клетка без заливки).
+   * Сэмплер ОТРИСОВАННОЙ поверхности земли (per-cell мемо) — ЕДИНЫЙ источник
+   * для заливки зоны, ленты, hover-кольца, зеркал жидкостей и маркеров полей.
+   * Рендер земли рисует: сглаженную клетку — рампой по smoothGrid;
+   * несглаженную (лужи/объекты/камень) — плоской плитой на sig.h. Сэмплер
+   * возвращает ТУ ЖЕ «выбранную» поверхность: рампа если клетка сглажена,
+   * иначе плита. Чистая renderedSurfaceY проваливалась под плиту лужи на
+   * холме (тёмная клетка без заливки), max(рампа, плита) — висел над плитой
+   * в flank-клетке склона (плита 0.05, рампа 0.35).
    */
   _makeGroundSampler() {
     const grid = this.world?._smoothGrid;
@@ -1456,16 +1461,17 @@ export class BoardView {
       return info;
     };
     return (px, py) => {
-      const sy = renderedSurfaceY(grid, px, py);
-      let hgt = sy != null ? sy : FLOOR_TOP_M;
       const cx = Math.floor(px + 0.5), cy = Math.floor(py + 0.5);
-      if (grid && cx >= 0 && cy >= 0 && cx < w && cy < h) {
-        const info = cellInfo(cx, cy);
-        // Плита не-сглаженной клетки выше рампы → идём по плите (max):
-        // заливка никогда не ниже отрисованной земли.
-        if (!info.smoothed && Number.isFinite(info.flat) && info.flat > hgt) hgt = info.flat;
+      if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) {
+        const sy = renderedSurfaceY(grid, px, py);
+        return sy != null ? sy : FLOOR_TOP_M;
       }
-      return hgt;
+      const info = cellInfo(cx, cy);
+      if (info.smoothed) {
+        const sy = renderedSurfaceY(grid, px, py);
+        return sy != null ? sy : FLOOR_TOP_M;
+      }
+      return Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M;
     };
   }
 
@@ -1712,15 +1718,25 @@ export class BoardView {
         // в яме/кратере зеркало повторяет чашу и не протыкает склон прямыми
         // кромками (регрессия «белых перпендикулярных отрезков»).
         const grid = this.world._smoothGrid;
-        const liquidLift = kind === 'water' ? 0.03 : 0.022;
+        const liquidLift = kind === 'water' ? 0.022 : 0.018;
         if (grid) {
           const w2 = this.world.w, h2 = this.world.h;
+          // Плоскость строилась вокруг ОРИГИНА и в grid-ветке НЕ переносилась:
+          // зеркало рисовалось в центре доски, alpha считалась в локальных
+          // координатах против мировых центров клеток (liquidField) → лужа
+          // почти невидима (alpha≈0, alphaTest отбрасывает), осколки там,
+          // где координаты случайно пересеклись. Переносим к компоненту ДО
+          // сэмплов и alpha.
+          geo.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
           const lp = geo.attributes.position;
+          // Высота = ОТРИСОВАННАЯ поверхность (рампа или плоская плита — тот
+          // же ground-сэмплер, что у заливки зоны): зеркало никогда не тонет
+          // под плитой лужи на холме (нефть «спрятана под кубом»).
+          const groundAt = this._makeGroundSampler();
           for (let i = 0; i < lp.count; i++) {
             const fx = lp.getX(i) / CELL_M + (w2 - 1) / 2;
             const fz = lp.getZ(i) / CELL_M + (h2 - 1) / 2;
-            const sy = renderedSurfaceY(grid, fx, fz);
-            lp.setY(i, (sy != null ? sy : 0.08) + liquidLift);
+            lp.setY(i, groundAt(fx, fz) + liquidLift);
           }
           geo.computeVertexNormals();
         } else {
@@ -2117,7 +2133,7 @@ export class BoardView {
   _ensureTile(x, y, rebuildSlabs = true) {
     if (rebuildSlabs) this._rebuildSlabs();
     const t = this.world.get(x, y);
-    this._syncField(x, y, t, tileHeight(t));
+    this._syncField(x, y, t, this._makeGroundSampler()(x, y));
   }
 
   _syncField(x, y, t, top) {
