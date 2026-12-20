@@ -60,11 +60,15 @@ export function nearTerrain(x, y, w, h, elevAt) {
 export function smoothSurfaceY(grid, x, y) {
   if (!grid) return null;
   const { g, w, h } = grid;
-  if (x < 0 || y < 0 || x > w || y > h) return null;
-  const cx = Math.min(w, Math.max(0, Math.floor(x)));
-  const cy = Math.min(h, Math.max(0, Math.floor(y)));
-  const tx = Math.min(1, Math.max(0, x - cx));
-  const ty = Math.min(1, Math.max(0, y - cy));
+  if (x < -0.5 || y < -0.5 || x > w + 0.5 || y > h + 0.5) return null;
+  // Угол (cx,cy) стоит в поле в (cx-0.5, cy-0.5): клетка под точкой —
+  // floor(p + 0.5), доля внутри клетки — p - (cell - 0.5). Смещение обязано
+  // совпадать с _rebuildSlabs (углы квадов = CH(x..x+1)), иначе стопы
+  // «плывут» на полклетки относительно видимой поверхности.
+  const cx = Math.min(w, Math.max(0, Math.floor(x + 0.5)));
+  const cy = Math.min(h, Math.max(0, Math.floor(y + 0.5)));
+  const tx = Math.min(1, Math.max(0, x - (cx - 0.5)));
+  const ty = Math.min(1, Math.max(0, y - (cy - 0.5)));
   const h00 = cornerHeightAt(g, w, h, cx, cy);
   const h10 = cornerHeightAt(g, w, h, cx + 1, cy);
   const h01 = cornerHeightAt(g, w, h, cx, cy + 1);
