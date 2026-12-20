@@ -70,6 +70,20 @@
 4. **Хвост:** убрать из `bridge.js`/JS-ядра всё, что дублирует Core
    (ShadowWorld.moveZone/reachableMeters и т.п.) по мере покрытия.
 
+---
+
+### Реализованные крупные фичи (C# Core, 2026-12-19)
+
+| # | Фича | Реализация | Документация |
+|---|------|------------|--------------|
+| 1 | **Живая среда** — распространение огня/воды/лавы/яда/льда по клеткам | `World.PropagateFields()` (Core) | [ideas.md §1](ideas.md) ✅ |
+| 2 | **Динамическая погода** — 6 типов (дождь/гроза/жара/туман/снег/ясно) каждый раунд | `World.TickWeather()` (Core) | [ideas.md §2](ideas.md) ✅ |
+| 3 | **Призыв элементалей** — оставляют свою стихию при ударе и смерти | `CreatureTemplate.OnHitField` / `OnDeath` + `Combat._ApplyOnHitField` / `OnEnemyDeath` | [ideas.md §3](ideas.md) ✅ |
+| 4 | **Навигация 3.0** — микро-сетка 3×3, метры пути, единый валидатор, кеш зон, NavDisc-плагин | `Navigation.cs`, `MicroGrid.cs`, `World.NavDisc` | [ideas.md §8](ideas.md), [task-meters-primary.md](task-meters-primary.md) ✅ |
+| 5 | **Climb (1А) — залезание на объекты «по плечи»** | `World.CanClimb`, `Combat.DoClimb`, `GameOptions.StickyGloves` | [ideas.md §5](ideas.md) 🔄 (подсветка UI, анимация в работе) |
+
+Все механики интегрированы в игровой цикл (`GameLoop.EndPlayerTurnAsync` → `World.TickFields` → `PropagateFields` + `TickWeather`), приходят в снапшот (`FieldDto` с флагами `Obscure`, `FireBoost`, `Slow`, `Dot`, `Lava`), рендерятся в `view3d._syncField` / `_fieldMarker` (лава, пар, туман, грязь, ядовитое облако, лед, вода/нефть как жидкости). Погода отображается в UI бейджем (`ui.renderWeather`).
+
 ## Реестр артефактов белой зоны (со скриншотов 2026-12-04) — статус
 
 | Артефакт | Причина | Статус |

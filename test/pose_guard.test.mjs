@@ -33,6 +33,20 @@ check('в списке четыре правила', POSE_RULES.map((r) => r.id)
 }
 
 {
+  const { group, blob } = slimeGroup();
+  group.userData.modelKind = 'slime';
+  group.userData.blobBaseScale = { x: 1.15, y: 0.75, z: 1.15 };
+  group.userData.blobRestY = blob.position.y;
+  blob.scale.set(1.15, 0.75 * 0.94, 1.15);
+  blob.position.y = blob.position.y - 0.012;
+  group.updateMatrixWorld(true);
+  const s = samplePose(group);
+  check('idle-сжатие слизня не уводит под пол', s.minY >= -0.05);
+  const note = enforceActorPose(group, { name: 'Слизень', now: 8000 });
+  check('страж молчит на idle-позе', note == null);
+}
+
+{
   const { group } = slimeGroup();
   group.rotation.z = Math.PI;
   group.updateMatrixWorld(true);

@@ -245,11 +245,19 @@ a { color: #9ec1ff; }
 
 .dside {
     width: 280px;
+    flex-shrink: 0;
     background: #1d232e;
     border-left: 1px solid #2c3542;
     display: flex;
     flex-direction: column;
     min-height: 0;
+    overflow: hidden;
+}
+
+.dside > .dhero,
+.dside > .dspells,
+.dside > .dbuttons {
+    flex-shrink: 0;
 }
 
 .dhero {
@@ -318,21 +326,31 @@ a { color: #9ec1ff; }
 .dspells .spell.dis { opacity: 0.45; cursor: default; }
 .dspells .spell-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 .dspells .spell-cost { color: #6d7887; }
+
+.dbuttons .dbtn.active {
+  border-color: #8fd4ff;
+  background: rgba(48, 90, 130, 0.42);
+  color: #e8f4ff;
+}
 .dspells .empty { color: #6d7887; font-size: 0.8rem; }
 
 .dbuttons {
     display: flex;
-    gap: 0.4rem;
+    flex-wrap: wrap;
+    gap: 0.35rem;
     padding: 0.5rem;
+    border-bottom: 1px solid #2c3542;
 }
 
 .dbtn {
-    flex: 1;
+    flex: 1 1 4.5rem;
+    min-width: 0;
     background: #2b3542;
     border: 1px solid #3a4656;
     color: #d8dce4;
     border-radius: 8px;
-    padding: 0.4rem;
+    padding: 0.4rem 0.35rem;
+    font-size: 0.72rem;
     cursor: pointer;
 }
 

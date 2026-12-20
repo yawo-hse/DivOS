@@ -22,6 +22,8 @@ export const TILE_TOPS = {
   ICE: FLOOR_TOP_M,
   BRIDGE: 0.22,     // настил моста
   CRYSTAL: 1.75,    // рост кристалла
+  LOW_WALL: 1.3,
+  LOW_WALL_TALL: 1.8,
 };
 
 /** Скос ExtrudeGeometry у ящика (_makeCrateGeometry bevel) — добавляется к видимой крышке. */
@@ -32,6 +34,8 @@ export const TILE_STAND = {
   CRATE: TILE_TOPS.CRATE,
   BARREL: TILE_TOPS.BARREL,
   CRYSTAL: TILE_TOPS.CRYSTAL,
+  LOW_WALL: TILE_TOPS.LOW_WALL,
+  LOW_WALL_TALL: TILE_TOPS.LOW_WALL_TALL,
   BRIDGE: 0.15,
 };
 

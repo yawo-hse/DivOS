@@ -14,11 +14,14 @@ import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells } from '../js/zoneShapes.js?v=dev';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev';
 
 let ui = null;
 let audio = null;
 let dotnet = null;
+/** Корневой DOM игры (#gameRoot); нужен в state() вне init(). */
+let gameHost = null;
 let shadowWorld = null;
 let heroShadow = null;
 const shadows = new Map();
@@ -156,9 +159,11 @@ class ShadowWorld {
   canEnter(x, y, mode = 'walk') {
     if (mode === 'walk') return this.canWalk(x, y);
     if (mode === 'jump') {
+      if (this.actorAt(x, y)) return false;
       const t = this.get(x, y);
-      if (!t || t.destroyed || this.actorAt(x, y)) return false;
-      return !!t.tile?.jumpable;
+      if (!t || t.destroyed) return false;
+      if (this.canWalk(x, y)) return true;
+      return !!t.tile?.solid;
     }
     return false;
   }
@@ -175,111 +180,16 @@ class ShadowWorld {
     return this.actors.slice();
   }
 
-  walkableNeighbors(x, y) {
-    const out = [];
-    const ortho = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-    const diag = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
-    const open = (nx, ny) => this.canEnter(nx, ny, 'walk') && !this.actorAt(nx, ny);
-    for (const [dx, dy] of ortho) {
-      const nx = x + dx, ny = y + dy;
-      if (open(nx, ny)) out.push({ x: nx, y: ny });
+  /**
+   * @deprecated Зона хода только из DivOS.Core (state → bridge). Не дублировать JS-reach.
+   */
+  moveZone() {
+    if (!ShadowWorld._moveZoneDeprecatedWarned) {
+      ShadowWorld._moveZoneDeprecatedWarned = true;
+      console.warn('ShadowWorld.moveZone устарел: зона приходит из Core через bridge.state().');
     }
-    for (const [dx, dy] of diag) {
-      const nx = x + dx, ny = y + dy;
-      if (!open(nx, ny)) continue;
-      if (!open(x + dx, y) || !open(x, y + dy)) continue;
-      out.push({ x: nx, y: ny });
-    }
-    return out;
+    return null;
   }
-
-  // Порт World.reachable (BFS) — только для подсветки хода.
-  reachable(x, y, maxSteps) {
-    const out = [];
-    if (maxSteps <= 0) return out;
-    const seen = new Set([`${x},${y}`]);
-    const queue = [{ x, y, d: 0 }];
-    while (queue.length) {
-      const cur = queue.shift();
-      if (cur.d > 0) out.push(cur);
-      if (cur.d >= maxSteps) continue;
-      for (const n of this.walkableNeighbors(cur.x, cur.y)) {
-        const k = `${n.x},${n.y}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
-        queue.push({ x: n.x, y: n.y, d: cur.d + 1 });
-      }
-    }
-    return out;
-  }
-
-  // Зона хода в метрах пути (2.2): Дейкстра, вес ребра = евклид между
-  // центрами; враги/стены/занятые клетки обходятся (walkableNeighbors).
-  reachableMeters(sx, sy, maxMeters) {
-    const dist = new Map();
-    if (!this.get(sx, sy) || !(maxMeters > 0)) return { dist, cells: [] };
-    dist.set(`${sx},${sy}`, 0);
-    const queue = [{ x: sx, y: sy, d: 0 }];
-    while (queue.length) {
-      let bi = 0;
-      for (let i = 1; i < queue.length; i++) if (queue[i].d < queue[bi].d) bi = i;
-      const cur = queue.splice(bi, 1)[0];
-      if (cur.d > (dist.get(`${cur.x},${cur.y}`) ?? Infinity) + 1e-9) continue;
-      for (const n of this.walkableNeighbors(cur.x, cur.y)) {
-        if (this.actorAt(n.x, n.y)) continue;
-        const nd = cur.d + Math.hypot(n.x - cur.x, n.y - cur.y);
-        if (nd > maxMeters + 1e-9) continue;
-        const nk = `${n.x},${n.y}`;
-        if (nd < (dist.get(nk) ?? Infinity) - 1e-9) { dist.set(nk, nd); queue.push({ x: n.x, y: n.y, d: nd }); }
-      }
-    }
-    const cells = [];
-    for (const [k, d] of dist) { const [x, y] = k.split(',').map(Number); cells.push({ x, y, d }); }
-    return { dist, cells };
-  }
-
-  // Круг (открытая площадка) или контур; диски — общий источник правила
-  // (contains) и визуала (view3d). Прыжковые клетки — отдельными дисками.
-  moveZone(sx, sy, budget, sfx = sx, sfy = sy) {
-    const res = this.reachableMeters(sx, sy, budget);
-    let circle = true;
-    const rad = Math.ceil(budget + 1);
-    outer:
-    for (let dy = -rad; dy <= rad; dy++) {
-      for (let dx = -rad; dx <= rad; dx++) {
-        if (Math.hypot(dx, dy) > budget + 1e-9) continue;
-        if (dx === 0 && dy === 0) continue;
-        const x = sx + dx, y = sy + dy;
-        const t = this.get(x, y);
-        if (!t || !this.canEnter(x, y, 'walk') || this.actorAt(x, y) || !res.dist.has(`${x},${y}`)) { circle = false; break outer; }
-      }
-    }
-    const jumpCells = [];
-    for (let y = 0; y < this.h; y++) {
-      for (let x = 0; x < this.w; x++) {
-        const d = Math.max(Math.abs(x - sx), Math.abs(y - sy));
-        if (d < 1 || d > 2) continue;
-        if (!this.canEnter(x, y, 'jump')) continue;
-        jumpCells.push({ x, y });
-      }
-    }
-    const PAD = 0.85;
-    const disks = [];
-    // БАЗИС ПРАВИЛА: клетка точки = floor(bx) — борд [x, x+1); hover виден
-    // ровно над такими квадратами → диски в (x+0.5, y+0.5).
-    for (const c of res.cells) disks.push({ x: c.x + 0.5, y: c.y + 0.5, r: budget - c.d + PAD });
-    for (const j of jumpCells) disks.push({ x: j.x + 0.5, y: j.y + 0.5, r: PAD });
-    const contains = circle
-      ? (px, py) => Math.hypot(px - sfx, py - sfy) <= budget + 0.72 + 1e-6
-      : (px, py) => {
-          let m = -Infinity;
-          for (const d of disks) { const v = d.r - Math.hypot(px - d.x, py - d.y); if (v > m) m = v; }
-          return m > 0;
-        };
-    if (circle) return { type: 'circle', cx: sfx, cy: sfy, r: budget + 0.72, budget, res, disks, jumpCells, contains };
-    return { type: 'cells', cx: sfx, cy: sfy, r: 0, budget, res, disks, jumpCells, contains };
-  }
-
 }
 
 // ---- Callbacks для ui.js -----------------------------------
@@ -309,20 +219,21 @@ export function init(containerId, dotnetRef) {
   dotnet = dotnetRef;
   const host = document.getElementById(containerId);
   if (!host) throw new Error(`Нет контейнера #${containerId}`);
+  gameHost = host;
   host.innerHTML = `
     <div class="dgame">
       <div class="dgame-top">
         <span id="weatherBadge" class="dweather" title=""></span>
         <div class="dgame-btns">
           <button id="btnGod" class="dbtn sm" title="Бог-режим (G)">Бог</button>
-          <button id="btnDebug" class="dbtn sm" title="Отладка ragdoll (F8)">Отладка</button>
+          <button id="btnDebug" class="dbtn sm" title="Отладка F8: ragdoll + зона хода. Консоль: __divosZoneDebug">Отладка</button>
           <button id="btnModel" class="dbtn sm" title="Модель героя (M)">🗡</button>
           <button id="btnFull" class="dbtn sm" title="Полный экран (F)">⛶</button>
           <button id="btnSettings" class="dbtn sm" title="Настройки">⚙</button>
           <button id="btnHelp" class="dbtn sm" title="Как играть">?</button>
           <button id="btnRestart" class="dbtn sm" title="Заново">↻</button>
         </div>
-        <span class="dhint">Правая кнопка — облёт · Shift+правая/WASD — сдвиг · колесо — зум · Q/E — поворот · V — вид · 1–9 — заклинания · Пробел — отдых</span>
+        <span class="dhint">Правая кнопка — облёт · Shift+правая/WASD — сдвиг · колесо — зум · Q/E — поворот · V — вид · J — прыжок · 1–9 — заклинания · Пробел — отдых</span>
         <div id="toast" class="toast"></div>
       </div>
       <div class="dgame-main">
@@ -331,6 +242,7 @@ export function init(containerId, dotnetRef) {
           <div id="hero" class="dhero"></div>
           <div id="spells" class="dspells"></div>
           <div class="dbuttons">
+            <button id="btnJump" class="dbtn" title="Прыжок / спрыгивание (1 АП)">Прыжок</button>
             <button id="btnRest" class="dbtn">Отдых</button>
             <button id="btnPotion" class="dbtn">Зелье</button>
           </div>
@@ -371,6 +283,7 @@ export function init(containerId, dotnetRef) {
   mirror.log = [];
   mirror.canMove = false;
   mirror.selectedSpell = null;
+  mirror.jumpMode = false;
   mirror.shapePreview = {};
 
   audio = new SoundEngine();
@@ -389,6 +302,7 @@ export function init(containerId, dotnetRef) {
   document.addEventListener('keydown', unlock);
 
   // Кнопки и ввод мастера
+  host.querySelector('#btnJump').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleJump'));
   host.querySelector('#btnRest').addEventListener('click', () => dotnet.invokeMethodAsync('Rest'));
   host.querySelector('#btnPotion').addEventListener('click', () => dotnet.invokeMethodAsync('UsePotion'));
   const dmInput = host.querySelector('#dmInput');
@@ -413,11 +327,13 @@ export function init(containerId, dotnetRef) {
   host.querySelector('#btnRestart').addEventListener('click', () => dotnet.invokeMethodAsync('RestartGame'));
 
   // Отладочный хэндл: состояние моста в консоли браузера.
+  installZoneDebugGlobal();
   window.__divos = {
     get ui() { return ui; },
     get mirror() { return mirror; },
     get shadows() { return shadows; },
     get world() { return shadowWorld; },
+    get zoneDebug() { return window.__divosZoneDebug; },
   };
 
   // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
@@ -425,6 +341,9 @@ export function init(containerId, dotnetRef) {
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
     if (e.key === ' ') { e.preventDefault(); dotnet.invokeMethodAsync('Rest'); return; }
+    if (e.key === 'j' || e.key === 'J' || e.key === 'й' || e.key === 'Й') {
+      e.preventDefault(); dotnet.invokeMethodAsync('ToggleJump'); return;
+    }
     if (e.key === 'Escape') { dotnet.invokeMethodAsync('CancelSpell'); return; }
     if (e.code === 'KeyG' && !e.repeat) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleGodMode'); return; }
     if (e.code === 'KeyM' && !e.repeat) { e.preventDefault(); showModelSelect(); return; }
@@ -593,6 +512,8 @@ function applyStateInner(s) {
   mirror.log = s.log || [];
   mirror.canMove = !!s.canMove;
   mirror.selectedSpell = s.selectedSpell;
+  mirror.jumpMode = !!s.jumpMode;
+  gameHost?.querySelector('#btnJump')?.classList.toggle('active', !!s.jumpMode);
   mirror.shapePreview = s.shapePreview || {};
   mirror.turn = s.turn;
 
@@ -617,6 +538,12 @@ function applyStateInner(s) {
   }
   ui.renderWeather(shadowWorld);
   for (const pushed of propPushes) ui.view?.startPropPush?.(pushed);
+  // До refresh(): иначе highlightMove() рисует замороженный JS-путь (cells,
+  // +0.5) и перезатирает зону до прихода Core за тем же applyState.
+  const willUseCoreMoveZone = !!(s.canMove && s.heroId && !s.selectedSpell
+    && (s.jumpMode || s.moveZoneType));
+  if (willUseCoreMoveZone) ui._externalZone = true;
+  else if (!s.selectedSpell) ui._externalZone = false;
   ui.refresh();
 
   // Зона хода уровня 3.0: правило посадки — C# (CanLand по полю дисков минус
@@ -625,12 +552,33 @@ function applyStateInner(s) {
   // (~10 мс, кеш по версии мира) — правило = визуал по построению, а
   // C#-растр из живого пути уходит. Ставится ПОСЛЕ ui.refresh() (иначе
   // локальный highlightMove замороженного JS-пути перезапишет).
-  if (s.moveZoneType && !s.selectedSpell) {
+  if (s.jumpMode && s.canMove) {
     ui._externalZone = true;
     const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
-    const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
     const landingPads = landingPadsFromJumpCells(s.moveJumpCells, (x, y) => shadowWorld?.get(x, y)?.tile);
-    if (s.moveZoneType === 'circle') {
+    ui.moveZone = { type: 'jump', jumpKeys, climbKeys: [], landingPads, ruleCore: true };
+    ui.moveHoverKeys = jumpKeys;
+    ui.moveJumpKeys = jumpKeys;
+    ui.moveClimbKeys = [];
+    ui.view?._syncMoveHighlight?.(ui.moveZone, jumpKeys, jumpKeys, [], { externalZone: true });
+  } else if (s.moveZoneType && !s.selectedSpell && !s.jumpMode) {
+    ui._externalZone = true;
+    const jumpKeys = [];
+    const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
+    const landingPads = landingPadsFromHoleDtos(s.moveZoneLandingPads);
+    const heroZ = heroShadow?.z ?? 0;
+    const heroOnPlatform = heroZ > 0.15;
+    const hx = heroShadow?.x;
+    const hy = heroShadow?.y;
+    const heroOnClimbTile = Number.isFinite(hx) && Number.isFinite(hy)
+      && shadowWorld?.isSolid?.(hx, hy)
+      && !shadowWorld?.canWalk?.(hx, hy);
+    const useCircleZone = s.moveZoneType === 'circle'
+      && !heroOnPlatform
+      && !heroOnClimbTile
+      && !(s.moveClimbCells || []).length
+      && !(s.moveZoneHoles || []).length;
+    if (useCircleZone) {
       const circle = { type: 'circle', cx: s.moveZoneCx, cy: s.moveZoneCy, r: s.moveZoneR, budget: s.moveZoneBudget,
         loops: [], jumpKeys, climbKeys, landingPads, ruleCore: true };
       // CanLand-паритет для hover: круг = евклид ≤ R (как PointInZone в C#)
@@ -642,7 +590,9 @@ function applyStateInner(s) {
         x: h.x, y: h.y, kind: h.kind, r: h.r,
         halfW: h.halfW, halfH: h.halfH, cornerR: h.cornerR,
       }));
-      const cacheKey = `${s.moveZoneVersion}:${s.moveZoneCx.toFixed(3)},${s.moveZoneCy.toFixed(3)}:${s.moveZoneBudget}:${holes.length}`;
+      const holesSig = holes.map((h) => `${h.x},${h.y},${h.kind}`).join(';');
+      const disksSig = disks.map((d) => `${d.x.toFixed(2)},${d.y.toFixed(2)},${d.r.toFixed(2)}`).join(';');
+      const cacheKey = `${s.moveZoneVersion}:${s.moveZoneType}:${s.moveZoneBudget}:${holesSig}:${disksSig}`;
       if (_zoneLoopsCache.key !== cacheKey || !_zoneLoopsCache.loops) {
         _zoneLoopsCache = { key: cacheKey, loops: buildZoneOutline(disks, holes, s.moveZoneHoleR) };
       }
@@ -661,7 +611,29 @@ function applyStateInner(s) {
     ui.moveHoverKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
     ui.moveJumpKeys = jumpKeys;
     ui.moveClimbKeys = climbKeys;
-    ui.view?._syncMoveHighlight?.(ui.moveZone, ui.moveHoverKeys, jumpKeys, climbKeys);
+    const z = ui.moveZone;
+    const d0 = (z?.disks || s.moveZoneDisks || [])[0];
+    const h0 = (z?.holes || s.moveZoneHoles || [])[0];
+    zoneDebugPush('zone:snapshot', {
+      coreLines: s.moveZoneDebug || [],
+      moveZoneType: s.moveZoneType,
+      useCircleZone,
+      heroX: hx,
+      heroY: hy,
+      heroZ,
+      heroOnPlatform,
+      heroOnClimbTile,
+      heroSolid: Number.isFinite(hx) && Number.isFinite(hy) ? shadowWorld?.isSolid?.(hx, hy) : null,
+      diskCount: (z?.disks || s.moveZoneDisks || []).length,
+      holeCount: (z?.holes || s.moveZoneHoles || []).length,
+      climbCount: (s.moveClimbCells || []).length,
+      loopsLen: z?.loops?.length ?? 0,
+      clientType: z?.type,
+      firstDisk: d0 ? `(${d0.x?.toFixed?.(2) ?? d0.X},${d0.y?.toFixed?.(2) ?? d0.Y}) r=${(d0.r ?? d0.R)?.toFixed?.(2)}` : null,
+      firstHole: h0 ? `(${h0.x?.toFixed?.(2) ?? h0.X},${h0.y?.toFixed?.(2) ?? h0.Y}) ${h0.kind ?? h0.Kind}` : null,
+      loopsCacheKey: _zoneLoopsCache?.key?.slice?.(0, 80),
+    });
+    ui.view?._syncMoveHighlight?.(ui.moveZone, ui.moveHoverKeys, jumpKeys, climbKeys, { externalZone: true });
   } else {
     ui._externalZone = false;
     ui.moveZone = null;
@@ -824,7 +796,7 @@ function showHelp() {
       <div class="ds-modal-card">
         <h2>Как играть</h2>
         <ul class="ds-help-list">
-          <li><b>Ход:</b> у героя 3 действия (АП). Перемещение — 1 АП, атака — 1 АП, заклинание — 1–2 АП. Клик по соседнему ящику или бочке — прыжок на крышку.</li>
+          <li><b>Ход:</b> у героя 3 действия (АП). Перемещение — 1 АП, атака — 1 АП, заклинание — 1–2 АП. Кнопка <b>Прыжок</b> — режим прыжка на ящики/бочки или спрыгивание с высоты (1 АП), Escape — отмена.</li>
           <li><b>Комбинации стихий</b> — суть игры. Нанесите один элемент, потом второй на ту же клетку:
             <ul>
               <li>Огонь + Вода = <b>Пар</b> (обзор падает, огонь бьёт сильнее)</li>

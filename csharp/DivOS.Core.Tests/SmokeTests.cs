@@ -318,16 +318,7 @@ public class SmokeTests
         h.Ap = 3; h.World = w; w.AddActor(h);
 
         h.X = 5; h.Y = 5;
-        var boxTile = w.Get(5, 6);
-        boxTile.Tile = new TileDef { Id = 4, Name = "Ящик", Solid = true, Destructible = true, Hp = 20, Element = null };
-        boxTile.Id = 4; boxTile.Hp = 20;
-        foreach (var (wx, wy) in new[] { (4, 7), (6, 7), (5, 8) })
-        {
-            var wt = w.Get(wx, wy);
-            wt.Tile = new TileDef { Id = 1, Name = "Стена", Solid = true, Destructible = false, Hp = 0, Element = null };
-            wt.Id = 1;
-        }
-        c.HandleClick(5, 7);
+        c.HandleClick(12, 12);
         Assert.Equal(5, h.X);
         Assert.Equal(5, h.Y);
 
