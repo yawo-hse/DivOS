@@ -78,3 +78,26 @@ export function smoothSurfaceY(grid, x, y) {
   const h11 = cornerHeightAt(g, w, h, cx + 1, cy + 1);
   return (h00 * (1 - tx) + h10 * tx) * (1 - ty) + (h01 * (1 - tx) + h11 * tx) * ty;
 }
+
+/**
+ * Высота ОТРИСОВАННОГО пола: пол рендерится двумя треугольниками с
+ * диагональю D(0,1)–B(1,0) (как в _rebuildSlabs), а не идеальной билинейной
+ * поверхностью. На изгибе диагонали разница до |hA+hC−hB−hD|/4 (~7.5 см на
+ * ступени 0.3) — всё, что следует билинейной поверхности с малым лифтом
+ * (кольцо ховера, стопы актёров), ныряет под землю. Единая правда для
+ * визуальных посадок на рельеф; логический ElevM не трогается.
+ */
+export function renderedSurfaceY(grid, x, y) {
+  if (!grid) return null;
+  const { g, w, h } = grid;
+  if (x < -0.5 || y < -0.5 || x > w + 0.5 || y > h + 0.5) return null;
+  const cx = Math.min(w, Math.max(0, Math.floor(x + 0.5)));
+  const cy = Math.min(h, Math.max(0, Math.floor(y + 0.5)));
+  const xi = Math.min(1, Math.max(0, x - (cx - 0.5)));
+  const yi = Math.min(1, Math.max(0, y - (cy - 0.5)));
+  const H = (a, b) => cornerHeightAt(g, w, h, a, b);
+  const hA = H(cx, cy), hB = H(cx + 1, cy), hC = H(cx + 1, cy + 1), hD = H(cx, cy + 1);
+  // Треугольник A,B,D (ξ+η ≤ 1) и D,C,B (ξ+η ≥ 1) — плоскости через углы клетки.
+  if (xi + yi <= 1) return hA + (hB - hA) * xi + (hD - hA) * yi;
+  return hC + (hD - hC) * (1 - xi) + (hB - hC) * (1 - yi);
+}
