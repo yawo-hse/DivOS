@@ -237,7 +237,7 @@ public class GameLoop
 
     // ---- Константы мира (админка, сессионные) ----
     public void TuneJump(double impulseM) { JumpReach.SetMaxImpulse(impulseM); Ui.Toast($"Импульс прыжка: {JumpReach.MaxImpulseM:0.00} м"); SyncUi(); }
-    public void TuneMove(int movePerAp) { if (Hero == null) return; Hero.MovePerAp = Math.Clamp(movePerAp, 1, 12); Ui.Toast($"Скорость героя: {Hero.MovePerAp} кл/АП"); SyncUi(); }
+    public void TuneMove(int movePerAp) { if (Hero == null) return; Hero.MoveSpeed = Math.Clamp(movePerAp, 1, 12); Ui.Toast($"Скорость героя: {Hero.MovePerAp} кл/АП"); SyncUi(); }
     public void TuneAp(int ap) { PlayerAp = Math.Clamp(ap, 1, 9); if (Hero != null && !Hero.IsDead && Hero.Ap > PlayerAp) Hero.Ap = PlayerAp; Ui.Toast($"Действий за ход: {PlayerAp}"); SyncUi(); }
 
     public void EndControl()
