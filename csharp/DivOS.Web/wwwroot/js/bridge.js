@@ -565,6 +565,7 @@ function applyCell(c) {
     shadowWorld.tiles[c.y][c.x] = cell;
   }
   cell.id = c.id;
+  cell.elevM = c.elevM || 0;
   cell.tile = tileMeta;
   cell.hp = c.hp;
   cell.destroyed = c.destroyed;

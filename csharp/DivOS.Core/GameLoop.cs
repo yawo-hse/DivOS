@@ -43,23 +43,31 @@ public class GameLoop
         Dm.Status = "scripted";
     }
 
-    public void StartGame(string heroClass, GameOptions opts = null)
+    /// <summary>Мирный режим (карта «Холмы»): без врагов, победа не засчитывается.</summary>
+    public bool Peaceful { get; private set; }
+
+    public void StartGame(string heroClass, GameOptions opts = null, string mapId = null)
     {
         Options = opts ?? new GameOptions();
         HeroClass = heroClass;
-        World = new World(STARTER_MAP);
+        var mapDef = Config.ResolveMap(mapId);
+        Peaceful = mapDef?.Peaceful == true;
+        World = mapDef != null ? new World(mapDef.Rows, mapDef.Elev) : new World(STARTER_MAP);
         Combat.World = World; Dm.World = World;
         Combat.Turn = 0; Combat.Over = false; Combat.Outcome = null; Combat.Log.Clear();
         Finished = false; Outcome = null; _roundRunning = false; Combat.Busy = false;
-        Hero = ActorFactory.CreateHero(heroClass, 10, 12);
+        int sx = mapDef?.SpawnX ?? 10, sy = mapDef?.SpawnY ?? 12;
+        if (!World.CanWalk(sx, sy) || World.ActorAt(sx, sy) != null) { sx = 10; sy = 12; }
+        Hero = ActorFactory.CreateHero(heroClass, sx, sy);
         Hero.Ap = PlayerAp; Hero.World = World;
         if (Options.StickyGloves) Hero.Items["stickyGloves"] = 1;
         World.AddActor(Hero);
+        if (Peaceful) { Ui.AddDMMessage("Мирный полигон «Холмы»: врагов нет, можно исследовать рельеф. Раунды идут по «Завершить ход».", "script"); }
         var spawns = new (string Tpl, int X, int Y)[] {
             ("goblin", 2, 3), ("goblin", 5, 3), ("archer", 16, 3),
             ("slime", 7, 9), ("brute", 16, 10), ("mage_foe", 14, 6),
         };
-        foreach (var s in spawns)
+        foreach (var s in Peaceful ? Array.Empty<(string Tpl, int X, int Y)>() : spawns)
         {
             if (World.CanWalk(s.X, s.Y) && World.ActorAt(s.X, s.Y) == null)
             {
@@ -303,7 +311,7 @@ public class GameLoop
                     var wRes = World.TickWeather();
                     foreach (var ev in wRes.Events) { if (ev.Kind == "weather" && ev.Text != null) Combat.AddLog(ev.Text, "effect"); if (ev.Kind == "weather_hit" && ev.Actor != null) { Ui.FlashActor(ev.Actor, "electricity"); Ui.FloatDamage(ev.Actor, ev.Dmg, "electricity"); } }
                     Combat.ResolveDeaths(Hero);
-                    if (!Combat.Over && !World.AllActors().Any(a => a.Team == "enemy" && !a.IsDead)) Finish("victory");
+                    if (!Combat.Over && !Peaceful && !World.AllActors().Any(a => a.Team == "enemy" && !a.IsDead)) Finish("victory");
                 }
                 catch (Exception e) { Console.Error.WriteLine($"DivOS fields/weather: {e}"); }
             }
