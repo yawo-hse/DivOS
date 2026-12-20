@@ -92,7 +92,7 @@ public class Combat
 
     public void ClickJump(Actor actor, int x, int y)
     {
-        if (actor.Ap <= 0) { Ui?.Toast("Нет действий"); return; }
+        if (actor.Ap <= 0 && actor != PlayerActorOverride) { Ui?.Toast("Нет действий"); return; } // управляемый — песочница
         if (!JumpReach.SegmentClear(World, actor, x, y)) { Ui?.Toast("На пути препятствие"); return; }
         if (!World.CanJumpTo(actor, x, y)) { Ui?.Toast("Сюда нельзя прыгнуть"); return; }
         DoJump(actor, x, y);
@@ -300,8 +300,10 @@ public class Combat
         }
     }
 
-    public void SpendAp(Actor actor, int amount) { actor.Ap = Math.Max(0, actor.Ap - amount); actor.LastAction = "action"; }
-    public void AfterAction(Actor actor) { if (SuppressTurnEnd) return; if (Busy) return; if (actor.Ap <= 0 || actor.SkipTurn) { actor.SkipTurn = false; Ui?.EndPlayerTurn(); return; } Ui?.Refresh(); }
+    public void SpendAp(Actor actor, int amount) { if (actor == PlayerActorOverride) { actor.LastAction = "action"; return; } // под управлением игрока действия бесплатны (god-инструмент)
+        actor.Ap = Math.Max(0, actor.Ap - amount); actor.LastAction = "action"; }
+    public void AfterAction(Actor actor) { if (SuppressTurnEnd) return; if (Busy) return; if (actor == PlayerActorOverride) { Ui?.Refresh(); return; } // управляемый не завершает ход — только «Завершить ход» в админке
+        if (actor.Ap <= 0 || actor.SkipTurn) { actor.SkipTurn = false; Ui?.EndPlayerTurn(); return; } Ui?.Refresh(); }
 
     public void ResolveDeaths(Actor killer)
     {
