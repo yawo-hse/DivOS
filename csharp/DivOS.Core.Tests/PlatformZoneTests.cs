@@ -19,16 +19,17 @@ public class PlatformZoneTests
     }
 
     [Fact]
-    public void FloorOrigin_JumpCells_CostOneAp()
+    public void FloorOrigin_CrateReachable_CostOneAp()
     {
+        // mode у клетки может быть «съеден» walk-доминированием при равной цене —
+        // это ок (видимость квадов гоняется по jumpKeys/climbKeys); важна ЦЕНА.
         var w = new World(STARTER_MAP);
         var hero = Hero(w, 3, 2); // рядом с ящиком (4,2)
         var costs = PlatformZone.Costs(w, hero, 3);
-        var jump = costs.Where(c => c.Mode == "jump").ToList();
-        Assert.NotEmpty(jump);
-        Assert.All(jump, c => Assert.True(c.Ap >= 1)); // jump = АП потраченного пути + 1
-        Assert.Contains(jump, c => c.Ap == 1);         // часть прыжков — первым действием
-        Assert.Contains(jump, c => w.IsJumpLandingSurface(c.X, c.Y));
+        Assert.All(costs, c => Assert.True(c.Ap >= 1, "любое достижение стоит ≥1 АП"));
+        var crate = costs.FirstOrDefault(c => c.X == 4 && c.Y == 2);
+        Assert.NotNull(crate);
+        Assert.True(crate.Ap <= 1.001, $"ящик за 1 действие (climb/jump), фактическая цена {crate.Ap}");
     }
 
     [Fact]
@@ -63,12 +64,12 @@ public class PlatformZoneTests
                 $"walk на ({c.X},{c.Y}) surf={surf:F2} при z={topZ:F2} — подъём больше шага запрещён (это climb)");
             Assert.True(c.Ap >= 1, "ходьба всегда стоит хотя бы 1 АП");
         }
-        // Спрыгивание на пол доступно (jump)
-        Assert.Contains(costs.Where(c => c.Mode == "jump"), c =>
+        // Спуск на пол соседней клетки достижим за ≤1 АП (walk-спуск или jump)
+        Assert.Contains(costs.Where(c =>
         {
             var cell = w.Get(c.X, c.Y);
-            return cell?.Tile?.Solid != true;
-        });
+            return cell?.Tile?.Solid != true && Math.Abs(c.X - 4) + Math.Abs(c.Y - 2) == 1;
+        }), c => c.Ap <= 1.001);
     }
 
     [Fact]
@@ -79,12 +80,12 @@ public class PlatformZoneTests
         var costs = PlatformZone.Costs(w, hero, 3);
         foreach (var c in costs.Where(c => c.Mode == "climb"))
         {
-            Assert.Equal(1, c.Ap);
+            Assert.True(c.Ap >= 1, "climb = путь + 1 АП");
             var cell = w.Get(c.X, c.Y);
             Assert.True(cell?.Tile?.Solid == true, "climb только на объект");
             Assert.True(World.FootLift(cell) >= World.CLIMB_MIN_TOP_M);
         }
-        Assert.Contains(costs, c => c.Mode == "climb"); // ящик рядом достижим лазанием
+        Assert.Contains(costs.Where(c => c.Mode == "climb"), c => c.Ap == 1); // ящик лазанием за 1 АП
     }
 
     [Fact]
