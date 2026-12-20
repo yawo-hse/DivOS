@@ -25,6 +25,12 @@ let gameHost = null;
 let shadowWorld = null;
 let heroShadow = null;
 const shadows = new Map();
+// God-панель (админка): режимы клика — спавн врага, убрать, управлять.
+// Методы Core уже JSInvokable (Game.razor GodRewind/GodSpawnEnemy/GodRemoveEnemy/
+// GodControlEnemy), панель — единственный их вызывающий в UI.
+let godPanelEl = null;
+let adminMode = null; // null | {kind:'spawn',tpl,btn,hint} | {kind:'remove'|'control',btn,hint}
+let setAdminMode = null; // назначается в init(); нужен и в state(), и в обработчиках
 
 // Контур зоны (полилинии) кешируется по версии мира: один и тот же экземпляр
 // массива отдаётся в view3d каждый пуш, пока зона не сменилась — ключ
@@ -197,8 +203,22 @@ class ShadowWorld {
 const cb = {
   getPlayer: () => heroShadow,
   canMove: () => mirror.canMove,
-  onClick: (x, y, fx, fy) => dotnet?.invokeMethodAsync('OnClick', x, y,
-    Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y),
+  onClick: (x, y, fx, fy) => {
+    // God-панель: активный режим перехватывает клик (спавн по клетке,
+    // убрать/управлять — по врагу в клетке), обычный ход не выполняется.
+    if (adminMode) {
+      const m = adminMode;
+      setAdminMode(null);
+      if (m.kind === 'spawn') return dotnet?.invokeMethodAsync('GodSpawnEnemy', m.tpl, x, y);
+      const foe = [...shadows.values()].find((a) => a.x === x && a.y === y && !a.isPlayer);
+      if (!foe) { toast('Здесь нет врага'); return; }
+      return m.kind === 'remove'
+        ? dotnet?.invokeMethodAsync('GodRemoveEnemy', foe.id)
+        : dotnet?.invokeMethodAsync('GodControlEnemy', foe.id);
+    }
+    return dotnet?.invokeMethodAsync('OnClick', x, y,
+      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y);
+  },
   onSpell: (id) => dotnet?.invokeMethodAsync('OnSpell', id),
   getLog: () => mirror.log,
   getClassName: () => mirror.className || '',
@@ -235,6 +255,14 @@ export function init(containerId, dotnetRef) {
         </div>
         <span class="dhint">Правая кнопка — облёт · Shift+правая/WASD — сдвиг · колесо — зум · Q/E — поворот · V — вид · J — прыжок · 1–9 — заклинания · Пробел — отдых</span>
         <div id="toast" class="toast"></div>
+        <div id="godPanel" class="god-panel" hidden>
+          <button id="godRewind" class="dbtn sm" title="Откат на 1 ход назад (снимки бог-режима)">⟲ −1 ход</button>
+          <button class="dbtn sm god-spawn" data-tpl="goblin" title="Спавн гоблина: клик по свободной клетке">+ Гоблин</button>
+          <button class="dbtn sm god-spawn" data-tpl="archer" title="Спавн лучника: клик по свободной клетке">+ Лучник</button>
+          <button class="dbtn sm god-spawn" data-tpl="brute" title="Спавн брута: клик по свободной клетке">+ Брут</button>
+          <button id="godRemove" class="dbtn sm" title="Убрать врага: клик по врагу">× Враг</button>
+          <button id="godControl" class="dbtn sm" title="Управлять врагом: клик по врагу">👁 Управлять</button>
+        </div>
       </div>
       <div class="dgame-main">
         <canvas id="game"></canvas>
@@ -319,6 +347,23 @@ export function init(containerId, dotnetRef) {
 
   // ---- Кнопки шапки (порт JS main.js bindPanel) ----
   host.querySelector('#btnGod').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleGodMode'));
+
+  // ---- God-панель (админка): видна при включённом бог-режиме (G) ----
+  godPanelEl = host.querySelector('#godPanel');
+  godPanelEl.hidden = true;
+  const godBtns = [...godPanelEl.querySelectorAll('.dbtn')];
+  setAdminMode = (mode) => {
+    adminMode = mode;
+    godBtns.forEach((b) => b.classList.toggle('active', mode != null && b === mode.btn));
+    if (mode) toast(mode.hint);
+  };
+  godPanelEl.querySelector('#godRewind').addEventListener('click', () => dotnet.invokeMethodAsync('GodRewind', 1));
+  godBtns.filter((b) => b.dataset.tpl).forEach((b) => b.addEventListener('click', () =>
+    setAdminMode(adminMode?.btn === b ? null : { kind: 'spawn', tpl: b.dataset.tpl, btn: b, hint: 'Спавн: клик по свободной клетке' })));
+  host.querySelector('#godRemove').addEventListener('click', (e) =>
+    setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'remove', btn: e.currentTarget, hint: 'Убрать врага: клик по врагу' }));
+  host.querySelector('#godControl').addEventListener('click', (e) =>
+    setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'control', btn: e.currentTarget, hint: 'Управление врагом: клик по врагу' }));
   host.querySelector('#btnDebug').addEventListener('click', () => ui.view?.setDebug?.(!ui.view._debug));
   host.querySelector('#btnModel').addEventListener('click', () => showModelSelect());
   host.querySelector('#btnFull').addEventListener('click', () => toggleFullscreen());
@@ -344,7 +389,11 @@ export function init(containerId, dotnetRef) {
     if (e.key === 'j' || e.key === 'J' || e.key === 'й' || e.key === 'Й') {
       e.preventDefault(); dotnet.invokeMethodAsync('ToggleJump'); return;
     }
-    if (e.key === 'Escape') { dotnet.invokeMethodAsync('CancelSpell'); return; }
+    if (e.key === 'Escape') {
+      if (adminMode) { setAdminMode(null); return; }
+      dotnet.invokeMethodAsync('CancelSpell');
+      return;
+    }
     if (e.code === 'KeyG' && !e.repeat) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleGodMode'); return; }
     if (e.code === 'KeyM' && !e.repeat) { e.preventDefault(); showModelSelect(); return; }
     if (e.code === 'KeyF' && !e.repeat) { e.preventDefault(); toggleFullscreen(); return; }
@@ -516,6 +565,14 @@ function applyStateInner(s) {
   gameHost?.querySelector('#btnJump')?.classList.toggle('active', !!s.jumpMode);
   mirror.shapePreview = s.shapePreview || {};
   mirror.turn = s.turn;
+
+  // God-панель появляется только в бог-режиме (hero.godMode из DTO).
+  // При выключении — активный режим клика сбрасывается.
+  if (godPanelEl) {
+    const god = !!(s.hero && s.hero.godMode);
+    godPanelEl.hidden = !god;
+    if (!god && adminMode) setAdminMode(null);
+  }
 
   shadowWorld.weather = s.weather || 'clear';
   shadowWorld.nextWeather = s.nextWeather || 'rain';
