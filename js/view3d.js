@@ -183,7 +183,9 @@ export class BoardView {
     );
     const hoverRing = new THREE.Mesh(
       new THREE.RingGeometry(0.36, 0.44, 32),
-      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false }),
+      // Курсор всегда виден: за гребнем холма/ящиком дуга кольца не тонет
+      // (перекрытие «дальней» стороны — главный residual на склонах).
+      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, depthTest: false }),
     );
     hoverRing.rotation.x = -Math.PI / 2;
     hoverDisc.renderOrder = 6;
@@ -2204,7 +2206,9 @@ export class BoardView {
   /** Кольцо/диск наведения, повторяющие сглаженный рельеф. */
   _makeTerrainHover() {
     const group = new THREE.Group();
-    this._hoverTerrainRingMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+    // Кольцо поверх всей геометрии (depthTest false): дальняя дуга за гребнем
+    // холма не исчезает; диск — с глубиной (естественно тонет за рельефом).
+    this._hoverTerrainRingMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
     this._hoverTerrainDiscMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
     this._hoverTerrainRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat);
     this._hoverTerrainDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainDiscMat);
@@ -2240,9 +2244,9 @@ export class BoardView {
    * прежний плоский круг (геометрия не перестраивается без рельефа).
    */
   _updateTerrainHover(fx, fy, p) {
-    const seg = 40;
+    const seg = 80;
     const rIn = 0.35, rOut = 0.43, discR = 0.4;
-    const ringLift = 0.03, discLift = 0.014;
+    const ringLift = 0.04, discLift = 0.022;
     const surf = (x, y) => this._hoverSurfaceAt(x, y);
     const center = surf(fx, fy);
     // Группа стоит на высоте поверхности под курсором; локальные Y — относительно неё.
