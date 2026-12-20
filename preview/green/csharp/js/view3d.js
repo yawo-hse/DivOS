@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-42';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-42';
+import { Ragdoll } from './ragdoll.js?v=dev-green-43';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-43';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-42';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-42';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-43';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-43';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-42';
+} from './hoverPick.js?v=dev-green-43';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-42';
+} from './terrainSmooth.js?v=dev-green-43';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1456,8 +1456,13 @@ export class BoardView {
    * СТЕНЫ → сэмплер возвращал её плиту (верх стены) → лента/заливка влезали
    * на стену; за гребнем холма → ныряли под склон (подсветка «уходит под
    * землю»). Вне зоны рисовать нечего — рампа соседей честнее плиты.
+   *
+   * clampRange {min, max}: высоты зажаты в [min−0.2, max+0.2] самой зоны
+   * (центры её клеток). Край блоба за гребнем/обрывом следует рампе ВВЕРХ —
+   * лента взбиралась на склон за зоной и пряталась за гребнем. Зажатая
+   * лента упирается в препятствие на уровне зоны и честно им заслоняется.
    */
-  _makeGroundSampler(zoneSet = null) {
+  _makeGroundSampler(zoneSet = null, clampRange = null) {
     const grid = this.world?._smoothGrid;
     const w = this.world?.w, h = this.world?.h;
     const memo = new Map();
@@ -1476,11 +1481,18 @@ export class BoardView {
     };
     return (px, py) => {
       const cx = Math.floor(px + 0.5), cy = Math.floor(py + 0.5);
-      if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) return ramp(px, py);
-      if (zoneSet && !zoneSet.has(`${cx},${cy}`)) return ramp(px, py);
-      const info = cellInfo(cx, cy);
-      if (info.smoothed) return ramp(px, py);
-      return Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M;
+      let hgt;
+      if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) hgt = ramp(px, py);
+      else if (zoneSet && !zoneSet.has(`${cx},${cy}`)) hgt = ramp(px, py);
+      else {
+        const info = cellInfo(cx, cy);
+        hgt = info.smoothed ? ramp(px, py)
+          : (Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M);
+      }
+      if (clampRange) {
+        hgt = Math.min(Math.max(hgt, clampRange.min - 0.2), clampRange.max + 0.2);
+      }
+      return hgt;
     };
   }
 
@@ -2760,7 +2772,7 @@ export class BoardView {
   _addTerrainWalkFill(walkKeys, fillLift = 0.03) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
-    const groundAt = this._makeGroundSampler(new Set(walkKeys));
+    const groundAt = this._makeGroundSampler(new Set(walkKeys), this._zoneHeightRange(walkKeys));
     const liftAt = (px, py) => groundAt(px, py) + fillLift;
     // Внешние петли не лежат внутри других; петли внутри — их дырки.
     // Тест по ВЕРШИНЕ петли (центроид кольцеобразного контура попадает
@@ -2852,24 +2864,38 @@ export class BoardView {
    * Белая лента по СГЛАЖЕННОМУ контуру walk-области (плавная дуга, как
    * кольцо зоны на «Поляне»); высоты — по отрисованной поверхности.
    */
+  /** Диапазон высот зоны по центрам её клеток (для клампа края блоба). */
+  _zoneHeightRange(walkKeys) {
+    const groundAt = this._makeGroundSampler();
+    let min = Infinity, max = -Infinity;
+    for (const key of walkKeys) {
+      const [sx, sy] = key.split(',');
+      const hgt = groundAt(Number(sx), Number(sy));
+      if (!Number.isFinite(hgt)) continue;
+      min = Math.min(min, hgt);
+      max = Math.max(max, hgt);
+    }
+    return Number.isFinite(min) ? { min, max } : null;
+  }
+
   _addTerrainWalkOutline(walkKeys, fillLift = 0.012) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
-    const groundAt = this._makeGroundSampler();
+    const groundAt = this._makeGroundSampler(new Set(walkKeys), this._zoneHeightRange(walkKeys));
     const liftAt = (px, py) => {
       const h = groundAt(px, py) + fillLift + 0.108;
       return Number.isFinite(h) ? h : FLOOR_TOP_M + 0.108;
     };
     const geo = this._ribbonGeometry(loops, 0.05, liftAt);
-    // Лента контура ВСЕГДА видима (depthTest false, как у hover-кольца):
-    // на гребне крутого холма отрезок за гребнем тонул в склоне и исчезал
-    // (скрин 2). Материал отдельный — общий .line сцены не трогаем.
+    // ЧЕСТНАЯ окклюзия (depthTest true): depthTest:false (m183) заставлял
+    // ленту ЗА гребнем/стеной просвечивать сквозь рельеф (артефакты на
+    // вершине и на стене). Вместо этого край блоба зажат диапазоном высот
+    // зоны — лента не взбирается на стену/обрыв и честно заслоняется ими.
     const lineMat = new THREE.MeshBasicMaterial({
       color: this._moveHighlightJump ? 0x9aa3ad : 0xffffff,
       transparent: true,
       opacity: this._moveHighlightJump ? 0.72 : 0.9,
       depthWrite: false,
-      depthTest: false,
     });
     const mesh = new THREE.Mesh(geo, lineMat);
     mesh.renderOrder = 6;
