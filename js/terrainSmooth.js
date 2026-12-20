@@ -7,18 +7,21 @@
 // ============================================================
 import { FLOOR_TOP_M } from './scale.js';
 
-/** Сетка углов (w+1)×(h+1) из elevAt(x,y) → метры рельефа клетки. */
+/** Сетка углов (w+1)×(h+1) из elevAt(x,y) → метры рельефа клетки.
+ * Клетки за краем карты считаются плоской землёй (elev 0) — иначе кромка
+ * у рельефа вблизи границы искусственно вздыбливается (усреднение по
+ * урезанному множеству). */
 export function cornerHeights(w, h, elevAt) {
   const g = new Float64Array((w + 1) * (h + 1));
   for (let cy = 0; cy <= h; cy++) {
     for (let cx = 0; cx <= w; cx++) {
-      let sum = 0, n = 0;
+      let sum = 0;
       for (const [ox, oy] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
         const gx = cx + ox, gy = cy + oy;
-        if (gx < 0 || gy < 0 || gx >= w || gy >= h) continue;
-        sum += FLOOR_TOP_M + elevAt(gx, gy); n++;
+        const elev = (gx < 0 || gy < 0 || gx >= w || gy >= h) ? 0 : elevAt(gx, gy);
+        sum += FLOOR_TOP_M + elev;
       }
-      g[cy * (w + 1) + cx] = n ? sum / n : FLOOR_TOP_M;
+      g[cy * (w + 1) + cx] = sum / 4;
     }
   }
   return g;
