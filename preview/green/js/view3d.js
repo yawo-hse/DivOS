@@ -15,22 +15,22 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-27';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-27';
+import { Ragdoll } from './ragdoll.js?v=dev-green-28';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-28';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-27';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-27';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-28';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-28';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-27';
+} from './hoverPick.js?v=dev-green-28';
 import {
   cellsBoundaryEdges, cellsOutline, holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-27';
+} from './terrainSmooth.js?v=dev-green-28';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2601,9 +2601,14 @@ export class BoardView {
     const fillLift = 0.012;
     if (this._terrainZone && walkKeys?.length) {
       this._addTerrainWalkOutline(walkKeys, fillLift);
+      // Мягкая заливка области (как зона хода на «Поляне»: диск+кольцо):
+      // сплошное полупрозрачное поле с градиентом АП — контур один висит
+      // у стен и не читается, когда зона большая (ровный пол = 3 м/АП).
+      this._addTerrainWalkFill(walkKeys, fillLift);
     }
     // Квадá в режиме ходьбы на рельефе ВЫКЛЮЧЕНЫ (геймдизайн-решение): пол
-    // показан контуром зоны. Код квадов ниже сохранён — включается флагом.
+    // показан контуром + мягкой заливкой. Код квадов ниже сохранён —
+    // включается флагом.
     const walkQuadsEnabled = false;
     if (this._terrainZone && !this._moveHighlightJump && !walkQuadsEnabled) return;
     const seen = new Set();
@@ -2640,6 +2645,26 @@ export class BoardView {
       const liftY = surfaceY + fillLift;
       const loop = platformLoop(x, y, spec);
       this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, tier);
+    }
+  }
+
+  /**
+   * Мягкая заливка зоны ходьбы на рельефе: flush-квады ПО СГЛАЖЕННОЙ
+   * поверхности БЕЗ контуров — смежные клетки одной высоты сливаются в
+   * сплошное полупрозрачное поле (визуально как диск зоны на «Поляне»),
+   * градиент АП — приглушение дальних клеток. Жидкости без заливки
+   * (своё зеркало), объекты — через platformSpec-квады ниже.
+   */
+  _addTerrainWalkFill(walkKeys, fillLift = 0.012) {
+    for (const key of walkKeys) {
+      const [sx, sy] = key.split(',');
+      const x = Number(sx), y = Number(sy);
+      const cell = this.world.get(x, y);
+      if (!cell || cell.tile?.solid || liquidKindAt(cell)) continue;
+      const cost = this._movePlatformCosts?.get(key);
+      const tier = cost ? this._platformTier(cost.ap) : 0;
+      // renderOrder 5: ниже ленты контура (6), выше земли; hover — 8.
+      this._addTerrainFlushQuad(x, y, fillLift, this._moveHighlightMaterials(!!this._moveHighlightJump, tier).fill, 5);
     }
   }
 
@@ -2688,7 +2713,7 @@ export class BoardView {
   }
 
   /** Квад пола вровень со сглаженной поверхностью рельефа (склоны — наклонные). */
-  _addTerrainFlushQuad(x, y, lift, material) {
+  _addTerrainFlushQuad(x, y, lift, material, renderOrder = 7) {
     const grid = this.world._smoothGrid;
     if (!grid || !material) return;
     const c = this.cellPos(x, y, 0);
@@ -2705,7 +2730,7 @@ export class BoardView {
     geo.setIndex([0, 1, 2, 0, 2, 3]);
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, material);
-    mesh.renderOrder = 7;
+    mesh.renderOrder = renderOrder;
     mesh.raycast = () => {};
     this._moveJumpHl.add(mesh);
   }
