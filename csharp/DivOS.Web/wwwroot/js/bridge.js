@@ -567,9 +567,11 @@ function applyStateInner(s) {
   mirror.turn = s.turn;
 
   // God-панель появляется только в бог-режиме (hero.godMode из DTO).
-  // При выключении — активный режим клика сбрасывается.
+  // При выключении — активный режим клика сбрасывается. ВНИМАНИЕ: в снапшоте
+  // нет поля s.hero — герой приходит через s.heroId + shadows (строкой выше);
+  // godMode применён к heroShadow до этой строки.
   if (godPanelEl) {
-    const god = !!(s.hero && s.hero.godMode);
+    const god = !!(heroShadow && heroShadow.godMode);
     godPanelEl.hidden = !god;
     if (!god && adminMode) setAdminMode(null);
   }
