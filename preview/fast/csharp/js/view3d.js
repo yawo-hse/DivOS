@@ -15,23 +15,23 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-35';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-35';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-36';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-36';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-35';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-35';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-36';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-36';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-35';
+} from './hoverPick.js?v=dev-fast-36';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
-  lowPassClosedLoop, resampleClosedLoopN,
+  lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-35';
+} from './terrainSmooth.js?v=dev-fast-36';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2602,7 +2602,9 @@ export class BoardView {
     this._clearJumpHighlights();
     const keys = [...(walkKeys || []), ...(climbKeys || []), ...(jumpKeys || [])];
     if (!keys.length) return;
-    const fillLift = 0.012;
+    // 0.03: запас над отрисованной поверхностью — стыки диагоналей слэбов
+    // и драпировка дают расхождение ~1-2 см, 0.012 местами под землёй.
+    const fillLift = 0.03;
     if (this._terrainZone && walkKeys?.length) {
       this._addTerrainWalkOutline(walkKeys, fillLift);
       this._addTerrainWalkFill(walkKeys, fillLift);
@@ -2655,7 +2657,7 @@ export class BoardView {
    * и «квадратов»). Дырки: нес Walk-области внутри (вода/объекты/занято).
    * Высоты вершин — по отрисованной поверхности (заливка стелется по рельефу).
    */
-  _addTerrainWalkFill(walkKeys, fillLift = 0.012) {
+  _addTerrainWalkFill(walkKeys, fillLift = 0.03) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
     const grid = this.world._smoothGrid;
@@ -2705,15 +2707,22 @@ export class BoardView {
       const verts = [...contour, ...hvecs.flat()];
       const pos = [];
       for (const t of tris) {
-        for (const idx of t) {
-          const p = verts[idx];
-          const c = this.cellPos(p.x, p.y, liftAt(p.x, p.y));
-          pos.push(c.x, c.y, c.z);
+        // Драпировка: длинные хорды грани срезают горб рельефа → заливка
+        // проваливается под землю (тёмные пятна). Разбиение до 0.55 м,
+        // каждая вершина поднимается на отрисованные поверхность + lift.
+        const pts = drapeTriangle(
+          [verts[t[0]].x, verts[t[0]].y],
+          [verts[t[1]].x, verts[t[1]].y],
+          [verts[t[2]].x, verts[t[2]].y],
+          liftAt,
+        );
+        for (let i = 0; i < pts.length; i += 3) {
+          const cc = this.cellPos(pts[i], pts[i + 1], pts[i + 2]);
+          pos.push(cc.x, cc.y, cc.z);
         }
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, this._moveHighlightMaterials(!!this._moveHighlightJump, 0).fill);
       mesh.renderOrder = 5; // ниже ленты (6), выше земли; hover — 8
       mesh.raycast = () => {};
