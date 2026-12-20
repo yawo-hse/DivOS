@@ -285,6 +285,7 @@ export function init(containerId, dotnetRef) {
               <h4>Управление</h4>
               <div class="dadmin-row">
                 <button id="godEndControl" class="dbtn sm" title="Вернуться за героя" hidden>Отпустить врага</button>
+                <button id="godEndTurn" class="dbtn sm" title="Завершить ход вручную: раунд идёт, мир обновляется (под управлением врага ход не завершается сам)">⏭ Завершить ход</button>
               </div>
               <h4>Константы мира (сессия)</h4>
               <div class="dadmin-col">
@@ -415,6 +416,10 @@ export function init(containerId, dotnetRef) {
     setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'control', btn: e.currentTarget, hint: 'Управление врагом: клик по врагу' }));
   godEndControlEl = godPanelEl.querySelector('#godEndControl');
   godEndControlEl.addEventListener('click', () => dotnet.invokeMethodAsync('EndControl'));
+  // Завершить ход вручную: под управлением врага действия бесплатны и ход
+  // сам не завершается — раунд идёт только по этой кнопке (или отпуская врага
+  // и играя героем).
+  godPanelEl.querySelector('#godEndTurn').addEventListener('click', () => dotnet.invokeMethodAsync('EndPlayerTurn'));
   // Открытие/закрытие окна: вручную кнопкой «Админ»/хоткей (запоминается),
   // автоматически — при включении бог-режима (переход, см. state()).
   let adminOpen = false;
