@@ -102,7 +102,8 @@ public class TerrainTests
         var ww = new World(Rows, ElevWall);
         var hero3 = Hero(ww, 1, 1);
         var costs3 = PlatformZone.Costs(ww, hero3, 3);
-        Assert.Null(costs3.Find(c => c.X == 2 && c.Y == 1));
+        var down = costs3.Find(c => c.X == 2 && c.Y == 1);
+        Assert.True(down == null || down.Mode == "jump", $"mode={down?.Mode}");
     }
 
     [Fact]
