@@ -15,16 +15,16 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=m154';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m154';
+import { Ragdoll } from './ragdoll.js?v=m155';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m155';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m154';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m154';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m155';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m155';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=m154';
+} from './hoverPick.js?v=m155';
 import {
   holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
@@ -2193,8 +2193,8 @@ export class BoardView {
       geo = this._ribbonGeometry(loops);
       this._rebuildWalkZoneFill(loops);
     } else if (zone.type === 'circle') {
-      // Большая белая окружность (открытая площадка): тонкое кольцо 7 см,
-      // радиус = бюджет метров + 0.5 (до внешних граней клеток зоны).
+      // Большая белая окружность (открытая площадка / конверт прыжка):
+      // тонкое кольцо 7 см, радиус = бюджет/импульс + 0.5 (до внешних граней).
       const shape = new THREE.Shape();
       shape.absarc(0, 0, zone.r + 0.035, 0, Math.PI * 2, false);
       const hole = new THREE.Path();
@@ -2202,12 +2202,14 @@ export class BoardView {
       shape.holes.push(hole);
       geo = new THREE.ShapeGeometry(shape, 64);
       geo.rotateX(-Math.PI / 2);
-      const acx = Math.round(zone.cx);
-      const acy = Math.round(zone.cy);
-      const hc = this.world.get(acx, acy);
-      const p = this.cellPos(acx, acy, walkRibbonHeight(hc) + 0.12);
+      // Прыжок: кольцо на высоте поверхности, с которой прыгаем (с крыши
+      // ящика кольцо не тонет в полу); центр — точная позиция актёра.
+      const lift = zone.jumpRing
+        ? Math.max(walkRibbonHeight(this.world.get(Math.round(zone.cx), Math.round(zone.cy))), zone.originZ || 0) + 0.12
+        : walkRibbonHeight(this.world.get(Math.round(zone.cx), Math.round(zone.cy))) + 0.12;
+      const p = this.cellPos(zone.cx, zone.cy, lift);
       geo.translate(p.x, p.y, p.z);
-      this._rebuildWalkZoneFillDisc(zone.cx, zone.cy, zone.r);
+      if (!zone.jumpRing) this._rebuildWalkZoneFillDisc(zone.cx, zone.cy, zone.r);
     }
     if (geo) {
       const mesh = new THREE.Mesh(geo, this._moveHlMat);
@@ -2376,6 +2378,10 @@ export class BoardView {
       const tile = this._tileAtCell(x, y);
       if (!tile) continue;
       if (!shouldHighlightPlatform(key, tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
+      // Клетки пола/воды/масла в прыжке не рисуем квадами — их достижимость
+      // показывает окружность-конверт (как зона хода на земле). Квады —
+      // только на крышах объектов (градиент АП).
+      if (platformSurfaceM(tile) <= FLOOR_TOP_M + 0.02) continue;
       const spec = platformSpec(tile);
       const surfaceY = platformSurfaceM(tile);
       const liftY = surfaceY + fillLift;
