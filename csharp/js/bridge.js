@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=m148';
+import { UI } from '../js/ui.js?v=m149';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m148';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m148';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m149';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m149';
 
 let ui = null;
 let audio = null;
@@ -29,9 +29,12 @@ const shadows = new Map();
 // Методы Core уже JSInvokable (Game.razor GodRewind/GodSpawnEnemy/GodRemoveEnemy/
 // GodControlEnemy), панель — единственный их вызывающий в UI.
 let godPanelEl = null;
+let godEndControlEl = null;
 let adminMode = null; // null | {kind:'spawn',tpl,btn,hint} | {kind:'remove'|'control',btn,hint}
 let setAdminMode = null; // назначается в init(); нужен и в state(), и в обработчиках
-let applyAdminFn = null; // видимость панели: adminOpen (localStorage) || godMode
+let applyAdminFn = null; // видимость окна: adminOpen (localStorage) || godMode || control
+let setAdminOpen = null; // открытие/закрытие окна (btnAdmin/хоткей/Esc/close)
+let prevGodMode = null; // для авто-открытия окна при включении бог-режима
 
 // Контур зоны (полилинии) кешируется по версии мира: один и тот же экземпляр
 // массива отдаётся в view3d каждый пуш, пока зона не сменилась — ключ
@@ -257,17 +260,34 @@ export function init(containerId, dotnetRef) {
         </div>
         <span class="dhint">Правая кнопка — облёт · Shift+правая/WASD — сдвиг · колесо — зум · Q/E — поворот · V — вид · J — прыжок · 1–9 — заклинания · Пробел — отдых</span>
         <div id="toast" class="toast"></div>
-        <div id="godPanel" class="god-panel" hidden>
-          <button id="godRewind" class="dbtn sm" title="Откат назад (снимки бог-режима)">⟲ −N</button>
-          <label class="god-num" title="На сколько ходов откатить">N
-            <input id="godRewindN" type="number" min="1" max="10" value="1" />
-          </label>
-          <button class="dbtn sm god-spawn" data-tpl="goblin" title="Спавн гоблина: клик по свободной клетке">+ Гоблин</button>
-          <button class="dbtn sm god-spawn" data-tpl="archer" title="Спавн лучника: клик по свободной клетке">+ Лучник</button>
-          <button class="dbtn sm god-spawn" data-tpl="brute" title="Спавн брута: клик по свободной клетке">+ Брут</button>
-          <button id="godRemove" class="dbtn sm" title="Убрать врага: клик по врагу">× Враг</button>
-          <button id="godControl" class="dbtn sm" title="Управлять врагом: клик по врагу">👁 Управлять</button>
-          <button id="godEndControl" class="dbtn sm" title="Вернуться за героя">Отпустить врага</button>
+        <div id="godPanel" class="ds-modal-overlay admin">
+          <div class="ds-modal-card admin-card">
+            <header class="dadmin-head">
+              <strong>Админка</strong>
+              <button type="button" id="adminClose" class="dbtn sm" title="Закрыть (Esc)">×</button>
+            </header>
+            <section class="dadmin-section">
+              <h4>Режимы — следующий клик по полю</h4>
+              <div class="dadmin-row">
+                <button class="dbtn sm god-spawn" data-tpl="goblin" title="Спавн гоблина: клик по свободной клетке">+ Гоблин</button>
+                <button class="dbtn sm god-spawn" data-tpl="archer" title="Спавн лучника: клик по свободной клетке">+ Лучник</button>
+                <button class="dbtn sm god-spawn" data-tpl="brute" title="Спавн брута: клик по свободной клетке">+ Брут</button>
+                <button id="godRemove" class="dbtn sm" title="Убрать врага: клик по врагу">× Враг</button>
+                <button id="godControl" class="dbtn sm" title="Управлять врагом: клик по врагу — движение, атаки, прыжки и его заклинания">👁 Управлять</button>
+              </div>
+              <h4>Откат</h4>
+              <div class="dadmin-row">
+                <button id="godRewind" class="dbtn sm" title="Откат назад (снимки бог-режима)">⟲ Отмотать</button>
+                <label class="god-num" title="На сколько ходов откатить">N
+                  <input id="godRewindN" type="number" min="1" max="10" value="1" />
+                </label>
+              </div>
+              <h4>Управление</h4>
+              <div class="dadmin-row">
+                <button id="godEndControl" class="dbtn sm" title="Вернуться за героя" hidden>Отпустить врага</button>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
       <div class="dgame-main">
@@ -354,45 +374,47 @@ export function init(containerId, dotnetRef) {
   // ---- Кнопки шапки (порт JS main.js bindPanel) ----
   host.querySelector('#btnGod').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleGodMode'));
 
-  // ---- God-панель (админка): видна при включённом бог-режиме (G) ----
+  // ---- Окно админки (как «Настройки», но поверх поля: канвас кликабелен) ----
+  // Фон окна pointer-events:none — режимы клика работают при открытом окне.
   godPanelEl = host.querySelector('#godPanel');
-  godPanelEl.hidden = true;
-  const godBtns = [...godPanelEl.querySelectorAll('.dbtn')];
+  const godBtns = [...godPanelEl.querySelectorAll('.dadmin-row .dbtn')];
   setAdminMode = (mode) => {
     adminMode = mode;
     godBtns.forEach((b) => b.classList.toggle('active', mode != null && b === mode.btn));
     if (mode) toast(mode.hint);
   };
-  godPanelEl.querySelector('#godRewind').addEventListener('click', () => dotnet.invokeMethodAsync('GodRewind', 1));
-  godBtns.filter((b) => b.dataset.tpl).forEach((b) => b.addEventListener('click', () =>
-    setAdminMode(adminMode?.btn === b ? null : { kind: 'spawn', tpl: b.dataset.tpl, btn: b, hint: 'Спавн: клик по свободной клетке' })));
-  host.querySelector('#godRemove').addEventListener('click', (e) =>
-    setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'remove', btn: e.currentTarget, hint: 'Убрать врага: клик по врагу' }));
-  host.querySelector('#godControl').addEventListener('click', (e) =>
-    setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'control', btn: e.currentTarget, hint: 'Управление врагом: клик по врагу' }));
+  // Откат на N ходов (один обработчик; раньше висели два — 1 и N сразу).
   godPanelEl.querySelector('#godRewind').addEventListener('click', () => {
     const n = Math.max(1, Math.min(10, parseInt(host.querySelector('#godRewindN').value, 10) || 1));
     dotnet.invokeMethodAsync('GodRewind', n);
   });
-  host.querySelector('#godEndControl').addEventListener('click', () => dotnet.invokeMethodAsync('EndControl'));
-  // Кнопка «Админ»: панель открывается вручную (запоминается в localStorage)
-  // и сама появляется в бог-режиме (applyAdmin зовётся из state()). Идея
-  // toggle+localStorage — из админ-панели Mac-агента (c5faa8b); там она не
-  // компилировалась (см. PR #147).
+  godBtns.filter((b) => b.dataset.tpl).forEach((b) => b.addEventListener('click', () =>
+    setAdminMode(adminMode?.btn === b ? null : { kind: 'spawn', tpl: b.dataset.tpl, btn: b, hint: 'Спавн: клик по свободной клетке' })));
+  godPanelEl.querySelector('#godRemove').addEventListener('click', (e) =>
+    setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'remove', btn: e.currentTarget, hint: 'Убрать врага: клик по врагу' }));
+  godPanelEl.querySelector('#godControl').addEventListener('click', (e) =>
+    setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'control', btn: e.currentTarget, hint: 'Управление врагом: клик по врагу' }));
+  godEndControlEl = godPanelEl.querySelector('#godEndControl');
+  godEndControlEl.addEventListener('click', () => dotnet.invokeMethodAsync('EndControl'));
+  // Открытие/закрытие окна: вручную кнопкой «Админ»/хоткей (запоминается),
+  // автоматически — при включении бог-режима (переход, см. state()).
   let adminOpen = false;
   try { adminOpen = localStorage.getItem('divos-admin-open') === '1'; } catch { /* ignore */ }
+  setAdminOpen = (v) => {
+    adminOpen = v;
+    try { localStorage.setItem('divos-admin-open', v ? '1' : '0'); } catch { /* ignore */ }
+    applyAdminFn?.();
+  };
   applyAdminFn = () => {
     if (!godPanelEl) return;
+    const controlled = !!mirror.controlledId;
     const god = !!(heroShadow && heroShadow.godMode);
-    godPanelEl.hidden = !(adminOpen || god);
+    godPanelEl.classList.toggle('show', adminOpen || god || controlled);
     host.querySelector('#btnAdmin').classList.toggle('active', adminOpen);
   };
   applyAdminFn();
-  host.querySelector('#btnAdmin').addEventListener('click', () => {
-    adminOpen = !adminOpen;
-    try { localStorage.setItem('divos-admin-open', adminOpen ? '1' : '0'); } catch { /* ignore */ }
-    applyAdminFn();
-  });
+  host.querySelector('#btnAdmin').addEventListener('click', () => setAdminOpen(!adminOpen));
+  godPanelEl.querySelector('#adminClose').addEventListener('click', () => setAdminOpen(false));
   host.querySelector('#btnDebug').addEventListener('click', () => ui.view?.setDebug?.(!ui.view._debug));
   host.querySelector('#btnModel').addEventListener('click', () => showModelSelect());
   host.querySelector('#btnFull').addEventListener('click', () => toggleFullscreen());
@@ -411,21 +433,26 @@ export function init(containerId, dotnetRef) {
   };
 
   // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
+  // Горячие клавиши: дефолты + переназначение из настроек (SettingsDto.Hotkeys,
+  // ключ — действие, значение — e.code). Escape и цифры 1–9 не переназначаются.
+  const HOTKEY_DEFAULTS = { god: 'KeyG', admin: 'KeyP', model: 'KeyM', fullscreen: 'KeyF', jump: 'KeyJ', rest: 'Space' };
+  const hotkeyFor = (action) => (savedSettings?.hotkeys || {})[action] || HOTKEY_DEFAULTS[action];
   window.addEventListener('keydown', (e) => {
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
-    if (e.key === ' ') { e.preventDefault(); dotnet.invokeMethodAsync('Rest'); return; }
-    if (e.key === 'j' || e.key === 'J' || e.key === 'й' || e.key === 'Й') {
-      e.preventDefault(); dotnet.invokeMethodAsync('ToggleJump'); return;
-    }
+    const code = e.code;
+    if (code === hotkeyFor('rest')) { e.preventDefault(); dotnet.invokeMethodAsync('Rest'); return; }
+    if (code === hotkeyFor('jump')) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleJump'); return; }
+    if (code === hotkeyFor('admin') && !e.repeat) { e.preventDefault(); setAdminOpen?.(!godPanelEl?.classList.contains('show')); return; }
+    if (code === hotkeyFor('god') && !e.repeat) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleGodMode'); return; }
+    if (code === hotkeyFor('model') && !e.repeat) { e.preventDefault(); showModelSelect(); return; }
+    if (code === hotkeyFor('fullscreen') && !e.repeat) { e.preventDefault(); toggleFullscreen(); return; }
     if (e.key === 'Escape') {
       if (adminMode) { setAdminMode(null); return; }
+      if (godPanelEl?.classList.contains('show')) { setAdminOpen?.(false); return; }
       dotnet.invokeMethodAsync('CancelSpell');
       return;
     }
-    if (e.code === 'KeyG' && !e.repeat) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleGodMode'); return; }
-    if (e.code === 'KeyM' && !e.repeat) { e.preventDefault(); showModelSelect(); return; }
-    if (e.code === 'KeyF' && !e.repeat) { e.preventDefault(); toggleFullscreen(); return; }
     const n = parseInt(e.key, 10);
     if (n >= 1 && n <= 9 && heroShadow?.spells?.[n - 1]) {
       dotnet.invokeMethodAsync('OnSpell', heroShadow.spells[n - 1]);
@@ -585,7 +612,11 @@ function applyStateInner(s) {
     seen.add(dto.id);
   }
   shadowWorld.actors = shadowWorld.actors.filter((a) => seen.has(a.id));
-  heroShadow = s.heroId ? shadows.get(s.heroId) || null : null;
+  // Под управлением врагом (s.controlledId) весь «геройский» UI — панель,
+  // заклинания, АП, зона хода — следует управляемому актёру (override в Core).
+  mirror.controlledId = s.controlledId || 0;
+  const uiActorId = mirror.controlledId || s.heroId;
+  heroShadow = uiActorId ? shadows.get(uiActorId) || null : null;
 
   mirror.log = s.log || [];
   mirror.canMove = !!s.canMove;
@@ -601,8 +632,12 @@ function applyStateInner(s) {
   // godMode применён к heroShadow до этой строки.
   if (godPanelEl) {
     const god = !!(heroShadow && heroShadow.godMode);
-    if (!god && adminMode) setAdminMode(null);
-    applyAdminFn?.(); // видимость = adminOpen || godMode (см. init)
+    // Авто-открытие окна при ВКЛЮЧЕНИИ бог-режима (переход, не каждый пуш).
+    if (prevGodMode === false && god && !adminMode) setAdminOpen?.(true);
+    prevGodMode = god;
+    if (!god && !mirror.controlledId && adminMode) setAdminMode(null);
+    if (godEndControlEl) godEndControlEl.hidden = !mirror.controlledId;
+    applyAdminFn?.(); // видимость = adminOpen || godMode || управление (см. init)
   }
 
   shadowWorld.weather = s.weather || 'clear';

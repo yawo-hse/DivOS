@@ -358,19 +358,44 @@ a { color: #9ec1ff; }
 
 .dbtn.sm { padding: 0.25rem 0.5rem; font-size: 0.78rem; flex: none; }
 
-/* God-панель (админка): вторая строка шапки, видна в бог-режиме.
-   Кнопки-режимы (спавн/убрать/управлять) подсвечиваются .active. */
-.god-panel {
+/* Окно админки: тот же модал, что «Настройки», но фон не ловит клики —
+   режимы (спавн/убрать/управлять) работают при открытом окне. Карточка
+   у левого верхнего угла поля, не закрывает центр карты. */
+.ds-modal-overlay.admin {
+    pointer-events: none;
+    background: transparent;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 4.2rem 0.9rem 0.9rem;
+}
+.ds-modal-overlay.admin .ds-modal-card {
+    pointer-events: auto;
+    max-width: 330px;
+    width: auto;
+    max-height: none;
+    padding: 1rem 1.1rem;
+}
+.dadmin-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+}
+.dadmin-head strong { color: #ffd98a; font-size: 1rem; }
+.dadmin-section h4 {
+    margin: 0.45rem 0 0.35rem;
+    font-size: 0.72rem;
+    color: #6b7280;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+.dadmin-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.35rem;
-    width: 100%;
-    padding-top: 0.35rem;
-    border-top: 1px dashed #3a4656;
 }
-.god-panel[hidden] { display: none; } /* display:flex перебивает [hidden] */
-.god-panel .dbtn.active {
+.dadmin-row .dbtn.active {
     border-color: #ffd98a;
     color: #ffd98a;
     background: #3d3527;
@@ -391,6 +416,20 @@ a { color: #9ec1ff; }
     color: #d8dce4;
     font-size: 0.78rem;
 }
+
+/* Горячие клавиши в настройках: строка = действие + кнопка-клавиша. */
+.hk-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+}
+.hk-key {
+    min-width: 7.5rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.hk-key.capturing { border-color: #ffd98a; color: #ffd98a; }
 
 .dgame-btns {
     display: flex;
