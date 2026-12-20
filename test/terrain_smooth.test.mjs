@@ -592,14 +592,34 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
   // Без zoneSet — прежняя семантика (плита чужой клетки): жидкости/маркеры не тронуты.
   const gNoZone = bv._makeGroundSampler()(2.56, 2.0);
   check('без zoneSet: прежняя семантика (плита не-сглаженной клетки)', Math.abs(gNoZone - wallTop) < 1e-9);
-  // Лента: отдельный материал, всегда видима (depthTest false).
+  // Кламп: рампа ЗА обрывом выше зоны → зажата в [min−0.2, max+0.2].
+  const range = bv._zoneHeightRange(['2,2']);
+  const hillTop = range.max;
+  const gClamped = bv._makeGroundSampler(zone, range)(1.0, 0.0); // далёкая низкая рампа? нет — кламп снизу
+  check('кламп снизу: далёкая точка ниже зоны → min−0.2',
+    Math.abs(gClamped - (range.min - 0.2)) < 1e-9, `g=${gClamped.toFixed(3)} min=${range.min.toFixed(3)}`);
+  check('кламп сверху: рампа за гребнем выше max → max+0.2 (лента не взбирается)',
+    (() => {
+      const highElev = (x, y) => (x === 2 && y === 2 ? 3.0 : 0); // обрыв за зоной
+      const bv3 = Object.create(BoardView.prototype);
+      bv3.world = {
+        w: W, h: H,
+        get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? { ...cellAt(x, y), elevM: highElev(x, y) } : null),
+        _smoothGrid: { g: cornerHeights(W, H, highElev), w: W, h: H },
+      };
+      const r3 = bv3._zoneHeightRange(['2,2']);
+      const g3 = bv3._makeGroundSampler(new Set(['2,2']), r3)(2.6, 2.0); // за зоной, рампа вниз
+      return g3 <= r3.max + 0.2 + 1e-9;
+    })());
+  // Лента: ЧЕСТНАЯ окклюзия (depthTest true) — depthTest:false просвечивал сквозь стену.
   const added = [];
   bv._moveJumpHl = { add: (m) => added.push(m) };
   bv._addTerrainWalkOutline(['2,2'], 0.03);
   const ribbon = added[0];
-  check('лента: depthTest false (за гребнем не тонет)', ribbon.material.depthTest === false && ribbon.material.transparent === true);
+  check('лента: depthTest true (не просвечивает сквозь стену/гребень)',
+    ribbon.material.depthTest === true && ribbon.material.transparent === true);
   check('лента: материал отдельный (не общий .line сцены)', ribbon.material !== bv._moveHighlightMaterials(false, 0).line);
-  // Заливка с zoneSet: край у стены — по рампе.
+  // Заливка с zoneSet+clamp: край у стены — по рампе, зажатой диапазоном зоны.
   const added2 = [];
   bv._moveJumpHl = { add: (m) => added2.push(m) };
   bv._addTerrainWalkFill(['2,2'], 0.03);
