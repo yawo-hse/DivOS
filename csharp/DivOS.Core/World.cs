@@ -476,7 +476,11 @@ public class World
     }
 
     public static double MeshTop(Cell t) { if (t == null || t.Destroyed) return Scale.FLOOR_TOP_M; var tile = t.Tile; if (tile == null) return Scale.FLOOR_TOP_M; if (tile.TopM != 0) return tile.TopM; if (tile.Solid) return Scale.STONE_TOP_M; return Scale.FLOOR_TOP_M; }
-    public static double FootLift(Cell t) { if (t == null || t.Destroyed) return 0; var tile = t.Tile; if (tile?.Solid != true) return 0; if (tile.StandM != null) return tile.StandM.Value; return MeshTop(t); }
+    /// <summary>Z ног на поверхности клетки. ЕДИНСТВЕННАЯ правда о высоте:
+    /// совпадает с визуальной крышей объекта (PlatformSurface.SurfaceM, зеркало
+    /// js platformSurfaceM) — прыжок, лазание и подсветка считают один Z,
+    /// актёр не тонет и не висит над нарисованной поверхностью.</summary>
+    public static double FootLift(Cell t) { if (t == null || t.Destroyed) return 0; var tile = t.Tile; if (tile?.Solid != true) return 0; return PlatformSurface.SurfaceM(tile); }
     public const double STONE_TOP = Scale.STONE_TOP_M;
 }
 

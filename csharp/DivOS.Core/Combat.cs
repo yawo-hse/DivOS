@@ -51,7 +51,7 @@ public class Combat
         var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer);
         if (actor == null) return;
         var tile = World.Get(x, y); if (tile == null) return;
-        if (JumpMode) { ClickJump(actor, x, y); return; }
+        if (JumpMode) { ClickJump(actor, x, y, fx, fy); return; }
         if (SelectedSpell == null) { ClickMoveOrAttack(actor, x, y, fx, fy); return; }
         var spell = SPELLS[SelectedSpell];
         if (actor.Mp < spell.Mp) { CancelSpell(); return; }
@@ -74,7 +74,7 @@ public class Combat
         var target = World.ActorAt(x, y);
         if (target != null && !actor.IsFriendlyTo(target) && Dist(actor, target) <= actor.Reach) { DoAttack(actor, target); return; }
         int hop = Dist(actor, x, y);
-        if (hop == 1 && World.CanClimb(x, y, HasStickyGloves(actor))) { DoClimb(actor, x, y); return; }
+        if (hop == 1 && World.CanClimb(x, y, HasStickyGloves(actor))) { DoClimb(actor, x, y, fx, fy); return; }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
         // Зона хода (3.0): правило = то, что нарисовано. Единственный валидатор
         // посадки — CanLand (шаг 1 плана nav-refactor-plan.md): поле зоны
@@ -90,12 +90,12 @@ public class Combat
         else Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Слишком далеко");
     }
 
-    public void ClickJump(Actor actor, int x, int y)
+    public void ClickJump(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
         if (actor.Ap <= 0 && actor != PlayerActorOverride) { Ui?.Toast("Нет действий"); return; } // управляемый — песочница
         if (!JumpReach.SegmentClear(World, actor, x, y)) { Ui?.Toast("На пути препятствие"); return; }
         if (!World.CanJumpTo(actor, x, y)) { Ui?.Toast("Сюда нельзя прыгнуть"); return; }
-        DoJump(actor, x, y);
+        DoJump(actor, x, y, fx, fy);
     }
 
     public static bool HasStickyGloves(Actor actor) { return actor != null && actor.Items.TryGetValue("stickyGloves", out int n) && n > 0; }
@@ -162,13 +162,19 @@ public class Combat
         AfterAction(actor);
     }
 
-    public void DoJump(Actor actor, int x, int y)
+    public void DoJump(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
         double fromZ = actor.Z;
         double landZ = World.FootLift(World.Get(x, y));
+        // Посадка: точка клика, зажатая в клетку (как шаг на земле);
+        // без точки — центр клетки. Стоимость по-прежнему до центра клетки
+        // (контракт зоны прыжка), визуальная дуга заканчивается в точке.
+        double dfx = double.IsNaN(fx) ? x + 0.5 : fx, dfy = double.IsNaN(fy) ? y + 0.5 : fy;
+        var (lmx, lmy) = MicroGrid.ClampMicroInCell(x, y, dfx, dfy);
+        double landFx = MicroGrid.BoardFromMicro(lmx), landFy = MicroGrid.BoardFromMicro(lmy);
         double horiz = JumpReach.HorizMeters(actor.PosFx, actor.PosFy, x, y);
-        var arc = JumpReach.BuildArcPath(actor.PosFx, actor.PosFy, fromZ, x, y, landZ);
-        actor.CommitJump(x, y, landZ, World, arc, JumpReach.JumpDurationMs(horiz));
+        var arc = JumpReach.BuildArcPath(actor.PosFx, actor.PosFy, fromZ, landFx, landFy, landZ);
+        actor.CommitJump(x, y, landFx, landFy, landZ, World, arc, JumpReach.JumpDurationMs(horiz));
         SpendAp(actor, 1);
         bool down = landZ < fromZ - 0.05;
         AddLog(down ? $"{actor.Name} спрыгивает" : $"{actor.Name} запрыгивает", "move");
@@ -177,20 +183,18 @@ public class Combat
         if (actor.IsDead || Over) return; AfterAction(actor);
     }
 
-    public void DoClimb(Actor actor, int x, int y)
+    public void DoClimb(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
         var tile = World.Get(x, y);
-        double topM = tile?.Tile?.TopM != 0 ? tile.Tile.TopM : (tile?.Tile?.StandM ?? 0);
-        
-        // Лазание на вершину: перемещаем актёра в целевую клетку и поднимаем Z до StandM/TopM
-        actor.MoveTo(x, y, World, new List<Point> { new Point(actor.X, actor.Y), new Point(x, y) });
-        
-        // После MoveTo поднимаем Z на высоту верха объекта
-        if (topM > 0)
-        {
-            actor.Z = topM + Scale.FLOOR_TOP_M; // ноги на уровне StandM/TopM
-        }
-        
+
+        // Лазание: посадка в точку клика (зажатую в клетку), Z — единый
+        // FootLift (визуальная крыша, как у прыжка). Раньше: угол клетки и
+        // Z = TopM + FLOOR (на FLOOR_TOP выше прыжка на тот же объект).
+        double dfx = double.IsNaN(fx) ? x + 0.5 : fx, dfy = double.IsNaN(fy) ? y + 0.5 : fy;
+        var (lmx, lmy) = MicroGrid.ClampMicroInCell(x, y, dfx, dfy);
+        actor.SetPos(MicroGrid.BoardFromMicro(lmx), MicroGrid.BoardFromMicro(lmy), World,
+            new List<Point> { new Point(actor.X, actor.Y), new Point(x, y) });
+
         SpendAp(actor, 1); AddLog($"{actor.Name} забрался на {tile?.Tile?.Name ?? "объект"}", "move"); 
         ResolveDeaths(null);
         if (actor.IsDead || Over) return; AfterAction(actor);
