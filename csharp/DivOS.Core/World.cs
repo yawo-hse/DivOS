@@ -346,6 +346,9 @@ public class World
             z.Loops = Navigation.BuildOutline(z.Disks, z.Holes, sfx, sfy);
             z.LoopsBuilt = true;
         }
+        // Дефенс-кеп: ключи включают дробную позицию актора — между мутациями
+        // навигации их может накопиться много (WASM-память конечна, ~2 ГБ).
+        if (_zoneCache.Count > 96) _zoneCache.Clear();
         _zoneCache[key] = z;
         return z;
     }
