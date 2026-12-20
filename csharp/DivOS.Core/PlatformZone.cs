@@ -86,7 +86,10 @@ namespace DivOS.Core
             best[Key(actor.X, actor.Y)] = origin;
             open.Add(origin);
 
-            while (open.Count > 0)
+            // Страховка: списочная Дейкстра обязана завершиться; лимит —
+            // защита от «иногда падает» при будущих правках Relax-логики.
+            int guard = world.W * world.H * 8 + 4096;
+            while (open.Count > 0 && guard-- > 0)
             {
                 // Минимум по (АП, метры текущего шага).
                 int mi = 0;
