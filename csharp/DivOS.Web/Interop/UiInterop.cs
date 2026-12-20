@@ -91,68 +91,93 @@ public sealed class UiInterop : IUi
             // него — весь UI (зона, панель, заклинания) следует override'у.
             var pactor = game.ControlledActor ?? game.Hero;
             pactor.EnsureMicroAnchor();
+            // Origin зоны: актёр на объекте (Z над полом) → зона от ПОВЕРХНОСТИ:
+            // земляные диски подавлены, ходьба по верхам + спрыгивание/лазание
+            // считаются от его Z (PlatformZone). На полу — как раньше.
+            var originCell = world.Get(pactor.X, pactor.Y);
+            bool onObject = pactor.Z > World.FootLift(originCell) + 0.05;
+            state.ZoneOnObject = onObject;
+            foreach (var pc in PlatformZone.Costs(world, pactor, Math.Max(1, GameLoop.PlayerAp)))
+                state.PlatformCells.Add(new PlatformCellDto { X = pc.X, Y = pc.Y, Ap = pc.Ap, Mode = pc.Mode });
             // withLoops: false — растр контура в Core больше не считается:
             // клиент строит контур из тех же дисков+дырок (js/zoneOutline.js).
             var (hbx, hby) = pactor.StandingBoard();
             var zone = world.MoveZoneMicro(hbx, hby, pactor.MovePerAp, pactor, withLoops: false);
-            state.MoveZoneType = zone.Type;
-            state.MoveZoneCx = zone.Cx;
-            state.MoveZoneCy = zone.Cy;
-            state.MoveZoneR = zone.R;
-            state.MoveZoneBudget = zone.Budget;
             state.MoveZoneVersion = world.NavVersion;
             state.MoveZoneHoleR = Navigation.HoleR;
-            foreach (var d in zone.PrunedDisks()) state.MoveZoneDisks.Add(new ZoneDiskDto { X = d.X, Y = d.Y, R = d.R });
-            foreach (var h in zone.Holes)
-            {
-                state.MoveZoneHoles.Add(new ZoneHoleDto
-                {
-                    X = h.X, Y = h.Y, Kind = h.Kind, R = h.R,
-                    HalfW = h.HalfW, HalfH = h.HalfH, CornerR = h.CornerR,
-                });
-            }
-            foreach (var pad in zone.LandingPads)
-            {
-                state.MoveZoneLandingPads.Add(new ZoneHoleDto
-                {
-                    X = pad.X, Y = pad.Y, Kind = pad.Kind, R = pad.R,
-                    HalfW = pad.HalfW, HalfH = pad.HalfH, CornerR = pad.CornerR,
-                });
-            }
             var seen = new HashSet<Point>();
-            foreach (var kv in zone.Cost)
-            {
-                int cx = zone.Disc.CellOf(kv.Key.Kx), cy = zone.Disc.CellOf(kv.Key.Ky);
-                if (seen.Add(new Point(cx, cy))) state.MoveTiles.Add(new TileRefDto { X = cx, Y = cy });
-            }
             if (game.Combat.JumpMode)
             {
-                foreach (var j in world.JumpTargets(pactor))
+                foreach (var j in world.JumpTargets(pactor)) // высотозависимы (спрыгивание с верхов включено)
                 {
                     state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
                     if (seen.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
                 }
             }
-            foreach (var c in zone.ClimbCells)
+            if (onObject)
             {
-                state.MoveClimbCells.Add(new TileRefDto { X = c.X, Y = c.Y });
-                if (seen.Add(new Point(c.X, c.Y))) state.MoveTiles.Add(new TileRefDto { X = c.X, Y = c.Y });
+                // Актёр стоит НА объекте: origin — поверхность под ногами.
+                // Земляная зона (диски по полу) подавлена — она бы врала, будто
+                // можно шагнуть на пол. Остаются: ходьба по верхам того же
+                // уровня, лазание вверх и прыжки (в т.ч. спрыгивание) — всё
+                // с ценами PlatformCells (вариант A).
+                state.MoveZoneDebug.Add($"origin=object top z={pactor.Z:F2} (floor zone suppressed)");
+                foreach (var pc in state.PlatformCells.Where(p => p.Mode == "climb"))
+                {
+                    state.MoveClimbCells.Add(new TileRefDto { X = pc.X, Y = pc.Y });
+                    if (seen.Add(new Point(pc.X, pc.Y))) state.MoveTiles.Add(new TileRefDto { X = pc.X, Y = pc.Y });
+                }
             }
+            else
+            {
+                state.MoveZoneType = zone.Type;
+                state.MoveZoneCx = zone.Cx;
+                state.MoveZoneCy = zone.Cy;
+                state.MoveZoneR = zone.R;
+                state.MoveZoneBudget = zone.Budget;
+                foreach (var d in zone.PrunedDisks()) state.MoveZoneDisks.Add(new ZoneDiskDto { X = d.X, Y = d.Y, R = d.R });
+                foreach (var h in zone.Holes)
+                {
+                    state.MoveZoneHoles.Add(new ZoneHoleDto
+                    {
+                        X = h.X, Y = h.Y, Kind = h.Kind, R = h.R,
+                        HalfW = h.HalfW, HalfH = h.HalfH, CornerR = h.CornerR,
+                    });
+                }
+                foreach (var pad in zone.LandingPads)
+                {
+                    state.MoveZoneLandingPads.Add(new ZoneHoleDto
+                    {
+                        X = pad.X, Y = pad.Y, Kind = pad.Kind, R = pad.R,
+                        HalfW = pad.HalfW, HalfH = pad.HalfH, CornerR = pad.CornerR,
+                    });
+                }
+                foreach (var kv in zone.Cost)
+                {
+                    int cx = zone.Disc.CellOf(kv.Key.Kx), cy = zone.Disc.CellOf(kv.Key.Ky);
+                    if (seen.Add(new Point(cx, cy))) state.MoveTiles.Add(new TileRefDto { X = cx, Y = cy });
+                }
+                foreach (var c in zone.ClimbCells)
+                {
+                    state.MoveClimbCells.Add(new TileRefDto { X = c.X, Y = c.Y });
+                    if (seen.Add(new Point(c.X, c.Y))) state.MoveTiles.Add(new TileRefDto { X = c.X, Y = c.Y });
+                }
 
-            var pactorCell = world.Get(pactor.X, pactor.Y);
-            state.MoveZoneDebug.Add($"type={zone.Type} cx={zone.Cx:F2} cy={zone.Cy:F2} r={zone.R:F2} budget={zone.Budget:F2}");
-            state.MoveZoneDebug.Add($"hero cell=({pactor.X},{pactor.Y}) board=({hbx:F2},{hby:F2}) z={pactor.Z:F3}");
-            state.MoveZoneDebug.Add($"canWalk={world.CanWalk(pactor.X, pactor.Y)} canStand={world.CanStand(pactor.X, pactor.Y, pactor)} solid={pactorCell?.Tile?.Solid}");
-            state.MoveZoneDebug.Add($"disks={state.MoveZoneDisks.Count} holes={state.MoveZoneHoles.Count} climb={state.MoveClimbCells.Count} navV={world.NavVersion}");
-            if (state.MoveZoneHoles.Count > 0)
-            {
-                var h0 = state.MoveZoneHoles[0];
-                state.MoveZoneDebug.Add($"hole[0]=({h0.X:F2},{h0.Y:F2}) kind={h0.Kind}");
-            }
-            if (state.MoveZoneDisks.Count > 0)
-            {
-                var d0 = state.MoveZoneDisks[0];
-                state.MoveZoneDebug.Add($"disk[0]=({d0.X:F2},{d0.Y:F2}) r={d0.R:F2}");
+                var pactorCell = world.Get(pactor.X, pactor.Y);
+                state.MoveZoneDebug.Add($"type={zone.Type} cx={zone.Cx:F2} cy={zone.Cy:F2} r={zone.R:F2} budget={zone.Budget:F2}");
+                state.MoveZoneDebug.Add($"hero cell=({pactor.X},{pactor.Y}) board=({hbx:F2},{hby:F2}) z={pactor.Z:F3}");
+                state.MoveZoneDebug.Add($"canWalk={world.CanWalk(pactor.X, pactor.Y)} canStand={world.CanStand(pactor.X, pactor.Y, pactor)} solid={pactorCell?.Tile?.Solid}");
+                state.MoveZoneDebug.Add($"disks={state.MoveZoneDisks.Count} holes={state.MoveZoneHoles.Count} climb={state.MoveClimbCells.Count} navV={world.NavVersion}");
+                if (state.MoveZoneHoles.Count > 0)
+                {
+                    var h0 = state.MoveZoneHoles[0];
+                    state.MoveZoneDebug.Add($"hole[0]=({h0.X:F2},{h0.Y:F2}) kind={h0.Kind}");
+                }
+                if (state.MoveZoneDisks.Count > 0)
+                {
+                    var d0 = state.MoveZoneDisks[0];
+                    state.MoveZoneDebug.Add($"disk[0]=({d0.X:F2},{d0.Y:F2}) r={d0.R:F2}");
+                }
             }
         }
 

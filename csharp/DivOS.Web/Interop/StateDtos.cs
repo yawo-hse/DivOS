@@ -65,6 +65,10 @@ public class GameStateDto
     public string Weather { get; set; } public string NextWeather { get; set; } public int[] Wind { get; set; } public string HeroClass { get; set; } public int HeroId { get; set; } public string SelectedSpell { get; set; } public bool JumpMode { get; set; } public string DmStatus { get; set; }
     /// <summary>Id врага под управлением игрока (GodControlEnemy), 0 — нет.</summary>
     public int ControlledId { get; set; }
+    /// <summary>Актёр стоит на объекте (Z над полом): зона считается от поверхности, земляная зона подавлена.</summary>
+    public bool ZoneOnObject { get; set; }
+    /// <summary>Цены достижения поверхностей (градиент подсветки, вариант A).</summary>
+    public List<PlatformCellDto> PlatformCells { get; set; } = new();
     public List<CellDto> Cells { get; set; } = new();
     public List<ActorDto> Actors { get; set; } = new();
     public List<LogDto> Log { get; set; } = new();
@@ -112,4 +116,5 @@ public class MetaDto { public string ClassName { get; set; } public Dictionary<s
 public class FxDto { public string Kind; public int ActorId { get; set; } public int X { get; set; } public int Y { get; set; } public int Tx { get; set; } public int Ty { get; set; } public int Radius { get; set; } public string Color { get; set; } public string El { get; set; } public double Life { get; set; } = 1; }
 public class FloatDto { public int X { get; set; } public int Y { get; set; } public string Text { get; set; } public string El { get; set; } public double Rise { get; set; } = 0.15; }
 public class ShotDto { public int FromX { get; set; } public int FromY { get; set; } public int ToX { get; set; } public int ToY { get; set; } public string Color { get; set; } public string El { get; set; } public int Radius { get; set; } }
+public class PlatformCellDto { public int X { get; set; } public int Y { get; set; } public double Ap { get; set; } public string Mode { get; set; } }
 }
