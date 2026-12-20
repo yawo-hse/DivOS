@@ -21,10 +21,11 @@ namespace DivOS.Core
     /// <summary>
     /// Дейсктра от позиции актора по «поверхностям»: узел = клетка с точкой стояния
     /// (пол walkable или верх solid-тайла), рёбра:
-    ///  - walk: 8-соседей с |dz| ≤ StepMaxM (диагональ — только если оба орто-соседа
-    ///    совместимы, как угловое правило пола); метры копятся в текущий «шаг»,
-    ///    переполнение MovePerAp открывает новый АП (двигатель: 1 АП = перемещение
-    ///    в пределах зоны хода, Combat.MoveZoneMicro(budget = MovePerAp));
+    ///  - walk: 8-соседей; ВВЕРХ только |dz| ≤ StepMaxM, ВНИЗ — любой перепад
+    ///    (движок: сходить с объекта на пол — обычное перемещение, DoMove/CanLand);
+    ///    диагональ — только если оба орто-соседа совместимы (угловое правило);
+    ///    открытие шага = 1 АП, метры шага копятся до MovePerAp (двигатель:
+    ///    1 АП = перемещение в пределах зоны хода, MoveZoneMicro(budget));
     ///  - climb: верх выше StepMaxM по порогам CanClimb (перчатки/неразрушаемость), 1 АП;
     ///  - jump: ImpulseAllows от точки узла на IsJumpLandingSurface, 1 АП
     ///    (вниз — «спрыгивание», кредит ImpulseCost; вверх — импульс ≤ MaxImpulseM).
@@ -99,7 +100,10 @@ namespace DivOS.Core
                 int x = node.X, y = node.Y; double z = node.Z; int ap = node.Ap; double used = node.Used;
                 if (ap > maxAp) continue;
 
-                // ---- walk: 8 соседей с совместимой высотой ----
+                // ---- walk: 8 соседей. ВВЕРХ — только шаг (≤StepMaxM); ВНИЗ —
+                // любой перепад (движок разрешает сходить шагом в пределах
+                // земляной зоны, DoMove→CanLand). Шаг всегда стоит АП:
+                // used==0 — неоплаченный первый шаг, переполнение — новый АП.
                 for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
                 {
                     if (dx == 0 && dy == 0) continue;
@@ -107,15 +111,14 @@ namespace DivOS.Core
                     var nzS = SurfaceZ(world, nx, ny, actor);
                     if (nzS == null) continue;
                     double nz = nzS.Value;
-                    if (Math.Abs(nz - z) > StepMaxM + 1e-6) continue;
+                    if (nz - z > StepMaxM + 1e-6) continue; // вверх больше шага — climb/jump
                     if (dx != 0 && dy != 0 && !DiagOk(world, x, y, z, dx, dy, actor)) continue;
                     double m = (dx != 0 && dy != 0) ? Math.Sqrt(2) : 1.0;
-                    int nap = ap; double nused = used + m;
-                    if (nused > movePerAp + 1e-6)
-                    {
-                        if (ap + 1 > maxAp) continue;
-                        nap = ap + 1; nused = m;
-                    }
+                    int nap; double nused;
+                    if (used <= 1e-9) { nap = ap + 1; nused = m; }          // открытие шага = 1 АП
+                    else if (used + m <= movePerAp + 1e-6) { nap = ap; nused = used + m; }
+                    else { nap = ap + 1; nused = m; }                        // новый шаг движения
+                    if (nap > maxAp) continue;
                     Relax(best, open, nx, ny, nz, nap, nused, "walk");
                 }
 
@@ -165,7 +168,13 @@ namespace DivOS.Core
         {
             if (best.TryGetValue(Key(x, y), out var b))
             {
-                bool better = ap < b.Ap || (ap == b.Ap && used < b.Used - 1e-9);
+                // Доминирование при равном АП: «оплаченный» шаг (used>0) сильнее
+                // неоплаченного (used==0) — из оплаченного можно продолжить шаг
+                // без нового АП; при одинаковом статусе — меньше метров лучше.
+                bool aPaid = used > 1e-9, bPaid = b.Used > 1e-9;
+                bool better = ap < b.Ap
+                    || (ap == b.Ap && aPaid && !bPaid)
+                    || (ap == b.Ap && aPaid == bPaid && used < b.Used - 1e-9);
                 // При равной цене предпочитаем walk > climb > jump (gating рендера).
                 bool equalSwap = ap == b.Ap && Math.Abs(used - b.Used) <= 1e-9
                     && ModeRank(mode) < ModeRank(b.Mode);

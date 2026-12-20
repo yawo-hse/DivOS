@@ -26,7 +26,8 @@ public class PlatformZoneTests
         var costs = PlatformZone.Costs(w, hero, 3);
         var jump = costs.Where(c => c.Mode == "jump").ToList();
         Assert.NotEmpty(jump);
-        Assert.All(jump, c => Assert.Equal(1, c.Ap)); // jump = 1 АП от origin
+        Assert.All(jump, c => Assert.True(c.Ap >= 1)); // jump = АП потраченного пути + 1
+        Assert.Contains(jump, c => c.Ap == 1);         // часть прыжков — первым действием
         Assert.Contains(jump, c => w.IsJumpLandingSurface(c.X, c.Y));
     }
 
@@ -41,10 +42,11 @@ public class PlatformZoneTests
     }
 
     [Fact]
-    public void CrateTop_Walk_DoesNotReachFloor()
+    public void CrateTop_Walk_NeverGoesUpMoreThanStep()
     {
-        // Актёр стоит НА ящике (4,2): ходьба (walk) не должна вести на пол —
-        // спуск только прыжком/спрыгиванием (jump).
+        // Актёр стоит НА ящике (4,2): walk ВВЕРХ — только ≤StepMaxM; ВНИЗ —
+        // разрешён (движок: сходить на пол = обычное перемещение, DoMove);
+        // ходьба всегда стоит хотя бы 1 АП.
         var w = new World(STARTER_MAP);
         var crate = w.Get(4, 2);
         Assert.True(crate?.Tile?.Solid == true);
@@ -57,8 +59,9 @@ public class PlatformZoneTests
         {
             var cell = w.Get(c.X, c.Y);
             var surf = cell?.Tile?.Solid == true ? World.FootLift(cell) : 0;
-            Assert.True(Math.Abs(surf - topZ) <= PlatformZone.StepMaxM + 1e-6,
-                $"walk на ({c.X},{c.Y}) surf={surf:F2} при z={topZ:F2} — спуск должен быть jump");
+            Assert.True(surf - topZ <= PlatformZone.StepMaxM + 1e-6,
+                $"walk на ({c.X},{c.Y}) surf={surf:F2} при z={topZ:F2} — подъём больше шага запрещён (это climb)");
+            Assert.True(c.Ap >= 1, "ходьба всегда стоит хотя бы 1 АП");
         }
         // Спрыгивание на пол доступно (jump)
         Assert.Contains(costs.Where(c => c.Mode == "jump"), c =>
@@ -90,7 +93,7 @@ public class PlatformZoneTests
         var w = new World(STARTER_MAP);
         var hero = Hero(w, 5, 5);
         var c1 = PlatformZone.Costs(w, hero, 1);
-        Assert.All(c1, c => Assert.True(c.Ap <= 1.001));
+        Assert.All(c1, c => Assert.True(c.Ap >= 1 && c.Ap <= 1.001));
     }
 
     [Fact]
