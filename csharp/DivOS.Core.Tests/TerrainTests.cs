@@ -63,10 +63,10 @@ public class TerrainTests
         var up = costs.Find(c => c.X == 1 && c.Y == 1);
         Assert.NotNull(up);
         Assert.Equal("walk", up.Mode);
-        Assert.Equal(1, up.Cost);            // шаг на ступень 0.3 м — 1 АП
+        Assert.Equal(1, up.Ap);            // шаг на ступень 0.3 м — 1 АП
         var diagTop = costs.Find(c => c.X == 1 && c.Y == 2);
         // Диагональ через склон — тоже walk (0.3+0.3 = 2 АП) либо недостижима, но не climb.
-        if (diagTop != null) { Assert.Equal("walk", diagTop.Mode); Assert.Equal(2, diagTop.Cost); }
+        if (diagTop != null) { Assert.Equal("walk", diagTop.Mode); Assert.Equal(2, diagTop.Ap); }
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public class TerrainTests
         var edge = costs.Find(c => c.X == 1 && c.Y == 1);
         Assert.NotNull(edge);
         Assert.Equal("climb", edge.Mode);    // 1.5 м — уступ: лазание, 1 АП
-        Assert.Equal(1, edge.Cost);
+        Assert.Equal(1, edge.Ap);
 
         var ww = new World(Rows, ElevWall);
         var hero2 = Hero(ww, 2, 1);
