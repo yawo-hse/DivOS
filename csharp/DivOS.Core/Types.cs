@@ -15,6 +15,8 @@ public class Cell
 {
     public int X; public int Y; public int Id; public TileDef Tile; public Field Field;
     public int Hp; public bool Destroyed; public double Flash; public int Elevation; public int Oid;
+    /// <summary>Рельеф земли (м, ступени 0.3): отдельный слой высоты, поверх которого стоят объекты.</summary>
+    public double ElevM;
     public Cell(int x, int y, int id, TileDef tile, int hp, int elevation) { X = x; Y = y; Id = id; Tile = tile; Hp = hp; Elevation = elevation; }
 }
 

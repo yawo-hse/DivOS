@@ -1359,10 +1359,12 @@ export class BoardView {
     const t = this.world.get(x, y);
     // Объектные клетки (куст, ящик, бочка, кристалл, вода, нефть) рисуются
     // как ровное основание — сам объект выставляется отдельной сеткой.
+    const elev = t?.elevM || 0;
     if (t && (isSceneObject(t) || t.id === TILES.WATER.id || t.id === TILES.OIL.id)) {
-      return { h: FLOOR_TOP_M, color: TILES.FLOOR.color, key: `${FLOOR_TOP_M}|${TILES.FLOOR.color}` };
+      // Объекты/жидкости стоят НА рельефе: основание = пол + ElevM.
+      return { h: FLOOR_TOP_M + elev, color: TILES.FLOOR.color, key: `${FLOOR_TOP_M + elev}|${TILES.FLOOR.color}` };
     }
-    const h = tileHeight(t);
+    const h = tileHeight(t) + elev;
     const color = t?.destroyed ? TILES.FLOOR.color : (t?.tile?.color || '#5d6b47');
     return { h, color, key: `${h}|${color}` };
   }
@@ -2383,7 +2385,7 @@ export class BoardView {
       // только на крышах объектов (градиент АП).
       if (platformSurfaceM(tile) <= FLOOR_TOP_M + 0.02) continue;
       const spec = platformSpec(tile);
-      const surfaceY = platformSurfaceM(tile);
+      const surfaceY = platformSurfaceM(tile) + (this.world.get(x, y)?.elevM || 0); // крыша НА рельефе
       const liftY = surfaceY + fillLift;
       const loop = platformLoop(x, y, spec);
       const cost = this._movePlatformCosts?.get(key); // {ap, mode} | undefined

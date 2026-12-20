@@ -10,7 +10,7 @@ public class TileMetaDto { public int Id { get; set; } public string Name { get;
 
 public class FieldDto { public string El { get; set; } public int Turns { get; set; } public double Power { get; set; } public bool Obscure { get; set; } public bool FireBoost { get; set; } public bool Slow { get; set; } public string Dot { get; set; } public bool Lava { get; set; } }
 
-public class CellDto { public int X { get; set; } public int Y { get; set; } public int Id { get; set; } public int Hp { get; set; } public bool Destroyed { get; set; } public int Oid { get; set; } public FieldDto Field { get; set; } }
+public class CellDto { public int X { get; set; } public int Y { get; set; } public int Id { get; set; } public int Hp { get; set; } public bool Destroyed { get; set; } public int Oid { get; set; } public double ElevM { get; set; } public FieldDto Field { get; set; } }
 
 public class RagdollDto { public int DirX { get; set; } public int DirY { get; set; } public int Remaining { get; set; } public double FromX { get; set; } public double FromY { get; set; } public double ToX { get; set; } public double ToY { get; set; } public int? ObstacleX { get; set; } public int? ObstacleY { get; set; } public bool Flight { get; set; } }
 
