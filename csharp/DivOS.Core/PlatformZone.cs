@@ -54,7 +54,8 @@ namespace DivOS.Core
                 var z = World.FootLift(t);
                 return z > 0.01 ? z : (double?)null;
             }
-            return w.CanWalk(x, y) ? 0 : (double?)null;
+            // Пол с рельефом: поверхность = ElevM (холмы/ямы); плоский пол = 0.
+            return w.CanWalk(x, y) ? t.ElevM : (double?)null;
         }
 
         static bool DiagOk(World w, int x, int y, double z, int dx, int dy, Actor self)
