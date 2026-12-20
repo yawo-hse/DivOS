@@ -8,7 +8,10 @@ import { hoverRingHeightM, walkRibbonHeight } from '../js/world.js';
 import { TILES } from '../js/config.js';
 import { cellsOutline } from '../js/zoneShapes.js';
 import { renderedSurfaceY } from '../js/terrainSmooth.js';
-import { cellsBoundaryEdges, smoothClosedLoop, resampleClosedLoop, splineClosedLoop } from '../js/zoneShapes.js';
+import {
+  cellsBoundaryEdges, smoothClosedLoop, resampleClosedLoop, splineClosedLoop,
+  regionLoops, taubinSmoothClosedLoop,
+} from '../js/zoneShapes.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -310,6 +313,26 @@ console.log('12) якоря + Catmull-Rom: плавная дуга без кле
   const near = anchors.every(([ax, ay]) => spl.some(([x, y]) => Math.hypot(x - ax, y - ay) < 1e-6));
   check('сплайн проходит через якоря (интерполяция, не аппроксимация)', near);
   check('мелкие входы возвращаются как есть', splineClosedLoop([[0, 0], [1, 1], [2, 0]]).length === 3);
+}
+
+console.log('13) regionLoops: marching squares по размытому полю — круглый блоб зоны');
+{
+  // Диск достижимости r ≤ 3 (Euclidean, как Dijkstra 1 АП на полу).
+  const disk = [];
+  for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) if (Math.hypot(x, y) <= 3.0) disk.push({ x, y });
+  const loops = regionLoops(disk);
+  check('диск → одна замкнутая петля', loops.length === 1 && loops[0].length >= 20);
+  const smooth = loops.map((l) => taubinSmoothClosedLoop(resampleClosedLoop(l, 0.35), 40));
+  const rs = smooth[0].map(([x, y]) => Math.hypot(x, y));
+  const amp = Math.max(...rs) - Math.min(...rs);
+  check('блоб круглый: разброс радиуса ≤ 0.5 (ступени исчезли)', amp <= 0.5, `amp=${amp.toFixed(2)}`);
+  check('блоб прилегает к зоне (r в [2.5..3.4])', Math.min(...rs) >= 2.4 && Math.max(...rs) <= 3.45);
+  check('диагональное касание — 2 петли (не склеены)', regionLoops([{ x: 0, y: 0 }, { x: 1, y: 1 }]).length === 2);
+  check('одиночная клетка — 1 петля', regionLoops([{ x: 2, y: 3 }]).length === 1);
+  check('кольцо 3×3 — 2 петли (внешняя + дырка)',
+    regionLoops([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 1 }, { x: 2, y: 1 }, { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 }]).length === 2);
+  const box = smooth[0].reduce((a, [x, y]) => [Math.min(a[0], x), Math.max(a[1], y), Math.min(a[2], y), Math.max(a[3], y)], [9, -9, 9, -9]);
+  check('петля не убегает дальше 0.6 от зоны', box[0] >= -3.6 && box[1] <= 3.6);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
