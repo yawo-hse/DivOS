@@ -358,6 +358,24 @@ a { color: #9ec1ff; }
 
 .dbtn.sm { padding: 0.25rem 0.5rem; font-size: 0.78rem; flex: none; }
 
+/* God-панель (админка): вторая строка шапки, видна в бог-режиме.
+   Кнопки-режимы (спавн/убрать/управлять) подсвечиваются .active. */
+.god-panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    width: 100%;
+    padding-top: 0.35rem;
+    border-top: 1px dashed #3a4656;
+}
+.god-panel[hidden] { display: none; } /* display:flex перебивает [hidden] */
+.god-panel .dbtn.active {
+    border-color: #ffd98a;
+    color: #ffd98a;
+    background: #3d3527;
+}
+
 .dgame-btns {
     display: flex;
     gap: 0.3rem;
