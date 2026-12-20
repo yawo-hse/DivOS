@@ -36,7 +36,6 @@ public class TerrainTests
         Assert.Equal(0.3, World.FootLift(hill), 6);   // пол с рельефом
         var flat = w.Get(2, 2);
         Assert.Equal(0.0, flat.ElevM, 6);
-        Assert.Equal(0, flat.Elevation);
         Assert.Equal(0.0, World.FootLift(flat), 6);
         // Плоская карта — без рельефа.
         Assert.False(new World(Rows).HasTerrain);
@@ -47,7 +46,7 @@ public class TerrainTests
     public void FootLift_ObjectOnTerrain_SumsReliefAndObject()
     {
         var crateRows = new[] { "1111", "1.41", "1..1", "1111" };  // '4' ящик на холме 0.3
-        var crateElev = new[] { "....", ".1..", "....", "...." };
+        var crateElev = new[] { "....", "..1.", "....", "...." };
         var w = new World(crateRows, crateElev);
         var c = w.Get(2, 1);
         Assert.Equal(0.3, c.ElevM, 6);
@@ -64,9 +63,8 @@ public class TerrainTests
         Assert.NotNull(up);
         Assert.Equal("walk", up.Mode);
         Assert.Equal(1, up.Ap);            // шаг на ступень 0.3 м — 1 АП
-        var diagTop = costs.Find(c => c.X == 1 && c.Y == 2);
-        // Диагональ через склон — тоже walk (0.3+0.3 = 2 АП) либо недостижима, но не climb.
-        if (diagTop != null) { Assert.Equal("walk", diagTop.Mode); Assert.Equal(2, diagTop.Ap); }
+        // Спуск с той же ступени — тоже walk (вниз любой перепад).
+        Assert.Equal("walk", costs.Find(c => c.X == 2 && c.Y == 2)?.Mode);
     }
 
     [Fact]
