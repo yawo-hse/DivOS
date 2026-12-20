@@ -15,22 +15,22 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-28';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-28';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-29';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-29';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-28';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-28';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-29';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-29';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-28';
+} from './hoverPick.js?v=dev-fast-29';
 import {
-  cellsBoundaryEdges, cellsOutline, holeField, platformFillContour, platformLoop, platformSpec,
+  cellsBoundaryEdges, cellsOutline, holeField, platformFillContour, platformLoop, platformSpec, smoothClosedLoop,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-28';
+} from './terrainSmooth.js?v=dev-fast-29';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2601,9 +2601,6 @@ export class BoardView {
     const fillLift = 0.012;
     if (this._terrainZone && walkKeys?.length) {
       this._addTerrainWalkOutline(walkKeys, fillLift);
-      // Мягкая заливка области (как зона хода на «Поляне»: диск+кольцо):
-      // сплошное полупрозрачное поле с градиентом АП — контур один висит
-      // у стен и не читается, когда зона большая (ровный пол = 3 м/АП).
       this._addTerrainWalkFill(walkKeys, fillLift);
     }
     // Квадá в режиме ходьбы на рельефе ВЫКЛЮЧЕНЫ (геймдизайн-решение): пол
@@ -2649,63 +2646,97 @@ export class BoardView {
   }
 
   /**
-   * Мягкая заливка зоны ходьбы на рельефе: flush-квады ПО СГЛАЖЕННОЙ
-   * поверхности БЕЗ контуров — смежные клетки одной высоты сливаются в
-   * сплошное полупрозрачное поле (визуально как диск зоны на «Поляне»),
-   * градиент АП — приглушение дальних клеток. Жидкости без заливки
-   * (своё зеркало), объекты — через platformSpec-квады ниже.
+   * Мягкая заливка walk-области = триангуляция СГЛАЖЕННОГО контура (та же
+   * граница, что у ленты — заливка и линия совпадают бит-в-бит, без ступеней
+   * и «квадратов»). Дырки: нес Walk-области внутри (вода/объекты/занято).
+   * Высоты вершин — по отрисованной поверхности (заливка стелется по рельефу).
    */
   _addTerrainWalkFill(walkKeys, fillLift = 0.012) {
-    for (const key of walkKeys) {
-      const [sx, sy] = key.split(',');
-      const x = Number(sx), y = Number(sy);
-      const cell = this.world.get(x, y);
-      if (!cell || cell.tile?.solid || liquidKindAt(cell)) continue;
-      const cost = this._movePlatformCosts?.get(key);
-      const tier = cost ? this._platformTier(cost.ap) : 0;
-      // renderOrder 5: ниже ленты контура (6), выше земли; hover — 8.
-      this._addTerrainFlushQuad(x, y, fillLift, this._moveHighlightMaterials(!!this._moveHighlightJump, tier).fill, 5);
+    const loops = this._terrainWalkLoops(walkKeys);
+    if (!loops.length) return;
+    const grid = this.world._smoothGrid;
+    const liftAt = (px, py) => {
+      const sy = renderedSurfaceY(grid, px, py);
+      return (sy != null ? sy : FLOOR_TOP_M) + fillLift;
+    };
+    // Внешние петли не лежат внутри других; петли внутри — их дырки.
+    // Тест по ВЕРШИНЕ петли (центроид кольцеобразного контура попадает
+    // в его же дырку и ложно назначает внешний петле внутреннюю).
+    const hostOf = (loop) => {
+      const pt = loop[0];
+      for (const o of loops) {
+        if (o !== loop && this._pointInLoops(pt[0], pt[1], [o])) return o;
+      }
+      return null;
+    };
+    const outers = [];
+    const holesOf = new Map();
+    for (const l of loops) {
+      const host = hostOf(l);
+      if (host) {
+        if (!holesOf.has(host)) holesOf.set(host, []);
+        holesOf.get(host).push(l);
+      } else outers.push(l);
+    }
+    for (const outer of outers) {
+      const holes = holesOf.get(outer) || [];
+      const contour = outer.map((p) => new THREE.Vector2(p[0], p[1]));
+      let signed = 0;
+      for (let i = 0; i < contour.length; i++) {
+        const a = contour[i], b = contour[(i + 1) % contour.length];
+        signed += a.x * b.y - b.x * a.y;
+      }
+      if (signed < 0) contour.reverse();
+      const hvecs = holes.map((h) => h.map((p) => new THREE.Vector2(p[0], p[1])));
+      const tris = THREE.ShapeUtils.triangulateShape(contour, hvecs);
+      if (!tris.length) continue;
+      const verts = [...contour, ...hvecs.flat()];
+      const pos = [];
+      for (const t of tris) {
+        for (const idx of t) {
+          const p = verts[idx];
+          const c = this.cellPos(p.x, p.y, liftAt(p.x, p.y));
+          pos.push(c.x, c.y, c.z);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, this._moveHighlightMaterials(!!this._moveHighlightJump, 0).fill);
+      mesh.renderOrder = 5; // ниже ленты (6), выше земли; hover — 8
+      mesh.raycast = () => {};
+      this._moveJumpHl.add(mesh);
     }
   }
 
-  /**
-   * Белая лента по контуру объединения walk-клеток (рельефная зона хода).
-   * Строится ПО РЁБРАМ ГРАНИЦЫ (cellsBoundaryEdges), а не трассировкой петель:
-   * каждый сегмент — единичный край клетки на высоте отрисованной поверхности,
-   * «длинных»/перпендикулярных артефактов не бывает по построению; смежные
-   * рёбра сходятся в общем углу с одинаковой высотой — лента сплошная.
-   */
-  _addTerrainWalkOutline(walkKeys, fillLift = 0.012) {
+  /** Петли границы walk-области, сглаженные до плавной дуги (как кольцо
+   * классической зоны); обрывки диагональных касаний отброшены по площади. */
+  _terrainWalkLoops(walkKeys) {
     const cells = [];
     for (const key of walkKeys) {
       const [sx, sy] = key.split(',');
       cells.push({ x: Number(sx), y: Number(sy) });
     }
-    const edges = cellsBoundaryEdges(cells);
-    if (!edges.length) return;
+    const raw = cellsOutline(cells);
+    if (!raw.length) return [];
+    return raw
+      .map((l) => smoothClosedLoop(l, 2))
+      .filter((l) => this._ringArea(l) > 0.05);
+  }
+
+  /**
+   * Белая лента по СГЛАЖЕННОМУ контуру walk-области (плавная дуга, как
+   * кольцо зоны на «Поляне»); высоты — по отрисованной поверхности.
+   */
+  _addTerrainWalkOutline(walkKeys, fillLift = 0.012) {
+    const loops = this._terrainWalkLoops(walkKeys);
+    if (!loops.length) return;
     const grid = this.world._smoothGrid;
-    const surf = (px, py) => {
+    const liftAt = (px, py) => {
       const sy = renderedSurfaceY(grid, px, py);
       return (sy != null ? sy : FLOOR_TOP_M) + fillLift + 0.108;
     };
-    const halfW = 0.05;
-    const pos = [], idx = [];
-    for (const [a, b] of edges) {
-      let dx = b[0] - a[0], dy = b[1] - a[1];
-      const len = Math.hypot(dx, dy) || 1;
-      dx /= len; dy /= len;
-      const ox = -dy * halfW, oy = dx * halfW;
-      const base = pos.length / 3;
-      for (const [px, py] of [[a[0] + ox, a[1] + oy], [b[0] + ox, b[1] + oy], [b[0] - ox, b[1] - oy], [a[0] - ox, a[1] - oy]]) {
-        const c = this.cellPos(px, py, surf(px, py));
-        pos.push(c.x, c.y, c.z);
-      }
-      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setIndex(idx);
-    geo.computeBoundingSphere();
+    const geo = this._ribbonGeometry(loops, 0.05, liftAt);
     const mesh = new THREE.Mesh(geo, this._moveHighlightMaterials(!!this._moveHighlightJump, 0).line);
     mesh.renderOrder = 6;
     mesh.raycast = () => {};
