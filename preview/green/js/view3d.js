@@ -15,22 +15,22 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-18';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-18';
+import { Ragdoll } from './ragdoll.js?v=dev-green-19';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-19';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-18';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-18';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-19';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-19';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-18';
+} from './hoverPick.js?v=dev-green-19';
 import {
-  holeField, platformFillContour, platformLoop, platformSpec,
+  cellsOutline, holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-18';
+} from './terrainSmooth.js?v=dev-green-19';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1467,6 +1467,8 @@ export class BoardView {
     };
     const smoothCell = (x, y) => {
       if (!nearTerrain(x, y, w, h, elevAt)) return false;
+      const t = this.world.get(x, y);
+      if (!t || liquidKindAt(t)) return false; // вода/нефть — плоские: жидкость не льётся на склоны
       const sg = this._cellSig(x, y);
       return sg.color === TILES.FLOOR.color;
     };
@@ -2478,14 +2480,18 @@ export class BoardView {
 
   /**
    * Контур и заливка на jumpable/climb-клетках (тот же стиль, что зона ходьбы).
-   * На рельефной карте (walkKeys + _terrainZone) квад-зона рисуется и по
-   * walk-клеткам пола — иначе достижимости не видно (пол не «крыша»).
+   * На рельефной карте (walkKeys + _terrainZone): белая лента по КОНТУРУ
+   * объединения walk-клеток (как зона хода на земле, а не «ковёр» квадов);
+   * квадá — только на поднятых поверхностях (рельеф/крыши), градиент АП.
    */
   _rebuildPlatformHighlights(jumpKeys, climbKeys, walkKeys = null) {
     this._clearJumpHighlights();
     const keys = [...(walkKeys || []), ...(climbKeys || []), ...(jumpKeys || [])];
     if (!keys.length) return;
     const fillLift = 0.012;
+    if (this._terrainZone && walkKeys?.length) {
+      this._addTerrainWalkOutline(walkKeys, fillLift);
+    }
     const seen = new Set();
     for (const key of keys) {
       if (seen.has(key)) continue;
@@ -2497,19 +2503,71 @@ export class BoardView {
       if (!tile) continue;
       if (!walkKeys?.includes(key)
         && !shouldHighlightPlatform(key, tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
-      // Клетки пола/воды/масла в прыжке не рисуем квадами — их достижимость
-      // показывает окружность-конверт (как зона хода на земле). Квады —
-      // только на крышах объектов (градиент АП). На рельефе исключение:
-      // пол сам поверхность — квад на каждой reachable-клетке.
+      // Квад только на поднятой поверхности (рельеф/крыша): плоский пол
+      // показан контуром/конвертом — квад-«ковёр» на нём не нужен.
       const cellElev = this.world.get(x, y)?.elevM || 0;
-      if (!this._terrainZone && platformSurfaceM(tile) + cellElev <= FLOOR_TOP_M + 0.02) continue;
+      if (cellElev <= 0 && platformSurfaceM(tile) <= FLOOR_TOP_M + 0.02) continue;
+      const cost = this._movePlatformCosts?.get(key); // {ap, mode} | undefined
+      const tier = cost ? this._platformTier(cost.ap) : 0;
+      const cell = this.world.get(x, y);
+      // Рельефный пол: квад ВРОВЕНЬ со сглаженной поверхностью (склоны совпадают с землёй).
+      if (this._terrainZone && cell && !cell.tile?.solid && this.world._smoothGrid) {
+        const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
+        this._addTerrainFlushQuad(x, y, fillLift, tierMats.fill);
+        continue;
+      }
       const spec = platformSpec(tile);
       const surfaceY = platformSurfaceM(tile) + cellElev; // крыша НА рельефе
       const liftY = surfaceY + fillLift;
       const loop = platformLoop(x, y, spec);
-      const cost = this._movePlatformCosts?.get(key); // {ap, mode} | undefined
-      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, cost ? this._platformTier(cost.ap) : 0);
+      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, tier);
     }
+  }
+
+  /** Белая лента по контуру объединения walk-клеток (рельефная зона хода). */
+  _addTerrainWalkOutline(walkKeys, fillLift = 0.012) {
+    const cells = [];
+    for (const key of walkKeys) {
+      const [sx, sy] = key.split(',');
+      cells.push({ x: Number(sx), y: Number(sy) });
+    }
+    const loops = cellsOutline(cells);
+    if (!loops?.length) return;
+    const grid = this.world._smoothGrid;
+    const liftAt = grid
+      ? (px, py) => {
+          const sy = smoothSurfaceY(grid, px, py);
+          return (sy != null ? sy : FLOOR_TOP_M) + fillLift + 0.108;
+        }
+      : null;
+    const geo = this._ribbonGeometry(loops, 0.05, liftAt);
+    const mesh = new THREE.Mesh(geo, this._moveHighlightMaterials(!!this._moveHighlightJump, 0).line);
+    mesh.renderOrder = 6;
+    mesh.raycast = () => {};
+    this._moveJumpHl.add(mesh);
+  }
+
+  /** Квад пола вровень со сглаженной поверхностью рельефа (склоны — наклонные). */
+  _addTerrainFlushQuad(x, y, lift, material) {
+    const grid = this.world._smoothGrid;
+    if (!grid || !material) return;
+    const c = this.cellPos(x, y, 0);
+    const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
+    const CH = (cx, cy) => cornerHeightAt(grid.g, grid.w, grid.h, cx, cy);
+    const pos = [
+      x0, CH(x, y + 1) + lift, z1,
+      x1, CH(x + 1, y + 1) + lift, z1,
+      x1, CH(x + 1, y) + lift, z0,
+      x0, CH(x, y) + lift, z0,
+    ];
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.renderOrder = 7;
+    mesh.raycast = () => {};
+    this._moveJumpHl.add(mesh);
   }
 
 

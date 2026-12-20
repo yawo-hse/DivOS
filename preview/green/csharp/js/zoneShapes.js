@@ -133,3 +133,49 @@ export function platformLoop(cx, cy, spec, seg = 28) {
 export function platformFillContour(cx, cy, spec) {
   return platformLoop(cx, cy, spec, 32);
 }
+/**
+ * Контур объединения клеток (граница множества) — замкнутые полилинии в
+ * координатах поля (угол клетки (x,y) ↔ поле (x±0.5)). Дырки и диагональные
+ * касания дают отдельные петли — корректно для ленты и even-odd.
+ */
+export function cellsOutline(cells) {
+  const inside = new Set((cells || []).map((c) => `${c.x},${c.y}`));
+  if (!inside.size) return [];
+  // Направленные рёбра границы (обход CCW: внутренность слева).
+  const edges = [];
+  const from = new Map();
+  const push = (a, b) => {
+    const i = edges.length;
+    edges.push([a, b]);
+    const k = `${a[0]},${a[1]}`;
+    if (!from.has(k)) from.set(k, []);
+    from.get(k).push(i);
+  };
+  for (const key of inside) {
+    const [x, y] = key.split(',').map(Number);
+    if (!inside.has(`${x},${y - 1}`)) push([x, y], [x + 1, y]);
+    if (!inside.has(`${x + 1},${y}`)) push([x + 1, y], [x + 1, y + 1]);
+    if (!inside.has(`${x},${y + 1}`)) push([x + 1, y + 1], [x, y + 1]);
+    if (!inside.has(`${x - 1},${y}`)) push([x, y + 1], [x, y]);
+  }
+  const used = new Array(edges.length).fill(false);
+  const loops = [];
+  for (let i = 0; i < edges.length; i++) {
+    if (used[i]) continue;
+    const loop = [];
+    const start = edges[i][0];
+    let cur = i;
+    let guard = 0;
+    while (cur !== undefined && !used[cur] && guard++ <= edges.length) {
+      used[cur] = true;
+      loop.push([edges[cur][0][0] - 0.5, edges[cur][0][1] - 0.5]); // угол → поле
+      const pt = edges[cur][1];
+      if (pt[0] === start[0] && pt[1] === start[1]) break;
+      const k = `${pt[0]},${pt[1]}`;
+      const cands = (from.get(k) || []).filter((e) => !used[e]);
+      cur = cands.length ? cands[0] : undefined;
+    }
+    if (loop.length >= 3) loops.push(loop);
+  }
+  return loops;
+}
