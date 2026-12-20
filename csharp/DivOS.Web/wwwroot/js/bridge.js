@@ -767,7 +767,11 @@ function applyStateInner(s) {
     ui._externalZone = true;
     const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
     const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
-    const walkKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
+    // Клетка героя входит в reachable (CanLand разрешает свою клетку) — иначе
+    // контур объединения рисует замкнутый квадрат-«дырку» вокруг героя.
+    const heroKey = (Number.isFinite(heroShadow?.x) && Number.isFinite(heroShadow?.y))
+      ? [`${heroShadow.x},${heroShadow.y}`] : [];
+    const walkKeys = [...new Set([...(s.moveTiles || []).map((t) => `${t.x},${t.y}`), ...heroKey])];
     const zone = { type: 'platform', terrain: !!s.terrain, walkKeys, platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
     // CanLand-паритет для hover-гейта view3d: точка ∈ reachable-клетке
     // (клетка из дробной точки поля — как boardCellAt). Без contains кольцо

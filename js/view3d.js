@@ -2602,8 +2602,12 @@ export class BoardView {
       const cost = this._movePlatformCosts?.get(key); // {ap, mode} | undefined
       const tier = cost ? this._platformTier(cost.ap) : 0;
       const cell = this.world.get(x, y);
-      // Рельефный пол: квад ВРОВЕНЬ со сглаженной поверхностью (склоны совпадают с землёй).
-      if (this._terrainZone && cell && !cell.tile?.solid && this.world._smoothGrid) {
+      // Рельефный пол: квад ВРОВЕНЬ со сглаженной поверхностью (склоны совпадают
+      // с землёй) — для ЛЮБЫХ целей на рельефном мире (ходьба, лазание, прыжок:
+      // в режиме прыжка зона circle-ветка и _terrainZone не выставлен, но
+      // плоские квад-платформы на склонах «висят в воздухе»). Жидкости —
+      // плоский путь: квад поверх зеркала воды, не под ним.
+      if (cell && !cell.tile?.solid && !liquidKindAt(cell) && this.world._smoothGrid) {
         const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
         this._addTerrainFlushQuad(x, y, fillLift, tierMats.fill);
         continue;
