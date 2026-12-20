@@ -68,6 +68,7 @@ public sealed class UiInterop : IUi
             Weather = world.Weather, NextWeather = world.NextWeather,
             Wind = world.Wind != null ? new[] { world.Wind.Dx, world.Wind.Dy } : new[] { 1, 0 },
             HeroClass = game.HeroClass, HeroId = game.Hero?.Id ?? 0,
+            ControlledId = game.ControlledActor?.Id ?? 0,
             SelectedSpell = game.Combat.SelectedSpell, JumpMode = game.Combat.JumpMode, DmStatus = game.Dm?.Status ?? "scripted",
         };
 
@@ -86,11 +87,14 @@ public sealed class UiInterop : IUi
         // клетки узлов зоны (совместимость) + прыжковые клетки.
         if (game.CanPlayerAct && game.Hero != null)
         {
-            game.Hero.EnsureMicroAnchor();
+            // Под управлением врага (GodControlEnemy) зона хода строится для
+            // него — весь UI (зона, панель, заклинания) следует override'у.
+            var pactor = game.ControlledActor ?? game.Hero;
+            pactor.EnsureMicroAnchor();
             // withLoops: false — растр контура в Core больше не считается:
             // клиент строит контур из тех же дисков+дырок (js/zoneOutline.js).
-            var (hbx, hby) = game.Hero.StandingBoard();
-            var zone = world.MoveZoneMicro(hbx, hby, game.Hero.MovePerAp, game.Hero, withLoops: false);
+            var (hbx, hby) = pactor.StandingBoard();
+            var zone = world.MoveZoneMicro(hbx, hby, pactor.MovePerAp, pactor, withLoops: false);
             state.MoveZoneType = zone.Type;
             state.MoveZoneCx = zone.Cx;
             state.MoveZoneCy = zone.Cy;
@@ -135,10 +139,10 @@ public sealed class UiInterop : IUi
                 if (seen.Add(new Point(c.X, c.Y))) state.MoveTiles.Add(new TileRefDto { X = c.X, Y = c.Y });
             }
 
-            var heroCell = world.Get(game.Hero.X, game.Hero.Y);
+            var pactorCell = world.Get(pactor.X, pactor.Y);
             state.MoveZoneDebug.Add($"type={zone.Type} cx={zone.Cx:F2} cy={zone.Cy:F2} r={zone.R:F2} budget={zone.Budget:F2}");
-            state.MoveZoneDebug.Add($"hero cell=({game.Hero.X},{game.Hero.Y}) board=({hbx:F2},{hby:F2}) z={game.Hero.Z:F3}");
-            state.MoveZoneDebug.Add($"canWalk={world.CanWalk(game.Hero.X, game.Hero.Y)} canStand={world.CanStand(game.Hero.X, game.Hero.Y, game.Hero)} solid={heroCell?.Tile?.Solid}");
+            state.MoveZoneDebug.Add($"hero cell=({pactor.X},{pactor.Y}) board=({hbx:F2},{hby:F2}) z={pactor.Z:F3}");
+            state.MoveZoneDebug.Add($"canWalk={world.CanWalk(pactor.X, pactor.Y)} canStand={world.CanStand(pactor.X, pactor.Y, pactor)} solid={pactorCell?.Tile?.Solid}");
             state.MoveZoneDebug.Add($"disks={state.MoveZoneDisks.Count} holes={state.MoveZoneHoles.Count} climb={state.MoveClimbCells.Count} navV={world.NavVersion}");
             if (state.MoveZoneHoles.Count > 0)
             {
