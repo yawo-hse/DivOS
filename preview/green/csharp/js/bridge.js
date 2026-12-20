@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-green-19';
+import { UI } from '../js/ui.js?v=dev-green-20';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-19';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-19';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-20';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-20';
 
 let ui = null;
 let audio = null;
@@ -768,7 +768,13 @@ function applyStateInner(s) {
     const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
     const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
     const walkKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
-    ui.moveZone = { type: 'platform', terrain: !!s.terrain, walkKeys, platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
+    const zone = { type: 'platform', terrain: !!s.terrain, walkKeys, platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
+    // CanLand-паритет для hover-гейта view3d: точка ∈ reachable-клетке
+    // (клетка из дробной точки поля — как boardCellAt). Без contains кольцо
+    // посадки в ходьбе не показывается вовсе (гейт ruleCore требует contains).
+    const hoverSet = new Set(walkKeys);
+    zone.contains = (px, py) => hoverSet.has(`${Math.floor(px + 0.5)},${Math.floor(py + 0.5)}`);
+    ui.moveZone = zone;
     ui.moveHoverKeys = walkKeys;
     ui.moveJumpKeys = jumpKeys;
     ui.moveClimbKeys = climbKeys;
