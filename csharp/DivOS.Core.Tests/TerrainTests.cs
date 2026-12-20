@@ -85,6 +85,28 @@ public class TerrainTests
     }
 
     [Fact]
+    public void Zone_DownStepIsWalk_BigDropIsClimb()
+    {
+        // Шаг вниз 0.3 — walk (как и вверх).
+        var w = new World(Rows, ElevHill);
+        var hero = Hero(w, 1, 1);            // на холме 0.3
+        var costs = PlatformZone.Costs(w, hero, 3);
+        Assert.Equal("walk", costs.Find(c => c.X == 2 && c.Y == 1)?.Mode);
+        // Уступ вниз 1.5 — climb 1 АП (контракт m153: спуск по уступу не
+        // дешевле подъёма; иначе спуск с обрыва делал зону «всей картой»).
+        var wc = new World(Rows, ElevCliff);
+        var hero2 = Hero(wc, 1, 1);
+        var costs2 = PlatformZone.Costs(wc, hero2, 3);
+        Assert.Equal("climb", costs2.Find(c => c.X == 2 && c.Y == 1)?.Mode);
+        // Обрыв 2.7 вниз — не шаг и не лазание (только прыжок).
+        var ww = new World(Rows, ElevWall);
+        var hero3 = Hero(ww, 1, 1);
+        var costs3 = PlatformZone.Costs(ww, hero3, 3);
+        var down = costs3.Find(c => c.X == 2 && c.Y == 1);
+        Assert.True(down == null || down.Mode == "jump", $"mode={down?.Mode}");
+    }
+
+    [Fact]
     public void Click_WalkToHill_LandsAtPoint_OnSurfaceZ()
     {
         var w = new World(Rows, ElevHill);
