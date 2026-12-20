@@ -375,6 +375,22 @@ a { color: #9ec1ff; }
     color: #ffd98a;
     background: #3d3527;
 }
+.god-num {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.72rem;
+    color: #9aa5b5;
+}
+.god-num input {
+    width: 2.6rem;
+    padding: 0.2rem 0.3rem;
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    border-radius: 6px;
+    color: #d8dce4;
+    font-size: 0.78rem;
+}
 
 .dgame-btns {
     display: flex;

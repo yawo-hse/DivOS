@@ -31,6 +31,7 @@ const shadows = new Map();
 let godPanelEl = null;
 let adminMode = null; // null | {kind:'spawn',tpl,btn,hint} | {kind:'remove'|'control',btn,hint}
 let setAdminMode = null; // назначается в init(); нужен и в state(), и в обработчиках
+let applyAdminFn = null; // видимость панели: adminOpen (localStorage) || godMode
 
 // Контур зоны (полилинии) кешируется по версии мира: один и тот же экземпляр
 // массива отдаётся в view3d каждый пуш, пока зона не сменилась — ключ
@@ -246,6 +247,7 @@ export function init(containerId, dotnetRef) {
         <span id="weatherBadge" class="dweather" title=""></span>
         <div class="dgame-btns">
           <button id="btnGod" class="dbtn sm" title="Бог-режим (G)">Бог</button>
+          <button id="btnAdmin" class="dbtn sm" title="Админка: откат, спавн, управление врагами">Админ</button>
           <button id="btnDebug" class="dbtn sm" title="Отладка F8: ragdoll + зона хода. Консоль: __divosZoneDebug">Отладка</button>
           <button id="btnModel" class="dbtn sm" title="Модель героя (M)">🗡</button>
           <button id="btnFull" class="dbtn sm" title="Полный экран (F)">⛶</button>
@@ -256,12 +258,16 @@ export function init(containerId, dotnetRef) {
         <span class="dhint">Правая кнопка — облёт · Shift+правая/WASD — сдвиг · колесо — зум · Q/E — поворот · V — вид · J — прыжок · 1–9 — заклинания · Пробел — отдых</span>
         <div id="toast" class="toast"></div>
         <div id="godPanel" class="god-panel" hidden>
-          <button id="godRewind" class="dbtn sm" title="Откат на 1 ход назад (снимки бог-режима)">⟲ −1 ход</button>
+          <button id="godRewind" class="dbtn sm" title="Откат назад (снимки бог-режима)">⟲ −N</button>
+          <label class="god-num" title="На сколько ходов откатить">N
+            <input id="godRewindN" type="number" min="1" max="10" value="1" />
+          </label>
           <button class="dbtn sm god-spawn" data-tpl="goblin" title="Спавн гоблина: клик по свободной клетке">+ Гоблин</button>
           <button class="dbtn sm god-spawn" data-tpl="archer" title="Спавн лучника: клик по свободной клетке">+ Лучник</button>
           <button class="dbtn sm god-spawn" data-tpl="brute" title="Спавн брута: клик по свободной клетке">+ Брут</button>
           <button id="godRemove" class="dbtn sm" title="Убрать врага: клик по врагу">× Враг</button>
           <button id="godControl" class="dbtn sm" title="Управлять врагом: клик по врагу">👁 Управлять</button>
+          <button id="godEndControl" class="dbtn sm" title="Вернуться за героя">Отпустить врага</button>
         </div>
       </div>
       <div class="dgame-main">
@@ -364,6 +370,29 @@ export function init(containerId, dotnetRef) {
     setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'remove', btn: e.currentTarget, hint: 'Убрать врага: клик по врагу' }));
   host.querySelector('#godControl').addEventListener('click', (e) =>
     setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'control', btn: e.currentTarget, hint: 'Управление врагом: клик по врагу' }));
+  godPanelEl.querySelector('#godRewind').addEventListener('click', () => {
+    const n = Math.max(1, Math.min(10, parseInt(host.querySelector('#godRewindN').value, 10) || 1));
+    dotnet.invokeMethodAsync('GodRewind', n);
+  });
+  host.querySelector('#godEndControl').addEventListener('click', () => dotnet.invokeMethodAsync('EndControl'));
+  // Кнопка «Админ»: панель открывается вручную (запоминается в localStorage)
+  // и сама появляется в бог-режиме (applyAdmin зовётся из state()). Идея
+  // toggle+localStorage — из админ-панели Mac-агента (c5faa8b); там она не
+  // компилировалась (см. PR #147).
+  let adminOpen = false;
+  try { adminOpen = localStorage.getItem('divos-admin-open') === '1'; } catch { /* ignore */ }
+  applyAdminFn = () => {
+    if (!godPanelEl) return;
+    const god = !!(heroShadow && heroShadow.godMode);
+    godPanelEl.hidden = !(adminOpen || god);
+    host.querySelector('#btnAdmin').classList.toggle('active', adminOpen);
+  };
+  applyAdminFn();
+  host.querySelector('#btnAdmin').addEventListener('click', () => {
+    adminOpen = !adminOpen;
+    try { localStorage.setItem('divos-admin-open', adminOpen ? '1' : '0'); } catch { /* ignore */ }
+    applyAdminFn();
+  });
   host.querySelector('#btnDebug').addEventListener('click', () => ui.view?.setDebug?.(!ui.view._debug));
   host.querySelector('#btnModel').addEventListener('click', () => showModelSelect());
   host.querySelector('#btnFull').addEventListener('click', () => toggleFullscreen());
@@ -572,8 +601,8 @@ function applyStateInner(s) {
   // godMode применён к heroShadow до этой строки.
   if (godPanelEl) {
     const god = !!(heroShadow && heroShadow.godMode);
-    godPanelEl.hidden = !god;
     if (!god && adminMode) setAdminMode(null);
+    applyAdminFn?.(); // видимость = adminOpen || godMode (см. init)
   }
 
   shadowWorld.weather = s.weather || 'clear';
