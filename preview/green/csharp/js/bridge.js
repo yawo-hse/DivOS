@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-green-23';
+import { UI } from '../js/ui.js?v=dev-green-24';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-23';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-23';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-24';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-24';
 
 let ui = null;
 let audio = null;
@@ -767,7 +767,11 @@ function applyStateInner(s) {
     ui._externalZone = true;
     const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
     const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
-    const walkKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
+    // Клетка героя входит в reachable (CanLand разрешает свою клетку) — иначе
+    // контур объединения рисует замкнутый квадрат-«дырку» вокруг героя.
+    const heroKey = (Number.isFinite(heroShadow?.x) && Number.isFinite(heroShadow?.y))
+      ? [`${heroShadow.x},${heroShadow.y}`] : [];
+    const walkKeys = [...new Set([...(s.moveTiles || []).map((t) => `${t.x},${t.y}`), ...heroKey])];
     const zone = { type: 'platform', terrain: !!s.terrain, walkKeys, platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
     // CanLand-паритет для hover-гейта view3d: точка ∈ reachable-клетке
     // (клетка из дробной точки поля — как boardCellAt). Без contains кольцо
