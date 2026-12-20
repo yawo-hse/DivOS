@@ -6,12 +6,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
-    <meta name="divos-build" content="dev-green-46" />
+    <meta name="divos-build" content="dev-green-47" />
     <title>DivOS — ядро C# в браузере</title>
     <!-- Локальный dotnet run отдаёт сайт из корня. Перед выкладкой на Pages CI
          подменяет эту строку на <base href="/DivOS/csharp/" />. -->
     <base href="/DivOS/preview/green/csharp/" />
-    <link rel="stylesheet" href="css/app.css?v=dev-green-46" />
+    <link rel="stylesheet" href="css/app.css?v=dev-green-47" />
     <link rel="icon" href="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'&gt;&lt;text y='.9em' font-size='90'&gt;⚔&lt;/text&gt;&lt;/svg&gt;" />
 </head>
 
@@ -68,6 +68,7 @@
             }
             function showInPanel(title) {
                 reportShown = true;
+                window.__divosReportShown = true;
                 var ui = document.getElementById('blazor-error-ui');
                 if (!ui) return;
                 ui.style.display = 'block';
@@ -122,9 +123,10 @@
                 var shown = ui.style.display === 'block' || getComputedStyle(ui).display !== 'none';
                 if (!shown) {
                     reportShown = false; // панель скрыли (dismiss) — следующий показ перерисует отчёт
+                    window.__divosReportShown = false;
                     return;
                 }
-                if (!reportShown) showInPanel('Сбой загрузки ядра (последний сохранённый сбой):');
+                if (!reportShown && !window.__divosReportShown) showInPanel('Сбой загрузки ядра (последний сохранённый сбой):');
             }
             var ui = document.getElementById('blazor-error-ui');
             if (ui && typeof MutationObserver !== "undefined") new MutationObserver(ensureReport).observe(ui, { attributes: true, childList: true });
@@ -150,13 +152,130 @@
                     })
                     .catch(function () { });
             }
+            // Сразу при загрузке: после деплоя кэшированная страница со старой
+            // сборкой тянет новые _framework-файлы → фейл загрузки ядра.
+            check();
             document.addEventListener('visibilitychange', function () {
                 if (document.visibilityState === 'visible') check();
             });
             window.addEventListener('focus', check);
         })();
     </script>
-    <script src="_framework/blazor.webassembly.js"></script>
+    <script src="_framework/blazor.webassembly.js" autostart="false"></script>
+    <script>
+        // Ручной старт Blazor: autostart-фейл Blazor перехватывает ВНУТРИ себя
+        // (панель показывается, но window.error не бывает — отчёт пустой,
+        // «сбоев не зафиксировано»). Явный start().catch даёт ТЕКСТ ошибки
+        // (обычно «Failed to fetch dynamically imported module» — устаревший
+        // кэш _framework после деплоя) + автовосстановление однократной
+        // перезагрузкой с очисткой кэшей.
+        (function () {
+            var KEY = 'divos-crashes';
+            function load() { try { return JSON.parse(localStorage.getItem(KEY) || '[]') || []; } catch (e) { return []; } }
+            function push(entry) {
+                try {
+                    var list = load();
+                    list.push(entry);
+                    while (list.length > 5) list.shift();
+                    localStorage.setItem(KEY, JSON.stringify(list));
+                } catch (e) { }
+                console.error('[DivOS crash]', entry.msg);
+            }
+            function showPanel(title) {
+                window.__divosReportShown = true; // общий флаг с crash-модулем (без дублей блока)
+                var ui = document.getElementById('blazor-error-ui');
+                if (!ui) return;
+                ui.style.display = 'block';
+                var list = load();
+                var old = document.getElementById('blazor-crash-report');
+                if (old) old.remove();
+                var block = document.createElement('div');
+                block.id = 'blazor-crash-report';
+                block.style.cssText = 'text-align:left;font:11px/1.35 monospace;background:#fff3f3;color:#8a1f1f;padding:6px 10px;margin-top:6px;border-top:1px solid #e0b4b4;white-space:pre-wrap;max-height:180px;overflow:auto;';
+                block.textContent = title + '\n\n' + (list.length ? list.map(function (c) {
+                    return '[' + c.build + ' ' + c.time + '] ' + c.msg + (c.stack ? '\n' + c.stack : '');
+                }).join('\n———\n') : 'сбоев не зафиксировано');
+                var btn = document.createElement('a');
+                btn.href = 'javascript:void(0)';
+                btn.textContent = '📋 Копировать отчёт';
+                btn.style.cssText = 'margin-left:8px;';
+                btn.onclick = function () {
+                    var text = 'DivOS краш-отчёт\n' + (list.length ? list.map(function (c) {
+                        return '[' + c.build + ' ' + c.time + '] ' + c.msg + (c.stack ? '\n' + c.stack : '');
+                    }).join('\n———\n') : 'сбоев не зафиксировано');
+                    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text);
+                    else {
+                        var ta = document.createElement('textarea');
+                        ta.value = text; document.body.appendChild(ta); ta.select();
+                        try { document.execCommand('copy'); } catch (e) { }
+                        ta.remove();
+                    }
+                    btn.textContent = '✓ скопировано';
+                };
+                block.appendChild(document.createElement('br'));
+                block.appendChild(btn);
+                ui.appendChild(block);
+            }
+            function entry(msg, stack) {
+                var m = document.querySelector('meta[name="divos-build"]');
+                return {
+                    build: (m && m.content) || '?',
+                    time: new Date().toISOString().slice(11, 19),
+                    msg: String(msg || '').slice(0, 300),
+                    stack: String(stack || '').slice(0, 1200),
+                    ua: navigator.userAgent.slice(0, 120),
+                    online: navigator.onLine,
+                };
+            }
+            // Однократное автовосстановление: чистим CacheStorage и перезагружаем
+            // (главная причина «не стартовало без исключения» — устаревший кэш
+            // _framework после деплоя). Гвард в sessionStorage против циклов.
+            function autoRecover(msg) {
+                try {
+                    if (sessionStorage.getItem('divosBootRecover')) return false;
+                    sessionStorage.setItem('divosBootRecover', '1');
+                    push(entry('boot: ' + msg + ' — автовосстановление (очистка кэшей, перезагрузка)'));
+                    if (window.caches && caches.keys) {
+                        caches.keys().then(function (keys) {
+                            Promise.all(keys.map(function (k) { return caches.delete(k); }))
+                                .then(function () { location.reload(); });
+                        }).catch(function () { location.reload(); });
+                    } else {
+                        location.reload();
+                    }
+                    return true;
+                } catch (e) { return false; }
+            }
+            window.addEventListener('load', function () {
+                if (!window.Blazor || typeof window.Blazor.start !== 'function') {
+                    autoRecover('blazor.webassembly.js не загрузился (кэш/сеть)') || showPanel('Сбой загрузки ядра:');
+                    return;
+                }
+                window.Blazor.start()
+                    .then(function () { try { sessionStorage.removeItem('divosBootRecover'); } catch (e) { } })
+                    .catch(function (err) {
+                        var msg = (err && (err.message || err)) || 'Blazor.start() отклонён';
+                        if (!autoRecover(String(msg))) {
+                            push(entry('boot: ' + msg, err && err.stack));
+                            showPanel('Сбой загрузки ядра (сохранён в отчёт):');
+                        }
+                    });
+                // Часовой: start() молчит > 45 с (медленная сеть/обрыв) — синтетика.
+                setTimeout(function () {
+                    var app = document.getElementById('app');
+                    var done = app && !app.querySelector('.loading');
+                    if (!done) {
+                        var ui = document.getElementById('blazor-error-ui');
+                        var shown = ui && (ui.style.display === 'block' || getComputedStyle(ui).display !== 'none');
+                        if (!shown && !autoRecover('boot не завершился за 45 с (медленная сеть/обрыв)')) {
+                            push(entry('boot: не завершился за 45 с (ядро не запустилось, ошибок не было)'));
+                            showPanel('Сбой загрузки ядра (последний сохранённый сбой):');
+                        }
+                    }
+                }, 45000);
+            });
+        })();
+    </script>
 </body>
 
 </html>
