@@ -730,14 +730,34 @@ function applyStateInner(s) {
   // C#-растр из живого пути уходит. Ставится ПОСЛЕ ui.refresh() (иначе
   // локальный highlightMove замороженного JS-пути перезапишет).
   if (s.jumpMode && s.canMove) {
+    // Прыжок: честная визуализация как на земле — окружность-конверт по
+    // ФАКТИЧЕСКИМ целям (учитывает импульс, перелёт вверх, кредит спуска),
+    // а не сетка квадратов на каждой клетке пола. Квады остаются только на
+    // крышах объектов (градиент АП, вариант A); клик/hover валидируются
+    // по jumpKeys (точный список целей из ядра).
     ui._externalZone = true;
-    const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
-    const landingPads = landingPadsFromJumpCells(s.moveJumpCells, (x, y) => shadowWorld?.get(x, y)?.tile);
-    ui.moveZone = { type: 'jump', jumpKeys, climbKeys: [], landingPads, ruleCore: true, platformCosts: platformCostsMap(s) };
+    const jumpCells = s.moveJumpCells || [];
+    const jumpKeys = jumpCells.map((t) => `${t.x},${t.y}`);
+    const landingPads = landingPadsFromJumpCells(jumpCells, (x, y) => shadowWorld?.get(x, y)?.tile);
+    const fx = microToBoard(heroShadow?.mx ?? 0), fy = microToBoard(heroShadow?.my ?? 0);
+    let r = 0;
+    for (const c of jumpCells) {
+      const d = Math.hypot(c.x + 0.5 - fx, c.y + 0.5 - fy);
+      if (d > r) r = d;
+    }
+    r += 0.5; // до внешней грани дальней клетки (как R = budget + 0.5 у зоны хода)
+    const zone = {
+      type: 'circle', cx: fx, cy: fy, r,
+      jumpRing: true, originZ: heroShadow?.z || 0,
+      jumpKeys, climbKeys: [], landingPads, ruleCore: true,
+      platformCosts: platformCostsMap(s),
+    };
+    zone.contains = (px, py) => zoneAllows(zone, px, py);
+    ui.moveZone = zone;
     ui.moveHoverKeys = jumpKeys;
     ui.moveJumpKeys = jumpKeys;
     ui.moveClimbKeys = [];
-    ui.view?._syncMoveHighlight?.(ui.moveZone, jumpKeys, jumpKeys, [], { externalZone: true });
+    ui.view?._syncMoveHighlight?.(zone, jumpKeys, jumpKeys, [], { externalZone: true });
   } else if (s.zoneOnObject && s.canMove && !s.selectedSpell) {
     // Актёр стоит НА объекте (origin — поверхность под ногами, земляная зона
     // подавлена в ядре): зона = верхние поверхности + лазание + спрыгивание.
