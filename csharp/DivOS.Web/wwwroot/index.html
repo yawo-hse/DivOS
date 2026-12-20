@@ -35,6 +35,7 @@
         (function () {
             var KEY = 'divos-crashes';
             var reportShown = false;
+            var caughtThisPage = false;
             function metaBuild() {
                 var m = document.querySelector('meta[name="divos-build"]');
                 return (m && m.content) || '?';
@@ -47,6 +48,20 @@
             // него — через патченный получается бесконечная рекурсия
             // (save → console.error → save → …), найдено смоук-тестом.
             var origError = console.error.bind(console);
+            var origWarn = console.warn.bind(console);
+            // Кольцевой хвост консоли (последние 40 строк error/warn с таймингом):
+            // Blazor ВСЕГДА логирует что-то перед показом своей панели — если
+            // формат сообщения не попал в матчеры, хвост всё равно попадёт
+            // в отчёт («сбоев не зафиксировано» становится невозможным).
+            var logTail = [];
+            function tailPush(prefix, args) {
+                try {
+                    var line = '[' + new Date().toISOString().slice(11, 23) + '] ' + prefix + ' ' +
+                        Array.prototype.map.call(args, function (a) { return String(a && a.message ? a.message : a); }).join(' ');
+                    logTail.push(line.slice(0, 400));
+                    while (logTail.length > 40) logTail.shift();
+                } catch (e) { }
+            }
             // Игровой контекст на момент сбоя (window.__divos ставит bridge):
             // размер мира, хвост лога боя — без него «5–7 шагов и упало» не
             // локализовать.
@@ -65,20 +80,22 @@
                     return parts.join('; ') || null;
                 } catch (e) { return null; }
             }
-            function save(msg, stack) {
+            // caps: дамп-записи (хвост консоли) длиннее обычных ошибок.
+            function save(msg, stack, caps) {
                 try {
                     var list = load();
                     list.push({
                         build: metaBuild(),
                         time: new Date().toISOString().slice(11, 19),
-                        msg: String(msg || '').slice(0, 300),
-                        stack: String(stack || '').slice(0, 1200),
+                        msg: String(msg || '').slice(0, (caps && caps.msg) || 300),
+                        stack: String(stack || '').slice(0, (caps && caps.stack) || 1200),
                         ua: navigator.userAgent.slice(0, 120),
                         ctx: gameContext(),
                     });
                     while (list.length > 5) list.shift();
                     localStorage.setItem(KEY, JSON.stringify(list));
                 } catch (e) { }
+                caughtThisPage = true;
                 var full = String(msg || '') + '\n' + String(stack || '');
                 origError('[DivOS crash]', full);
             }
@@ -127,14 +144,15 @@
                 showInPanel('Сбой (сохранён в отчёт):');
             });
             console.error = function () {
+                tailPush('[error]', arguments);
                 var args = Array.prototype.slice.call(arguments);
                 var line = args.map(function (a) { return String(a && a.message ? a.message : a); }).join(' ');
                 // .NET-исключения рендеринга: Blazor WASM показывает свою панель
-                // и пишет «Unhandled exception rendering component: …» в консоль
-                // — window.error при этом НЕ бывает (отчёт был «сбоев не
-                // зафиксировано» при живой игре). Стек аргументов (C#-стек)
+                // и пишет «Unhandled exception rendering component: …» (или
+                // «crit: Microsoft.AspNetCore…» в .NET 10) в консоль —
+                // window.error при этом НЕ бывает. Стек аргументов (C#-стек)
                 // сохраняем отдельным полем.
-                if (/Unhandled exception|rendering component/i.test(line)) {
+                if (/Unhandled exception|rendering component|crit:/i.test(line)) {
                     var dotnetStack = args.slice(1).map(function (a) { return String(a && a.stack ? a.stack : a); }).join('\n');
                     save('.NET: ' + line, dotnetStack);
                     showInPanel('Сбой .NET-кода (сохранён в отчёт) — пришли этот текст:');
@@ -143,6 +161,10 @@
                     showInPanel('Сбой рантайма (сохранён в отчёт):');
                 }
                 return origError.apply(console, arguments);
+            };
+            console.warn = function () {
+                tailPush('[warn]', arguments);
+                return origWarn.apply(console, arguments);
             };
             // Панель могла показать САМ Blazor (фейл загрузки рантайма/несовпадение
             // сборки): инъектируем отчёт при любом её появлении.
@@ -155,7 +177,16 @@
                     window.__divosReportShown = false;
                     return;
                 }
-                if (!reportShown && !window.__divosReportShown) showInPanel('Сбой загрузки ядра (последний сохранённый сбой):');
+                if (!reportShown && !window.__divosReportShown) {
+                    // Панель показал БЛАЗОР по пути, который не матчится ни одним
+                    // перехватчиком: синтетическая запись с ХВОСТОМ КОНСОЛИ —
+                    // причина (любого формата) попадает в отчёт гарантированно.
+                    if (!caughtThisPage) {
+                        var tailDump = logTail.length ? logTail.join('\n') : '(консоль пуста — сбой до первого лога)';
+                        save('панель показана без пойманного исключения; хвост консоли:\n' + tailDump, '', { msg: 9000, stack: 200 });
+                    }
+                    showInPanel('Сбой (последний сохранённый сбой):');
+                }
             }
             var ui = document.getElementById('blazor-error-ui');
             if (ui && typeof MutationObserver !== "undefined") new MutationObserver(ensureReport).observe(ui, { attributes: true, childList: true });
