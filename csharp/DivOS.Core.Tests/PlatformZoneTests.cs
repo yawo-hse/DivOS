@@ -24,7 +24,8 @@ public class PlatformZoneTests
         // mode у клетки может быть «съеден» walk-доминированием при равной цене —
         // это ок (видимость квадов гоняется по jumpKeys/climbKeys); важна ЦЕНА.
         var w = new World(STARTER_MAP);
-        var hero = Hero(w, 3, 2); // рядом с ящиком (4,2)
+        // (5,2) — пол (STARTER_MAP: "1..44..22..." → (3,2),(4,2) ящики '4'), рядом ящик (4,2).
+        var hero = Hero(w, 5, 2);
         var costs = PlatformZone.Costs(w, hero, 3);
         Assert.All(costs, c => Assert.True(c.Ap >= 1, "любое достижение стоит ≥1 АП"));
         var crate = costs.FirstOrDefault(c => c.X == 4 && c.Y == 2);
@@ -76,7 +77,8 @@ public class PlatformZoneTests
     public void ClimbCells_CostOneAp_AndAboveStep()
     {
         var w = new World(STARTER_MAP);
-        var hero = Hero(w, 3, 2);
+        // (3,4) — пол (ряд 4 весь '.'); ящик (3,3) рядом ('4' в ряде 3).
+        var hero = Hero(w, 3, 4);
         var costs = PlatformZone.Costs(w, hero, 3);
         foreach (var c in costs.Where(c => c.Mode == "climb"))
         {
@@ -85,7 +87,7 @@ public class PlatformZoneTests
             Assert.True(cell?.Tile?.Solid == true, "climb только на объект");
             Assert.True(World.FootLift(cell) >= World.CLIMB_MIN_TOP_M);
         }
-        Assert.Contains(costs.Where(c => c.Mode == "climb"), c => c.Ap == 1); // ящик лазанием за 1 АП
+        Assert.Contains(costs.Where(c => c.Mode == "climb"), c => c.X == 3 && c.Y == 3 && c.Ap == 1); // ящик лазанием за 1 АП
     }
 
     [Fact]
@@ -101,10 +103,10 @@ public class PlatformZoneTests
     public void OccupiedCell_IsNotReachable()
     {
         var w = new World(STARTER_MAP);
-        var hero = Hero(w, 3, 2);
-        var blocker = ActorFactory.CreateCreature("goblin", 4, 3);
+        var hero = Hero(w, 5, 2); // пол
+        var blocker = ActorFactory.CreateCreature("goblin", 4, 2); // ящик под гоблином
         blocker.World = w; w.AddActor(blocker);
         var costs = PlatformZone.Costs(w, hero, 3);
-        Assert.DoesNotContain(costs, c => c.X == 4 && c.Y == 3);
+        Assert.DoesNotContain(costs, c => c.X == 4 && c.Y == 2);
     }
 }
