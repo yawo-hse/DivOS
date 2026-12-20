@@ -592,6 +592,12 @@ a { color: #9ec1ff; }
 .ds-start-text { color: #9aa3b2; line-height: 1.6; margin-bottom: 1.8rem; }
 .ds-start-text code { background: #2b3542; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.85rem; }
 
+.ds-start-map {
+    display: flex;
+    justify-content: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
 .ds-start-actions {
     display: flex;
     gap: 0.8rem;

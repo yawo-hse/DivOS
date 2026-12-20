@@ -133,7 +133,17 @@ namespace DivOS.Core
                         if (nzS == null) continue;
                         double dz = nzS.Value - z;
                         if (dz <= StepMaxM + 1e-6) continue; // шаг, не лазание
-                        if (!world.CanClimb(nx, ny, gloves)) continue;
+                        var tgt = world.Get(nx, ny);
+                        if (tgt.Tile != null && tgt.Tile.Solid == true)
+                        {
+                            if (!world.CanClimb(nx, ny, gloves)) continue;
+                        }
+                        else
+                        {
+                            // Уступ рельефа (обрыв/крутой холм): до 1.85 м без
+                            // перчаток, до 2.85 — с перчатками (как CanClimb).
+                            if (!(dz <= World.CLIMB_NO_GLOVES_MAX_TOP_M + 1e-6 || (gloves && dz <= 2.85 + 1e-6))) continue;
+                        }
                         Relax(best, open, nx, ny, nzS.Value, ap + 1, 0, "climb");
                     }
 

@@ -25,13 +25,38 @@ public class World
     /// <summary>Устаревший Chebyshev-радиус; для зоны хода — см. JumpReach.SearchRadiusCells.</summary>
     public const int JUMP_REACH = 2;
 
-    public World(string[] map)
+    /// <summary>На карте есть рельеф ( ElevM > 0 ) — зоны и клики идут через PlatformZone.</summary>
+    public bool HasTerrain { get; private set; }
+
+    public World(string[] map, string[] elevRows = null)
     {
         // Размер — из карты (редактор умеет другие размеры); MAP_W/H — дефолт.
         W = (map != null && map.Length > 0 && map[0] != null && map[0].Length > 0) ? map[0].Length : MAP_W;
         H = (map != null && map.Length > 0) ? map.Length : MAP_H;
         Wind = new WindDir { Dx = WIND_DIRS[0].Dx, Dy = WIND_DIRS[0].Dy, Name = WIND_DIRS[0].Name, Arrow = WIND_DIRS[0].Arrow };
         Load(map);
+        if (elevRows != null) ApplyElevation(elevRows);
+    }
+
+    /// <summary>Слой рельефа: символы '0'-'9' × 0.3 м ('.' = 0). Легаси Elevation
+    /// (растекание лавы/воды) синхронизируется; на клетках с рельефом HasTerrain = true.</summary>
+    void ApplyElevation(string[] elevRows)
+    {
+        for (int y = 0; y < H; y++)
+        {
+            string src = (y < elevRows.Length) ? elevRows[y] : "";
+            for (int x = 0; x < W; x++)
+            {
+                char ch = (x < src.Length) ? src[x] : '.';
+                double m = ch switch { '1' => 0.3, '2' => 0.6, '3' => 0.9, '4' => 1.2, '5' => 1.5, '6' => 1.8, '7' => 2.1, '8' => 2.4, '9' => 2.7, _ => 0 };
+                if (m <= 0) continue;
+                var t = Get(x, y);
+                if (t == null) continue;
+                t.ElevM = m;
+                t.Elevation = (int)Math.Round(m / 0.3, MidpointRounding.AwayFromZero);
+                HasTerrain = true;
+            }
+        }
     }
 
     public void Load(string[] rows)
@@ -480,7 +505,16 @@ public class World
     /// совпадает с визуальной крышей объекта (PlatformSurface.SurfaceM, зеркало
     /// js platformSurfaceM) — прыжок, лазание и подсветка считают один Z,
     /// актёр не тонет и не висит над нарисованной поверхностью.</summary>
-    public static double FootLift(Cell t) { if (t == null || t.Destroyed) return 0; var tile = t.Tile; if (tile?.Solid != true) return 0; return PlatformSurface.SurfaceM(tile); }
+    /// <summary>Z ног на поверхности клетки: РЕЛЬЕФ (ElevM) + верх объекта
+    /// (PlatformSurface, зеркало js). Единственная правда о высоте.</summary>
+    public static double FootLift(Cell t)
+    {
+        if (t == null || t.Destroyed) return 0;
+        double elev = t.ElevM;
+        var tile = t.Tile;
+        if (tile?.Solid == true) return elev + PlatformSurface.SurfaceM(tile);
+        return elev;
+    }
     public const double STONE_TOP = Scale.STONE_TOP_M;
 }
 
