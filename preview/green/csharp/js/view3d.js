@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-40';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-40';
+import { Ragdoll } from './ragdoll.js?v=dev-green-41';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-41';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-40';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-40';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-41';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-41';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-40';
+} from './hoverPick.js?v=dev-green-41';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-40';
+} from './terrainSmooth.js?v=dev-green-41';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1422,14 +1422,17 @@ export class BoardView {
 
   /**
    * Клетка рендерится СГЛАЖЕННОЙ (единый источник истины для слэбов и
-   * сэмплера земли): floor-цвет, не жидкость, в 3×3-окрестности есть рельеф.
-   * Жидкость (лужи дождя/нефть) НЕ сглаживается — плоская плита на sig.h.
+   * сэмплера земли): несолидный floor-цвет, в 3×3-окрестности есть рельеф.
+   * ЖИДКОСТИ ТОЖЕ СГЛАЖИВАЮТСЯ («сначала всё — земля, потом наливаем»):
+   * исключение — наследие плоских зеркал; с драпирующими зеркалами (m178+)
+   * несглаженная плита жидкости выглядела «кубом» под лужей/нефтью, пока
+   * соседи — рампой. Декали/зеркала/маркеры кладутся ПОВЕРХ сглаженной земли.
    */
   _cellSmoothed(x, y) {
     const w = this.world?.w, h = this.world?.h;
     if (!this.world || x < 0 || y < 0 || x >= w || y >= h) return false;
     const t = this.world.get(x, y);
-    if (!t || liquidKindAt(t)) return false;
+    if (!t || t.tile?.solid) return false;
     if (this._cellSig(x, y).color !== TILES.FLOOR.color) return false;
     const elevAt = (gx, gy) => {
       if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
@@ -1728,26 +1731,14 @@ export class BoardView {
             // сэмплов и alpha (иначе зеркало рисовалось в центре доски).
             geo.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
             const lp = geo.attributes.position;
-            const poolH = pool.map(({ x, y }) => groundAt(x, y));
-            const invH = 1 / (2 * 0.8 * 0.8);
+            // Земля ПОД жидкостью сглажена вместе со всеми (_cellSmoothed без
+            // исключения жидкостей) — зеркало просто ДРАПИРУЕТСЯ по земле:
+            // ни «кубов» плит, ни взвешенных полей/клампов (м180 больше не
+            // нужны — перепадов высот внутри бассейна нет).
             for (let i = 0; i < lp.count; i++) {
-              const wx = lp.getX(i), wz = lp.getZ(i);
-              let sw = 0, sh = 0, nd = Infinity, nk = 0;
-              for (let k = 0; k < centers.length; k++) {
-                const dx = wx - centers[k].x, dz = wz - centers[k].z;
-                const d2 = dx * dx + dz * dz;
-                const w = Math.exp(-d2 * invH);
-                sw += w; sh += w * poolH[k];
-                if (d2 < nd) { nd = d2; nk = k; }
-              }
-              let y = sw > 1e-9 ? sh / sw : poolH[0];
-              // Внутри своей клетки зеркало не ниже её поверхности — плита
-              // не протыкает утопленное среднее (нефть «под кубом»).
-              const cc = centers[nk];
-              if (Math.abs(wx - cc.x) <= 0.5 && Math.abs(wz - cc.z) <= 0.5) {
-                y = Math.max(y, poolH[nk]);
-              }
-              lp.setY(i, y + liquidLift);
+              const fx = lp.getX(i) / CELL_M + (this.world.w - 1) / 2;
+              const fz = lp.getZ(i) / CELL_M + (this.world.h - 1) / 2;
+              lp.setY(i, groundAt(fx, fz) + liquidLift);
             }
             geo.computeVertexNormals();
           } else {
