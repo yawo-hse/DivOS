@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=m149';
+import { UI } from '../js/ui.js?v=m150';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m149';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m149';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m150';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m150';
 
 let ui = null;
 let audio = null;
@@ -286,6 +286,25 @@ export function init(containerId, dotnetRef) {
               <div class="dadmin-row">
                 <button id="godEndControl" class="dbtn sm" title="Вернуться за героя" hidden>Отпустить врага</button>
               </div>
+              <h4>Константы мира (сессия)</h4>
+              <div class="dadmin-col">
+                <label class="god-num wide">Импульс прыжка, м
+                  <input id="tuneJump" type="range" min="1.5" max="6" step="0.05" value="3.05" />
+                  <span id="tuneJumpVal">3.05</span>
+                </label>
+                <label class="god-num wide">Скорость героя, кл/АП
+                  <input id="tuneMove" type="range" min="1" max="12" step="1" value="4" />
+                  <span id="tuneMoveVal">4</span>
+                </label>
+                <label class="god-num wide">Действий за ход (АП)
+                  <input id="tuneAp" type="range" min="1" max="9" step="1" value="3" />
+                  <span id="tuneApVal">3</span>
+                </label>
+                <label class="god-num wide">Скорость анимаций
+                  <input id="tuneAnim" type="range" min="0.25" max="4" step="0.05" value="1" />
+                  <span id="tuneAnimVal">1.00×</span>
+                </label>
+              </div>
             </section>
           </div>
         </div>
@@ -408,13 +427,36 @@ export function init(containerId, dotnetRef) {
   applyAdminFn = () => {
     if (!godPanelEl) return;
     const controlled = !!mirror.controlledId;
-    const god = !!(heroShadow && heroShadow.godMode);
-    godPanelEl.classList.toggle('show', adminOpen || god || controlled);
+    // god НЕ держит окно открытым (иначе «×», P и Esc не закрывают — окно
+    // возвращалось на каждом пуш-кадре): бог-режим лишь АВТО-открывает окно
+    // один раз при включении (переход в state()).
+    godPanelEl.classList.toggle('show', adminOpen || controlled);
     host.querySelector('#btnAdmin').classList.toggle('active', adminOpen);
   };
   applyAdminFn();
   host.querySelector('#btnAdmin').addEventListener('click', () => setAdminOpen(!adminOpen));
   godPanelEl.querySelector('#adminClose').addEventListener('click', () => setAdminOpen(false));
+  // Слайдеры констант: прыжок/ходьба/АП — ядро (JSInvokable Tune*), анимации — клиент.
+  const bindTune = (id, apply, fmt) => {
+    const el = godPanelEl.querySelector('#' + id);
+    const val = godPanelEl.querySelector('#' + id + 'Val');
+    if (!el) return;
+    el.addEventListener('input', () => {
+      if (val) val.textContent = fmt ? fmt(el.value) : el.value;
+      apply(parseFloat(el.value));
+    });
+  };
+  bindTune('tuneJump', (v) => dotnet.invokeMethodAsync('TuneJump', v));
+  bindTune('tuneMove', (v) => dotnet.invokeMethodAsync('TuneMove', Math.round(v)));
+  bindTune('tuneAp', (v) => dotnet.invokeMethodAsync('TuneAp', Math.round(v)));
+  bindTune('tuneAnim', (v) => applyAnimSpeed(v), (x) => `${parseFloat(x).toFixed(2)}×`);
+  // Слайдер анимаций показывает сохранённое значение (остальные — дефолты ядра).
+  const animInput = godPanelEl.querySelector('#tuneAnim');
+  if (animInput && Number.isFinite(Number(savedSettings?.animSpeed)) && savedSettings.animSpeed !== 1) {
+    animInput.value = savedSettings.animSpeed;
+    const val = godPanelEl.querySelector('#tuneAnimVal');
+    if (val) val.textContent = `${Number(savedSettings.animSpeed).toFixed(2)}×`;
+  }
   host.querySelector('#btnDebug').addEventListener('click', () => ui.view?.setDebug?.(!ui.view._debug));
   host.querySelector('#btnModel').addEventListener('click', () => showModelSelect());
   host.querySelector('#btnFull').addEventListener('click', () => toggleFullscreen());
@@ -820,11 +862,12 @@ export function shot(s) {
   if (!ui) return;
   const fxObj = {
     kind: 'shot', x: s.fromX, y: s.fromY, z: 0.55,
-    color: s.color || '#e8e8e8', life: 1, hold: true,
+    color: s.color || '#e8e8e8', el: s.el || 'physical', life: 1, hold: true,
     tx: s.toX, ty: s.toY,
   };
   ui.effects.push(fxObj);
-  const steps = 6;
+  const dist = Math.max(Math.abs(s.toX - s.fromX), Math.abs(s.toY - s.fromY), 1);
+  const steps = Math.max(6, Math.min(18, Math.round(dist * 2)));
   let i = 0;
   const timer = setInterval(() => {
     i += 1;
@@ -833,6 +876,11 @@ export function shot(s) {
     if (i >= steps) {
       fxObj.hold = false;
       clearInterval(timer);
+      // Взрыв по прибытии (радиус от ядра): расширяющаяся сфера + звук.
+      if (s.radius >= 1) {
+        ui.effects.push({ kind: 'burst', x: s.toX, y: s.toY, color: s.color || '#ffb347', radius: s.radius, life: 1 });
+        audio?.sfx?.('explosion');
+      }
     }
   }, 60);
 }
@@ -971,6 +1019,14 @@ export function saveSettings(s) {
   applyViewSettings(s);
 }
 
+/** Скорость анимаций (0.25–4×): слайдер админки; живёт в localStorage. */
+export function applyAnimSpeed(v) {
+  const s = Math.min(4, Math.max(0.25, Number.isFinite(v) ? v : 1)) || 1;
+  savedSettings = { ...(savedSettings || {}), animSpeed: s };
+  try { localStorage.setItem('divos_settings', JSON.stringify(savedSettings)); } catch { /* ignore */ }
+  if (ui) ui.animSpeed = s;
+}
+
 /** Клиентские настройки сцены (не ядро C#). */
 export function applyViewSettings(s) {
   if (s) savedSettings = { ...(savedSettings || {}), ...s };
@@ -978,6 +1034,8 @@ export function applyViewSettings(s) {
   if (ui?.view) ui.view.poseGuardEnabled = !!on;
   const labelCenter = savedSettings?.hoverLabelAtTileCenter ?? savedSettings?.HoverLabelAtTileCenter ?? false;
   if (ui?.view) ui.view.labelAtTileCenter = !!labelCenter;
+  const as = Number(savedSettings?.animSpeed);
+  if (Number.isFinite(as) && ui) ui.animSpeed = Math.min(4, Math.max(0.25, as));
 }
 
 export function applyAudio(s) {
