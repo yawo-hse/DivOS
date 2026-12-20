@@ -629,8 +629,10 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
   bv._moveJumpHl = { add: (m) => added2.push(m) };
   bv._addTerrainWalkFill(['2,2'], 0.03);
   check('заливка построена', added2.length === 1);
-  check('заливка: depthTest false (рисуется поверх, видна за гребнем)',
-    added2.every((m) => m.material.depthTest === false && m.material.transparent === true));
+  check('заливка: честная окклюзия (depthTest true) — стены/объекты перекрывают',
+    added2.every((m) => m.material.depthTest === true && m.material.transparent === true));
+  check('заливка: polygonOffset к камере (побеждает свою землю без depthTest-хака)',
+    added2.every((m) => m.material.polygonOffset === true && m.material.polygonOffsetFactor < 0));
   check('заливка: материал отдельный (не общий .fill сцены)',
     added2.every((m) => m.material !== bv._moveHighlightMaterials(false, 0).fill));
 }
