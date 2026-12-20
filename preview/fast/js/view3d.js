@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-44';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-44';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-45';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-45';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-44';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-44';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-45';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-45';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-44';
+} from './hoverPick.js?v=dev-fast-45';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-44';
+} from './terrainSmooth.js?v=dev-fast-45';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1322,15 +1322,40 @@ export class BoardView {
     return { x: cell.x, y: cell.y, fx, fy, kind: 'ground', pickDirect: false };
   }
 
+  /**
+   * Сдвиг камеры по ГОРИЗОНТАЛЬНОЙ плоскости на высоте поверхности под
+   * центром экрана (чистая функция — покрыта тестом). Направление панели
+   * всегда совпадает с экранным: склоны его не искажают (раньше лучи били
+   * в наклонную поверхность — на крутом холме A/D уводили камеру по
+   * диагонали), а у стены/края луч всегда пересекает плоскость (раньше
+   * промах мимо плиты давал фоллбек на y=0 ЗА стеной — камеру slam'ало
+   * в край и W/S «умирали»).
+   */
+  _panPlaneShift(dx, dy, h0) {
+    this.syncCamera();
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -h0);
+    this._setRay(this.w / 2, this.h / 2);
+    const a = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    this._setRay(this.w / 2 + dx, this.h / 2 + dy);
+    const b = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!a || !b) return null;
+    return [a.x - b.x, a.z - b.z]; // чисто горизонтальный сдвиг
+  }
+
   panBy(dx, dy) {
     if (this.mode !== 'tactical') {
       this.orbitBy(dx, dy);
       return;
     }
-    const a = this.hitGround(this.w / 2, this.h / 2);
-    const b = this.hitGround(this.w / 2 + dx, this.h / 2 + dy);
-    if (!a || !b) return;
-    this.target.add(a.sub(b));
+    // Высота опорной плоскости = поверхность под центром экрана (плита или
+    // рампа); промах (небо за краем) — уровень пола.
+    const centerHit = this._terrainSlabHit?.() ?? null;
+    let h0 = centerHit ? centerHit.point.y : FLOOR_TOP_M;
+    if (!Number.isFinite(h0)) h0 = FLOOR_TOP_M;
+    const shift = this._panPlaneShift(dx, dy, h0);
+    if (!shift) return; // луч параллелен плоскости (не бывает у iso-камеры)
+    this.target.x += shift[0];
+    this.target.z += shift[1];
     this.clampTarget();
     this.syncCamera();
   }
