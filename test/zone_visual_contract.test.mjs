@@ -57,7 +57,7 @@ console.log('3) hover — непрерывный на полу');
     jumpKeys: ['7,8'],
     climbKeys: [],
   });
-  check('прыжок — центр клетки', jump.hx === 7 && jump.hy === 8);
+  check('прыжок — точка мыши (посадка в точку клика, снап в центр врал бы)', Math.abs(jump.hx - 7.2) < 1e-6 && Math.abs(jump.hy - 8.1) < 1e-6);
 }
 
 console.log('3) подсветка площадок прыжка');

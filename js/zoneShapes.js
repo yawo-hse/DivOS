@@ -75,6 +75,24 @@ export function landingPadsFromJumpCells(cells, getTile) {
   return out;
 }
 
+/** Площадки лазания в зоне хода (паритет C# LandingPads для climb). */
+export function landingPadsFromClimbCells(cells, getTile) {
+  const out = [];
+  for (const c of cells || []) {
+    const tile = getTile(c.x, c.y);
+    if (!tile) continue;
+    out.push({ x: c.x, y: c.y, ...platformSpecForTile(tile) });
+  }
+  return out;
+}
+
+export function landingPadsFromHoleDtos(dtos) {
+  return (dtos || []).map((h) => ({
+    x: h.x, y: h.y, kind: h.kind, r: h.r,
+    halfW: h.halfW, halfH: h.halfH, cornerR: h.cornerR,
+  }));
+}
+
 /** Замкнутая полилиния контура площадки в координатах поля. */
 export function platformLoop(cx, cy, spec, seg = 28) {
   const kind = spec.kind || 'circle';

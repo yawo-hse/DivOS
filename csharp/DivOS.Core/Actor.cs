@@ -111,6 +111,10 @@ public class Actor
     {
         Id = ++_id;
         Name = opts.Name;
+        // Спавн на микро-УЗЛЕ клетки (инвариант микро-графа: knockback/slam
+        // шагают узлами — дробный якорь ломает границы, MicroGridTests).
+        // Свободная посадка — через SetPos/клики; на объектах — GodSpawnEnemy
+        // центрирует (микро-ходьбы по верхам нет).
         _fx = opts.X;
         _fy = opts.Y;
         IsPlayer = opts.IsPlayer;
@@ -236,6 +240,8 @@ public class Actor
 
     void CommitBoard(double nfx, double nfy, World world, List<Point> path)
     {
+        int fromCellX = X;
+        int fromCellY = Y;
         int x = (int)Math.Floor(nfx);
         int y = (int)Math.Floor(nfy);
         // Инвариант ядра (шаг 0 плана docs/nav-refactor-plan.md): актёр не
@@ -274,14 +280,36 @@ public class Actor
         // старт Дейкстры и диски достижимого кольца сместились (шаг 2 плана
         // docs/nav-refactor-plan.md). Покрывает шаг, knockback, слэм-посадку,
         // призыв и телепорты — все они коммитят позицию через MoveToMicro.
-        world?.BumpNavVersion();
+        world?.BumpNavVersionMove(fromCellX, fromCellY, x, y);
     }
 
-    public void PlayMove(List<PointF> path)
+    public void PlayMove(List<PointF> path, int? durationMs = null)
     {
         _movePath = path.Select(p => new PointF(p.X, p.Y, p.Z)).ToList();
         _moveStart = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        _moveMs = Math.Max(Scale.MOVE_MS_PER_CELL, (path.Count - 1) * Scale.MOVE_MS_PER_CELL);
+        _moveMs = durationMs ?? Math.Max(Scale.MOVE_MS_PER_CELL, (path.Count - 1) * Scale.MOVE_MS_PER_CELL);
+    }
+
+    /// <summary>Прыжок: дуга в пути, длительность по горизонту, без пошаговой интерполяции по клеткам.</summary>
+    public void CommitJump(int cellX, int cellY, double landFx, double landFy, double landZ, World world, List<PointF> arc, int durationMs)
+    {
+        int fromCellX = X, fromCellY = Y;
+        if (world != null)
+        {
+            var occ = world.ActorAt(cellX, cellY);
+            if (occ != null && !ReferenceEquals(occ, this)) return;
+        }
+        PlayMove(arc, durationMs);
+        Anim["jump"] = 1;
+        Facing = FacingTo(cellX, cellY);
+        // Посадка в точку (клик, зажатый в клетку) — как шаг на земле; без
+        // точки — центр клетки (см. DoJump), раньше был угол (cellX).
+        _fx = landFx;
+        _fy = landFy;
+        Z = landZ;
+        MoveStamp++;
+        Anim["act"] = 1;
+        world?.BumpNavVersionMove(fromCellX, fromCellY, cellX, cellY);
     }
 
     public PointF RenderPos()

@@ -15,6 +15,8 @@ public class Combat
 {
     public World World; public IUi Ui; public IAudio Audio;
     public int Turn = 0; public string SelectedSpell = null;
+    /// <summary>Режим прыжка: клик по карте — только DoJump (не ходьба).</summary>
+    public bool JumpMode = false;
     public bool Busy = false; public List<LogEntry> Log = new();
     public bool Over = false; public string Outcome = null;
     public bool SuppressTurnEnd = false;
@@ -38,8 +40,10 @@ public class Combat
         ResolveDeaths(null);
     }
 
-    public void SelectSpell(string id) { if (Busy || Over) return; var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer); if (actor == null) return; if (!actor.KnowsSpell(id)) return; var spell = SPELLS[id]; if (actor.Mp < spell.Mp) { Ui?.Toast("Недостаточно маны"); return; } SelectedSpell = id; Ui?.SetTargeting(spell); }
+    public void SelectSpell(string id) { if (Busy || Over) return; CancelJump(); var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer); if (actor == null) return; if (!actor.KnowsSpell(id)) return; var spell = SPELLS[id]; if (actor.Mp < spell.Mp) { Ui?.Toast("Недостаточно маны"); return; } SelectedSpell = id; Ui?.SetTargeting(spell); }
     public void CancelSpell() { SelectedSpell = null; Ui?.SetTargeting(null); }
+    public void SelectJump() { if (Busy || Over) return; CancelSpell(); JumpMode = true; }
+    public void CancelJump() { JumpMode = false; }
 
     public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
@@ -47,6 +51,7 @@ public class Combat
         var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer);
         if (actor == null) return;
         var tile = World.Get(x, y); if (tile == null) return;
+        if (JumpMode) { ClickJump(actor, x, y, fx, fy); return; }
         if (SelectedSpell == null) { ClickMoveOrAttack(actor, x, y, fx, fy); return; }
         var spell = SPELLS[SelectedSpell];
         if (actor.Mp < spell.Mp) { CancelSpell(); return; }
@@ -69,8 +74,7 @@ public class Combat
         var target = World.ActorAt(x, y);
         if (target != null && !actor.IsFriendlyTo(target) && Dist(actor, target) <= actor.Reach) { DoAttack(actor, target); return; }
         int hop = Dist(actor, x, y);
-        if (hop == 1 && World.CanClimb(x, y) && HasStickyGloves(actor)) { DoClimb(actor, x, y); return; }
-        if (hop >= 1 && hop <= World.JUMP_REACH && World.CanEnter(x, y, "jump")) { DoJump(actor, x, y); return; }
+        if (hop == 1 && World.CanClimb(x, y, HasStickyGloves(actor))) { DoClimb(actor, x, y, fx, fy); return; }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
         // Зона хода (3.0): правило = то, что нарисовано. Единственный валидатор
         // посадки — CanLand (шаг 1 плана nav-refactor-plan.md): поле зоны
@@ -84,6 +88,14 @@ public class Combat
         var zone = World.MoveZoneMicro(sbx, sby, actor.MovePerAp, actor, withLoops: false);
         if (zone.CanLand(pfx, pfy, World, actor)) DoMove(actor, x, y, fx, fy);
         else Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Слишком далеко");
+    }
+
+    public void ClickJump(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
+    {
+        if (actor.Ap <= 0 && actor != PlayerActorOverride) { Ui?.Toast("Нет действий"); return; } // управляемый — песочница
+        if (!JumpReach.SegmentClear(World, actor, x, y)) { Ui?.Toast("На пути препятствие"); return; }
+        if (!World.CanJumpTo(actor, x, y)) { Ui?.Toast("Сюда нельзя прыгнуть"); return; }
+        DoJump(actor, x, y, fx, fy);
     }
 
     public static bool HasStickyGloves(Actor actor) { return actor != null && actor.Items.TryGetValue("stickyGloves", out int n) && n > 0; }
@@ -139,7 +151,7 @@ public class Combat
         if (occ != null && !ReferenceEquals(occ, actor)) { Ui?.Toast("Клетка занята"); return; }
         // Клеточный путь — только маршрут анимации: единственное правило
         // посадки = CanLand в ClickMoveOrAttack (шаг 1 плана).
-        var path = World.FindPath(actor.X, actor.Y, x, y);
+        var path = World.FindPath(actor.X, actor.Y, x, y, actor);
         if (path == null || path.Count < 2) { Ui?.Toast("Нет пути"); return; }
         actor.MoveToMicro(mx, my, World, path);
         SpendAp(actor, 1);
@@ -150,18 +162,41 @@ public class Combat
         AfterAction(actor);
     }
 
-    public void DoJump(Actor actor, int x, int y)
+    public void DoJump(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
-        actor.MoveTo(x, y, World, new List<Point> { new Point(actor.X, actor.Y), new Point(x, y) });
-        SpendAp(actor, 1); AddLog($"{actor.Name} запрыгивает", "move");
+        double fromZ = actor.Z;
+        double landZ = World.FootLift(World.Get(x, y));
+        // Посадка: точка клика, зажатая в клетку (как шаг на земле);
+        // без точки — центр клетки. Стоимость по-прежнему до центра клетки
+        // (контракт зоны прыжка), визуальная дуга заканчивается в точке.
+        double dfx = double.IsNaN(fx) ? x + 0.5 : fx, dfy = double.IsNaN(fy) ? y + 0.5 : fy;
+        var (lmx, lmy) = MicroGrid.ClampMicroInCell(x, y, dfx, dfy);
+        double landFx = MicroGrid.BoardFromMicro(lmx), landFy = MicroGrid.BoardFromMicro(lmy);
+        double horiz = JumpReach.HorizMeters(actor.PosFx, actor.PosFy, x, y);
+        var arc = JumpReach.BuildArcPath(actor.PosFx, actor.PosFy, fromZ, landFx, landFy, landZ);
+        actor.CommitJump(x, y, landFx, landFy, landZ, World, arc, JumpReach.JumpDurationMs(horiz));
+        SpendAp(actor, 1);
+        bool down = landZ < fromZ - 0.05;
+        AddLog(down ? $"{actor.Name} спрыгивает" : $"{actor.Name} запрыгивает", "move");
+        CancelJump();
         _ApplyFieldEffect(actor, World.Get(x, y)); ResolveDeaths(null);
         if (actor.IsDead || Over) return; AfterAction(actor);
     }
 
-    public void DoClimb(Actor actor, int x, int y)
+    public void DoClimb(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
-        actor.MoveTo(x, y, World, new List<Point> { new Point(actor.X, actor.Y), new Point(x, y) });
-        SpendAp(actor, 1); AddLog($"{actor.Name} лезёт по стене", "move"); ResolveDeaths(null);
+        var tile = World.Get(x, y);
+
+        // Лазание: посадка в точку клика (зажатую в клетку), Z — единый
+        // FootLift (визуальная крыша, как у прыжка). Раньше: угол клетки и
+        // Z = TopM + FLOOR (на FLOOR_TOP выше прыжка на тот же объект).
+        double dfx = double.IsNaN(fx) ? x + 0.5 : fx, dfy = double.IsNaN(fy) ? y + 0.5 : fy;
+        var (lmx, lmy) = MicroGrid.ClampMicroInCell(x, y, dfx, dfy);
+        actor.SetPos(MicroGrid.BoardFromMicro(lmx), MicroGrid.BoardFromMicro(lmy), World,
+            new List<Point> { new Point(actor.X, actor.Y), new Point(x, y) });
+
+        SpendAp(actor, 1); AddLog($"{actor.Name} забрался на {tile?.Tile?.Name ?? "объект"}", "move"); 
+        ResolveDeaths(null);
         if (actor.IsDead || Over) return; AfterAction(actor);
     }
 
@@ -204,7 +239,7 @@ public class Combat
             }
             if (spell.Element == "air") { var wind = World.SetWindFromCast(actor.X, actor.Y, tx, ty); AddLog($"Ветер сменился: {wind.Name} {wind.Arrow}", "effect"); }
             var tiles = ShapeTiles(actor, spell, tx, ty, fx, fy);
-            var applied = DeliverSpell(actor, spell, tiles, "player");
+            var applied = DeliverSpell(actor, spell, tiles, "player", tx, ty);
             TryCastEffect(actor, spell, tx, ty, tiles); ResolveDeaths(actor);
             AddLog(spell.Power > 0 ? $"{actor.Name} применяет {spell.Name}{(applied.TotalDmg > 0 ? $" ({applied.TotalDmg})" : "")}" : $"{actor.Name} применяет {spell.Name}", "spell");
             SpendAp(actor, spell.Ap); spent = true;
@@ -215,10 +250,29 @@ public class Combat
 
     void TryCastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles) { try { Ui?.CastEffect(actor, spell, tx, ty, tiles); } catch (Exception e) { Console.Error.WriteLine($"DivOS Combat.CastEffect({spell?.Id}): {e}"); } }
 
-    public CastResult DeliverSpell(Actor actor, Spell spell, List<Cell> tiles, string who) { if (spell.Delivery == "projectile") return DeliverProjectile(actor, spell, tiles, who); return ApplyShape(actor, spell, tiles, who); }
+    public CastResult DeliverSpell(Actor actor, Spell spell, List<Cell> tiles, string who, int tx = -1, int ty = -1) { if (spell.Delivery == "projectile") return DeliverProjectile(actor, spell, tiles, who, tx, ty); return ApplyShape(actor, spell, tiles, who); }
 
-    public CastResult DeliverProjectile(Actor actor, Spell spell, List<Cell> tiles, string who)
+    public CastResult DeliverProjectile(Actor actor, Spell spell, List<Cell> tiles, string who, int tx = -1, int ty = -1)
     {
+        if (tx < 0) { tx = actor.X; ty = actor.Y; }
+        // Зонный снаряд (огненный шар): летит по прямой к точке каста, взрыв —
+        // ПОЛНАЯ форма вокруг точки попадания (препятствие на линии взрывает
+        // раньше). Линейный снаряд (нож): бьёт первую цель на переданных тайлах.
+        if (spell.Shape == "zone")
+        {
+            Cell impact = null;
+            foreach (var t in World.LineTiles(actor.X, actor.Y, tx, ty))
+            {
+                if (t == null || (t.X == actor.X && t.Y == actor.Y)) continue;
+                bool obscured = t.Field?.Obscure == true && !spell.PierceObscure;
+                bool someone = World.ActorsAt(t.X, t.Y).Any(a => a != actor && !a.IsDead);
+                bool blocked = !t.Destroyed && t.Tile?.Solid == true;
+                if (obscured || someone || blocked) { impact = t; break; }
+            }
+            impact ??= World.Get(tx, ty);
+            if (impact == null) return new CastResult { TotalDmg = 0 };
+            return ApplyShape(actor, spell, ShapeTiles(actor, spell, impact.X, impact.Y), who);
+        }
         var path = tiles.Where(t => t != null && (t.X != actor.X || t.Y != actor.Y)).ToList();
         int hitIndex = -1;
         for (int i = 0; i < path.Count; i++)
@@ -250,8 +304,10 @@ public class Combat
         }
     }
 
-    public void SpendAp(Actor actor, int amount) { actor.Ap = Math.Max(0, actor.Ap - amount); actor.LastAction = "action"; }
-    public void AfterAction(Actor actor) { if (SuppressTurnEnd) return; if (Busy) return; if (actor.Ap <= 0 || actor.SkipTurn) { actor.SkipTurn = false; Ui?.EndPlayerTurn(); return; } Ui?.Refresh(); }
+    public void SpendAp(Actor actor, int amount) { if (actor == PlayerActorOverride) { actor.LastAction = "action"; return; } // под управлением игрока действия бесплатны (god-инструмент)
+        actor.Ap = Math.Max(0, actor.Ap - amount); actor.LastAction = "action"; }
+    public void AfterAction(Actor actor) { if (SuppressTurnEnd) return; if (Busy) return; if (actor == PlayerActorOverride) { Ui?.Refresh(); return; } // управляемый не завершает ход — только «Завершить ход» в админке
+        if (actor.Ap <= 0 || actor.SkipTurn) { actor.SkipTurn = false; Ui?.EndPlayerTurn(); return; } Ui?.Refresh(); }
 
     public void ResolveDeaths(Actor killer)
     {
@@ -310,7 +366,7 @@ public class Combat
             var step = StepTowards(actor, target);
             if (step != null)
             {
-                var path = World.FindPath(actor.X, actor.Y, step.X, step.Y);
+                var path = World.FindPath(actor.X, actor.Y, step.X, step.Y, actor);
                 actor.MoveTo(step.X, step.Y, World, path);
                 AddLog($"{actor.Name} движется к врагу", "move");
                 await Wait(Scale.MOVE_MS_PER_CELL); actor.Ap -= 1;
@@ -327,7 +383,7 @@ public class Combat
         var player = World.Actors.Find(a => a.IsPlayer);
         if (player == null || player.IsDead) { Over = true; return Task.CompletedTask; }
         var target = World.NearestActor(actor.X, actor.Y, a => a.Team == "player" && !a.IsDead, 99) ?? player;
-        return AiAct(actor, target).ContinueWith(_ => { actor.Ap = 0; });
+        return AiAct(actor, target).ContinueWith(_ => { actor.Ap = 3; });
     }
 
     public async Task AiAct(Actor actor, Actor target)
@@ -349,7 +405,7 @@ public class Combat
                     actor.Mp -= spell.Mp; actor.Facing = actor.FacingTo(x, y);
                     SuppressTurnEnd = true;
                     var tiles = ShapeTiles(actor, spell, x, y);
-                    DeliverSpell(actor, spell, tiles, "enemy");
+                    DeliverSpell(actor, spell, tiles, "enemy", x, y);
                     Ui?.CastEffect(actor, spell, x, y, tiles);
                     AddLog($"{actor.Name} колдует {spell.Name}", "spell");
                     SuppressTurnEnd = false; actor.Ap -= spell.Ap;
@@ -372,7 +428,7 @@ public class Combat
             var step = StepTowards(actor, target);
             if (step != null)
             {
-                var path = World.FindPath(actor.X, actor.Y, step.X, step.Y);
+                var path = World.FindPath(actor.X, actor.Y, step.X, step.Y, actor);
                 actor.MoveTo(step.X, step.Y, World, path);
                 AddLog($"{actor.Name} приближается", "move");
                 await Wait(Scale.MOVE_MS_PER_CELL); actor.Ap -= 1;
@@ -424,7 +480,7 @@ public class Combat
 
     public Point StepTowards(Actor actor, Actor target)
     {
-        var path = World.FindPath(actor.X, actor.Y, target.X, target.Y);
+        var path = World.FindPath(actor.X, actor.Y, target.X, target.Y, actor);
         if (path != null && path.Count >= 2) { var next = path[1]; if (World.ActorAt(next.X, next.Y) != null) return null; return next; }
         int[][] dirs = { new[] { 0, -1 }, new[] { 1, -1 }, new[] { 1, 0 }, new[] { 1, 1 }, new[] { 0, 1 }, new[] { -1, 1 }, new[] { -1, 0 }, new[] { -1, -1 } };
         Point best = default; bool hasBest = false;

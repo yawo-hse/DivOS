@@ -19,7 +19,7 @@ export class UI {
     this.hover = null; this.targeting = null;
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
-    this.effects = []; this.floats = []; this.comboFlash = [];
+    this.effects = []; this.floats = []; this.comboFlash = []; this.animSpeed = 1;
     this._floatSeq = 0; this.time = 0;
     this.lastMouse = { x: 0, y: 0 };
     this.running = false; this.dragging = false; this.dragMode = null;
@@ -104,6 +104,13 @@ export class UI {
     return ground;
   }
 
+  setJumpMode(on) {
+    this._jumpMode = !!on;
+    this.targeting = null;
+    this.spellTiles = [];
+    this.refresh();
+  }
+
   highlightMove(actor) {
     // Зона приходит из Core (Blazor-мост) — не затирать каждый кадр в refresh().
     if (this._externalZone) return;
@@ -111,19 +118,23 @@ export class UI {
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
     if (!actor || !this.world) return;
     if (this.cb.canMove && !this.cb.canMove(actor)) return;
-    // Зона хода в метрах пути (2.2): Дейкстра от клетки героя; враги/стены
-    // обходятся. Круг (открытая площадка) или контур-лента (препятствия).
-    const sp = actor.standPoint || { x: actor.x, y: actor.y };
-    const zone = this.world.moveZone(actor.x, actor.y, actor.movePerAp, sp.x, sp.y);
-    this.moveZone = zone;
-    const hoverKeys = [];
-    const jumpKeys = [];
-    for (const c of zone.res.cells) {
-      const t = this.world.get(c.x, c.y);
-      if (!t) continue;
-      this.moveTiles.push(t);
-      hoverKeys.push(`${c.x},${c.y}`);
+    const jumpMode = this._jumpMode || this.cb.getJumpMode?.();
+    if (jumpMode) {
+      const jumpKeys = [];
+      const landingPads = [];
+      for (const c of this.world.jumpTargets(actor)) {
+        const t = this.world.get(c.x, c.y);
+        if (t) this.moveTiles.push(t);
+        jumpKeys.push(`${c.x},${c.y}`);
+      }
+      this.moveHoverKeys = jumpKeys;
+      this.moveJumpKeys = jumpKeys;
+      this.moveZone = { type: 'jump', jumpKeys, climbKeys: [], landingPads, ruleCore: true };
+      this.view?._syncMoveHighlight?.(this.moveZone, jumpKeys, jumpKeys, []);
+      return;
     }
+    // Контур ходьбы только из Core (bridge). Локально — прыжковые клетки (тесты UI).
+    const jumpKeys = [];
     for (let y = 0; y < this.world.h; y++) {
       for (let x = 0; x < this.world.w; x++) {
         const d = Math.max(Math.abs(x - actor.x), Math.abs(y - actor.y));
@@ -131,12 +142,13 @@ export class UI {
         if (!this.world.canEnter(x, y, 'jump')) continue;
         const t = this.world.get(x, y);
         if (t) this.moveTiles.push(t);
-        hoverKeys.push(`${x},${y}`);
         jumpKeys.push(`${x},${y}`);
       }
     }
-    this.moveHoverKeys = hoverKeys;
     this.moveJumpKeys = jumpKeys;
+    if (jumpKeys.length) {
+      this.view?._syncMoveHighlight?.(null, [], jumpKeys, []);
+    }
   }
 
   // Якорная клетка актёра (уровень 2): JS-ядро держит x/y — клетки,
@@ -168,7 +180,11 @@ export class UI {
   inLine(a, t, maxLen) { const anc = this.anchorOf(a); const tiles = this.world.lineTiles(anc.x, anc.y, t.x, t.y); return tiles.length <= maxLen + 1 && tiles.some((x) => x.x === t.x && x.y === t.y); }
   angleBetween(a, t) { const anc = this.anchorOf(a); const dx = t.x - anc.x, dy = t.y - anc.y; let deg = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360; if (deg > 180) deg -= 360; return deg; }
 
-  refresh() { const actor = this.cb.getPlayer?.(); if (!this.targeting && actor) this.highlightMove(actor); if (actor) this.renderSpells(actor); }
+  refresh() {
+    const actor = this.cb.getPlayer?.();
+    if (!this.targeting && actor) this.highlightMove(actor);
+    if (actor) this.renderSpells(actor);
+  }
   clearTargeting() { this.targeting = null; this.spellTiles = []; this.refresh(); }
 
   floatDamage(actor, dmg, el) { this.floats.push({ id: ++this._floatSeq, x: actor.x, y: actor.y, rise: 0.15, text: String(dmg), el: el || 'physical', life: 1 }); }
@@ -199,7 +215,11 @@ export class UI {
   }
 
   update(dt) {
-    this._frameDt = dt; this.time += dt;
+    // Скорость анимаций (админка): масштабирует таймеры анимаций и эффектов,
+    // но не облёт камеры и не clock сцены.
+    const as = this.animSpeed || 1;
+    const adt = dt * as;
+    this._frameDt = adt; this.time += dt;
     if (this._keys.size && this.world) {
       let dx = 0, dy = 0;
       const KEY_DIR = { KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
@@ -208,12 +228,12 @@ export class UI {
     }
     for (const a of this.world?.allActors?.() || []) {
       if (!a.anim) continue;
-      if (a.anim.act > 0) a.anim.act = Math.max(0, a.anim.act - dt * 3.5);
-      if (a.anim.hurt > 0) a.anim.hurt = Math.max(0, a.anim.hurt - dt * 4);
-      if (a.anim.slam > 0) a.anim.slam = Math.max(0, a.anim.slam - dt * 2.2);
+      if (a.anim.act > 0) a.anim.act = Math.max(0, a.anim.act - adt * 3.5);
+      if (a.anim.hurt > 0) a.anim.hurt = Math.max(0, a.anim.hurt - adt * 4);
+      if (a.anim.slam > 0) a.anim.slam = Math.max(0, a.anim.slam - adt * 2.2);
     }
-    for (const e of this.effects) if (!e.hold) e.life -= dt * 2.2;
-    for (const f of this.floats) { f.life -= dt * 1.1; f.rise += dt * 0.55; }
+    for (const e of this.effects) if (!e.hold) e.life -= adt * 2.2;
+    for (const f of this.floats) { f.life -= adt * 1.1; f.rise += adt * 0.55; }
     for (const c of this.comboFlash) c.life -= dt * 1.8;
     this.effects = this.effects.filter((e) => e.life > 0);
     this.floats = this.floats.filter((f) => f.life > 0);
@@ -229,7 +249,7 @@ export class UI {
       time: this.time, dt: this._frameDt || 0.016, weather: this.world.weather || 'clear',
       moveTiles: this.moveTiles, spellTiles: this.spellTiles, aoeTiles: this.aoeTiles,
       moveZone: this.moveZone, moveHoverKeys: this.moveHoverKeys, moveJumpKeys: this.moveJumpKeys,
-      moveClimbKeys: this.moveClimbKeys,
+      moveClimbKeys: this.moveClimbKeys, externalZone: !!this._externalZone,
       aimColor: this.targeting ? this.targetingColor() : '#ffffff', hover: this.hover,
       actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
       comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),

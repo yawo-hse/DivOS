@@ -233,6 +233,22 @@
                     </label>
                 </div>
 
+                <div class="ds-set-section" tabindex="-1" @onkeydown="CaptureHotkey" @onkeydown:preventDefault>
+                    <div class="ds-set-title">Горячие клавиши</div>
+                    @foreach (var (act, label) in HotkeyActions)
+                    {
+                        var hkAct = act;
+                        <div class="ds-field hk-row">
+                            <span>@label</span>
+                            <button class="ds-btn hk-key @(_hotkeyCapture == hkAct ? "capturing" : null)"
+                                    @onclick="() => BeginHotkey(hkAct)"
+                                    title="Кликни, затем нажми новую клавишу (Esc — отмена). Escape и цифры 1–9 не переназначаются.">
+                                @(_hotkeyCapture == hkAct ? "Нажми клавишу…" : KeyDisplay(hkAct))
+                            </button>
+                        </div>
+                    }
+                </div>
+
                 <div class="ds-modal-actions">
                     <button class="ds-btn" @onclick="SaveSettings">Сохранить</button>
                 </div>
@@ -460,6 +476,40 @@
         }
     }
 
+    // ---- Настройки: горячие клавиши ----
+    // (act, подпись). Значение — e.code (физическая клавиша, раскладка не важна).
+    static readonly (string Act, string Label)[] HotkeyActions =
+    {
+        ("god", "Бог-режим"), ("admin", "Админка"), ("model", "Модель героя"),
+        ("fullscreen", "Полный экран"), ("jump", "Прыжок"), ("rest", "Отдых"),
+    };
+    // Должно совпадать с HOTKEY_DEFAULTS в bridge.js (не переназначенное действие — дефолт).
+    static readonly Dictionary<string, string> HotkeyDefaults = new()
+    { ["god"] = "KeyG", ["admin"] = "KeyP", ["model"] = "KeyM", ["fullscreen"] = "KeyF", ["jump"] = "KeyJ", ["rest"] = "Space" };
+    string? _hotkeyCapture;
+    void BeginHotkey(string act) { _hotkeyCapture = act; }
+    void CaptureHotkey(KeyboardEventArgs e)
+    {
+        if (_hotkeyCapture == null) return;
+        if (e.Key == "Escape") { _hotkeyCapture = null; return; }
+        _settings.Hotkeys ??= new Dictionary<string, string>();
+        if (!string.IsNullOrEmpty(e.Code)) _settings.Hotkeys[_hotkeyCapture] = e.Code;
+        _hotkeyCapture = null;
+    }
+    string KeyDisplay(string act)
+    {
+        var code = _settings.Hotkeys != null && _settings.Hotkeys.TryGetValue(act, out var c) && !string.IsNullOrEmpty(c)
+            ? c : HotkeyDefaults[act];
+        return code switch
+        {
+            "Space" => "Пробел",
+            "Escape" => "Esc",
+            var k when k.StartsWith("Key") => k[3..],
+            var k when k.StartsWith("Digit") => k[5..],
+            _ => code,
+        };
+    }
+
     // ---- Выбор класса и запуск ----
 
     void ChooseClass(string cls)
@@ -596,6 +646,14 @@
     }
 
     [JSInvokable]
+    public Task ToggleJump()
+    {
+        try { _game?.ToggleJump(); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS ToggleJump: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
     public Task Rest()
     {
         try { _game?.Rest(); }
@@ -701,6 +759,31 @@
     {
         try { _game?.EndControl(); }
         catch (Exception e) { Console.Error.WriteLine($"DivOS EndControl: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    // ---- Константы мира (админка, слайдеры) ----
+    [JSInvokable]
+    public Task TuneJump(double impulseM)
+    {
+        try { _game?.TuneJump(impulseM); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS TuneJump: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task TuneMove(int movePerAp)
+    {
+        try { _game?.TuneMove(movePerAp); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS TuneMove: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task TuneAp(int ap)
+    {
+        try { _game?.TuneAp(ap); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS TuneAp: {e}"); }
         return Task.CompletedTask;
     }
 

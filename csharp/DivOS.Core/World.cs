@@ -22,6 +22,7 @@ public class World
     public string NextWeather = "rain";
     public int NextPropId = 1;
     public List<EnvEvent> LastEnvEvents = new();
+    /// <summary>Устаревший Chebyshev-радиус; для зоны хода — см. JumpReach.SearchRadiusCells.</summary>
     public const int JUMP_REACH = 2;
 
     public World(string[] map)
@@ -61,33 +62,69 @@ public class World
 
     private static int CharTile(char ch)
     {
-        return ch switch { '.' or '0' => 0, '#' or '1' => 1, '~' or '2' => 2, 'o' or '3' => 3, 'c' or '4' => 4, 'b' or '5' => 5, '*' or '6' => 6, 'i' or '7' => 7, '=' or '8' => 8, '^' or '9' => 9, _ => 0 };
+        return ch switch { '.' or '0' => 0, '#' or '1' => 1, '~' or '2' => 2, 'o' or '3' => 3, 'c' or '4' => 4, 'b' or '5' => 5, '*' or '6' => 6, 'i' or '7' => 7, '=' or '8' => 8, '^' or '9' => 9, 'L' or 'l' => 10, 'H' or 'h' => 11, _ => 0 };
     }
 
     public Cell Get(int x, int y) { if (x < 0 || y < 0 || x >= W || y >= H) return null; return Tiles[y][x]; }
     public bool IsSolid(int x, int y) { var t = Get(x, y); if (t == null || t.Destroyed) return true; return t.Tile?.Solid == true; }
     public bool CanWalk(int x, int y) { var t = Get(x, y); if (t == null || t.Destroyed) return false; return t.Tile?.Solid != true; }
 
+  /// <summary>Поверхность для стояния/хода: пол или лазабельный объект (ящик, низкая стена).</summary>
+    public bool CanStand(int x, int y, Actor self = null)
+    {
+        if (CanWalk(x, y)) return true;
+        bool gloves = self != null && self.Items.TryGetValue("stickyGloves", out int n) && n > 0;
+        return CanClimb(x, y, gloves);
+    }
+
     public bool CanEnter(int x, int y, string mode = "walk")
     {
         if (mode == "walk") return CanWalk(x, y);
-        if (mode == "jump") { var t = Get(x, y); if (t == null || t.Destroyed || ActorAt(x, y) != null) return false; if (t.Tile == TILES["STONE"]) return false; return t.Tile?.Jumpable == true; }
-        if (mode == "climb") return CanClimb(x, y);
+        if (mode == "jump") { if (ActorAt(x, y) != null) return false; return IsJumpLandingSurface(x, y); }
+        if (mode == "climb") return CanClimb(x, y, hasStickyGloves: false);
         return false;
     }
 
-    public bool CanClimb(int x, int y)
+    /// <summary>Прыжок: поверхность + враг + бюджет импульса (горизонт и ΔZ).</summary>
+    public bool CanJumpTo(Actor actor, int x, int y) => JumpReach.CanJumpTo(this, actor, x, y);
+
+    /// <summary>Поверхность для подсветки/CanEnter('jump') без контекста актёра (зона хода).</summary>
+    public bool IsJumpLandingSurface(int x, int y)
     {
-        var t = Get(x, y); if (t == null || t.Destroyed) return false; if (ActorAt(x, y) != null) return false;
-        var tile = t.Tile; if (tile == null) return false; if (tile.Solid != true) return false; if (tile.Destructible) return false; return true;
+        var t = Get(x, y);
+        if (t == null || t.Destroyed) return false;
+        if (CanWalk(x, y)) return true;
+        return t.Tile?.Solid == true;
     }
 
-    public List<Point> WalkableNeighbors(int x, int y)
+    public IReadOnlyList<Point> JumpTargets(Actor actor) => JumpReach.Targets(this, actor);
+
+    // Лазание: destructible до ~1.8 м (ящики, низкие стены) — без перчаток; камень (2.8 м) — с перчатками.
+    public const double CLIMB_MIN_TOP_M = 0.7;
+    /// <summary>Выше — для неразрушаемых тайлов нужны липкие перчатки.</summary>
+    public const double CLIMB_GLOVES_REQUIRED_TOP_M = 1.5;
+    /// <summary>Destructible выше — без перчаток не лазаем (зарезерв под очень высокие объекты).</summary>
+    public const double CLIMB_NO_GLOVES_MAX_TOP_M = 1.85;
+
+    public bool CanClimb(int x, int y, bool hasStickyGloves = false)
+    {
+        var t = Get(x, y); if (t == null || t.Destroyed) return false; if (ActorAt(x, y) != null) return false;
+        var tile = t.Tile; if (tile == null) return false; if (tile.Solid != true) return false;
+        
+        double topM = tile.TopM != 0 ? tile.TopM : (tile.StandM ?? 0);
+        if (tile.Destructible)
+            return topM >= CLIMB_MIN_TOP_M && topM <= CLIMB_NO_GLOVES_MAX_TOP_M;
+        if (topM > CLIMB_GLOVES_REQUIRED_TOP_M)
+            return hasStickyGloves;
+        return true;
+    }
+
+    public List<Point> WalkableNeighbors(int x, int y, Actor self = null)
     {
         var result = new List<Point>();
         int[][] ortho = { new[] { 1, 0 }, new[] { -1, 0 }, new[] { 0, 1 }, new[] { 0, -1 } };
         int[][] diag = { new[] { 1, 1 }, new[] { 1, -1 }, new[] { -1, 1 }, new[] { -1, -1 } };
-        bool open(int nx, int ny) => CanEnter(nx, ny, "walk") && ActorAt(nx, ny) == null;
+        bool open(int nx, int ny) => CanStand(nx, ny, self) && ActorAt(nx, ny) == null;
         foreach (var d in ortho) { int nx = x + d[0], ny = y + d[1]; if (!open(nx, ny)) continue; result.Add(new Point(nx, ny)); }
         foreach (var d in diag) { int nx = x + d[0], ny = y + d[1]; if (!open(nx, ny)) continue; if (!open(x + d[0], y) || !open(x, y + d[1])) continue; result.Add(new Point(nx, ny)); }
         return result;
@@ -130,7 +167,7 @@ public class World
     {
         var t = Get(x, y); if (t == null || t.Tile?.Destructible != true || t.Hp <= 0) return false;
         t.Hp -= amount;
-        if (t.Hp <= 0) { if (t.Tile?.Explodes == true) _Explode(x, y); t.Id = 0; t.Tile = TILES["FLOOR"]; t.Hp = 0; t.Field = null; BumpNavVersion(); return true; }
+        if (t.Hp <= 0) { if (t.Tile?.Explodes == true) _Explode(x, y); t.Id = 0; t.Tile = TILES["FLOOR"]; t.Hp = 0; t.Field = null; BumpNavVersion(x, y); return true; }
         return true;
     }
 
@@ -189,7 +226,7 @@ public class World
 
     // Зона хода в метрах пути (2.2): Дейкстра, вес ребра = евклид между
     // центрами клеток; враги/стены обходятся (WalkableNeighbors не пускает).
-    public Dictionary<(int X, int Y), double> ReachableMeters(int sx, int sy, double maxMeters)
+    public Dictionary<(int X, int Y), double> ReachableMeters(int sx, int sy, double maxMeters, Actor self = null)
     {
         var dist = new Dictionary<(int X, int Y), double>();
         if (Get(sx, sy) == null || maxMeters <= 0) return dist;
@@ -201,7 +238,7 @@ public class World
             for (int i = 1; i < pq.Count; i++) if (pq[i].D < pq[bi].D) bi = i;
             var cur = pq[bi]; pq.RemoveAt(bi);
             if (cur.D > dist[(cur.X, cur.Y)] + 1e-9) continue;
-            foreach (var n in WalkableNeighbors(cur.X, cur.Y))
+            foreach (var n in WalkableNeighbors(cur.X, cur.Y, self))
             {
                 double nd = cur.D + Math.Sqrt(Math.Pow(n.X - cur.X, 2) + Math.Pow(n.Y - cur.Y, 2));
                 if (nd > maxMeters + 1e-9) continue;
@@ -229,7 +266,24 @@ public class World
     /// позиций/состава актёров и проходимости тайлов.</summary>
     public int NavVersion { get; private set; } = 1;
 
-    public void BumpNavVersion() { NavVersion++; _zoneCache.Clear(); }
+    public void BumpNavVersion() { NavVersion++; _zoneCache.Clear(); JumpReach.Clear(this); }
+
+    /// <summary>Мутация навигации у клетки: зона + локальный сброс кеша прыжков.</summary>
+    public void BumpNavVersion(int nearCellX, int nearCellY)
+    {
+        NavVersion++;
+        _zoneCache.Clear();
+        JumpReach.InvalidateNear(this, nearCellX, nearCellY);
+    }
+
+    public void BumpNavVersionMove(int fromCellX, int fromCellY, int toCellX, int toCellY)
+    {
+        NavVersion++;
+        _zoneCache.Clear();
+        JumpReach.InvalidateNear(this, fromCellX, fromCellY);
+        if (fromCellX != toCellX || fromCellY != toCellY)
+            JumpReach.InvalidateNear(this, toCellX, toCellY);
+    }
 
     /// <summary>Дискретизация навигации (шаг 3, уровень 2 ТЗ
     /// docs/task-meters-primary.md): решётка узлов зоны/пути. По умолчанию
@@ -245,12 +299,13 @@ public class World
         BumpNavVersion();
     }
 
-    readonly Dictionary<(int actorId, double sfx, double sfy, double budget, string discId), Navigation.MicroZone> _zoneCache
-        = new Dictionary<(int, double, double, double, string), Navigation.MicroZone>();
+    readonly Dictionary<(int actorId, double sfx, double sfy, double budget, string discId, int stand, int zCm), Navigation.MicroZone> _zoneCache
+        = new Dictionary<(int, double, double, double, string, int, int), Navigation.MicroZone>();
 
     public Navigation.MicroZone MoveZoneMicro(double sfx, double sfy, double budget, Actor self, bool withLoops = true)
     {
-        var key = (self?.Id ?? 0, sfx, sfy, budget, NavDisc.Id);
+        int stand = (self != null && CanWalk(self.X, self.Y)) ? 0 : 1;
+        var key = (self?.Id ?? 0, sfx, sfy, budget, NavDisc.Id, stand, (int)Math.Round(self?.Z * 100 ?? 0));
         if (_zoneCache.TryGetValue(key, out var cached))
         {
             if (withLoops && !cached.LoopsBuilt && cached.Type == "poly")
@@ -285,7 +340,7 @@ public class World
                 if (dx == 0 && dy == 0) continue;
                 int x = sx + dx, y = sy + dy;
                 var t = Get(x, y);
-                if (t == null || !CanEnter(x, y, "walk") || ActorsAt(x, y).Count > 0 || !dist.ContainsKey((x, y))) { circle = false; break; }
+                if (t == null || !CanStand(x, y) || ActorsAt(x, y).Count > 0 || !dist.ContainsKey((x, y))) { circle = false; break; }
             }
         const double PAD = 0.85;
         var disks = new List<(double X, double Y, double R)>();
@@ -310,9 +365,9 @@ public class World
         return result;
     }
 
-    public List<Point> FindPath(int sx, int sy, int tx, int ty)
+    public List<Point> FindPath(int sx, int sy, int tx, int ty, Actor mover = null)
     {
-        if (IsSolid(tx, ty)) return null;
+        if (!CanStand(tx, ty, mover)) return null;
         int key(int x, int y) => x * 100 + y;
         var open = new Dictionary<int, (int x, int y)>(); var came = new Dictionary<int, (int x, int y)>(); var g = new Dictionary<int, int>();
         open[key(sx, sy)] = (sx, sy); g[key(sx, sy)] = 0; var heap = new List<(int x, int y, int f)> { (sx, sy, 0) };
@@ -320,9 +375,9 @@ public class World
         {
             heap.Sort((a, b) => a.f.CompareTo(b.f)); var cur = heap[0]; heap.RemoveAt(0);
             if (cur.x == tx && cur.y == ty) { var path = new List<Point> { new Point(tx, ty) }; int k = key(cur.x, cur.y); while (came.ContainsKey(k)) { var prev = came[k]; path.Insert(0, new Point(prev.x, prev.y)); k = key(prev.x, prev.y); } return path; }
-            var neighbors = WalkableNeighbors(cur.x, cur.y); int adx = Math.Abs(cur.x - tx); int ady = Math.Abs(cur.y - ty); bool beside = Math.Max(adx, ady) == 1;
-            bool cornerOpen = adx != 1 || ady != 1 || (CanEnter(cur.x + (tx - cur.x), cur.y, "walk") && ActorAt(cur.x + (tx - cur.x), cur.y) == null && CanEnter(cur.x, cur.y + (ty - cur.y), "walk") && ActorAt(cur.x, cur.y + (ty - cur.y)) == null);
-            if (!IsSolid(tx, ty) && beside && cornerOpen) neighbors.Add(new Point(tx, ty));
+            var neighbors = WalkableNeighbors(cur.x, cur.y, mover); int adx = Math.Abs(cur.x - tx); int ady = Math.Abs(cur.y - ty); bool beside = Math.Max(adx, ady) == 1;
+            bool cornerOpen = adx != 1 || ady != 1 || (CanStand(cur.x + (tx - cur.x), cur.y, mover) && ActorAt(cur.x + (tx - cur.x), cur.y) == null && CanStand(cur.x, cur.y + (ty - cur.y), mover) && ActorAt(cur.x, cur.y + (ty - cur.y)) == null);
+            if (CanStand(tx, ty, mover) && beside && cornerOpen) neighbors.Add(new Point(tx, ty));
             foreach (var n in neighbors) { int nk = key(n.X, n.Y); int tent = (g.GetValueOrDefault(key(cur.x, cur.y), 999)) + 1; if (tent < g.GetValueOrDefault(nk, 99999)) { g[nk] = tent; came[nk] = (cur.x, cur.y); int h = Math.Max(Math.Abs(n.X - tx), Math.Abs(n.Y - ty)); heap.Add((n.X, n.Y, tent + h)); } }
             if (heap.Count > 4000) break;
         }
@@ -339,7 +394,7 @@ public class World
     }
 
     public WindDir SetWindFromCast(int ax, int ay, int tx, int ty) { int dx = tx - ax, dy = ty - ay; if (dx == 0 && dy == 0) return Wind; if (Math.Abs(dx) >= Math.Abs(dy)) return SetWind(dx > 0 ? 1 : -1, 0); return SetWind(0, dy > 0 ? 1 : -1); }
-    public void SetTileType(Cell t, TileDef tileDef) { if (t == null || tileDef == null) return; t.Id = tileDef.Id; t.Tile = tileDef; t.Hp = tileDef.Hp; BumpNavVersion(); }
+    public void SetTileType(Cell t, TileDef tileDef) { if (t == null || tileDef == null) return; t.Id = tileDef.Id; t.Tile = tileDef; t.Hp = tileDef.Hp; BumpNavVersion(t.X, t.Y); }
 
     public List<Cell> OrthogonalNeighbors(int x, int y)
     {
@@ -421,7 +476,11 @@ public class World
     }
 
     public static double MeshTop(Cell t) { if (t == null || t.Destroyed) return Scale.FLOOR_TOP_M; var tile = t.Tile; if (tile == null) return Scale.FLOOR_TOP_M; if (tile.TopM != 0) return tile.TopM; if (tile.Solid) return Scale.STONE_TOP_M; return Scale.FLOOR_TOP_M; }
-    public static double FootLift(Cell t) { if (t == null || t.Destroyed) return 0; var tile = t.Tile; if (tile?.Solid != true) return 0; if (tile.StandM != null) return tile.StandM.Value; return MeshTop(t); }
+    /// <summary>Z ног на поверхности клетки. ЕДИНСТВЕННАЯ правда о высоте:
+    /// совпадает с визуальной крышей объекта (PlatformSurface.SurfaceM, зеркало
+    /// js platformSurfaceM) — прыжок, лазание и подсветка считают один Z,
+    /// актёр не тонет и не висит над нарисованной поверхностью.</summary>
+    public static double FootLift(Cell t) { if (t == null || t.Destroyed) return 0; var tile = t.Tile; if (tile?.Solid != true) return 0; return PlatformSurface.SurfaceM(tile); }
     public const double STONE_TOP = Scale.STONE_TOP_M;
 }
 

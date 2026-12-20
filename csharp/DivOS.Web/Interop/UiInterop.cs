@@ -32,7 +32,7 @@ public sealed class UiInterop : IUi
     {
         if (actor == null || spell == null) return;
         string color = ElementColor(spell.Element);
-        if (spell.Delivery == "projectile") { Fire("shot", new ShotDto { FromX = actor.X, FromY = actor.Y, ToX = tx, ToY = ty, Color = color }); return; }
+        if (spell.Delivery == "projectile") { Fire("shot", new ShotDto { FromX = actor.X, FromY = actor.Y, ToX = tx, ToY = ty, Color = color, El = spell.Element, Radius = spell.Shape == "zone" ? Math.Max(1, spell.Radius) : 0 }); return; }
         var fx = new FxDto { Kind = spell.Shape == "line" ? "beam" : "burst", X = actor.X, Y = actor.Y, Tx = tx, Ty = ty, Color = color, Radius = spell.Shape == "zone" ? Math.Max(1, spell.Radius) : 1, El = spell.Element };
         Fire("fx", fx);
     }
@@ -68,7 +68,8 @@ public sealed class UiInterop : IUi
             Weather = world.Weather, NextWeather = world.NextWeather,
             Wind = world.Wind != null ? new[] { world.Wind.Dx, world.Wind.Dy } : new[] { 1, 0 },
             HeroClass = game.HeroClass, HeroId = game.Hero?.Id ?? 0,
-            SelectedSpell = game.Combat.SelectedSpell, DmStatus = game.Dm?.Status ?? "scripted",
+            ControlledId = game.ControlledActor?.Id ?? 0,
+            SelectedSpell = game.Combat.SelectedSpell, JumpMode = game.Combat.JumpMode, DmStatus = game.Dm?.Status ?? "scripted",
         };
 
         for (int y = 0; y < world.H; y++) for (int x = 0; x < world.W; x++)
@@ -86,60 +87,111 @@ public sealed class UiInterop : IUi
         // клетки узлов зоны (совместимость) + прыжковые клетки.
         if (game.CanPlayerAct && game.Hero != null)
         {
-            game.Hero.EnsureMicroAnchor();
+            // Под управлением врага (GodControlEnemy) зона хода строится для
+            // него — весь UI (зона, панель, заклинания) следует override'у.
+            var pactor = game.ControlledActor ?? game.Hero;
+            pactor.EnsureMicroAnchor();
+            // Origin зоны: актёр на объекте (Z над полом) → зона от ПОВЕРХНОСТИ:
+            // земляные диски подавлены, ходьба по верхам + спрыгивание/лазание
+            // считаются от его Z (PlatformZone). На полу — как раньше.
+            var originCell = world.Get(pactor.X, pactor.Y);
+            bool onObject = pactor.Z > World.FootLift(originCell) + 0.05;
+            state.ZoneOnObject = onObject;
+            foreach (var pc in PlatformZone.Costs(world, pactor, Math.Max(1, GameLoop.PlayerAp)))
+                state.PlatformCells.Add(new PlatformCellDto { X = pc.X, Y = pc.Y, Ap = pc.Ap, Mode = pc.Mode });
             // withLoops: false — растр контура в Core больше не считается:
             // клиент строит контур из тех же дисков+дырок (js/zoneOutline.js).
-            var (hbx, hby) = game.Hero.StandingBoard();
-            var zone = world.MoveZoneMicro(hbx, hby, game.Hero.MovePerAp, game.Hero, withLoops: false);
-            state.MoveZoneType = zone.Type;
-            state.MoveZoneCx = zone.Cx;
-            state.MoveZoneCy = zone.Cy;
-            state.MoveZoneR = zone.R;
-            state.MoveZoneBudget = zone.Budget;
+            var (hbx, hby) = pactor.StandingBoard();
+            var zone = world.MoveZoneMicro(hbx, hby, pactor.MovePerAp, pactor, withLoops: false);
             state.MoveZoneVersion = world.NavVersion;
             state.MoveZoneHoleR = Navigation.HoleR;
-            foreach (var d in zone.PrunedDisks()) state.MoveZoneDisks.Add(new ZoneDiskDto { X = d.X, Y = d.Y, R = d.R });
-            foreach (var h in zone.Holes)
-            {
-                state.MoveZoneHoles.Add(new ZoneHoleDto
-                {
-                    X = h.X, Y = h.Y, Kind = h.Kind, R = h.R,
-                    HalfW = h.HalfW, HalfH = h.HalfH, CornerR = h.CornerR,
-                });
-            }
             var seen = new HashSet<Point>();
-            foreach (var kv in zone.Cost)
+            if (game.Combat.JumpMode)
             {
-                int cx = zone.Disc.CellOf(kv.Key.Kx), cy = zone.Disc.CellOf(kv.Key.Ky);
-                if (seen.Add(new Point(cx, cy))) state.MoveTiles.Add(new TileRefDto { X = cx, Y = cy });
-            }
-            foreach (var j in zone.JumpCells)
-            {
-                state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
-                if (seen.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
-            }
-            if (Combat.HasStickyGloves(game.Hero))
-            {
-                int[][] ortho = { new[] { 1, 0 }, new[] { -1, 0 }, new[] { 0, 1 }, new[] { 0, -1 } };
-                foreach (var d in ortho)
+                foreach (var j in world.JumpTargets(pactor)) // высотозависимы (спрыгивание с верхов включено)
                 {
-                    int nx = game.Hero.X + d[0], ny = game.Hero.Y + d[1];
-                    if (!world.CanClimb(nx, ny)) continue;
-                    state.MoveClimbCells.Add(new TileRefDto { X = nx, Y = ny });
-                    if (seen.Add(new Point(nx, ny))) state.MoveTiles.Add(new TileRefDto { X = nx, Y = ny });
+                    state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
+                    if (seen.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
+                }
+            }
+            if (onObject)
+            {
+                // Актёр стоит НА объекте: origin — поверхность под ногами.
+                // Земляная зона (диски по полу) подавлена — она бы врала, будто
+                // можно шагнуть на пол. Остаются: ходьба по верхам того же
+                // уровня, лазание вверх и прыжки (в т.ч. спрыгивание) — всё
+                // с ценами PlatformCells (вариант A).
+                state.MoveZoneDebug.Add($"origin=object top z={pactor.Z:F2} (floor zone suppressed)");
+                foreach (var pc in state.PlatformCells.Where(p => p.Mode == "climb"))
+                {
+                    state.MoveClimbCells.Add(new TileRefDto { X = pc.X, Y = pc.Y });
+                    if (seen.Add(new Point(pc.X, pc.Y))) state.MoveTiles.Add(new TileRefDto { X = pc.X, Y = pc.Y });
+                }
+            }
+            else
+            {
+                state.MoveZoneType = zone.Type;
+                state.MoveZoneCx = zone.Cx;
+                state.MoveZoneCy = zone.Cy;
+                state.MoveZoneR = zone.R;
+                state.MoveZoneBudget = zone.Budget;
+                foreach (var d in zone.PrunedDisks()) state.MoveZoneDisks.Add(new ZoneDiskDto { X = d.X, Y = d.Y, R = d.R });
+                foreach (var h in zone.Holes)
+                {
+                    state.MoveZoneHoles.Add(new ZoneHoleDto
+                    {
+                        X = h.X, Y = h.Y, Kind = h.Kind, R = h.R,
+                        HalfW = h.HalfW, HalfH = h.HalfH, CornerR = h.CornerR,
+                    });
+                }
+                foreach (var pad in zone.LandingPads)
+                {
+                    state.MoveZoneLandingPads.Add(new ZoneHoleDto
+                    {
+                        X = pad.X, Y = pad.Y, Kind = pad.Kind, R = pad.R,
+                        HalfW = pad.HalfW, HalfH = pad.HalfH, CornerR = pad.CornerR,
+                    });
+                }
+                foreach (var kv in zone.Cost)
+                {
+                    int cx = zone.Disc.CellOf(kv.Key.Kx), cy = zone.Disc.CellOf(kv.Key.Ky);
+                    if (seen.Add(new Point(cx, cy))) state.MoveTiles.Add(new TileRefDto { X = cx, Y = cy });
+                }
+                foreach (var c in zone.ClimbCells)
+                {
+                    state.MoveClimbCells.Add(new TileRefDto { X = c.X, Y = c.Y });
+                    if (seen.Add(new Point(c.X, c.Y))) state.MoveTiles.Add(new TileRefDto { X = c.X, Y = c.Y });
+                }
+
+                var pactorCell = world.Get(pactor.X, pactor.Y);
+                state.MoveZoneDebug.Add($"type={zone.Type} cx={zone.Cx:F2} cy={zone.Cy:F2} r={zone.R:F2} budget={zone.Budget:F2}");
+                state.MoveZoneDebug.Add($"hero cell=({pactor.X},{pactor.Y}) board=({hbx:F2},{hby:F2}) z={pactor.Z:F3}");
+                state.MoveZoneDebug.Add($"canWalk={world.CanWalk(pactor.X, pactor.Y)} canStand={world.CanStand(pactor.X, pactor.Y, pactor)} solid={pactorCell?.Tile?.Solid}");
+                state.MoveZoneDebug.Add($"disks={state.MoveZoneDisks.Count} holes={state.MoveZoneHoles.Count} climb={state.MoveClimbCells.Count} navV={world.NavVersion}");
+                if (state.MoveZoneHoles.Count > 0)
+                {
+                    var h0 = state.MoveZoneHoles[0];
+                    state.MoveZoneDebug.Add($"hole[0]=({h0.X:F2},{h0.Y:F2}) kind={h0.Kind}");
+                }
+                if (state.MoveZoneDisks.Count > 0)
+                {
+                    var d0 = state.MoveZoneDisks[0];
+                    state.MoveZoneDebug.Add($"disk[0]=({d0.X:F2},{d0.Y:F2}) r={d0.R:F2}");
                 }
             }
         }
 
         // Прицеливание: зона дальности + превью формы по каждой клетке
         var spell = game.Combat.SelectedSpell != null && SPELLS.TryGetValue(game.Combat.SelectedSpell, out var s) ? s : null;
-        if (spell != null && game.Hero != null)
+        // Радиус/дальность заклинания центрируются на управляемом (override) или герое.
+        var spactor = game.ControlledActor ?? game.Hero;
+        if (spell != null && spactor != null)
         {
-            var rangeTiles = game.Combat.SpellRangeTiles(game.Hero, spell);
+            var rangeTiles = game.Combat.SpellRangeTiles(spactor, spell);
             foreach (var t in rangeTiles) state.SpellTiles.Add(new TileRefDto { X = t.X, Y = t.Y });
             foreach (var t in rangeTiles)
             {
-                var shape = game.Combat.ShapeTiles(game.Hero, spell, t.X, t.Y).Where(c => c != null).Select(c => new TileRefDto { X = c.X, Y = c.Y }).ToList();
+                var shape = game.Combat.ShapeTiles(spactor, spell, t.X, t.Y).Where(c => c != null).Select(c => new TileRefDto { X = c.X, Y = c.Y }).ToList();
                 state.ShapePreview[$"{t.X},{t.Y}"] = shape;
             }
         }

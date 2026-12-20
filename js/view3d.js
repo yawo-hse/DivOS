@@ -26,12 +26,15 @@ import {
   jumpHoverFromDirectPick, slabPickMeta,
 } from './hoverPick.js?v=dev';
 import {
-  holeField, holeForTile, platformFillContour, platformLoop, platformSpec,
+  holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
 } from './heroModel.js';
+import { pathLooksLikeJump } from './jumpReach.js';
+import { buildZoneOutline } from './zoneOutline.js';
+import { zoneDebugPush, zoneDebugDisplayLines } from './zoneDebug.js';
 
 const TILE = CELL_M;
 
@@ -206,7 +209,7 @@ export class BoardView {
     if (this._debugBadge || typeof document === 'undefined') return;
     const el = document.createElement('div');
     el.id = 'divos-build';
-    el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:40;font:12px/1.35 ui-monospace,monospace;color:#e8f6ff;background:rgba(8,16,28,.88);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre;max-width:42vw';
+    el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:40;font:11px/1.35 ui-monospace,monospace;color:#e8f6ff;background:rgba(8,16,28,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre;max-width:48vw;max-height:42vh;overflow:auto';
     document.body.appendChild(el);
     this._debugBadge = el;
     this._debug = false;
@@ -234,7 +237,8 @@ export class BoardView {
     const lastPose = this.poseLog?.[this.poseLog.length - 1];
     if (lastPose && this._debug) lines.push(lastPose.text);
     if (this._debug) {
-      lines.push('отладка F8: вкл');
+      lines.push('отладка F8: вкл · __divosZoneDebug.downloadJsonl()');
+      for (const zl of zoneDebugDisplayLines(12)) lines.push(zl);
       for (const a of actors || []) {
         if (a.isPlayer) continue;
         const key = a.id != null ? `id:${a.id}` : `p:${a.x},${a.y},${a.name}`;
@@ -1698,6 +1702,7 @@ export class BoardView {
     if (id === TILES.CRATE.id) return this._makeCrate(pos, t);
     if (id === TILES.BARREL.id) return this._makeBarrel(pos, t);
     if (id === TILES.CRYSTAL.id) return this._makeCrystal(pos, t);
+    if (id === TILES.LOW_WALL.id || id === TILES.LOW_WALL_TALL.id) return this._makeLowWall(pos, t);
     return null;
   }
 
@@ -1763,6 +1768,18 @@ export class BoardView {
     );
     band.position.set(0, topM * 0.5, 0);
     mesh.add(band);
+    return mesh;
+  }
+
+  _makeLowWall(pos, t) {
+    const topM = t.tile.topM || TILE_TOPS.LOW_WALL;
+    const geo = new THREE.BoxGeometry(0.92, topM, 0.22);
+    const mat = new THREE.MeshLambertMaterial({ color: 0x8b7355, emissive: 0x2a2218, emissiveIntensity: 0.15 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.position.y = 0.05 + topM / 2;
+    mesh.userData.obj = 'low_wall';
+    mesh.userData.baseY = mesh.position.y;
     return mesh;
   }
 
@@ -2092,18 +2109,38 @@ export class BoardView {
     this._moveJumpHl.clear();
   }
 
-  _syncMoveHighlight(zone, hoverKeys, jumpKeys, climbKeys) {
-    const zonePart = !zone ? '' : (zone.loops && zone.loops.length
-      ? `p:${zone.loops.length}:${zone.loops[0].length}:${(zone.loops[0][0] || []).join(',')}`
+  /** Контур зоны: из снапшота или buildZoneOutline (Core-диски+дырки, без +0.5). */
+  _resolveZoneLoops(zone) {
+    if (!zone) return [];
+    if (zone.loops?.length) return zone.loops;
+    if (zone.ruleCore && zone.disks?.length) {
+      return buildZoneOutline(zone.disks, zone.holes || [], zone.holeR ?? 0.62);
+    }
+    return [];
+  }
+
+  _syncMoveHighlight(zone, hoverKeys, jumpKeys, climbKeys, opts = {}) {
+    if (opts.externalZone && zone && zone.type === 'cells' && !zone.ruleCore) {
+      return;
+    }
+    const loops = this._resolveZoneLoops(zone);
+    const zonePart = !zone ? '' : (loops.length
+      ? `p:${loops.length}:${loops[0].length}:${(loops[0][0] || []).join(',')}`
       : zone.type === 'circle'
         ? `c:${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r.toFixed(3)}`
         : `k:${[...(zone.res?.dist?.keys() || [])].sort().join(';')}`);
     const jumpPart = (jumpKeys || []).slice().sort().join('|');
     const climbPart = (climbKeys || []).slice().sort().join('|');
-    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}`;
+    // Цены поверхностей (вариант A): входят в ключ кеша (слайдер АП меняет градиент).
+    const pc = zone?.platformCosts;
+    const pcPart = pc && pc.size
+      ? [...pc.entries()].map(([k, v]) => `${k}:${v.ap.toFixed(2)}:${v.mode?.[0] || 'w'}`).sort().join(';')
+      : '';
+    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}`;
     this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
     this._moveJumpKeys = jumpKeys || [];
     this._moveClimbKeys = climbKeys || [];
+    this._movePlatformCosts = pc || null;
     if (key === this._moveHlKey) return;
     try {
       this._rebuildMoveHighlight(zone, key, jumpKeys, climbKeys);
@@ -2115,43 +2152,49 @@ export class BoardView {
     }
   }
 
+  // Уровни цены (вариант A): 0 = ≤1 АП (ярко), 1 = ≤2 АП, 2 = дальше — приглушение.
+  _platformTier(ap) { return ap <= 1.01 ? 0 : (ap <= 2.01 ? 1 : 2); }
+  _moveHighlightMaterials(jumpStyle, tier = 0) {
+    const line = jumpStyle ? 0x9aa3ad : 0xffffff;
+    const fill = jumpStyle ? 0x889098 : 0xffffff;
+    const lineOp = jumpStyle ? 0.72 : 0.9;
+    const fillOp = jumpStyle ? 0.11 : 0.17;
+    if (!this._moveHlMats || this._moveHlStyleJump !== jumpStyle) {
+      this._moveHlMats?.forEach((m) => m?.dispose?.());
+      this._moveWalkFillMats?.forEach((m) => m?.dispose?.());
+      this._moveHlMats = [0, 1, 2].map((t) => {
+        const d = [1, 0.55, 0.32][t];
+        return new THREE.MeshBasicMaterial({ color: line, transparent: true, opacity: lineOp * d, depthWrite: false });
+      });
+      this._moveWalkFillMats = [0, 1, 2].map((t) => {
+        const d = [1, 0.55, 0.32][t];
+        return new THREE.MeshBasicMaterial({ color: fill, transparent: true, opacity: fillOp * d, depthWrite: false, depthTest: true, side: THREE.DoubleSide });
+      });
+      this._moveHlMat = this._moveHlMats[0];
+      this._moveWalkFillMat = this._moveWalkFillMats[0];
+      this._moveHlStyleJump = jumpStyle;
+    }
+    return { line: this._moveHlMats[Math.min(2, Math.max(0, tier))], fill: this._moveWalkFillMats[Math.min(2, Math.max(0, tier))] };
+  }
+
   _rebuildMoveHighlight(zone, key, jumpKeys, climbKeys) {
     this._clearMoveHighlight();
     this._moveHlKey = key;
+    this._moveHighlightJump = zone?.type === 'jump';
     if (!zone) {
       this._rebuildPlatformHighlights(jumpKeys, climbKeys);
       return;
     }
-    if (!this._moveHlMat) {
-      this._moveHlMat = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-      });
-    }
-    if (!this._moveWalkFillMat) {
-      this._moveWalkFillMat = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.17,
-        depthWrite: false,
-        depthTest: true,
-        side: THREE.DoubleSide,
-      });
-    }
+    this._moveHighlightMaterials(this._moveHighlightJump);
+    const loops = this._resolveZoneLoops(zone);
     let geo = null;
-    if (zone.loops && zone.loops.length) {
-      // ЗОНА ИЗ CORE (3.0): контур уже посчитан в C# (микро-граф, метры
-      // пути) и пришёл готовыми замкнутыми полилиниями — рендер только
-      // рисует ленту. Правило хода (Combat) и линия построены из одного
-      // набора дисков: правило = визуал по построению.
-      this._moveHlLoops = zone.loops;
-      geo = this._ribbonGeometry(zone.loops);
-      this._rebuildWalkZoneFill(zone.loops);
+    if (loops.length) {
+      this._moveHlLoops = loops;
+      geo = this._ribbonGeometry(loops);
+      this._rebuildWalkZoneFill(loops);
     } else if (zone.type === 'circle') {
-      // Большая белая окружность (открытая площадка): тонкое кольцо 7 см,
-      // радиус = бюджет метров + 0.5 (до внешних граней клеток зоны).
+      // Большая белая окружность (открытая площадка / конверт прыжка):
+      // тонкое кольцо 7 см, радиус = бюджет/импульс + 0.5 (до внешних граней).
       const shape = new THREE.Shape();
       shape.absarc(0, 0, zone.r + 0.035, 0, Math.PI * 2, false);
       const hole = new THREE.Path();
@@ -2159,13 +2202,14 @@ export class BoardView {
       shape.holes.push(hole);
       geo = new THREE.ShapeGeometry(shape, 64);
       geo.rotateX(-Math.PI / 2);
-      const hc = this.world.get(Math.round(zone.cx), Math.round(zone.cy));
-      const p = this.cellPos(zone.cx, zone.cy, walkRibbonHeight(hc) + 0.12);
+      // Прыжок: кольцо на высоте поверхности, с которой прыгаем (с крыши
+      // ящика кольцо не тонет в полу); центр — точная позиция актёра.
+      const lift = zone.jumpRing
+        ? Math.max(walkRibbonHeight(this.world.get(Math.round(zone.cx), Math.round(zone.cy))), zone.originZ || 0) + 0.12
+        : walkRibbonHeight(this.world.get(Math.round(zone.cx), Math.round(zone.cy))) + 0.12;
+      const p = this.cellPos(zone.cx, zone.cy, lift);
       geo.translate(p.x, p.y, p.z);
-      this._rebuildWalkZoneFillDisc(zone.cx, zone.cy, zone.r);
-    } else {
-      geo = this._buildSmoothZoneOutline(zone);
-      if (this._moveHlLoops) this._rebuildWalkZoneFill(this._moveHlLoops);
+      if (!zone.jumpRing) this._rebuildWalkZoneFillDisc(zone.cx, zone.cy, zone.r);
     }
     if (geo) {
       const mesh = new THREE.Mesh(geo, this._moveHlMat);
@@ -2175,6 +2219,27 @@ export class BoardView {
     }
     // Площадки прыжка — всегда (не зависят от успеха ленты ходьбы).
     this._rebuildPlatformHighlights(jumpKeys, climbKeys);
+
+    let renderPath = 'none';
+    let loopsFrom = 'none';
+    if (loops.length) {
+      renderPath = 'loops';
+      loopsFrom = zone.loops?.length ? 'snapshot' : (zone.ruleCore ? 'buildZoneOutline' : 'unknown');
+    } else if (zone.type === 'circle') renderPath = 'circle';
+    else renderPath = 'core-empty-loops';
+
+    zoneDebugPush('zone:render', {
+      renderPath,
+      loopsFrom,
+      loopCount: loops.length,
+      outerVerts: loops[0]?.length ?? 0,
+      zoneType: zone.type,
+      ruleCore: !!zone.ruleCore,
+      circleCenter: zone.type === 'circle' ? `${zone.cx?.toFixed(3)},${zone.cy?.toFixed(3)}` : null,
+      circleR: zone.type === 'circle' ? zone.r : null,
+      syncKey: key?.slice?.(0, 96),
+    });
+    if (this._debug) this._refreshBuildBadge([]);
   }
 
   _clearWalkZoneFill() {
@@ -2238,9 +2303,11 @@ export class BoardView {
   _rebuildWalkZoneFillDisc(cx, cy, r) {
     this._clearWalkZoneFill();
     if (!this._moveWalkFillMat || !Number.isFinite(r) || r <= 0) return;
-    const hc = this.world.get(Math.round(cx), Math.round(cy));
+    const acx = Math.round(cx);
+    const acy = Math.round(cy);
+    const hc = this.world.get(acx, acy);
     const lift = walkRibbonHeight(hc) + 0.11;
-    const center = this.cellPos(cx, cy, lift);
+    const center = this.cellPos(acx, acy, lift);
     const geo = new THREE.CircleGeometry(r, 48);
     geo.rotateX(-Math.PI / 2);
     const mesh = new THREE.Mesh(geo, this._moveWalkFillMat);
@@ -2257,19 +2324,9 @@ export class BoardView {
    * @param {number} liftY — высота в метрах
    * @param {THREE.Group} parent
    */
-  _addBoardZoneHighlight(loop, liftY, parent) {
+  _addBoardZoneHighlight(loop, liftY, parent, tier = 0) {
     if (!loop?.length || loop.length < 3) return;
-    if (!this._moveHlMat) {
-      this._moveHlMat = new THREE.MeshBasicMaterial({
-        color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false,
-      });
-    }
-    if (!this._moveWalkFillMat) {
-      this._moveWalkFillMat = new THREE.MeshBasicMaterial({
-        color: 0xffffff, transparent: true, opacity: 0.17,
-        depthWrite: false, depthTest: true, side: THREE.DoubleSide,
-      });
-    }
+    const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
     const contour = loop.map((p) => new THREE.Vector2(p[0], p[1]));
     let signed = 0;
     for (let i = 0; i < contour.length; i++) {
@@ -2290,7 +2347,7 @@ export class BoardView {
       }
       const fillGeo = new THREE.BufferGeometry();
       fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
-      const fill = new THREE.Mesh(fillGeo, this._moveWalkFillMat);
+      const fill = new THREE.Mesh(fillGeo, tierMats.fill);
       fill.renderOrder = 6;
       fill.raycast = () => {};
       parent.add(fill);
@@ -2298,7 +2355,7 @@ export class BoardView {
     const ribbonLift = liftY + 0.02;
     const ribbonGeo = this._ribbonGeometry([loop], 0.05, ribbonLift);
     if (ribbonGeo) {
-      const ribbon = new THREE.Mesh(ribbonGeo, this._moveHlMat);
+      const ribbon = new THREE.Mesh(ribbonGeo, tierMats.line);
       ribbon.renderOrder = 8;
       ribbon.raycast = () => {};
       parent.add(ribbon);
@@ -2321,248 +2378,19 @@ export class BoardView {
       const tile = this._tileAtCell(x, y);
       if (!tile) continue;
       if (!shouldHighlightPlatform(key, tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
+      // Клетки пола/воды/масла в прыжке не рисуем квадами — их достижимость
+      // показывает окружность-конверт (как зона хода на земле). Квады —
+      // только на крышах объектов (градиент АП).
+      if (platformSurfaceM(tile) <= FLOOR_TOP_M + 0.02) continue;
       const spec = platformSpec(tile);
       const surfaceY = platformSurfaceM(tile);
       const liftY = surfaceY + fillLift;
       const loop = platformLoop(x, y, spec);
-      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl);
+      const cost = this._movePlatformCosts?.get(key); // {ap, mode} | undefined
+      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, cost ? this._platformTier(cost.ap) : 0);
     }
   }
 
-  /**
-   * Гладкая граница области достижимости (зона «cells»).
-   * Поле F(p): внутри клеток зоны — максимум «запаса» дисков
-   * (центр — клетка зоны, радиус = budget − метры + 0.72, чтобы каждая
-   * клетка зоны была ПОЛНОСТЬЮ внутри белой линии, включая углы; диск
-   * вокруг каждой прыжковой клетки — тоже), вне зоны — −1. Контур F=0
-   * снимается marching squares (шаг 0.2), сглаживается Chaikin (×2) и
-   * превращается в ленту ~0.1 м. Препятствия (враги/стены) — «дырки»,
-   * контур сам обтекает их плавно — куча скруглений, никаких прямых
-   * углов, как у hover-курсора.
-   */
-  _buildSmoothZoneOutline(zone) {
-    // Шаг 0.06: поле разрывно на границах клеток (in-set → диски, иначе −1);
-    // на грубой сетке линейная интерполяция «съедает» до 0.15 м внутри клетки
-    // (углы правил-квадратов выпадали). 0.06 даёт ошибку ≤ 0.05 м; пересчёт
-    // только при смене зоны (~30 мс на клик).
-    const STEP = 0.06, HALF_W = 0.05;
-    // ДИСКИ ПРИХОДЯТ ИЗ moveZone. Внешний контур = ЧИСТАЯ огибающая дисков
-    // (гладкая кривая «в N метрах от героя с учётом препятствий»; клип поля
-    // по клеткам прижимал дуги к граням клеток = лестница из метровых
-    // отрезков). Препятствия (стены/враги) — «минус-диски» R=0.62 вокруг
-    // центров: F = min(огибающая, −дырочное поле) — дырки тоже гладкие дуги;
-    // углы ходибельных квадратов у стены (0.715 от центра) не съедаются.
-    const disks = zone.disks || [];
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const d of disks) {
-      if (d.x - d.r - 1 < minX) minX = d.x - d.r - 1; if (d.y - d.r - 1 < minY) minY = d.y - d.r - 1;
-      if (d.x + d.r + 1 > maxX) maxX = d.x + d.r + 1; if (d.y + d.r + 1 > maxY) maxY = d.y + d.r + 1;
-    }
-    const holes = [];
-    for (let by = Math.max(0, Math.floor(minY)); by <= Math.min(this.world.h - 1, Math.ceil(maxY)); by++) {
-      for (let bx = Math.max(0, Math.floor(minX)); bx <= Math.min(this.world.w - 1, Math.ceil(maxX)); bx++) {
-        const t = this.world.get(bx, by);
-        const occ = this.world.actorAt(bx, by);
-        // Герой — НЕ дырка: он ходит внутри своей зоны (иначе его клетка
-        // вырезалась из его же зоны).
-        if (!t || !this.world.canEnter(bx, by, 'walk') || (occ && !occ.isPlayer)) {
-          const base = holeForTile(t?.tile ?? null, bx, by, { enemy: !!(occ && !occ.isPlayer) });
-          // Замороженный JS-путь: диски зоны сдвинуты на +0.5 относительно Core.
-          holes.push({ ...base, x: base.x + 0.5, y: base.y + 0.5 });
-        }
-      }
-    }
-    if (!disks.length) return null;
-    const nx = Math.ceil((maxX - minX) / STEP) + 1;
-    const ny = Math.ceil((maxY - minY) / STEP) + 1;
-    const F = new Float32Array(nx * ny);
-    for (let iy = 0; iy < ny; iy++) {
-      const py = minY + iy * STEP;
-      for (let ix = 0; ix < nx; ix++) {
-        const px = minX + ix * STEP;
-        let m = -Infinity;
-        for (const d of disks) {
-          const dd = d.r - Math.hypot(px - d.x, py - d.y);
-          if (dd > m) m = dd;
-        }
-        let h = -Infinity;
-        for (const b of holes) {
-          const hd = holeField(b, px, py);
-          if (hd > h) h = hd;
-        }
-        // Мягкий минимум (log-sum-exp, κ=0.12): жёсткий min давал РОВНЫЕ
-        // долины между огибающей и полем дырок — изолиния шла вдоль них
-        // прямыми хордами (артефакт «прямых отрезков»). Softmin скругляет
-        // долины; уровень нуля и дырки остаются на месте (|a−b|≫κ → min).
-        const K = 0.12;
-        const ex1 = Math.exp(-m / K), ex2 = Math.exp(h / K); // min(m, −h)
-        // Микро-возмущение ±0.03: ломает ТОЧНУЮ планарность поля (изолиния
-        // местами шла идеально прямой хордой ~0.7 м — артефакт «отрезков»);
-        // 3 см << запаса дисков 0.14, покрытие правил-квадратов не трогает.
-        const wobble = 0.03 * Math.sin(px * 7.31 + 1.7) * Math.sin(py * 6.13 + 0.9);
-        F[iy * nx + ix] = -K * Math.log(ex1 + ex2) + wobble;
-      }
-    }
-    // МОРФОЛОГИЯ (лечит артефакты касаний): изолинии дырок и внешнего
-    // контура местами касаются (седловая неоднозначность marching squares)
-    // → сборка склеивала их в «подковы»-спирали и «гребёнки», обрывки петель
-    // давали мелкие точки. Открытие (эрозия+дилатация, 1 узел) рвёт тонкие
-    // мостики ≤ 2 узлов; box blur 3×3 делает переходы линейными — saddles
-    // устойчивы, все контуры замкнуты.
-    const IN = new Uint8Array(nx * ny);
-    for (let i = 0; i < IN.length; i++) IN[i] = F[i] > 0 ? 1 : 0;
-    // Открытие радиусом 2 (эрозия×2 + дилатация×2): рвёт мосты до 4 узлов
-    // (седловые перемычки давали плоские хорды на контуре).
-    const er = new Uint8Array(nx * ny), tmp = new Uint8Array(nx * ny);
-    er.set(IN);
-    for (let pass = 0; pass < 2; pass++) {
-      for (let iy = 0; iy < ny; iy++) {
-        for (let ix = 0; ix < nx; ix++) {
-          const i = iy * nx + ix;
-          tmp[i] = (er[i]
-            && (ix > 0 ? er[i - 1] : 0) && (ix < nx - 1 ? er[i + 1] : 0)
-            && (iy > 0 ? er[i - nx] : 0) && (iy < ny - 1 ? er[i + nx] : 0)) ? 1 : 0;
-        }
-      }
-      er.set(tmp);
-    }
-    for (let pass = 0; pass < 2; pass++) {
-      for (let iy = 0; iy < ny; iy++) {
-        for (let ix = 0; ix < nx; ix++) {
-          const i = iy * nx + ix;
-          tmp[i] = (er[i]
-            || (ix > 0 && er[i - 1]) || (ix < nx - 1 && er[i + 1])
-            || (iy > 0 && er[i - nx]) || (iy < ny - 1 && er[i + nx])) ? 1 : 0;
-        }
-      }
-      er.set(tmp);
-    }
-    for (let i = 0; i < IN.length; i++) IN[i] = er[i];
-    const F2 = new Float32Array(nx * ny);
-    for (let iy = 0; iy < ny; iy++) {
-      for (let ix = 0; ix < nx; ix++) {
-        let s = 0, n = 0;
-        for (let oy = -1; oy <= 1; oy++) {
-          const yy = iy + oy;
-          if (yy < 0 || yy >= ny) continue;
-          for (let ox = -1; ox <= 1; ox++) {
-            const xx = ix + ox;
-            if (xx < 0 || xx >= nx) continue;
-            s += IN[yy * nx + xx]; n++;
-          }
-        }
-        F2[iy * nx + ix] = s / n;
-      }
-    }
-    // marching squares: сегменты изолинии F2=0.5
-    const segs = [];
-    for (let iy = 0; iy < ny - 1; iy++) {
-      for (let ix = 0; ix < nx - 1; ix++) {
-        const a = F2[iy * nx + ix], b = F2[iy * nx + ix + 1];
-        const c = F2[(iy + 1) * nx + ix + 1], d = F2[(iy + 1) * nx + ix];
-        const idx = (a > 0.5 ? 1 : 0) | (b > 0.5 ? 2 : 0) | (c > 0.5 ? 4 : 0) | (d > 0.5 ? 8 : 0);
-        if (idx === 0 || idx === 15) continue;
-        const x0 = minX + ix * STEP, y0 = minY + iy * STEP;
-        const top = [x0 + STEP * ((a - 0.5) / (a - b)), y0];
-        const right = [x0 + STEP, y0 + STEP * ((b - 0.5) / (b - c))];
-        const bottom = [x0 + STEP * ((d - 0.5) / (d - c)), y0 + STEP];
-        const left = [x0, y0 + STEP * ((a - 0.5) / (a - d))];
-        const add = (p, q) => segs.push([p, q]);
-        // Седла (диагонально противоположные знаки): пары сегментов выбираем
-        // по знаку поля в ЦЕНТРЕ клетки — иначе контур «перескакивает» между
-        // внешней границей и дыркой (дырки терялись).
-        const centerIn = (a + b + c + d) / 4 > 0.5;
-        switch (idx) {
-          case 1: case 14: add(left, top); break;
-          case 2: case 13: add(top, right); break;
-          case 3: case 12: add(left, right); break;
-          case 4: case 11: add(right, bottom); break;
-          case 6: case 9: add(top, bottom); break;
-          case 7: case 8: add(left, bottom); break;
-          case 5: if (centerIn) { add(top, right); add(left, bottom); } else { add(left, top); add(right, bottom); } break;
-          case 10: if (centerIn) { add(left, top); add(right, bottom); } else { add(top, right); add(left, bottom); } break;
-        }
-      }
-    }
-    // сборка сегментов в замкнутые полилинии: сегменты ориентированы
-    // произвольно, поэтому ищем продолжение и по началу, и по концу.
-    const keyOf = (p) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
-    const starts = new Map(), ends = new Map();
-    segs.forEach(([p, q], si) => {
-      const kp = keyOf(p), kq = keyOf(q);
-      let a = starts.get(kp); if (!a) { a = []; starts.set(kp, a); } a.push(si);
-      let b = ends.get(kq); if (!b) { b = []; ends.set(kq, b); } b.push(si);
-    });
-    const pickUnused = (map, k) => {
-      for (const si of map.get(k) || []) if (!used.has(si)) return si;
-      return -1;
-    };
-    const used = new Set();
-    const loops = [];
-    for (let si = 0; si < segs.length; si++) {
-      if (used.has(si)) continue;
-      used.add(si);
-      const startKey = keyOf(segs[si][0]);
-      const poly = [segs[si][0], segs[si][1]];
-      let ok = false;
-      for (let g = 0; g < 30000; g++) {
-        const endKey = keyOf(poly[poly.length - 1]);
-        if (poly.length > 2 && endKey === startKey) { poly.pop(); ok = true; break; }
-        let nsi = pickUnused(starts, endKey);
-        let pt = null;
-        if (nsi >= 0) pt = segs[nsi][1];
-        else { nsi = pickUnused(ends, endKey); if (nsi >= 0) pt = segs[nsi][0]; }
-        if (nsi < 0) break;
-        used.add(nsi);
-        poly.push(pt);
-      }
-      if (ok && poly.length >= 10) {
-        // шумовые точки (обрывки в пару узлов) — не петли
-        let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
-        for (const [px, py] of poly) {
-          if (px < bx0) bx0 = px; if (py < by0) by0 = py;
-          if (px > bx1) bx1 = px; if (py > by1) by1 = py;
-        }
-        if (bx1 - bx0 > 0.25 || by1 - by0 > 0.25) loops.push(poly);
-      }
-    }
-    if (!loops.length) return null;
-    // ФИЛЬТР ВЫБРОСОВ сборки: настоящие точки контура лежат на изолинии
-    // (F2 ≈ 0.5 по построению); точки «спайков» (перемоты сборки через
-    // седловые мосты) сидят глубоко внутри/снаружи поля. Выбрасываем их —
-    // петля замыкается по настоящему контуру, плоские хорды исчезают.
-    const sampleF2 = (px, py) => {
-      const gx = (px - minX) / STEP, gy = (py - minY) / STEP;
-      const ix = Math.max(0, Math.min(nx - 2, Math.floor(gx)));
-      const iy = Math.max(0, Math.min(ny - 2, Math.floor(gy)));
-      const fx = Math.max(0, Math.min(1, gx - ix)), fy = Math.max(0, Math.min(1, gy - iy));
-      const a = F2[iy * nx + ix], b = F2[iy * nx + ix + 1];
-      const c = F2[(iy + 1) * nx + ix + 1], d = F2[(iy + 1) * nx + ix];
-      return a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + d * (1 - fx) * fy + c * fx * fy;
-    };
-    const clean = [];
-    for (const pts of loops) {
-      const kept = pts.filter((p) => { const v = sampleF2(p[0], p[1]); return v > 0.42 && v < 0.58; });
-      clean.push(kept.length >= 10 ? kept : pts);
-    }
-    loops.length = 0;
-    loops.push(...clean);
-    // Chaikin ×2 — скругления всех углов
-    const chaikin = (pts) => {
-      for (let it = 0; it < 2; it++) {
-        const out = [];
-        for (let i = 0; i < pts.length; i++) {
-          const a = pts[i], b = pts[(i + 1) % pts.length];
-          out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
-          out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
-        }
-        pts = out;
-      }
-      return pts;
-    };
-    this._moveHlLoops = loops.map(chaikin);
-    return this._ribbonGeometry(this._moveHlLoops, HALF_W);
-  }
 
   /** Точка внутри замкнутых полилиний (even-odd, координаты поля). */
   _pointInLoops(px, py, loops) {
@@ -2578,9 +2406,7 @@ export class BoardView {
   }
 
   /**
-   * Лента ~0.1 м вдоль замкнутых полилиний (в координатах поля — board).
-   * Используется и для зоны из Core (_rebuildMoveHighlight), и для
-   * локального пайплайна замороженного JS-режима.
+   * Лента ~0.1 м вдоль замкнутых полилиний (координаты поля / board).
    */
   _ribbonGeometry(loops, halfW = 0.05, liftAt = null) {
     const pos = [];
@@ -2683,7 +2509,9 @@ export class BoardView {
       this._skyMat.color.set(tint);
     }
     this._paintInstances(this._moveInst, [], 0.05, '#5dff9a');
-    this._syncMoveHighlight(state.moveZone, state.moveHoverKeys, state.moveJumpKeys, state.moveClimbKeys);
+    this._syncMoveHighlight(state.moveZone, state.moveHoverKeys, state.moveJumpKeys, state.moveClimbKeys, {
+      externalZone: !!state.externalZone,
+    });
     this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aimColor || '#ffb347');
 
@@ -2847,10 +2675,13 @@ export class BoardView {
       if (!group.userData.poseHome) capturePoseHome(group);
       const pos = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
       const phase = a.anim?.bob || 0;
-      const walking = !!(a._movePath && a._movePath.length >= 2);
+      const path = a._movePath;
+      const moving = !!(path && path.length >= 2);
+      const jumping = moving && pathLooksLikeJump(path);
+      const walking = moving && !jumping;
       const act = a.anim?.act || 0;
       const hurtAmt = a.anim?.hurt || 0;
-      const bob = Math.sin(time * (walking ? 6.5 : 2) + phase) * (walking ? 0.04 : 0.012);
+      const bob = Math.sin(time * (walking ? 6.5 : jumping ? 3.2 : 2) + phase) * (walking ? 0.04 : jumping ? 0.008 : 0.012);
       const footY = actorFootY(this.world, a, pos);
       const p = this.cellPos(pos.x, pos.y, footY);
 
@@ -2882,9 +2713,10 @@ export class BoardView {
 
       // Плавный поворот: при ходьбе — по направлению сегмента пути, иначе к facing.
       let targetYaw = Math.PI - this._facingAngle(a.facing ?? 0);
-      const path = a._movePath;
-      if (walking && path?.length >= 2) {
+      let jumpPhase = 0;
+      if (moving && path?.length >= 2) {
         const u = Math.min(1, (Date.now() - (a._moveStart || 0)) / (a._moveMs || MOVE_MS_PER_CELL));
+        jumpPhase = u;
         const n = path.length - 1;
         const t = u * n;
         const i = Math.min(n - 1, Math.floor(t));
@@ -2896,9 +2728,8 @@ export class BoardView {
       }
       if (group.userData.visualYaw == null) group.userData.visualYaw = targetYaw;
       group.userData.visualYaw = this._easeAngle(group.userData.visualYaw, targetYaw, 0.17);
-      // Курс — только yaw. Наклон всей группы вокруг ног (старый слэм до ~81°)
-      // кладёт дикаря и слизня под пол: ступни остаются на оси, тело уходит вниз.
-      group.rotation.set(0, group.userData.visualYaw, 0);
+      const tiltX = jumping ? -0.38 * Math.sin(Math.PI * jumpPhase) : 0;
+      group.rotation.set(tiltX, group.userData.visualYaw, 0);
 
       // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
       const lunge = act * 0.28;
@@ -2927,7 +2758,11 @@ export class BoardView {
       if (group.userData.legs?.length) {
         const [hipL, hipR] = group.userData.legs;
         const [shL, shR] = group.userData.arms;
-        const swing = walking ? Math.sin(time * 7.2 + phase) * 0.48 : Math.sin(time * 1.6 + phase) * 0.08;
+        const swing = walking
+          ? Math.sin(time * 7.2 + phase) * 0.48
+          : jumping
+            ? Math.sin(Math.PI * jumpPhase) * 0.32
+            : Math.sin(time * 1.6 + phase) * 0.08;
         const armAct = act * 1.1;
         hipL.rotation.x = swing;
         hipR.rotation.x = -swing;
@@ -2939,14 +2774,16 @@ export class BoardView {
         group.userData.head.position.y = rest + Math.sin(time * 1.8 + phase) * 0.015;
       }
       if (group.userData.blob) {
-        const squash = 1 + Math.sin(time * 3 + phase) * (walking ? 0.12 : 0.06);
-        group.userData.blob.scale.set(1, squash, 1);
+        const bs = group.userData.blobBaseScale || { x: 1, y: 1, z: 1 };
+        const amp = walking ? 0.1 : 0.045;
+        const squash = 1 + Math.sin(time * 3 + phase) * amp;
+        group.userData.blob.scale.set(bs.x, bs.y * squash, bs.z);
       }
       if (group.userData.core) {
         group.userData.core.rotation.y = time * (group.userData.spin || 1.2);
       }
       if (group.userData.modelKind === 'heroGltf') {
-        this._updateHeroGltfAnim(group, walking, act, dt);
+        this._updateHeroGltfAnim(group, walking && !jumping, act, dt);
       }
 
       group.userData.cell = { x: a.x, y: a.y };
@@ -3410,6 +3247,7 @@ export class BoardView {
     this._attachActorBasics(group, a, blob, null, barY);
     group.userData.blob = blob;
     group.userData.blobRestY = blobRestY;
+    group.userData.blobBaseScale = { x: 1.15, y: 0.75, z: 1.15 };
     group.userData.modelKind = 'slime';
     return group;
   }
@@ -3508,6 +3346,21 @@ export class BoardView {
         mesh.position.copy(a).addScaledVector(dir, 0.5);
         mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
         mesh.userData.disposeGeo = true;
+        this.fx.add(mesh);
+      } else if (e.kind === 'shot' && e.el === 'fire') {
+        // Огненный шар: пульсирующая эмиссивная сфера (взрыв рисует 'burst' по прибытии).
+        const mesh = new THREE.Mesh(
+          this._geos.sphere,
+          new THREE.MeshLambertMaterial({
+            color: hexColor(e.color || '#ff8c3a'),
+            emissive: hexColor(e.color || '#ff8c3a'),
+            emissiveIntensity: 0.6,
+            transparent: true,
+            opacity: 0.92,
+          }),
+        );
+        mesh.position.copy(this.cellPos(e.x, e.y, e.z ?? 0.55));
+        mesh.scale.setScalar(0.2 + Math.sin(time * 18) * 0.025);
         this.fx.add(mesh);
       } else if (e.kind === 'shot') {
         // Нож: тонкий прямоугольный лезвие + рукоять. Лёгкий эмиссив.
