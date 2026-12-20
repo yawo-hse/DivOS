@@ -20,11 +20,21 @@ public class PlatformLandingTests
     }
 
     [Fact]
-    public void Spawn_IsCellCenter_NotCorner()
+    public void Spawn_AnchorsToMicroNode_FreePlaceOnObjects()
     {
+        // Пол: спавн на микро-узле (инвариант knockback/slam).
         var hero = ActorFactory.CreateHero("mage", 5, 2);
-        Assert.Equal(5.5, hero.PosFx);
-        Assert.Equal(2.5, hero.PosFy);
+        Assert.Equal(16.0, hero.Mx, 6);      // узел 3*5+1
+        Assert.Equal(17.0, hero.My, 6);
+        // Объект: бог-спавн ставит в центр верха (не угол).
+        var w = new World(STARTER_MAP);
+        var crate = w.Get(4, 2);
+        Assert.True(crate?.Tile?.Solid == true);
+        var spawned = ActorFactory.CreateCreature("goblin", 4, 2);
+        spawned.World = w; w.AddActor(spawned);
+        spawned.SetPos(4.5, 2.5, w, null);   // как GodSpawnEnemy на объекте
+        Assert.Equal(4.5, spawned.PosFx, 6);
+        Assert.Equal(World.FootLift(crate), spawned.Z, 6);
     }
 
     [Fact]

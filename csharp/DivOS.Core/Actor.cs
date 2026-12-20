@@ -111,10 +111,12 @@ public class Actor
     {
         Id = ++_id;
         Name = opts.Name;
-        // Спавн в ЦЕНТРЕ клетки (не в углу): угловая посадка снапила актёра
-        // к углу до первого шага. SetPos/клики ставят точные координаты.
-        _fx = opts.X + 0.5;
-        _fy = opts.Y + 0.5;
+        // Спавн на микро-УЗЛЕ клетки (инвариант микро-графа: knockback/slam
+        // шагают узлами — дробный якорь ломает границы, MicroGridTests).
+        // Свободная посадка — через SetPos/клики; на объектах — GodSpawnEnemy
+        // центрирует (микро-ходьбы по верхам нет).
+        _fx = opts.X;
+        _fy = opts.Y;
         IsPlayer = opts.IsPlayer;
         Team = opts.Team ?? (IsPlayer ? "player" : "enemy");
         IsAlly = opts.IsAlly || (Team == "player" && !IsPlayer);
