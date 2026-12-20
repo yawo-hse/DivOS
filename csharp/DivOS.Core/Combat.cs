@@ -358,7 +358,7 @@ public class Combat
         var player = World.Actors.Find(a => a.IsPlayer);
         if (player == null || player.IsDead) { Over = true; return Task.CompletedTask; }
         var target = World.NearestActor(actor.X, actor.Y, a => a.Team == "player" && !a.IsDead, 99) ?? player;
-        return AiAct(actor, target).ContinueWith(_ => { actor.Ap = 0; });
+        return AiAct(actor, target).ContinueWith(_ => { actor.Ap = 3; });
     }
 
     public async Task AiAct(Actor actor, Actor target)
