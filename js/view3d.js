@@ -3326,6 +3326,16 @@ export class BoardView {
     if (!tpl) return this._makeHumanoidActor(a); // шаблон ещё не готов — процедурный fallback
     const cfg = tpl.config;
     const model = cloneHeroScene(tpl);
+    if (a.isPlayer) {
+      // Клон делит материалы с шаблоном: вспышка урона героя (emissive) красила
+      // бы и врагов на том же шаблоне (oga-knight = рыцарь + зелёный гоблин).
+      // Клонируем материалы инстанса героя — изоляция эффектов.
+      model.traverse((o) => {
+        if (o.isMesh && o.material) {
+          o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone();
+        }
+      });
+    }
     model.traverse((o) => {
       if (o.isCamera || o.isLight) o.visible = false;
       // Скрыть запечённые ноды из спека (лишние щиты/мечи у врага).
