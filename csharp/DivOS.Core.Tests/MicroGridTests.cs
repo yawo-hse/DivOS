@@ -522,6 +522,8 @@ public class MicroGridTests
         var world2 = new World(open);
         var hero2 = world2.AddActor(ActorFactory.CreateHero("mage", 7, 7));
         hero2.World = world2;
+        // Спавн в центре клетки — пин к углу (7,7) под дистанции этого теста.
+        hero2.SetPos(7, 7, world2, null);
         var combat2 = new Combat(world2, new NoopUi());
         hero2.Ap = 3;
         combat2.ClickMoveOrAttack(hero2, 12, 7, 12, 7); // 5 м > R=4.72

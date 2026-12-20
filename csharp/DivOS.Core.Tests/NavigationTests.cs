@@ -130,6 +130,9 @@ namespace DivOS.Core.Tests
             var world = new World(Open14());
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
             hero.World = world;
+            // Спавн теперь в центре клетки: пин к углу (7,7) — дистанции теста
+            // посчитаны от угла (клик (12,7) = ровно 5 м > R = 4.72).
+            hero.SetPos(7, 7, world, null);
             var combat = new Combat(world, new NoopUi());
             hero.Ap = 3;
             combat.ClickMoveOrAttack(hero, 12, 7, 12.0, 7.0); // 5 м > R = 4.72
