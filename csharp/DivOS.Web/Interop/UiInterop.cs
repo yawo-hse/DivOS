@@ -98,6 +98,7 @@ public sealed class UiInterop : IUi
             // Рельефная карта: всегда платформенная зона (микро-граф плоский, врёт бы).
             bool onObject = pactor.Z > World.FootLift(originCell) + 0.05 || world.HasTerrain;
             state.ZoneOnObject = onObject;
+            state.Terrain = world.HasTerrain;
             foreach (var pc in PlatformZone.Costs(world, pactor, Math.Max(1, GameLoop.PlayerAp)))
                 state.PlatformCells.Add(new PlatformCellDto { X = pc.X, Y = pc.Y, Ap = pc.Ap, Mode = pc.Mode });
             // withLoops: false — растр контура в Core больше не считается:

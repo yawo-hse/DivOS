@@ -28,6 +28,7 @@ const tests = [
   'test/zone_debug.test.mjs',
   'test/nav_blazor_contract.test.mjs',
   'test/zone_shapes.test.mjs',
+  'test/terrain_smooth.test.mjs',
   'test/zone_visual_contract.test.mjs',
   'test/hover_pick.test.mjs',
 ];
