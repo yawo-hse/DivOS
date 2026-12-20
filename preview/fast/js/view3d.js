@@ -15,22 +15,22 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-20';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-20';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-21';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-21';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-20';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-20';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-21';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-21';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-20';
+} from './hoverPick.js?v=dev-fast-21';
 import {
   cellsOutline, holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-20';
+} from './terrainSmooth.js?v=dev-fast-21';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -191,6 +191,9 @@ export class BoardView {
     hoverDisc.raycast = () => {};
     hoverRing.raycast = () => {};
     this._hover.add(hoverDisc, hoverRing);
+    this._hoverFlatParts = [hoverDisc, hoverRing]; // плоский вариант (карты без рельефа)
+    this._hoverTerrain = this._makeTerrainHover(); // вариант, повторяющий сглаженный рельеф
+    this._hover.add(this._hoverTerrain);
     this._hover.renderOrder = 6;
     this._hover.visible = false;
     this.scene.add(this._hover);
@@ -2194,6 +2197,87 @@ export class BoardView {
     return this._tileOf.get(`${x},${y}`) || null;
   }
 
+  /** Кольцо/диск наведения, повторяющие сглаженный рельеф. */
+  _makeTerrainHover() {
+    const group = new THREE.Group();
+    this._hoverTerrainRingMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+    this._hoverTerrainDiscMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
+    this._hoverTerrainRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat);
+    this._hoverTerrainDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainDiscMat);
+    for (const m of [this._hoverTerrainRing, this._hoverTerrainDisc]) {
+      m.renderOrder = 6;
+      m.raycast = () => {};
+    }
+    group.add(this._hoverTerrainRing, this._hoverTerrainDisc);
+    group.visible = false;
+    this._hoverTerrainKey = '';
+    return group;
+  }
+
+  _hoverSurfaceAt(fx, fy) {
+    const sy = smoothSurfaceY(this.world?._smoothGrid, fx, fy);
+    return sy != null ? sy : FLOOR_TOP_M;
+  }
+
+  _setHoverGeometry(mesh, pos, nrm, idx) {
+    mesh.geometry?.dispose?.();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+    mesh.geometry = geo;
+  }
+
+  /**
+   * Кольцо+диск наведения НА сглаженной земле: вершины поднимаются по
+   * smoothSurfaceY (рельеф совпадает с визуальной землёй), нормали по
+   * градиенту поверхности — мягкое затенение на склонах. Плоские карты —
+   * прежний плоский круг (геометрия не перестраивается без рельефа).
+   */
+  _updateTerrainHover(fx, fy, p) {
+    const seg = 40;
+    const rIn = 0.35, rOut = 0.43, discR = 0.4;
+    const ringLift = 0.03, discLift = 0.014;
+    const surf = (x, y) => this._hoverSurfaceAt(x, y);
+    const center = surf(fx, fy);
+    // Группа стоит на высоте поверхности под курсором; локальные Y — относительно неё.
+    this._hover.position.set(p.x, center, p.z);
+    const key = `${fx.toFixed(3)}|${fy.toFixed(3)}`;
+    if (key === this._hoverTerrainKey) return;
+    this._hoverTerrainKey = key;
+    const nAt = (x, y, e = 0.1) => {
+      const v = new THREE.Vector3(surf(x - e, y) - surf(x + e, y), 2 * e, surf(x, y - e) - surf(x, y + e)).normalize();
+      return [v.x, v.y, v.z];
+    };
+    // Лента кольца: 2 вершины на сегмент (внутр/внеш радиусы).
+    const pos = [], nrm = [], idx = [];
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      for (const r of [rIn, rOut]) {
+        const bx = fx + ca * r, by = fy + sa * r;
+        pos.push(ca * r, surf(bx, by) - center + ringLift, sa * r);
+        nrm.push(...nAt(bx, by));
+      }
+    }
+    for (let i = 0; i < seg; i++) {
+      const b = i * 2;
+      idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
+    }
+    this._setHoverGeometry(this._hoverTerrainRing, pos, nrm, idx);
+    // Диск-подложка: веер из центра (высоты те же, чуть ниже кольца).
+    const dpos = [0, discLift, 0], dnrm = [...nAt(fx, fy)], didx = [];
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const bx = fx + Math.cos(a) * discR, by = fy + Math.sin(a) * discR;
+      dpos.push(Math.cos(a) * discR, surf(bx, by) - center + discLift, Math.sin(a) * discR);
+      dnrm.push(...nAt(bx, by));
+    }
+    for (let i = 1; i <= seg; i++) didx.push(0, i, i + 1);
+    this._setHoverGeometry(this._hoverTerrainDisc, dpos, dnrm, didx);
+  }
+
   _clearMoveHighlight() {
     if (!this._moveHl) return;
     for (const mesh of this._moveHl.children) mesh.geometry?.dispose?.();
@@ -2749,6 +2833,12 @@ export class BoardView {
       const p = this.cellPos(hoverPlacement.hx, hoverPlacement.hy, hoverRingY);
       if (hero && hoverPlacement.applyActorOffset) p.add(this._actorVisualOffset(hero));
       this._hover.position.copy(p);
+      // Рельеф: кольцо проецируется на сглаженную землю (не плоское — не
+      // втыкается в склон и не висит); объекты/плоские карты — плоский круг.
+      const useTerrainHover = !!(this.world?._smoothGrid && ht && !ht.destroyed && !(ht.tile?.solid));
+      for (const m of this._hoverFlatParts) m.visible = !useTerrainHover;
+      this._hoverTerrain.visible = useTerrainHover;
+      if (useTerrainHover) this._updateTerrainHover(hoverPlacement.hx, hoverPlacement.hy, p);
     }
 
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
