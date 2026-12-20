@@ -15,22 +15,22 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-24';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-24';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-25';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-25';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-24';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-24';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-25';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-25';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-24';
+} from './hoverPick.js?v=dev-fast-25';
 import {
   cellsOutline, holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-24';
+} from './terrainSmooth.js?v=dev-fast-25';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2602,12 +2602,13 @@ export class BoardView {
       const cost = this._movePlatformCosts?.get(key); // {ap, mode} | undefined
       const tier = cost ? this._platformTier(cost.ap) : 0;
       const cell = this.world.get(x, y);
-      // Рельефный пол: квад ВРОВЕНЬ со сглаженной поверхностью (склоны совпадают
-      // с землёй) — для ЛЮБЫХ целей на рельефном мире (ходьба, лазание, прыжок:
-      // в режиме прыжка зона circle-ветка и _terrainZone не выставлен, но
-      // плоские квад-платформы на склонах «висят в воздухе»). Жидкости —
-      // плоский путь: квад поверх зеркала воды, не под ним.
-      if (cell && !cell.tile?.solid && !liquidKindAt(cell) && this.world._smoothGrid) {
+      // Рельефный пол: квад ВРОВЕНЬ со сглаженной поверхностью (те же углы и та
+      // же диагональ треугольников, что у рендера земли — копланарно) — для
+      // ЛЮБЫХ целей на рельефном мире (ходьба/лазание/прыжок). Жидкости —
+      // без квада: зеркала воды/нефти на своей высоте, квад под ними тонет
+      // (достижимость показывают контур зоны / конверт прыжка).
+      if (cell && liquidKindAt(cell)) continue;
+      if (cell && !cell.tile?.solid && this.world._smoothGrid) {
         const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
         this._addTerrainFlushQuad(x, y, fillLift, tierMats.fill);
         continue;
