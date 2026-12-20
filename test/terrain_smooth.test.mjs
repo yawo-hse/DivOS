@@ -8,6 +8,7 @@ import { hoverRingHeightM, walkRibbonHeight } from '../js/world.js';
 import { TILES } from '../js/config.js';
 import { cellsOutline } from '../js/zoneShapes.js';
 import { renderedSurfaceY } from '../js/terrainSmooth.js';
+import { cellsBoundaryEdges } from '../js/zoneShapes.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -218,6 +219,23 @@ console.log('8) флеш-квад зоны == триангуляции земл�
     if (Math.abs(renderedSurfaceY(grid3, fp.x, fp.y) + 0.012 - cy) > 1e-6) okC = false; // float32
   }
   check('грани квада копланарны треугольникам земли (центроид в плоскости)', okC);
+}
+
+console.log('9) cellsBoundaryEdges: рёбра границы (лента зоны без трассировки)');
+{
+  const count = (cells) => cellsBoundaryEdges(cells).length;
+  check('одна клетка — 4 ребра', count([{ x: 1, y: 1 }]) === 4);
+  check('полоса 1×2 — 6 рёбер', count([{ x: 0, y: 0 }, { x: 1, y: 0 }]) === 6);
+  check('блок 2×2 — 8 рёбер', count([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }]) === 8);
+  check('кольцо 3×3 с дыркой — 16 рёбер (12 внешних + 4 дырки)', count([
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+    { x: 0, y: 1 }, { x: 2, y: 1 },
+    { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 },
+  ]) === 16);
+  // Все рёбра единичной длины и согласованы с контуром cellsOutline.
+  const edges = cellsBoundaryEdges([{ x: 0, y: 0 }, { x: 1, y: 1 }]);
+  check('диагональная пара — 8 единичных рёбер',
+    edges.length === 8 && edges.every(([[ax, ay], [bx, by]]) => Math.abs(bx - ax) + Math.abs(by - ay) === 1));
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
