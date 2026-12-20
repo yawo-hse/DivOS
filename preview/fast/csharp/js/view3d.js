@@ -15,22 +15,23 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-29';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-29';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-30';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-30';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-29';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-29';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-30';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-30';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-29';
+} from './hoverPick.js?v=dev-fast-30';
 import {
-  cellsBoundaryEdges, cellsOutline, holeField, platformFillContour, platformLoop, platformSpec, smoothClosedLoop,
+  cellsBoundaryEdges, cellsOutline, holeField, platformFillContour, platformLoop, platformSpec,
+  resampleClosedLoop, smoothClosedLoop, splineClosedLoop,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-29';
+} from './terrainSmooth.js?v=dev-fast-30';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2709,8 +2710,12 @@ export class BoardView {
     }
   }
 
-  /** Петли границы walk-области, сглаженные до плавной дуги (как кольцо
-   * классической зоны); обрывки диагональных касаний отброшены по площади. */
+  /**
+   * Петли границы walk-области → плавная дуга (как кольцо классической
+   * зоны): лёгкое срезание углов → якоря каждые ~1.1 м по дуге → замкнутый
+   * Catmull-Rom. Ступени клетки (< 1.1 м) в якоря не попадают и исчезают;
+   * крупные заливы/мысы сохраняются. Обрывки касаний отброшены по площади.
+   */
   _terrainWalkLoops(walkKeys) {
     const cells = [];
     for (const key of walkKeys) {
@@ -2720,7 +2725,9 @@ export class BoardView {
     const raw = cellsOutline(cells);
     if (!raw.length) return [];
     return raw
-      .map((l) => smoothClosedLoop(l, 2))
+      .map((l) => smoothClosedLoop(l, 1))
+      .map((l) => resampleClosedLoop(l, 1.1))
+      .map((l) => splineClosedLoop(l, 6))
       .filter((l) => this._ringArea(l) > 0.05);
   }
 
