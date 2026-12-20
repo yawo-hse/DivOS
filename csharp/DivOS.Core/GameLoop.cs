@@ -226,6 +226,9 @@ public class GameLoop
         if (World == null) return false;
         var a = World.Actors.Find(x => x.Id == actorId);
         if (a == null || a.IsPlayer || a.IsDead) { Ui.Toast("Нельзя управлять: не найден, герой или мёртв"); return false; }
+        // Сбросить незавершённые режимы героя (прицеливание заклинания/прыжок),
+        // чтобы клик под управлением не кастил чужое заклинание.
+        Combat.CancelSpell(); Combat.CancelJump();
         ControlledActor = a; Combat.PlayerActorOverride = a; a.Ap = 3;
         Ui.Toast($"Управление: {a.Name}"); SyncUi(); return true;
     }
@@ -270,7 +273,7 @@ public class GameLoop
             {
                 foreach (var e in World.AllActors().ToList())
                 {
-                    if (e.IsPlayer || e.IsAlly || e.IsDead) continue;
+                    if (e.IsPlayer || e.IsAlly || e.IsDead || e == ControlledActor) continue;
                     if (e.DmActed) { e.DmActed = false; e.Ap = 0; continue; }
                     try { await Combat.EnemyTurn(e); }
                     catch (Exception ex) { Console.Error.WriteLine($"DivOS EnemyTurn({e.Name}): {ex}"); Combat.AddLog($"{e.Name} пропускает ход (ошибка ИИ)", "effect"); }
@@ -292,7 +295,7 @@ public class GameLoop
                 catch (Exception e) { Console.Error.WriteLine($"DivOS fields/weather: {e}"); }
             }
 
-            if (!Combat.Over) { try { Combat.StartTurn(Hero); if (!Combat.Over) Hero.Ap = 3; CaptureSnapshot(); } catch (Exception e) { Console.Error.WriteLine($"DivOS StartTurn: {e}"); } }
+            if (!Combat.Over) { try { Combat.StartTurn(Hero); if (!Combat.Over) Hero.Ap = 3; if (ControlledActor != null && !ControlledActor.IsDead) ControlledActor.Ap = 3; CaptureSnapshot(); } catch (Exception e) { Console.Error.WriteLine($"DivOS StartTurn: {e}"); } }
         }
         finally { _roundRunning = false; Combat.Busy = false; if (Combat.Over) Finish(null); SyncUi(); Ui.SetDMStatus(Dm.Status); }
     }

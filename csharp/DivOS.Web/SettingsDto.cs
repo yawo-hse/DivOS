@@ -28,6 +28,12 @@ namespace DivOS.Web
         public int VoiceVolumePct { get; set; } = 90;
         public bool AudioMuted { get; set; } = false;
 
+        /// <summary>
+        /// Горячие клавиши: действие → e.code (Settings UI). Отсутствующее
+        /// действие значит «дефолт моста» (HOTKEY_DEFAULTS в bridge.js).
+        /// </summary>
+        public Dictionary<string, string> Hotkeys { get; set; } = new();
+
         /// <summary>Конвертация в GameOptions ядра.</summary>
         public GameOptions ToOptions() => new()
         {
