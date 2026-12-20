@@ -101,10 +101,12 @@ namespace DivOS.Core
                 int x = node.X, y = node.Y; double z = node.Z; int ap = node.Ap; double used = node.Used;
                 if (ap > maxAp) continue;
 
-                // ---- walk: 8 соседей. ВВЕРХ — только шаг (≤StepMaxM); ВНИЗ —
-                // любой перепад (движок разрешает сходить шагом в пределах
-                // земляной зоны, DoMove→CanLand). Шаг всегда стоит АП:
-                // used==0 — неоплаченный первый шаг, переполнение — новый АП.
+                // ---- walk: 8 соседей. Шаг = |Δz| ≤ StepMaxM (вверх И вниз):
+                // уступ глубже шага — это climb 1 АП (контракт m153: спуск по
+                // уступу не дешевле подъёма), иначе спуск с обрыва делал зону
+                // «всей картой» и контур доступности уходил к стенам.
+                // Шаг всегда стоит АП: used==0 — неоплаченный первый шаг,
+                // переполнение — новый АП.
                 for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
                 {
                     if (dx == 0 && dy == 0) continue;
@@ -112,7 +114,7 @@ namespace DivOS.Core
                     var nzS = SurfaceZ(world, nx, ny, actor);
                     if (nzS == null) continue;
                     double nz = nzS.Value;
-                    if (nz - z > StepMaxM + 1e-6) continue; // вверх больше шага — climb/jump
+                    if (Math.Abs(nz - z) > StepMaxM + 1e-6) continue; // шаг больше перепада — climb/jump
                     if (dx != 0 && dy != 0 && !DiagOk(world, x, y, z, dx, dy, actor)) continue;
                     double m = (dx != 0 && dy != 0) ? Math.Sqrt(2) : 1.0;
                     int nap; double nused;
@@ -133,17 +135,18 @@ namespace DivOS.Core
                         var nzS = SurfaceZ(world, nx, ny, actor);
                         if (nzS == null) continue;
                         double dz = nzS.Value - z;
-                        if (dz <= StepMaxM + 1e-6) continue; // шаг, не лазание
+                        if (Math.Abs(dz) <= StepMaxM + 1e-6) continue; // шаг (walk), не лазание
                         var tgt = world.Get(nx, ny);
-                        if (tgt.Tile != null && tgt.Tile.Solid == true)
+                        if (dz > 0 && tgt.Tile != null && tgt.Tile.Solid == true)
                         {
                             if (!world.CanClimb(nx, ny, gloves)) continue;
                         }
                         else
                         {
-                            // Уступ рельефа (обрыв/крутой холм): до 1.85 м без
-                            // перчаток, до 2.85 — с перчатками (как CanClimb).
-                            if (!(dz <= World.CLIMB_NO_GLOVES_MAX_TOP_M + 1e-6 || (gloves && dz <= 2.85 + 1e-6))) continue;
+                            // Уступ (обрыв/крутой холм) ВВЕРХ или ВНИЗ: до 1.85 м
+                            // без перчаток, до 2.85 — с перчатками (как CanClimb).
+                            double adz = Math.Abs(dz);
+                            if (!(adz <= World.CLIMB_NO_GLOVES_MAX_TOP_M + 1e-6 || (gloves && adz <= 2.85 + 1e-6))) continue;
                         }
                         Relax(best, open, nx, ny, nzS.Value, ap + 1, 0, "climb");
                     }
