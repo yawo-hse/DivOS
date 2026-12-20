@@ -598,6 +598,11 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
   const gClamped = bv._makeGroundSampler(zone, range)(1.0, 0.0); // далёкая низкая рампа? нет — кламп снизу
   check('кламп снизу: далёкая точка ниже зоны → min−0.2',
     Math.abs(gClamped - (range.min - 0.2)) < 1e-9, `g=${gClamped.toFixed(3)} min=${range.min.toFixed(3)}`);
+  // Кламп НЕ действует внутри зоны (заливка драпируется, не «парит» над
+  // дальним склоном — источник «осколков» на скрине m184).
+  const gInClamped = bv._makeGroundSampler(zone, range)(2.5, 2.5);
+  check('кламп внутри зоны не действует: честная рампа',
+    Math.abs(gInClamped - renderedSurfaceY(bv.world._smoothGrid, 2.5, 2.5)) < 1e-9);
   check('кламп сверху: рампа за гребнем выше max → max+0.2 (лента не взбирается)',
     (() => {
       const highElev = (x, y) => (x === 2 && y === 2 ? 3.0 : 0); // обрыв за зоной
@@ -619,11 +624,15 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
   check('лента: depthTest true (не просвечивает сквозь стену/гребень)',
     ribbon.material.depthTest === true && ribbon.material.transparent === true);
   check('лента: материал отдельный (не общий .line сцены)', ribbon.material !== bv._moveHighlightMaterials(false, 0).line);
-  // Заливка с zoneSet+clamp: край у стены — по рампе, зажатой диапазоном зоны.
+  // Заливка: «поверх себя» (запрос юзера) — отдельный материал depthTest:false.
   const added2 = [];
   bv._moveJumpHl = { add: (m) => added2.push(m) };
   bv._addTerrainWalkFill(['2,2'], 0.03);
   check('заливка построена', added2.length === 1);
+  check('заливка: depthTest false (рисуется поверх, видна за гребнем)',
+    added2.every((m) => m.material.depthTest === false && m.material.transparent === true));
+  check('заливка: материал отдельный (не общий .fill сцены)',
+    added2.every((m) => m.material !== bv._moveHighlightMaterials(false, 0).fill));
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
