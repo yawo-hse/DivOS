@@ -127,7 +127,7 @@ public sealed class UiInterop : IUi
             }
             if (game.Combat.JumpMode)
             {
-                foreach (var j in world.JumpTargets(game.Hero))
+                foreach (var j in world.JumpTargets(pactor))
                 {
                     state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
                     if (seen.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
@@ -158,13 +158,15 @@ public sealed class UiInterop : IUi
 
         // Прицеливание: зона дальности + превью формы по каждой клетке
         var spell = game.Combat.SelectedSpell != null && SPELLS.TryGetValue(game.Combat.SelectedSpell, out var s) ? s : null;
-        if (spell != null && game.Hero != null)
+        // Радиус/дальность заклинания центрируются на управляемом (override) или герое.
+        var spactor = game.ControlledActor ?? game.Hero;
+        if (spell != null && spactor != null)
         {
-            var rangeTiles = game.Combat.SpellRangeTiles(game.Hero, spell);
+            var rangeTiles = game.Combat.SpellRangeTiles(spactor, spell);
             foreach (var t in rangeTiles) state.SpellTiles.Add(new TileRefDto { X = t.X, Y = t.Y });
             foreach (var t in rangeTiles)
             {
-                var shape = game.Combat.ShapeTiles(game.Hero, spell, t.X, t.Y).Where(c => c != null).Select(c => new TileRefDto { X = c.X, Y = c.Y }).ToList();
+                var shape = game.Combat.ShapeTiles(spactor, spell, t.X, t.Y).Where(c => c != null).Select(c => new TileRefDto { X = c.X, Y = c.Y }).ToList();
                 state.ShapePreview[$"{t.X},{t.Y}"] = shape;
             }
         }
