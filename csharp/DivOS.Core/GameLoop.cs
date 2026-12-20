@@ -21,6 +21,8 @@ public class GameLoop
     public bool RoundRunning => _roundRunning;
     public bool CanPlayerAct => !_roundRunning && !Combat.Busy && !Combat.Over
         && Hero != null && !Hero.IsDead && Hero.Ap > 0 && Hero.MovePerAp > 0;
+    /// <summary>Действий (АП) за ход у героя/управляемого врага — настройка админки (TuneAp), 1–9.</summary>
+    public static int PlayerAp { get; private set; } = 3;
     readonly Func<int, Task> _delay;
     bool _roundRunning;
     readonly List<GameSnapshot> _snapshots = new();
@@ -48,7 +50,7 @@ public class GameLoop
         Combat.Turn = 0; Combat.Over = false; Combat.Outcome = null; Combat.Log.Clear();
         Finished = false; Outcome = null; _roundRunning = false; Combat.Busy = false;
         Hero = ActorFactory.CreateHero(heroClass, 10, 12);
-        Hero.Ap = 3; Hero.World = World;
+        Hero.Ap = PlayerAp; Hero.World = World;
         if (Options.StickyGloves) Hero.Items["stickyGloves"] = 1;
         World.AddActor(Hero);
         var spawns = new (string Tpl, int X, int Y)[] {
@@ -200,7 +202,7 @@ public class GameLoop
         Combat.Over = false; Combat.Busy = false; Combat.SelectedSpell = null; Combat.CancelJump();
         Finished = false; Outcome = null; _roundRunning = false;
         ControlledActor = null; Combat.PlayerActorOverride = null;
-        if (Hero != null && !Hero.IsDead) Hero.Ap = 3;
+        if (Hero != null && !Hero.IsDead) Hero.Ap = PlayerAp;
         _snapshots.RemoveRange(_snapshots.Count - turns, turns);
         Ui.Toast($"Отмотано на {turns} ход(а/ов)"); SyncUi(); return true;
     }
@@ -229,9 +231,14 @@ public class GameLoop
         // Сбросить незавершённые режимы героя (прицеливание заклинания/прыжок),
         // чтобы клик под управлением не кастил чужое заклинание.
         Combat.CancelSpell(); Combat.CancelJump();
-        ControlledActor = a; Combat.PlayerActorOverride = a; a.Ap = 3;
+        ControlledActor = a; Combat.PlayerActorOverride = a; a.Ap = PlayerAp;
         Ui.Toast($"Управление: {a.Name}"); SyncUi(); return true;
     }
+
+    // ---- Константы мира (админка, сессионные) ----
+    public void TuneJump(double impulseM) { JumpReach.SetMaxImpulse(impulseM); Ui.Toast($"Импульс прыжка: {JumpReach.MaxImpulseM:0.00} м"); SyncUi(); }
+    public void TuneMove(int movePerAp) { if (Hero == null) return; Hero.MovePerAp = Math.Clamp(movePerAp, 1, 12); Ui.Toast($"Скорость героя: {Hero.MovePerAp} кл/АП"); SyncUi(); }
+    public void TuneAp(int ap) { PlayerAp = Math.Clamp(ap, 1, 9); if (Hero != null && !Hero.IsDead && Hero.Ap > PlayerAp) Hero.Ap = PlayerAp; Ui.Toast($"Действий за ход: {PlayerAp}"); SyncUi(); }
 
     public void EndControl()
     {
@@ -295,7 +302,7 @@ public class GameLoop
                 catch (Exception e) { Console.Error.WriteLine($"DivOS fields/weather: {e}"); }
             }
 
-            if (!Combat.Over) { try { Combat.StartTurn(Hero); if (!Combat.Over) Hero.Ap = 3; if (ControlledActor != null && !ControlledActor.IsDead) ControlledActor.Ap = 3; CaptureSnapshot(); } catch (Exception e) { Console.Error.WriteLine($"DivOS StartTurn: {e}"); } }
+            if (!Combat.Over) { try { Combat.StartTurn(Hero); if (!Combat.Over) Hero.Ap = PlayerAp; if (ControlledActor != null && !ControlledActor.IsDead) ControlledActor.Ap = PlayerAp; CaptureSnapshot(); } catch (Exception e) { Console.Error.WriteLine($"DivOS StartTurn: {e}"); } }
         }
         finally { _roundRunning = false; Combat.Busy = false; if (Combat.Over) Finish(null); SyncUi(); Ui.SetDMStatus(Dm.Status); }
     }

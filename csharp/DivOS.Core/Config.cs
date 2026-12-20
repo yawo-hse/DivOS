@@ -189,7 +189,7 @@ public static class Config
     // ---- Заклинания ----
     public static readonly Dictionary<string, Spell> SPELLS = new()
     {
-        ["fireball"] = new() { Id = "fireball", Name = "Огненный шар", Element = "fire", Shape = "zone", Ap = 1, Mp = 8, Range = 6, Radius = 2, Power = 2.2, Desc = "Взрыв пламени на 2 клетки вокруг цели." },
+        ["fireball"] = new() { Id = "fireball", Name = "Огненный шар", Element = "fire", Shape = "zone", Delivery = "projectile", Ap = 1, Mp = 8, Range = 6, Radius = 2, Power = 2.2, Desc = "Летящий шар, взрыв пламени на 2 клетки вокруг цели." },
         ["flameWall"] = new() { Id = "flameWall", Name = "Стена огня", Element = "fire", Shape = "line", Ap = 2, Mp = 14, Range = 5, Length = 4, Power = 1.4, LeavesField = "fire", FieldTurns = 3, Desc = "Строит стену огня на 4 клетки. Горит несколько раундов." },
         ["iceSpear"] = new() { Id = "iceSpear", Name = "Ледяные копья", Element = "ice", Shape = "line", Ap = 1, Mp = 8, Range = 6, Length = 4, Power = 2.0, Desc = "Холодный луч по прямой, замедляет попавших.", Statuses = new() { "slow" } },
         ["frostNova"] = new() { Id = "frostNova", Name = "Морозный шторм", Element = "ice", Shape = "zone", Ap = 2, Mp = 16, Range = 5, Radius = 3, Power = 1.8, Desc = "Вымораживает всех в радиусе 3.", Statuses = new() { "freeze" } },

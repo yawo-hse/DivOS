@@ -10,8 +10,10 @@ namespace DivOS.Core
 
 public static class JumpReach
 {
-    /// <summary>Максимальный «импульс» прыжка (условные метры работы).</summary>
-    public const double MaxImpulseM = 3.05;
+    /// <summary>Максимальный «импульс» прыжка (условные метры работы). Настраивается в админке (TuneJump).</summary>
+    public static double MaxImpulseM { get; private set; } = 3.05;
+    /// <summary>Сменить импульс прыжка (админка); значения вне диапазона 1.5–6 срезаются.</summary>
+    public static void SetMaxImpulse(double impulseM) { MaxImpulseM = Math.Clamp(impulseM, 1.5, 6.0); }
 
     /// <summary>Сколько импульса стоит 1 м по горизонтали.</summary>
     public const double HorizCostPerM = 1.0;
