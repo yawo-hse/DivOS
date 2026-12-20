@@ -20,7 +20,9 @@ public class GameLoop
     public bool Finished; public string Outcome;
     public bool RoundRunning => _roundRunning;
     public bool CanPlayerAct => !_roundRunning && !Combat.Busy && !Combat.Over
-        && Hero != null && !Hero.IsDead && Hero.Ap > 0 && Hero.MovePerAp > 0;
+        && Hero != null && !Hero.IsDead
+        // Под управлением врага действие доступно, пока активен ОН (у героя могло не остаться АП).
+        && (ControlledActor ?? Hero) is { IsDead: false, Ap: > 0, MovePerAp: > 0 };
     /// <summary>Действий (АП) за ход у героя/управляемого врага — настройка админки (TuneAp), 1–9.</summary>
     public static int PlayerAp { get; private set; } = 3;
     readonly Func<int, Task> _delay;
