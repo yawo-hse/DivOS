@@ -12,26 +12,27 @@ import {
   TILE_TOPS,
 } from './scale.js';
 import {
-  collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
+  collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt,
+  splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-38';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-38';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-39';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-39';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-38';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-38';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-39';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-39';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-38';
+} from './hoverPick.js?v=dev-fast-39';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-38';
+} from './terrainSmooth.js?v=dev-fast-39';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1684,102 +1685,113 @@ export class BoardView {
     this._disposeLiquidMeshes();
     const waterTex = this._makeWaterTexture();
     const oilTex = this._makeOilTexture();
-  for (const kind of LIQUID_KINDS) {
+    const grid = this.world._smoothGrid;
+    const groundAt = this._makeGroundSampler();
+    for (const kind of LIQUID_KINDS) {
       const cells = collectLiquidCells(this.world, kind);
       if (!cells.length) continue;
       for (const comp of liquidComponents(cells)) {
-        const centers = comp.map(({ x, y }) => this.cellPos(x, y, 0));
-        const pad = 0.95;
-        let minX = Infinity;
-        let maxX = -Infinity;
-        let minZ = Infinity;
-        let maxZ = -Infinity;
-        for (const c of centers) {
-          minX = Math.min(minX, c.x);
-          maxX = Math.max(maxX, c.x);
-          minZ = Math.min(minZ, c.z);
-          maxZ = Math.max(maxZ, c.z);
-        }
-        minX -= pad;
-        maxX += pad;
-        minZ -= pad;
-        maxZ += pad;
-        const width = Math.max(0.4, maxX - minX);
-        const depth = Math.max(0.4, maxZ - minZ);
-        const step = 0.12;
-        const geo = new THREE.PlaneGeometry(
-          width, depth,
-          Math.max(6, Math.ceil(width / step)),
-          Math.max(6, Math.ceil(depth / step)),
-        );
-        geo.rotateX(-Math.PI / 2);
-        // Жидкость НАЛИВАЕТСЯ по форме рельефа: вершины зеркала поднимаются на
-        // отрисованную поверхность (+лифт) — на плоской карте это прежние 0.08,
-        // в яме/кратере зеркало повторяет чашу и не протыкает склон прямыми
-        // кромками (регрессия «белых перпендикулярных отрезков»).
-        const grid = this.world._smoothGrid;
-        const liquidLift = kind === 'water' ? 0.022 : 0.018;
-        if (grid) {
-          const w2 = this.world.w, h2 = this.world.h;
-          // Плоскость строилась вокруг ОРИГИНА и в grid-ветке НЕ переносилась:
-          // зеркало рисовалось в центре доски, alpha считалась в локальных
-          // координатах против мировых центров клеток (liquidField) → лужа
-          // почти невидима (alpha≈0, alphaTest отбрасывает), осколки там,
-          // где координаты случайно пересеклись. Переносим к компоненту ДО
-          // сэмплов и alpha.
-          geo.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
-          const lp = geo.attributes.position;
-          // Высота = ОТРИСОВАННАЯ поверхность (рампа или плоская плита — тот
-          // же ground-сэмплер, что у заливки зоны): зеркало никогда не тонет
-          // под плитой лужи на холме (нефть «спрятана под кубом»).
-          const groundAt = this._makeGroundSampler();
-          for (let i = 0; i < lp.count; i++) {
-            const fx = lp.getX(i) / CELL_M + (w2 - 1) / 2;
-            const fz = lp.getZ(i) / CELL_M + (h2 - 1) / 2;
-            lp.setY(i, groundAt(fx, fz) + liquidLift);
+        // Кластеры по высоте: соседние жидкие клетки на разных уровнях рельефа
+        // (плита холма vs рампа соседа) в одном зеркале давали вертикальные
+        // «шторы» (скрин m179) — вода не висит на уступе, это разные бассейны.
+        const cellH = comp.map(({ x, y }) => (grid ? groundAt(x, y) : 0));
+        const pools = grid ? splitLiquidClusters(comp, cellH, 0.3) : [comp];
+        for (const pool of pools) {
+          const centers = pool.map(({ x, y }) => this.cellPos(x, y, 0));
+          const pad = 0.95;
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          for (const c of centers) {
+            minX = Math.min(minX, c.x);
+            maxX = Math.max(maxX, c.x);
+            minZ = Math.min(minZ, c.z);
+            maxZ = Math.max(maxZ, c.z);
           }
-          geo.computeVertexNormals();
-        } else {
-          geo.translate((minX + maxX) / 2, kind === 'water' ? 0.08 : 0.072, (minZ + maxZ) / 2);
+          minX -= pad;
+          maxX += pad;
+          minZ -= pad;
+          maxZ += pad;
+          const width = Math.max(0.4, maxX - minX);
+          const depth = Math.max(0.4, maxZ - minZ);
+          const step = 0.12;
+          const geo = new THREE.PlaneGeometry(
+            width, depth,
+            Math.max(6, Math.ceil(width / step)),
+            Math.max(6, Math.ceil(depth / step)),
+          );
+          geo.rotateX(-Math.PI / 2);
+          const liquidLift = kind === 'water' ? 0.022 : 0.018;
+          if (grid) {
+            // Плоскость строилась вокруг ОРИГИНА — переносим к бассейну ДО
+            // сэмплов и alpha (иначе зеркало рисовалось в центре доски).
+            geo.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
+            const lp = geo.attributes.position;
+            const poolH = pool.map(({ x, y }) => groundAt(x, y));
+            const invH = 1 / (2 * 0.8 * 0.8);
+            for (let i = 0; i < lp.count; i++) {
+              const wx = lp.getX(i), wz = lp.getZ(i);
+              let sw = 0, sh = 0, nd = Infinity, nk = 0;
+              for (let k = 0; k < centers.length; k++) {
+                const dx = wx - centers[k].x, dz = wz - centers[k].z;
+                const d2 = dx * dx + dz * dz;
+                const w = Math.exp(-d2 * invH);
+                sw += w; sh += w * poolH[k];
+                if (d2 < nd) { nd = d2; nk = k; }
+              }
+              let y = sw > 1e-9 ? sh / sw : poolH[0];
+              // Внутри своей клетки зеркало не ниже её поверхности — плита
+              // не протыкает утопленное среднее (нефть «под кубом»).
+              const cc = centers[nk];
+              if (Math.abs(wx - cc.x) <= 0.5 && Math.abs(wz - cc.z) <= 0.5) {
+                y = Math.max(y, poolH[nk]);
+              }
+              lp.setY(i, y + liquidLift);
+            }
+            geo.computeVertexNormals();
+          } else {
+            geo.translate((minX + maxX) / 2, kind === 'water' ? 0.08 : 0.072, (minZ + maxZ) / 2);
+          }
+          const pos = geo.attributes.position;
+          const cols = new Float32Array(pos.count * 4);
+          for (let i = 0; i < pos.count; i++) {
+            const a = liquidAlpha(liquidField(pos.getX(i), pos.getZ(i), centers));
+            cols[i * 4] = 1;
+            cols[i * 4 + 1] = 1;
+            cols[i * 4 + 2] = 1;
+            cols[i * 4 + 3] = a;
+          }
+          geo.setAttribute('color', new THREE.BufferAttribute(cols, 4));
+          const mat = kind === 'water'
+            ? new THREE.MeshLambertMaterial({
+              color: 0x8ec8ee,
+              map: waterTex,
+              vertexColors: true,
+              transparent: true,
+              depthWrite: true,
+              alphaTest: 0.4,
+              emissive: 0x184a6a,
+              emissiveIntensity: 0.18,
+            })
+            : new THREE.MeshLambertMaterial({
+              color: 0x2a2a32,
+              map: oilTex || undefined,
+              vertexColors: true,
+              transparent: true,
+              depthWrite: true,
+              alphaTest: 0.4,
+              emissive: 0x0a0a12,
+              emissiveIntensity: 0.2,
+            });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.userData.liquid = kind;
+          mesh.userData.basePos = geo.attributes.position.array.slice(0);
+          mesh.renderOrder = 1;
+          this._liquids.add(mesh);
+          this._liquidMeshes.push(mesh);
+          if (kind === 'water') this._waterMeshes.push(mesh);
         }
-        const pos = geo.attributes.position;
-        const cols = new Float32Array(pos.count * 4);
-        for (let i = 0; i < pos.count; i++) {
-          const a = liquidAlpha(liquidField(pos.getX(i), pos.getZ(i), centers));
-          cols[i * 4] = 1;
-          cols[i * 4 + 1] = 1;
-          cols[i * 4 + 2] = 1;
-          cols[i * 4 + 3] = a;
-        }
-        geo.setAttribute('color', new THREE.BufferAttribute(cols, 4));
-        const mat = kind === 'water'
-          ? new THREE.MeshLambertMaterial({
-            color: 0x8ec8ee,
-            map: waterTex,
-            vertexColors: true,
-            transparent: true,
-            depthWrite: true,
-            alphaTest: 0.4,
-            emissive: 0x184a6a,
-            emissiveIntensity: 0.18,
-          })
-          : new THREE.MeshLambertMaterial({
-            color: 0x2a2a32,
-            map: oilTex || undefined,
-            vertexColors: true,
-            transparent: true,
-            depthWrite: true,
-            alphaTest: 0.4,
-            emissive: 0x0a0a12,
-            emissiveIntensity: 0.2,
-          });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.userData.liquid = kind;
-        mesh.userData.basePos = geo.attributes.position.array.slice(0);
-        mesh.renderOrder = 1;
-        this._liquids.add(mesh);
-        this._liquidMeshes.push(mesh);
-        if (kind === 'water') this._waterMeshes.push(mesh);
       }
     }
   }
