@@ -237,6 +237,13 @@ const WIND_NAMES = { '1,0': 'Восток', '0,1': 'Юг', '-1,0': 'Запад',
 
 function windKey(w) { return `${w[0]},${w[1]}`; }
 
+// Цены поверхностей (вариант A): ключ "x,y" → {ap, mode} для градиента подсветки.
+function platformCostsMap(s) {
+  const m = new Map();
+  for (const c of s.platformCells || []) m.set(`${c.x},${c.y}`, c);
+  return m;
+}
+
 // ---- Инициализация -----------------------------------------
 
 export function init(containerId, dotnetRef) {
@@ -726,11 +733,22 @@ function applyStateInner(s) {
     ui._externalZone = true;
     const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
     const landingPads = landingPadsFromJumpCells(s.moveJumpCells, (x, y) => shadowWorld?.get(x, y)?.tile);
-    ui.moveZone = { type: 'jump', jumpKeys, climbKeys: [], landingPads, ruleCore: true };
+    ui.moveZone = { type: 'jump', jumpKeys, climbKeys: [], landingPads, ruleCore: true, platformCosts: platformCostsMap(s) };
     ui.moveHoverKeys = jumpKeys;
     ui.moveJumpKeys = jumpKeys;
     ui.moveClimbKeys = [];
     ui.view?._syncMoveHighlight?.(ui.moveZone, jumpKeys, jumpKeys, [], { externalZone: true });
+  } else if (s.zoneOnObject && s.canMove && !s.selectedSpell) {
+    // Актёр стоит НА объекте (origin — поверхность под ногами, земляная зона
+    // подавлена в ядре): зона = верхние поверхности + лазание + спрыгивание.
+    ui._externalZone = true;
+    const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
+    const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
+    ui.moveZone = { type: 'platform', platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
+    ui.moveHoverKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
+    ui.moveJumpKeys = jumpKeys;
+    ui.moveClimbKeys = climbKeys;
+    ui.view?._syncMoveHighlight?.(ui.moveZone, ui.moveHoverKeys, jumpKeys, climbKeys, { externalZone: true });
   } else if (s.moveZoneType && !s.selectedSpell && !s.jumpMode) {
     ui._externalZone = true;
     const jumpKeys = [];
@@ -750,7 +768,7 @@ function applyStateInner(s) {
       && !(s.moveZoneHoles || []).length;
     if (useCircleZone) {
       const circle = { type: 'circle', cx: s.moveZoneCx, cy: s.moveZoneCy, r: s.moveZoneR, budget: s.moveZoneBudget,
-        loops: [], jumpKeys, climbKeys, landingPads, ruleCore: true };
+        loops: [], jumpKeys, climbKeys, landingPads, ruleCore: true, platformCosts: platformCostsMap(s) };
       // CanLand-паритет для hover: круг = евклид ≤ R (как PointInZone в C#)
       circle.contains = (px, py) => zoneAllows(circle, px, py);
       ui.moveZone = circle;
@@ -769,6 +787,7 @@ function applyStateInner(s) {
       const zone = {
         type: 'poly', budget: s.moveZoneBudget, cx: s.moveZoneCx, cy: s.moveZoneCy,
         disks, holes, holeR: s.moveZoneHoleR, landingPads, ruleCore: true,
+        platformCosts: platformCostsMap(s),
         loops: _zoneLoopsCache.loops, jumpKeys, climbKeys,
         // стабильный ключ для view3d, если контур не построился (пустые диски)
         res: { dist: new Map(disks.map((d) => [`${d.x},${d.y}`, d.r])) },
