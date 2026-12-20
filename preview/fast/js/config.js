@@ -172,6 +172,8 @@ export const TILES = {
   ICE:    { id: 7, name: 'Лед',      color: '#bfe8ff', topM: TILE_TOPS.ICE,     solid: false, meltable: true, element: 'ice' },
   BRIDGE: { id: 8, name: 'Мост',     color: '#8a6a3a', topM: TILE_TOPS.BRIDGE, standM: TILE_STAND.BRIDGE, solid: false, destructible: true, hp: 40, element: null },
   CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', topM: TILE_TOPS.CRYSTAL, standM: TILE_STAND.CRYSTAL, solid: true, jumpable: true, element: 'arcane' },
+  LOW_WALL:{ id: 10, name: 'Невысокая стена', color: '#8b7355', topM: TILE_TOPS.LOW_WALL, standM: TILE_STAND.LOW_WALL, solid: true, destructible: true, hp: 50 },
+  LOW_WALL_TALL:{ id: 11, name: 'Невысокая стена (1,8 м)', color: '#7a6a52', topM: TILE_TOPS.LOW_WALL_TALL, standM: TILE_STAND.LOW_WALL_TALL, solid: true, destructible: true, hp: 60 },
 };
 
 // ---- Состояния (станы) -----------------------------------

@@ -6,6 +6,7 @@ import { SPELLS, STATUSES, ELEMENTS } from './config.js';
 import { createCreature } from './actors.js';
 import { applySpellToTile, applyStatus, computeDamage, makeField } from './physics.js';
 import { footLift, JUMP_REACH } from './world.js';
+import { buildJumpArcPath, jumpDurationMs, jumpHorizMeters, jumpSegmentClear } from './jumpReach.js';
 import { MOVE_MS_PER_CELL } from './scale.js';
 import { clampMicroInCell } from './microgrid.js';
 
@@ -15,6 +16,7 @@ export class Combat {
     this.ui = ui;
     this.turn = 0;
     this.selectedSpell = null;
+    this.jumpMode = false;
     this.busy = false;
     this.log = [];
     this.over = false;
@@ -75,11 +77,30 @@ export class Combat {
     if (!actor.knowsSpell(id)) return;
     const spell = SPELLS[id];
     if (actor.mp < spell.mp) { this.ui?.toast('Недостаточно маны'); return; }
+    this.cancelJump();
     this.selectedSpell = id;
     this.ui?.setTargeting(spell);
   }
 
   cancelSpell() { this.selectedSpell = null; this.ui?.setTargeting(null); }
+
+  selectJump() {
+    if (this.busy || this.over) return;
+    this.cancelSpell();
+    this.jumpMode = true;
+    this.ui?.setJumpMode?.(true);
+  }
+
+  cancelJump() {
+    this.jumpMode = false;
+    this.ui?.setJumpMode?.(false);
+  }
+
+  toggleJump() {
+    if (this.jumpMode) this.cancelJump();
+    else this.selectJump();
+    this.ui?.refresh();
+  }
 
   // fx, fy — дробная точка клика (уровень 2): точечная посадка при ходе,
   // точечный прицел зон у заклинаний.
@@ -89,6 +110,7 @@ export class Combat {
     if (!actor) return;
     const tile = this.world.get(x, y);
     if (!tile) return;
+    if (this.jumpMode) { this.clickJump(actor, x, y); return; }
     if (!this.selectedSpell) { this.clickMoveOrAttack(actor, x, y, fx, fy); return; }
     const spell = SPELLS[this.selectedSpell];
     if (actor.mp < spell.mp) { this.cancelSpell(); return; }
@@ -101,7 +123,6 @@ export class Combat {
     const target = this.world.actorAt(x, y);
     if (target && !actor.isFriendlyTo(target) && this.dist(actor, target) <= actor.reach) { this.doAttack(actor, target); return; }
     const hop = this.dist(actor, { x, y });
-    if (hop >= 1 && hop <= JUMP_REACH && this.world.canEnter(x, y, 'jump')) { this.doJump(actor, x, y); return; }
     if (x === actor.x && y === actor.y) { this.doMove(actor, x, y, fx, fy); return; }
     // Зона хода (2.2): правило = клетка в метрах пути (Дейкстра); круг —
     // евклид от точки стояния. Прыжки ловятся веткой выше.
@@ -112,6 +133,13 @@ export class Combat {
       : zone.res.dist.has(`${x},${y}`);
     if (inZone) this.doMove(actor, x, y, fx, fy);
     else this.ui?.toast('Слишком далеко');
+  }
+
+  clickJump(actor, x, y) {
+    if (actor.ap <= 0) { this.ui?.toast('Нет действий'); return; }
+    if (!jumpSegmentClear(this.world, actor, x, y)) { this.ui?.toast('На пути препятствие'); return; }
+    if (!this.world.canJumpTo(actor, x, y)) { this.ui?.toast('Сюда нельзя прыгнуть'); return; }
+    this.doJump(actor, x, y);
   }
 
   doAttack(actor, target) {
@@ -151,7 +179,7 @@ export class Combat {
       this._scheduleAfterAction(actor, actor._moveMs || MOVE_MS_PER_CELL);
       return;
     }
-    const path = this.world.findPath(actor.x, actor.y, x, y);
+    const path = this.world.findPath(actor.x, actor.y, x, y, actor);
     if (!path || path.length < 2) { this.ui?.toast('Нет пути'); return; }
     // Метры пути (2.2): сумма длин сегментов ≤ бюджет + запас 0.75 м на
     // посадку в дробную точку у края клетки.
@@ -169,15 +197,20 @@ export class Combat {
   }
 
   doJump(actor, x, y) {
+    const fromZ = actor.z || 0;
     const land = footLift(this.world.get(x, y));
-    const path = [
-      { x: actor.x, y: actor.y, z: actor.z || 0 },
-      { x: (actor.x + x) / 2, y: (actor.y + y) / 2, z: Math.max(actor.z || 0, land) + 0.7 },
-      { x, y, z: land },
-    ];
-    actor.moveTo(x, y, this.world, path);
+    const fx0 = actor.boardFx ?? actor.x;
+    const fy0 = actor.boardFy ?? actor.y;
+    const horiz = jumpHorizMeters(fx0, fy0, x, y);
+    const arc = buildJumpArcPath(fx0, fy0, fromZ, x, y, land);
+    actor.moveTo(x, y, this.world, arc);
+    actor._moveMs = jumpDurationMs(horiz);
+    actor.anim = actor.anim || {};
+    actor.anim.jump = 1;
     this.spendAp(actor, 1);
-    this.addLog(`${actor.name} запрыгивает`, 'move');
+    const down = land < fromZ - 0.05;
+    this.addLog(down ? `${actor.name} спрыгивает` : `${actor.name} запрыгивает`, 'move');
+    this.cancelJump();
     this._applyFieldEffect(actor, this.world.get(x, y));
     this.resolveDeaths(null);
     if (actor.isDead || this.over) return;
@@ -362,7 +395,7 @@ export class Combat {
     } else {
       const step = this.stepTowards(actor, target);
       if (step) {
-        const path = this.world.findPath(actor.x, actor.y, step.x, step.y);
+        const path = this.world.findPath(actor.x, actor.y, step.x, step.y, actor);
         actor.moveTo(step.x, step.y, this.world, path);
         this.addLog(`${actor.name} движется к врагу`, 'move');
         await this.wait(actor._moveMs || MOVE_MS_PER_CELL);
@@ -427,7 +460,7 @@ export class Combat {
     if (actor.ap > 0) {
       const step = this.stepTowards(actor, target);
       if (step) {
-        const path = this.world.findPath(actor.x, actor.y, step.x, step.y);
+        const path = this.world.findPath(actor.x, actor.y, step.x, step.y, actor);
         actor.moveTo(step.x, step.y, this.world, path);
         this.addLog(`${actor.name} приближается`, 'move');
         await this.wait(actor._moveMs || MOVE_MS_PER_CELL);
@@ -468,7 +501,7 @@ export class Combat {
   }
 
   stepTowards(actor, target) {
-    const path = this.world.findPath(actor.x, actor.y, target.x, target.y);
+    const path = this.world.findPath(actor.x, actor.y, target.x, target.y, actor);
     if (path && path.length >= 2) {
       const next = path[1];
       if (this.world.actorAt(next.x, next.y)) return null;
