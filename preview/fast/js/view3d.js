@@ -15,22 +15,22 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-25';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-25';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-26';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-26';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-25';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-25';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-26';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-26';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-25';
+} from './hoverPick.js?v=dev-fast-26';
 import {
-  cellsOutline, holeField, platformFillContour, platformLoop, platformSpec,
+  cellsBoundaryEdges, cellsOutline, holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-25';
+} from './terrainSmooth.js?v=dev-fast-26';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1659,7 +1659,25 @@ export class BoardView {
           Math.max(6, Math.ceil(depth / step)),
         );
         geo.rotateX(-Math.PI / 2);
-        geo.translate((minX + maxX) / 2, kind === 'water' ? 0.08 : 0.072, (minZ + maxZ) / 2);
+        // Жидкость НАЛИВАЕТСЯ по форме рельефа: вершины зеркала поднимаются на
+        // отрисованную поверхность (+лифт) — на плоской карте это прежние 0.08,
+        // в яме/кратере зеркало повторяет чашу и не протыкает склон прямыми
+        // кромками (регрессия «белых перпендикулярных отрезков»).
+        const grid = this.world._smoothGrid;
+        const liquidLift = kind === 'water' ? 0.03 : 0.022;
+        if (grid) {
+          const w2 = this.world.w, h2 = this.world.h;
+          const lp = geo.attributes.position;
+          for (let i = 0; i < lp.count; i++) {
+            const fx = lp.getX(i) / CELL_M + (w2 - 1) / 2;
+            const fz = lp.getZ(i) / CELL_M + (h2 - 1) / 2;
+            const sy = renderedSurfaceY(grid, fx, fz);
+            lp.setY(i, (sy != null ? sy : 0.08) + liquidLift);
+          }
+          geo.computeVertexNormals();
+        } else {
+          geo.translate((minX + maxX) / 2, kind === 'water' ? 0.08 : 0.072, (minZ + maxZ) / 2);
+        }
         const pos = geo.attributes.position;
         const cols = new Float32Array(pos.count * 4);
         for (let i = 0; i < pos.count; i++) {
@@ -2584,6 +2602,10 @@ export class BoardView {
     if (this._terrainZone && walkKeys?.length) {
       this._addTerrainWalkOutline(walkKeys, fillLift);
     }
+    // Квадá в режиме ходьбы на рельефе ВЫКЛЮЧЕНЫ (геймдизайн-решение): пол
+    // показан контуром зоны. Код квадов ниже сохранён — включается флагом.
+    const walkQuadsEnabled = false;
+    if (this._terrainZone && !this._moveHighlightJump && !walkQuadsEnabled) return;
     const seen = new Set();
     for (const key of keys) {
       if (seen.has(key)) continue;
@@ -2621,23 +2643,44 @@ export class BoardView {
     }
   }
 
-  /** Белая лента по контуру объединения walk-клеток (рельефная зона хода). */
+  /**
+   * Белая лента по контуру объединения walk-клеток (рельефная зона хода).
+   * Строится ПО РЁБРАМ ГРАНИЦЫ (cellsBoundaryEdges), а не трассировкой петель:
+   * каждый сегмент — единичный край клетки на высоте отрисованной поверхности,
+   * «длинных»/перпендикулярных артефактов не бывает по построению; смежные
+   * рёбра сходятся в общем углу с одинаковой высотой — лента сплошная.
+   */
   _addTerrainWalkOutline(walkKeys, fillLift = 0.012) {
     const cells = [];
     for (const key of walkKeys) {
       const [sx, sy] = key.split(',');
       cells.push({ x: Number(sx), y: Number(sy) });
     }
-    const loops = cellsOutline(cells);
-    if (!loops?.length) return;
+    const edges = cellsBoundaryEdges(cells);
+    if (!edges.length) return;
     const grid = this.world._smoothGrid;
-    const liftAt = grid
-      ? (px, py) => {
-          const sy = renderedSurfaceY(grid, px, py);
-          return (sy != null ? sy : FLOOR_TOP_M) + fillLift + 0.108;
-        }
-      : null;
-    const geo = this._ribbonGeometry(loops, 0.05, liftAt);
+    const surf = (px, py) => {
+      const sy = renderedSurfaceY(grid, px, py);
+      return (sy != null ? sy : FLOOR_TOP_M) + fillLift + 0.108;
+    };
+    const halfW = 0.05;
+    const pos = [], idx = [];
+    for (const [a, b] of edges) {
+      let dx = b[0] - a[0], dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len; dy /= len;
+      const ox = -dy * halfW, oy = dx * halfW;
+      const base = pos.length / 3;
+      for (const [px, py] of [[a[0] + ox, a[1] + oy], [b[0] + ox, b[1] + oy], [b[0] - ox, b[1] - oy], [a[0] - ox, a[1] - oy]]) {
+        const c = this.cellPos(px, py, surf(px, py));
+        pos.push(c.x, c.y, c.z);
+      }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, this._moveHighlightMaterials(!!this._moveHighlightJump, 0).line);
     mesh.renderOrder = 6;
     mesh.raycast = () => {};
