@@ -2865,10 +2865,13 @@ export class BoardView {
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      // «Поверх себя» (запрос юзера): заливка драпирована на 1-3 см над
-      // точками земли → depthTest false рисует её и за гребнем крутого
-      // холма (occlusion-«осколки» исчезли). Отдельный материал — общий
-      // .fill сцены (квады) не трогаем; кэш на стиле (jump/обычный).
+      // «Поверх своей земли, но ПОД стенами/объектами»: depthTest true +
+      // polygonOffset (сдвиг глубины к камере) — заливка выигрывает глубину
+      // у драпированной земли (lift 0.03 + offset), но честно заслоняется
+      // стенами и объектами (запрос юзера: объекты перекрывают подсветку;
+      // depthTest:false m185 рисовал tint ПОВЕРХ стены перед зоной).
+      // Осколков за гребнем больше нет: кламп внутри зоны убран (m185) —
+      // заливка драпирует дальний склон, а не парит над ним.
       const jumpStyle = !!this._moveHighlightJump;
       if (!this._terrainFillMat || this._terrainFillMatJump !== jumpStyle) {
         this._terrainFillMat?.dispose?.();
@@ -2877,8 +2880,11 @@ export class BoardView {
           transparent: true,
           opacity: jumpStyle ? 0.11 : 0.17,
           depthWrite: false,
-          depthTest: false,
+          depthTest: true,
           side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -4,
         });
         this._terrainFillMatJump = jumpStyle;
       }
