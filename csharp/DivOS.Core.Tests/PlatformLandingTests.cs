@@ -25,7 +25,7 @@ public class PlatformLandingTests
         // Пол: спавн на микро-узле (инвариант knockback/slam).
         var hero = ActorFactory.CreateHero("mage", 5, 2);
         Assert.Equal(16.0, hero.Mx, 6);      // узел 3*5+1
-        Assert.Equal(17.0, hero.My, 6);
+        Assert.Equal(7.0, hero.My, 6);       // узел 3*2+1
         // Объект: бог-спавн ставит в центр верха (не угол).
         var w = new World(STARTER_MAP);
         var crate = w.Get(4, 2);
