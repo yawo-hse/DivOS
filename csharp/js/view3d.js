@@ -15,16 +15,16 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=m155';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m155';
+import { Ragdoll } from './ragdoll.js?v=m156';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m156';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m155';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m155';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m156';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m156';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=m155';
+} from './hoverPick.js?v=m156';
 import {
   holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
