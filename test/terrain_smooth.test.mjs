@@ -238,5 +238,36 @@ console.log('9) cellsBoundaryEdges: рёбра границы (лента зон
     edges.length === 8 && edges.every(([[ax, ay], [bx, by]]) => Math.abs(bx - ax) + Math.abs(by - ay) === 1));
 }
 
+console.log('10) мягкая заливка зоны ходьбы (flush-квады без контуров)');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const bv = Object.create(BoardView.prototype);
+  const elevAt = (x, y) => (x === 2 && y === 2 ? 0.3 : 0);
+  const g10 = cornerHeights(5, 5, elevAt);
+  const cells = {
+    0: { x: 0, y: 0, id: 0, elevM: 0, tile: { id: 0, solid: false }, destroyed: false },
+    1: { x: 1, y: 0, id: 0, elevM: 0, tile: { id: 0, solid: false }, destroyed: false },
+    2: { x: 2, y: 0, id: 2, elevM: 0, tile: { id: 2, solid: false }, destroyed: false }, // вода — пропустить
+    3: { x: 3, y: 0, id: 4, elevM: 0, tile: { id: 4, solid: true }, destroyed: false },  // ящик — пропустить
+    4: { x: 4, y: 0, id: 0, elevM: 0, tile: { id: 0, solid: false }, destroyed: false },
+  };
+  bv.world = { w: 5, h: 5, get: (x, y) => cells[y * 5 + x] || null, _smoothGrid: { g: g10, w: 5, h: 5 } };
+  const added = [];
+  bv._moveJumpHl = { add: (m) => added.push(m) };
+  bv._movePlatformCosts = new Map([
+    ['0,0', { ap: 1, mode: 'walk' }],
+    ['1,0', { ap: 2, mode: 'walk' }],
+    ['2,0', { ap: 1, mode: 'walk' }],
+    ['3,0', { ap: 1, mode: 'climb' }],
+    ['4,0', { ap: 3, mode: 'walk' }],
+  ]);
+  bv._addTerrainWalkFill(['0,0', '1,0', '2,0', '3,0', '4,0'], 0.012);
+  check('заливка: 3 квада (вода и ящик пропущены)', added.length === 3);
+  check('заливка ниже ленты контура (renderOrder 5)', added.every((m) => m.renderOrder === 5));
+  // Градиент АП: разные tier — разные материалы (ap1/ap2/ap3).
+  const mats = new Set(added.map((m) => m.material));
+  check('градиент АП — разные материалы по tier', mats.size === 3);
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);
