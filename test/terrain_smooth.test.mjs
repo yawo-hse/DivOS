@@ -635,5 +635,51 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
     added2.every((m) => m.material !== bv._moveHighlightMaterials(false, 0).fill));
 }
 
+console.log('22) пан WASD по горизонтальной плоскости: направление экранное, стены не ломают');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const bv = Object.create(BoardView.prototype);
+  bv.w = 800; bv.h = 600;
+  // Минимальная камера: iso-взгляд вниз 45° (как тактический режим).
+  const THREE = (await import('../js/vendor/three.module.js')).default
+    || await import('../js/vendor/three.module.js');
+  bv.camera = new THREE.PerspectiveCamera(50, 800 / 600, 0.1, 100);
+  bv.camera.position.set(0, 14, 14);
+  bv.camera.lookAt(0, 0, 0);
+  bv.camera.updateMatrixWorld();
+  bv.syncCamera = () => {}; // стаб: камера уже стоит
+  bv._ndc = new THREE.Vector2();
+  bv.raycaster = new THREE.Raycaster();
+
+  // Камера в (0,14,14) смотрит на (0,0,0): экран-верх = мировой −z,
+  // экран-право = мировой −x (iso без крена). Оси экрана → мировые оси.
+  const h0 = 1.25; // вершина холма под центром экрана
+  const up = bv._panPlaneShift(0, -40, h0);
+  check('пан W: чисто горизонтальный (Y не участвует)', Array.isArray(up) && up.length === 2);
+  check('пан W: движение строго по мировой оси (нет диагонали: x=0)',
+    Math.abs(up[0]) < 1e-6 && Math.abs(up[1]) > 0, `v=${up.map((v) => v.toFixed(3))}`);
+  // Направление не зависит от высоты плоскости (склон не искажает курс):
+  // на вершине (h0=1.25) и на полу (h0=0.05) W — тот же мировой вектор.
+  const upLow = bv._panPlaneShift(0, -40, 0.05);
+  check('склон не искажает направление: на любой высоте — та же ось',
+    Math.abs(up[0]) < 1e-6 && Math.abs(upLow[0]) < 1e-6 && Math.sign(up[1]) === Math.sign(upLow[1]));
+  // Больший экранный сдвиг → больший шаг, монотонно (перспектива даёт
+  // лёгкую нелинейность длины — направление стабильно).
+  const up2 = bv._panPlaneShift(0, -80, h0);
+  check('больше пикселей → больше шаг (монотонно)',
+    Math.hypot(...up2) > Math.hypot(...up));
+  // A/D — чисто экранная горизонталь → мировая ось x, перпендикулярно W.
+  const right = bv._panPlaneShift(40, 0, h0);
+  const dot = up[0] * right[0] + up[1] * right[1];
+  check('A/D перпендикулярны W/S (нет «диагонали»)',
+    Math.abs(right[1]) < 1e-6 && Math.abs(dot) < 1e-6, `dot=${dot.toExponential(1)}`);
+  // Луч, параллельный плоскости (взгляд в горизонт), → null → пан без рывка.
+  // (origin строго вне плоскости: lying-on-plane даёт вырожденную t=0.)
+  const v3 = await import('../js/vendor/three.module.js');
+  const hor = new v3.Ray(new v3.Vector3(0, h0 + 5, 0), new v3.Vector3(0, 0, -1));
+  const plane = new v3.Plane(new v3.Vector3(0, 1, 0), -h0);
+  check('луч параллелен плоскости → null (без рывков)', hor.intersectPlane(plane, new v3.Vector3()) === null);
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);

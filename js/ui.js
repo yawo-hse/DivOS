@@ -361,6 +361,13 @@ export class UI {
     document.getElementById('btnRotR')?.addEventListener('click', () => this.rotateBy(1));
     document.getElementById('btnCamMode')?.addEventListener('click', () => this.cycleCamMode());
     window.addEventListener('keyup', (e) => { this._keys.delete(e.code); });
+    // Залипшие клавиши: Cmd+Tab/переключение окна на macOS теряет keyup —
+    // нажатая W оставалась в _keys навсегда (W/S взаимно гасились → «W/S
+    // не работает», A/D шли по диагонали с постоянной вертикалью).
+    window.addEventListener('blur', () => this._keys.clear());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this._keys.clear();
+    });
     window.addEventListener('resize', () => { this.resize(); });
   }
 
