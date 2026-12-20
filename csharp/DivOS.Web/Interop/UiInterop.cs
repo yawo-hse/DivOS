@@ -99,7 +99,10 @@ public sealed class UiInterop : IUi
             bool onObject = pactor.Z > World.FootLift(originCell) + 0.05 || world.HasTerrain;
             state.ZoneOnObject = onObject;
             state.Terrain = world.HasTerrain;
-            foreach (var pc in PlatformZone.Costs(world, pactor, Math.Max(1, GameLoop.PlayerAp)))
+            // Зона = ОДНО действие (паритет классики: MoveZoneMicro(budget =
+            // MovePerAp) — кольцо одного АП). Бюджет в 3+ АП рисовал клетки,
+            // куда клик не пускает (валидация клика — то же одно действие).
+            foreach (var pc in PlatformZone.Costs(world, pactor, 1))
                 state.PlatformCells.Add(new PlatformCellDto { X = pc.X, Y = pc.Y, Ap = pc.Ap, Mode = pc.Mode });
             // withLoops: false — растр контура в Core больше не считается:
             // клиент строит контур из тех же дисков+дырок (js/zoneOutline.js).

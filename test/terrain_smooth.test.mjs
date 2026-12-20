@@ -8,7 +8,7 @@ import { hoverRingHeightM, walkRibbonHeight } from '../js/world.js';
 import { TILES } from '../js/config.js';
 import { cellsOutline } from '../js/zoneShapes.js';
 import { renderedSurfaceY } from '../js/terrainSmooth.js';
-import { cellsBoundaryEdges } from '../js/zoneShapes.js';
+import { cellsBoundaryEdges, smoothClosedLoop } from '../js/zoneShapes.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -238,35 +238,46 @@ console.log('9) cellsBoundaryEdges: рёбра границы (лента зон
     edges.length === 8 && edges.every(([[ax, ay], [bx, by]]) => Math.abs(bx - ax) + Math.abs(by - ay) === 1));
 }
 
-console.log('10) мягкая заливка зоны ходьбы (flush-квады без контуров)');
+console.log('10) заливка walk-области: триангуляция сглаженного контура с дыркой');
 {
   const { BoardView } = await import('../js/view3d.js');
   const bv = Object.create(BoardView.prototype);
-  const elevAt = (x, y) => (x === 2 && y === 2 ? 0.3 : 0);
+  const elevAt = () => 0;
   const g10 = cornerHeights(5, 5, elevAt);
-  const cells = {
-    0: { x: 0, y: 0, id: 0, elevM: 0, tile: { id: 0, solid: false }, destroyed: false },
-    1: { x: 1, y: 0, id: 0, elevM: 0, tile: { id: 0, solid: false }, destroyed: false },
-    2: { x: 2, y: 0, id: 2, elevM: 0, tile: { id: 2, solid: false }, destroyed: false }, // вода — пропустить
-    3: { x: 3, y: 0, id: 4, elevM: 0, tile: { id: 4, solid: true }, destroyed: false },  // ящик — пропустить
-    4: { x: 4, y: 0, id: 0, elevM: 0, tile: { id: 0, solid: false }, destroyed: false },
-  };
-  bv.world = { w: 5, h: 5, get: (x, y) => cells[y * 5 + x] || null, _smoothGrid: { g: g10, w: 5, h: 5 } };
+  bv.world = { w: 5, h: 5, get: () => null, _smoothGrid: { g: g10, w: 5, h: 5 } };
   const added = [];
   bv._moveJumpHl = { add: (m) => added.push(m) };
-  bv._movePlatformCosts = new Map([
-    ['0,0', { ap: 1, mode: 'walk' }],
-    ['1,0', { ap: 2, mode: 'walk' }],
-    ['2,0', { ap: 1, mode: 'walk' }],
-    ['3,0', { ap: 1, mode: 'climb' }],
-    ['4,0', { ap: 3, mode: 'walk' }],
-  ]);
-  bv._addTerrainWalkFill(['0,0', '1,0', '2,0', '3,0', '4,0'], 0.012);
-  check('заливка: 3 квада (вода и ящик пропущены)', added.length === 3);
+  // Кольцо 3×3 (центр — дырка): заливка 1 меш, лента 1 меш.
+  const ring = ['0,0', '1,0', '2,0', '0,1', '2,1', '0,2', '1,2', '2,2'];
+  bv._addTerrainWalkFill(ring, 0.012);
+  check('заливка: один меш триангуляции (дырка внутри)', added.length === 1);
   check('заливка ниже ленты контура (renderOrder 5)', added.every((m) => m.renderOrder === 5));
-  // Градиент АП: разные tier — разные материалы (ap1/ap2/ap3).
-  const mats = new Set(added.map((m) => m.material));
-  check('градиент АП — разные материалы по tier', mats.size === 3);
+  const nVerts = added[0].geometry.attributes.position.count;
+  check('заливка триангулирована (≥3 вершины × 3+ треугольника)', nVerts >= 27);
+  added.length = 0;
+  bv._addTerrainWalkOutline(ring, 0.012);
+  check('контур: одна лента', added.length === 1);
+  check('лента выше заливки (renderOrder 6)', added[0].renderOrder === 6);
+}
+
+console.log('11) smoothClosedLoop: плавная дуга из ступенчатого контура');
+{
+  // Квадрат 4×4 угла: после 2 итераций углы срезаны.
+  const square = [[0, 0], [2, 0], [2, 2], [0, 2]];
+  const sm = smoothClosedLoop(square, 2);
+  check('точек 16 (×4 за 2 итерации)', sm.length === 16);
+  const inBox = sm.every(([x, y]) => x >= -0.5 && x <= 2.5 && y >= -0.5 && y <= 2.5);
+  check('все точки внутри выпуклой оболочки исходника', inBox);
+  // Угловая вершина (2,2) больше не вершина контура: ни одна точка не в углу.
+  check('углы срезаны (угловая точка отсутствует)',
+    !sm.some(([x, y]) => Math.abs(x - 2) < 1e-9 && Math.abs(y - 2) < 1e-9));
+  // Периметр уменьшился (сглаживание не растягивает контур).
+  const per = (l) => l.reduce((a, p, i) => {
+    const q = l[(i + 1) % l.length];
+    return a + Math.hypot(q[0] - p[0], q[1] - p[1]);
+  }, 0);
+  check('периметр не вырос', per(sm) < per(square) + 1e-9);
+  check('меньше 3 точек — без изменений', smoothClosedLoop([[0, 0], [1, 1]]).length === 2);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
