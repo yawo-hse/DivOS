@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=m145';
+import { UI } from '../js/ui.js?v=m146';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m145';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m145';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m146';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m146';
 
 let ui = null;
 let audio = null;
@@ -567,9 +567,11 @@ function applyStateInner(s) {
   mirror.turn = s.turn;
 
   // God-панель появляется только в бог-режиме (hero.godMode из DTO).
-  // При выключении — активный режим клика сбрасывается.
+  // При выключении — активный режим клика сбрасывается. ВНИМАНИЕ: в снапшоте
+  // нет поля s.hero — герой приходит через s.heroId + shadows (строкой выше);
+  // godMode применён к heroShadow до этой строки.
   if (godPanelEl) {
-    const god = !!(s.hero && s.hero.godMode);
+    const god = !!(heroShadow && heroShadow.godMode);
     godPanelEl.hidden = !god;
     if (!god && adminMode) setAdminMode(null);
   }
