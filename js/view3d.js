@@ -29,7 +29,7 @@ import {
   cellsOutline, holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
 import {
-  cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, smoothSurfaceY,
+  cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
 } from './terrainSmooth.js?v=dev';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
@@ -55,7 +55,7 @@ function actorFootY(world, actor, pos, grounded = true) {
   const z = pos.z || 0;
   const t = world?.get(actor.x, actor.y);
   if (grounded && world?._smoothGrid && t && !t.destroyed && !(t.tile?.solid)) {
-    const sy = smoothSurfaceY(world._smoothGrid, pos.x, pos.y);
+    const sy = renderedSurfaceY(world._smoothGrid, pos.x, pos.y); // как рендерится пол
     if (sy != null) return sy;
   }
   if (z > 0) return z;
@@ -191,6 +191,10 @@ export class BoardView {
     hoverDisc.raycast = () => {};
     hoverRing.raycast = () => {};
     this._hover.add(hoverDisc, hoverRing);
+    // renderOrder 8: выше квадов зоны (7), ленты контура (6) и заливки (5) —
+    // иначе полупрозрачные оверлеи зоны рисуются поверх кольца наведения.
+    hoverDisc.renderOrder = 8;
+    hoverRing.renderOrder = 8;
     this._hoverFlatParts = [hoverDisc, hoverRing]; // плоский вариант (карты без рельефа)
     this._hoverTerrain = this._makeTerrainHover(); // вариант, повторяющий сглаженный рельеф
     this._hover.add(this._hoverTerrain);
@@ -2205,7 +2209,7 @@ export class BoardView {
     this._hoverTerrainRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat);
     this._hoverTerrainDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainDiscMat);
     for (const m of [this._hoverTerrainRing, this._hoverTerrainDisc]) {
-      m.renderOrder = 6;
+      m.renderOrder = 8; // выше оверлеев зоны (см. hoverDisc.renderOrder)
       m.raycast = () => {};
     }
     group.add(this._hoverTerrainRing, this._hoverTerrainDisc);
@@ -2215,7 +2219,7 @@ export class BoardView {
   }
 
   _hoverSurfaceAt(fx, fy) {
-    const sy = smoothSurfaceY(this.world?._smoothGrid, fx, fy);
+    const sy = renderedSurfaceY(this.world?._smoothGrid, fx, fy);
     return sy != null ? sy : FLOOR_TOP_M;
   }
 
@@ -2620,7 +2624,7 @@ export class BoardView {
     const grid = this.world._smoothGrid;
     const liftAt = grid
       ? (px, py) => {
-          const sy = smoothSurfaceY(grid, px, py);
+          const sy = renderedSurfaceY(grid, px, py);
           return (sy != null ? sy : FLOOR_TOP_M) + fillLift + 0.108;
         }
       : null;
