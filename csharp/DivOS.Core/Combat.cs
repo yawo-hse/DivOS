@@ -99,7 +99,8 @@ public class Combat
     void ClickMoveTerrain(Actor actor, int x, int y, double fx, double fy)
     {
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; } // микро-сдвиг
-        var costs = PlatformZone.Costs(World, actor, Math.Max(1, actor.Ap));
+        // Бюджет = одно действие (паритет визуалу UiInterop: Costs(maxAp 1)).
+        var costs = PlatformZone.Costs(World, actor, 1);
         var cell = costs.Find(c => c.X == x && c.Y == y);
         if (cell == null) { Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Сюда не добраться"); return; }
         if (cell.Mode == "climb") { DoClimb(actor, x, y, fx, fy); return; }
