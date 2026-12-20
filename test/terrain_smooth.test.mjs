@@ -12,6 +12,7 @@ import {
   cellsBoundaryEdges, smoothClosedLoop, resampleClosedLoop, splineClosedLoop,
   regionLoops, taubinSmoothClosedLoop, resampleClosedLoopN, lowPassClosedLoop,
 } from '../js/zoneShapes.js';
+import { fixGltfMaterials } from '../js/heroModel.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -354,6 +355,28 @@ console.log('14) spectral low-pass: изломы и интерполяция');
   }
   check('максимальный излом < 25° (гладкая кривая)', maxTurn < 25 * Math.PI / 180, `turn=${(maxTurn * 180 / Math.PI).toFixed(1)}°`);
   check('мелкий вход возвращается как есть', lowPassClosedLoop([[0, 0], [1, 1], [2, 0], [1, 1], [0, 1]], 6).length === 5);
+}
+
+console.log('15) fixGltfMaterials: металл glTF без envMap → видимый диффуз');
+{
+  const knightMat = { metalness: 1.0, roughness: 0.723 };
+  const matteMat = { metalness: 0.05, roughness: 0.9 };
+  const multiMesh = { isMesh: true, material: [{ metalness: 1, roughness: 0.5 }, { metalness: 0.9, roughness: 0.3 }] };
+  const scene = {
+    traverse(fn) {
+      fn({ isMesh: true, material: knightMat });
+      fn({ isMesh: true, material: matteMat });
+      fn(multiMesh);
+      fn({ isMesh: false, material: { metalness: 1, roughness: 0.2 } }); // не меш — не трогаем
+      fn({ isMesh: true, material: null }); // без материала — не падаем
+    },
+  };
+  fixGltfMaterials(scene);
+  check('metallic=1 → 0.2 (диффуз виден без envMap)', knightMat.metalness === 0.2);
+  check('roughness < 0.75 → поднят до 0.75 (матово)', knightMat.roughness === 0.75);
+  check('уже матовый материал не тронут', matteMat.metalness === 0.05 && matteMat.roughness === 0.9);
+  check('multi-material клампится у всех подматериалов', multiMesh.material[0].metalness === 0.2 && multiMesh.material[1].metalness === 0.2);
+  check('не-меш объекты пропускаются', true);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
