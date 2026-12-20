@@ -15,23 +15,23 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-34';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-34';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-35';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-35';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-34';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-34';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-35';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-35';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-34';
+} from './hoverPick.js?v=dev-fast-35';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-34';
+} from './terrainSmooth.js?v=dev-fast-35';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -3326,6 +3326,16 @@ export class BoardView {
     if (!tpl) return this._makeHumanoidActor(a); // шаблон ещё не готов — процедурный fallback
     const cfg = tpl.config;
     const model = cloneHeroScene(tpl);
+    if (a.isPlayer) {
+      // Клон делит материалы с шаблоном: вспышка урона героя (emissive) красила
+      // бы и врагов на том же шаблоне (oga-knight = рыцарь + зелёный гоблин).
+      // Клонируем материалы инстанса героя — изоляция эффектов.
+      model.traverse((o) => {
+        if (o.isMesh && o.material) {
+          o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone();
+        }
+      });
+    }
     model.traverse((o) => {
       if (o.isCamera || o.isLight) o.visible = false;
       // Скрыть запечённые ноды из спека (лишние щиты/мечи у врага).
