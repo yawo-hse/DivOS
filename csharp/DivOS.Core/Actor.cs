@@ -111,6 +111,10 @@ public class Actor
     {
         Id = ++_id;
         Name = opts.Name;
+        // Спавн на микро-УЗЛЕ клетки (инвариант микро-графа: knockback/slam
+        // шагают узлами — дробный якорь ломает границы, MicroGridTests).
+        // Свободная посадка — через SetPos/клики; на объектах — GodSpawnEnemy
+        // центрирует (микро-ходьбы по верхам нет).
         _fx = opts.X;
         _fy = opts.Y;
         IsPlayer = opts.IsPlayer;
@@ -287,7 +291,7 @@ public class Actor
     }
 
     /// <summary>Прыжок: дуга в пути, длительность по горизонту, без пошаговой интерполяции по клеткам.</summary>
-    public void CommitJump(int cellX, int cellY, double landZ, World world, List<PointF> arc, int durationMs)
+    public void CommitJump(int cellX, int cellY, double landFx, double landFy, double landZ, World world, List<PointF> arc, int durationMs)
     {
         int fromCellX = X, fromCellY = Y;
         if (world != null)
@@ -298,8 +302,10 @@ public class Actor
         PlayMove(arc, durationMs);
         Anim["jump"] = 1;
         Facing = FacingTo(cellX, cellY);
-        _fx = cellX;
-        _fy = cellY;
+        // Посадка в точку (клик, зажатый в клетку) — как шаг на земле; без
+        // точки — центр клетки (см. DoJump), раньше был угол (cellX).
+        _fx = landFx;
+        _fy = landFy;
         Z = landZ;
         MoveStamp++;
         Anim["act"] = 1;
