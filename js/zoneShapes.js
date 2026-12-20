@@ -295,3 +295,156 @@ export function splineClosedLoop(anchors, samplesPerSeg = 6) {
   }
   return out;
 }
+
+/**
+ * Гладкая граница области из клеток: marching squares по полю
+ * «конусов» (f(p) = max по клеткам 1 − d/reach, изолиния iso).
+ * Клеточная квантованность сглаживается ядром (волны-«лепестки»
+ * периодом ~1 м исчезают), граница честна в пределах ~полклетки.
+ * Возвращает замкнутые петли в координатах поля (как cellsOutline).
+ */
+export function regionLoops(cells, { step = 0.25, iso = 0.5, sigma = 0.4, margin = 1.6 } = {}) {
+  const C = cells || [];
+  if (!C.length) return [];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const c of C) {
+    minX = Math.min(minX, c.x - 0.5); maxX = Math.max(maxX, c.x + 0.5);
+    minY = Math.min(minY, c.y - 0.5); maxY = Math.max(maxY, c.y + 0.5);
+  }
+  minX -= margin; minY -= margin; maxX += margin; maxY += margin;
+  const nx = Math.max(2, Math.ceil((maxX - minX) / step) + 1);
+  const ny = Math.max(2, Math.ceil((maxY - minY) / step) + 1);
+  const f = new Float32Array(nx * ny);
+  for (let j = 0; j < ny; j++) {
+    const py = minY + j * step;
+    for (let i = 0; i < nx; i++) {
+      const px = minX + i * step;
+      // Гауссово размытие заполненности: f ≈ 1 в глубине области, 0.5 на
+      // границе (±σ) — скалиопы клеточных ступеней исчезают, углы округляются
+      // (визуально как идеальный круг классической зоны, но по форме зоны).
+      let v = 0;
+      const r2max = (sigma * 2.5) ** 2;
+      for (const c of C) {
+        const dx = px - c.x, dy = py - c.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > r2max) continue;
+        v += Math.exp(-d2 / (2 * sigma * sigma));
+      }
+      f[j * nx + i] = v;
+    }
+  }
+  // Сегменты marching squares (16 случаев, седла — по среднему центра).
+  const segs = [];
+  const lerp = (x0, y0, v0, x1, y1, v1) => {
+    const t = (iso - v0) / (v1 - v0);
+    return [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t];
+  };
+  for (let j = 0; j < ny - 1; j++) {
+    for (let i = 0; i < nx - 1; i++) {
+      const a = f[j * nx + i], b = f[j * nx + i + 1], c = f[(j + 1) * nx + i + 1], d = f[(j + 1) * nx + i];
+      const x0 = minX + i * step, y0 = minY + j * step, x1 = x0 + step, y1 = y0 + step;
+      const idx = (a > iso ? 8 : 0) | (b > iso ? 4 : 0) | (c > iso ? 2 : 0) | (d > iso ? 1 : 0);
+      if (idx === 0 || idx === 15) continue;
+      // Точки на рёбрах квада: top(t), right(r), bottom(b), left(l)
+      const t = () => lerp(x0, y0, a, x1, y0, b);
+      const r = () => lerp(x1, y0, b, x1, y1, c);
+      const btm = () => lerp(x1, y1, c, x0, y1, d);
+      const l = () => lerp(x0, y1, d, x0, y0, a);
+      const add = (p, q) => segs.push([p, q]);
+      switch (idx) {
+        case 1: case 14: add(l(), btm()); break;
+        case 2: case 13: add(btm(), r()); break;
+        case 3: case 12: add(l(), r()); break;
+        case 4: case 11: add(t(), r()); break;
+        case 6: case 9: add(t(), btm()); break;
+        case 7: case 8: add(l(), t()); break;
+        case 5: {
+          const centerAvg = (a + b + c + d) / 4;
+          if (centerAvg > iso) { add(l(), t()); add(btm(), r()); }
+          else { add(l(), btm()); add(t(), r()); }
+          break;
+        }
+        case 10: {
+          const centerAvg = (a + b + c + d) / 4;
+          if (centerAvg > iso) { add(l(), btm()); add(t(), r()); }
+          else { add(l(), t()); add(btm(), r()); }
+          break;
+        }
+      }
+    }
+  }
+  // Ориентация сегментов по полю: «внутри» (выше iso) слева от a→b.
+  // Кейсы таблицы сами по себе не согласованы — на общем ребре оба квадa
+  // могли отдавать перекрёсток «концом», и цепь рвалась. Нормализация делает
+  // сборку петель замкнутой гарантированно.
+  const sample = (x, y) => {
+    const gx = Math.max(0, Math.min(nx - 1.001, (x - minX) / step));
+    const gy = Math.max(0, Math.min(ny - 1.001, (y - minY) / step));
+    const i = Math.floor(gx), j = Math.floor(gy);
+    const tx = gx - i, ty = gy - j;
+    return (f[j * nx + i] * (1 - tx) + f[j * nx + i + 1] * tx) * (1 - ty)
+      + (f[(j + 1) * nx + i] * (1 - tx) + f[(j + 1) * nx + i + 1] * tx) * ty;
+  };
+  const eps = step * 0.05;
+  for (let i = 0; i < segs.length; i++) {
+    const [a, b] = segs[i];
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    let dx = b[0] - a[0], dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len; dy /= len;
+    // «Лево» от направления в y-down координатах: (dy, -dx).
+    const lx = mx + dy * eps, ly = my - dx * eps;   // кандидат «внутри слева»
+    const rx = mx - dy * eps, ry = my + dx * eps;   // справа
+    if (sample(lx, ly) < sample(rx, ry)) segs[i] = [b, a]; // внутри должно быть слева
+  }
+  // Сборка сегментов в замкнутые петли.
+  const key = (p) => `${Math.round(p[0] * 1000)}|${Math.round(p[1] * 1000)}`;
+  const from = new Map();
+  segs.forEach(([a, b], i) => {
+    const k = key(a);
+    if (!from.has(k)) from.set(k, []);
+    from.get(k).push(i);
+  });
+  const used = new Array(segs.length).fill(false);
+  const loops = [];
+  for (let i = 0; i < segs.length; i++) {
+    if (used[i]) continue;
+    const loop = [];
+    let cur = i;
+    let guard = 0;
+    while (cur !== undefined && !used[cur] && guard++ <= segs.length) {
+      used[cur] = true;
+      const [a, b] = segs[cur];
+      loop.push([a[0], a[1]]);
+      const k = key(b);
+      if (k === key(segs[i][0])) break;
+      const cands = (from.get(k) || []).filter((e) => !used[e]);
+      cur = cands.length ? cands[0] : undefined;
+    }
+    if (loop.length >= 4) loops.push(loop);
+  }
+  return loops;
+}
+
+/**
+ * Taubin-сглаживание замкнутой полилинии (λ/μ): убирает высокочастотные
+ * скалиопы (период ~1 м), сохраняя форму без усадки (λ > 0, μ < 0).
+ */
+export function taubinSmoothClosedLoop(pts, iterations = 12, lambda = 0.6, mu = -0.53) {
+  let cur = (pts || []).map((p) => [p[0], p[1]]);
+  const n = cur.length;
+  if (n < 6) return cur;
+  for (let it = 0; it < iterations; it++) {
+    const k = it % 2 === 0 ? lambda : mu;
+    const next = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = cur[i], a = cur[(i - 1 + n) % n], b = cur[(i + 1) % n];
+      next[i] = [
+        p[0] + k * 0.5 * (a[0] + b[0] - 2 * p[0]),
+        p[1] + k * 0.5 * (a[1] + b[1] - 2 * p[1]),
+      ];
+    }
+    cur = next;
+  }
+  return cur;
+}
