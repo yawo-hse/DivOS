@@ -185,6 +185,24 @@ async function loadHeroFile(loader, model) {
   return loader.loadAsync(url);
 }
 
+/**
+ * Кламп PBR-материалов glTF под сцену DivOS (без envMap): у metallic≈1 цвет
+ * живёт только в отражениях окружения — с нашей схемой света металл почти
+ * чёрный (рыцарь-«силуэт», атлас не виден). Металл → диэлектрик с матовой
+ * шероховатостью: рассеянный цвет текстуры отображается как задуман.
+ */
+export function fixGltfMaterials(root) {
+  (root || []).traverse?.((o) => {
+    if (!o.isMesh || !o.material) return;
+    const clamp = (m) => {
+      if (m.metalness != null && m.metalness > 0.2) m.metalness = 0.2;
+      if (m.roughness != null && m.roughness < 0.75) m.roughness = 0.75;
+      return m;
+    };
+    o.material = Array.isArray(o.material) ? o.material.map(clamp) : clamp(o.material);
+  });
+}
+
 /** Загружает (с кэшированием) шаблон модели героя.
  *  Возвращает { scene, animations, config } или null при ошибке. */
 export function loadHeroGltf(modelId = HERO_DEFAULT_MODEL) {
@@ -196,6 +214,9 @@ export function loadHeroGltf(modelId = HERO_DEFAULT_MODEL) {
   const loader = new GLTFLoader();
   _loadPromises[model.id] = loadHeroFile(loader, model)
     .then((gltf) => {
+      // Кламп материалов ДО кэширования: шаблон общий (герой + враги-скины),
+      // фиксы наследуют все клоны (SkeletonUtils делит материалы).
+      fixGltfMaterials(gltf.scene);
       const template = {
         scene: gltf.scene,
         animations: gltf.animations || [],
