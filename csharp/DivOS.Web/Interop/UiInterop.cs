@@ -68,7 +68,7 @@ public sealed class UiInterop : IUi
             Weather = world.Weather, NextWeather = world.NextWeather,
             Wind = world.Wind != null ? new[] { world.Wind.Dx, world.Wind.Dy } : new[] { 1, 0 },
             HeroClass = game.HeroClass, HeroId = game.Hero?.Id ?? 0,
-            SelectedSpell = game.Combat.SelectedSpell, DmStatus = game.Dm?.Status ?? "scripted",
+            SelectedSpell = game.Combat.SelectedSpell, JumpMode = game.Combat.JumpMode, DmStatus = game.Dm?.Status ?? "scripted",
         };
 
         for (int y = 0; y < world.H; y++) for (int x = 0; x < world.W; x++)
@@ -107,27 +107,48 @@ public sealed class UiInterop : IUi
                     HalfW = h.HalfW, HalfH = h.HalfH, CornerR = h.CornerR,
                 });
             }
+            foreach (var pad in zone.LandingPads)
+            {
+                state.MoveZoneLandingPads.Add(new ZoneHoleDto
+                {
+                    X = pad.X, Y = pad.Y, Kind = pad.Kind, R = pad.R,
+                    HalfW = pad.HalfW, HalfH = pad.HalfH, CornerR = pad.CornerR,
+                });
+            }
             var seen = new HashSet<Point>();
             foreach (var kv in zone.Cost)
             {
                 int cx = zone.Disc.CellOf(kv.Key.Kx), cy = zone.Disc.CellOf(kv.Key.Ky);
                 if (seen.Add(new Point(cx, cy))) state.MoveTiles.Add(new TileRefDto { X = cx, Y = cy });
             }
-            foreach (var j in zone.JumpCells)
+            if (game.Combat.JumpMode)
             {
-                state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
-                if (seen.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
-            }
-            if (Combat.HasStickyGloves(game.Hero))
-            {
-                int[][] ortho = { new[] { 1, 0 }, new[] { -1, 0 }, new[] { 0, 1 }, new[] { 0, -1 } };
-                foreach (var d in ortho)
+                foreach (var j in world.JumpTargets(game.Hero))
                 {
-                    int nx = game.Hero.X + d[0], ny = game.Hero.Y + d[1];
-                    if (!world.CanClimb(nx, ny)) continue;
-                    state.MoveClimbCells.Add(new TileRefDto { X = nx, Y = ny });
-                    if (seen.Add(new Point(nx, ny))) state.MoveTiles.Add(new TileRefDto { X = nx, Y = ny });
+                    state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
+                    if (seen.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
                 }
+            }
+            foreach (var c in zone.ClimbCells)
+            {
+                state.MoveClimbCells.Add(new TileRefDto { X = c.X, Y = c.Y });
+                if (seen.Add(new Point(c.X, c.Y))) state.MoveTiles.Add(new TileRefDto { X = c.X, Y = c.Y });
+            }
+
+            var heroCell = world.Get(game.Hero.X, game.Hero.Y);
+            state.MoveZoneDebug.Add($"type={zone.Type} cx={zone.Cx:F2} cy={zone.Cy:F2} r={zone.R:F2} budget={zone.Budget:F2}");
+            state.MoveZoneDebug.Add($"hero cell=({game.Hero.X},{game.Hero.Y}) board=({hbx:F2},{hby:F2}) z={game.Hero.Z:F3}");
+            state.MoveZoneDebug.Add($"canWalk={world.CanWalk(game.Hero.X, game.Hero.Y)} canStand={world.CanStand(game.Hero.X, game.Hero.Y, game.Hero)} solid={heroCell?.Tile?.Solid}");
+            state.MoveZoneDebug.Add($"disks={state.MoveZoneDisks.Count} holes={state.MoveZoneHoles.Count} climb={state.MoveClimbCells.Count} navV={world.NavVersion}");
+            if (state.MoveZoneHoles.Count > 0)
+            {
+                var h0 = state.MoveZoneHoles[0];
+                state.MoveZoneDebug.Add($"hole[0]=({h0.X:F2},{h0.Y:F2}) kind={h0.Kind}");
+            }
+            if (state.MoveZoneDisks.Count > 0)
+            {
+                var d0 = state.MoveZoneDisks[0];
+                state.MoveZoneDebug.Add($"disk[0]=({d0.X:F2},{d0.Y:F2}) r={d0.R:F2}");
             }
         }
 

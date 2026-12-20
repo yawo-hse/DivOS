@@ -150,8 +150,9 @@ csharp/
       assets/...           # Модели GLTF, текстуры
       audio/...            # Озвучка мастера
 
-js/                        # ЗАМОРОЖЕНО (legacy прототип)
-  config.js, physics.js, world.js, actors.js, combat.js, dm.js, ui.js, view3d.js, main.js
+js/                        # Клиент (Blazor тянет отсюда): ui, view3d, zoneOutline, …
+  ui.js, view3d.js, zoneOutline.js, bridge.js (в DivOS.Web/wwwroot)
+  world.js, combat.js, …   # зеркало для Node-smoke (не игровой клиент)
   vendor/three.module.js
 
 docs/
