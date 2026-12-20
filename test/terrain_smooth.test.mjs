@@ -570,5 +570,57 @@ console.log('19) бассейны: зеркало лужи не натягива
   check('зеркало на холме — на плите клетки (вода/нефть не «под кубом»)', onHill);
 }
 
+console.log('20) декали полей (лёд/лава/грязь) драпируются по рельефу');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const bv = Object.create(BoardView.prototype);
+  const W = 5, H = 5;
+  const elevOf = (x, y) => (x === 2 && y === 2 ? 1.2 : 0);
+  const mkWorld = () => ({
+    w: W, h: H,
+    get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? {
+      x, y, id: 0, destroyed: false,
+      elevM: elevOf(x, y),
+      tile: { color: '#5d6b47', solid: false },
+      field: (x === 2 && y === 3) ? { el: 'ice', turns: 3 } : null,
+    } : null),
+    _smoothGrid: { g: cornerHeights(W, H, elevOf), w: W, h: H },
+  });
+  bv.world = mkWorld();
+  bv.board = { add() {}, remove() {} };
+  bv._markers = new Map();
+  bv._fieldColors = new Map();
+  bv._syncField(2, 3, bv.world.get(2, 3), bv._makeGroundSampler()(2, 3));
+  const marker = bv._markers.get('2,3');
+  check('маркер льда создан', !!marker);
+  const puddle = marker.children.find((m) => m.geometry === marker.userData.puddleGeo);
+  check('декаль — отдельная драпированная геометрия (не общий бокс)', !!puddle);
+  const pp = puddle.geometry.attributes.position;
+  const gy = marker.position.y;
+  const groundAt = bv._makeGroundSampler();
+  const worldYs = [];
+  let okOnGround = true;
+  for (let i = 0; i < pp.count; i++) {
+    const fx = 2 + pp.getX(i), fz = 3 + pp.getZ(i);
+    const wy = gy + pp.getY(i);
+    worldYs.push(wy);
+    if (wy < groundAt(fx, fz) + 0.01) okOnGround = false; // край не тонет в земле
+  }
+  const spread = Math.max(...worldYs) - Math.min(...worldYs);
+  check('декаль следует рельефу (разброс высот > 0.1 на рампе)', spread > 0.1, `spread=${spread.toFixed(3)}`);
+  check('ни один край декали не под землёй', okOnGround);
+  // Плоская карта: драпировки нет, все вершины на одной высоте.
+  const bv2 = Object.create(BoardView.prototype);
+  bv2.world = { w: 3, h: 3, get: () => null, _smoothGrid: null };
+  const g2 = new (puddle.geometry.constructor)();
+  const m2 = bv2._fieldMarker('ice', { color: '#bfe8ff' }, { el: 'ice', turns: 2 }, 1, 1);
+  const pd2 = m2.children.find((m) => m.geometry === m2.userData.puddleGeo);
+  const p2 = pd2.geometry.attributes.position;
+  let flat = true;
+  for (let i = 1; i < p2.count; i++) if (Math.abs(p2.getY(i) - p2.getY(0)) > 1e-9) flat = false;
+  check('плоская карта: декаль равномерная (как прежде)', flat);
+  check('плоская карта: верх декали на прежней высоте (+0.035)', Math.abs(p2.getY(0) - 0.035) < 1e-9);
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);
