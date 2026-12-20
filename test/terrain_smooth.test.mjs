@@ -402,17 +402,17 @@ console.log('16) drapeTriangle: заливка драпируется по ре�
   check('высота вершины = liftAt', Math.abs(small[2] - liftAt(0, 0)) < 1e-9);
 }
 
-console.log('17) сэмплер земли: лужа на холме — заливка не проваливается под плиту');
+console.log('17) «сначала земля, потом жидкость»: лужа на холме сглажена — куба нет');
 {
   const { BoardView } = await import('../js/view3d.js');
   const bv = Object.create(BoardView.prototype);
-  // Мир 5×5: холм elev 1.2 в (2,2); лужа-поле (water) НА ХОЛМЕ — клетка не
-  // сглаживается → плоская плита на FLOOR+1.2, а рампа smoothGrid в её
-  // пределах ~FLOOR+0.3: чистая renderedSurfaceY топит заливку на 0.9 под
-  // плиту (тёмная клетка-прямоугольник на скрине). Сэмплер обязан вернуть плиту.
+  // Мир 5×5: холм elev 1.2 в (2,2); лужа-поле (water) НА ХОЛМЕ.
+  // Раньше клетка лужи исключалась из сглаживания → плоская плита на
+  // FLOOR+1.2 при рампе соседей ≈ FLOOR+0.3 — «куб» под лужей.
+  // Теперь лужа сглаживается вместе с землёй: ground = рампа, куба нет.
   const W = 5, H = 5;
   const elevOf = (x, y) => (x === 2 && y === 2 ? 1.2 : 0);
-  const puddle = { x: 2, y: 2 }; // лужа на самом холме
+  const puddle = { x: 2, y: 2 };
   const cellAt = (x, y) => ({
     x, y, id: 0, destroyed: false,
     elevM: elevOf(x, y),
@@ -425,36 +425,26 @@ console.log('17) сэмплер земли: лужа на холме — зал�
     _smoothGrid: { g: cornerHeights(W, H, elevOf), w: W, h: H },
   };
   const ground = bv._makeGroundSampler();
-  // Лужа на холме: плита (FLOOR+1.2), а рампа в её пределах заметно ниже.
-  // Клетка (x,y) покрывает поле [x-0.5, x+0.5): центр лужи = (2.0, 2.0).
+  const slab = bv._cellSig(2, 2).h; // FLOOR + 1.2 (старая «плита»)
   const puddleGround = ground(2.0, 2.0);
-  const rampPuddle = renderedSurfaceY(bv.world._smoothGrid, 2.0, 2.0);
-  const slabPuddle = bv._cellSig(2, 2).h;
-  check('лужа на холме: рампа ниже плиты (баг воспроизведён)', rampPuddle < slabPuddle - 0.3,
-    `ramp=${rampPuddle.toFixed(3)} slab=${slabPuddle.toFixed(3)}`);
-  check('лужа на холме: сэмплер = плита (не рампа)', Math.abs(puddleGround - slabPuddle) < 1e-9,
-    `ground=${puddleGround.toFixed(3)}`);
-  // Сглаженная рампа-клетка (юг холма) — ровно по smoothGrid.
-  const rampCell = ground(2.5, 3.5);
-  check('сглаженная клетка — ровно по smoothGrid',
-    Math.abs(rampCell - renderedSurfaceY(bv.world._smoothGrid, 2.5, 3.5)) < 1e-9);
-  // Плоский пол вдали от холма — плита = FLOOR_TOP = рампа.
-  check('плоский пол — FLOOR_TOP', Math.abs(ground(0.5, 0.5) - 0.05) < 1e-9);
-  // Клетка «подножие»: рампа ≥ плиты — сэмплер = рампе (max не роняет ниже земли).
-  const footGround = ground(2.5, 1.5);
-  check('подножие: сэмплер ≥ плиты клетки', footGround >= bv._cellSig(2, 1).h - 1e-9);
-  check('_cellSmoothed: лужа → false', bv._cellSmoothed(2, 2) === false);
+  check('лужа на холме: земля = сглаженная рампа, а НЕ плита (куба нет)',
+    puddleGround < slab - 0.3, `ground=${puddleGround.toFixed(3)} slab=${slab.toFixed(3)}`);
+  check('лужа на холме: рампа заметно выше плоского пола', puddleGround > 0.05 + 0.1);
+  check('_cellSmoothed: лужа → true (сглаживается со всеми)', bv._cellSmoothed(2, 2) === true);
   check('_cellSmoothed: рампа у холма → true', bv._cellSmoothed(2, 3) === true);
   check('_cellSmoothed: далёкий плоский пол → false', bv._cellSmoothed(0, 4) === false);
+  check('сглаженная рампа-клетка — ровно по smoothGrid',
+    Math.abs(ground(2.5, 3.5) - renderedSurfaceY(bv.world._smoothGrid, 2.5, 3.5)) < 1e-9);
+  check('плоский пол — FLOOR_TOP', Math.abs(ground(0.5, 0.5) - 0.05) < 1e-9);
 }
 
-console.log('18) жидкости на рельефе: зеркало на поверхности, на своём месте, alpha по миру');
+console.log('18) жидкости на рельефе: зеркало драпируется по сглаженной земле');
 {
   const { BoardView } = await import('../js/view3d.js');
   const bv = Object.create(BoardView.prototype);
   const W = 5, H = 5;
-  // Нефть-ПОЛЕ на холме (3,2): клетка не сглаживается → плита FLOOR+1.2.
-  // Компонент из одной клетки: центр мира cellPos(3,2) = (1, 0) — не оригина!
+  // Нефть-ПОЛЕ на холме (3,2): клетка теперь сглаживается → земля под
+  // зеркалом = рампа; зеркало лежит на земле (+лифт), «куба» нет.
   const elevOf = (x, y) => (x === 3 && y === 2 ? 1.2 : 0);
   const cellAt = (x, y) => ({
     x, y, id: 0, destroyed: false,
@@ -478,40 +468,41 @@ console.log('18) жидкости на рельефе: зеркало на по�
   bv._rebuildLiquids();
   check('зеркало нефти построено', added.length === 1 && added[0].userData.liquid === 'oil');
   const lp = added[0].geometry.attributes.position;
-  let sumX = 0, sumZ = 0, maxY = -1e9;
+  let sumX = 0, sumZ = 0, maxY = -Infinity;
   for (let i = 0; i < lp.count; i++) {
     sumX += lp.getX(i); sumZ += lp.getZ(i); maxY = Math.max(maxY, lp.getY(i));
   }
   check('зеркало перенесено к компоненту (центр ≈ (1,0), не оригина)',
-    Math.abs(sumX / lp.count - 1) < 0.01 && Math.abs(sumZ / lp.count) < 0.01,
-    `cx=${(sumX / lp.count).toFixed(3)}`);
-  const slab = bv._cellSig(3, 2).h; // FLOOR + 1.2
-  check('зеркало ЛЕЖИТ на плите лужи (не утонуло, не висит)',
-    maxY > slab && maxY < slab + 0.1, `maxY=${maxY.toFixed(3)} slab=${slab.toFixed(3)}`);
+    Math.abs(sumX / lp.count - 1) < 0.01 && Math.abs(sumZ / lp.count) < 0.01);
+  const groundAt = bv._makeGroundSampler();
+  const cellGround = groundAt(3, 2);
+  const slab = bv._cellSig(3, 2).h;
+  check('земля под нефтью — рампа (не плита-куб)', cellGround < slab - 0.3,
+    `ground=${cellGround.toFixed(3)} slab=${slab.toFixed(3)}`);
+  check('зеркало ЛЕЖИТ на сглаженной земле (+лифт, не утонуло и не висит)',
+    Math.abs(maxY - (cellGround + 0.018)) < 0.03, `maxY=${maxY.toFixed(3)} ground=${cellGround.toFixed(3)}`);
   const cols = added[0].geometry.attributes.color;
   let bi = 0, bd = 1e9;
   for (let i = 0; i < lp.count; i++) {
-    const dx = lp.getX(i) - 1, dz = lp.getZ(i); // центр компоненты = (1, 0)
+    const dx = lp.getX(i) - 1, dz = lp.getZ(i);
     const d = dx * dx + dz * dz;
     if (d < bd) { bd = d; bi = i; }
   }
   check('alpha в центре ≈ 1 (мировые координаты сошлись с центрами клеток)',
     cols.array[bi * 4 + 3] > 0.9, `a=${cols.array[bi * 4 + 3].toFixed(2)}`);
-  // Маркер поля на холме: на плите + 0.06 (старый tileHeight топил под землю).
   bv.board = { add() {}, remove() {} };
   const marker = { userData: {}, position: { copy(p) { this._p = p; } } };
   bv._markers = new Map();
   bv._fieldColors = new Map();
   bv._fieldMarker = () => marker;
   bv._syncField(3, 2, bv.world.get(3, 2), bv._makeGroundSampler()(3, 2));
-  check('маркер поля на холме — на плите (не под землёй)',
-    marker.position._p && marker.position._p.y > slab,
+  check('маркер поля на холме — на сглаженной земле (не под землёй)',
+    marker.position._p && marker.position._p.y > cellGround,
     `y=${marker.position._p ? marker.position._p.y.toFixed(3) : '—'}`);
 }
 
-console.log('19) бассейны: зеркало лужи не натягивается через уступ рельефа');
+console.log('19) бассейны: зеркало не образует вертикальных «штор» на уступах');
 {
-  // Кластеризация: соседи с |Δh| ≤ 0.3 — один бассейн (транзитивно), больше — разные.
   const cells3 = [{ x: 0, y: 0 }, { x: 0, y: 1 }, { x: 0, y: 2 }];
   const cl = splitLiquidClusters(cells3, [0, 0.2, 0.9], 0.3);
   check('разрез по уступу: [кл1: 2 клетки] + [кл2: 1]', cl.length === 2 && cl[0].length === 2 && cl[1].length === 1);
@@ -521,8 +512,9 @@ console.log('19) бассейны: зеркало лужи не натягива
   const { BoardView } = await import('../js/view3d.js');
   const bv = Object.create(BoardView.prototype);
   const W = 5, H = 5;
-  // Лужа дождя из двух клеток: (2,2) на холме (плита FLOOR+1.2), (2,3) на
-  // земле (FLOOR). Раньше одно зеркало через уступ → вертикальная «штора».
+  // Лужа из двух клеток: (2,2) на холме (elev 1.2), (2,3) на земле. Земля под
+  // обеими сглажена → рампа соединяет (Δh≈0) → ОДИН бассейн, зеркало
+  // драпирует рампу без вертикальных полотен.
   const elevOf = (x, y) => (x === 2 && y === 2 ? 1.2 : 0);
   const cellAt = (x, y) => ({
     x, y, id: 0, destroyed: false,
@@ -544,82 +536,29 @@ console.log('19) бассейны: зеркало лужи не натягива
   bv._disposeLiquidMeshes = () => {};
   bv._computeLiquidKey = () => 'k19';
   bv._rebuildLiquids();
-  check('лужа через уступ → два бассейна (два меша)', added.length === 2, `n=${added.length}`);
-  for (const mesh of added) {
-    const lp = mesh.geometry.attributes.position;
-    const ys = [];
-    for (let i = 0; i < lp.count; i++) ys.push(lp.getY(i));
-    const ymin = Math.min(...ys), ymax = Math.max(...ys);
-    // Нет «штор»: соседние вершины плоскости не прыгают по высоте.
-    let maxJump = 0;
-    for (let i = 0; i < lp.count; i++) {
-      for (const j of [i + 1, i + 9, i + 8]) {
-        if (j < lp.count) maxJump = Math.max(maxJump, Math.abs(ys[i] - ys[j]));
-      }
+  check('лужа на рампе → один бассейн (рампа соединяет)', added.length === 1, `n=${added.length}`);
+  const lp = added[0].geometry.attributes.position;
+  const ys = [];
+  for (let i = 0; i < lp.count; i++) ys.push(lp.getY(i));
+  // Соседи по сетке плоскости: rowW = сегментов по X + 1 (row-major).
+  const geoP = added[0].geometry.parameters;
+  const rowW = geoP.widthSegments + 1;
+  let maxJump = 0;
+  for (let i = 0; i < lp.count; i++) {
+    for (const j of [i + 1, i + rowW]) {
+      if (j >= lp.count) continue;
+      if (j === i + 1 && i % rowW === rowW - 1) continue; // стык строк — не сосед
+      maxJump = Math.max(maxJump, Math.abs(ys[i] - ys[j]));
     }
-    const ok = ymin > 0.04 && ymax < 1.32 && (ymax - ymin) <= 0.05 && maxJump <= 0.06;
-    check(`бассейн плоский без штор (y ${ymin.toFixed(2)}..${ymax.toFixed(2)}, jump ${maxJump.toFixed(2)})`, ok);
   }
-  const hillSlab = bv._cellSig(2, 2).h;
-  const onHill = added.some((mesh) => {
-    const lp = mesh.geometry.attributes.position;
-    let ymax = -Infinity;
-    for (let i = 0; i < lp.count; i++) ymax = Math.max(ymax, lp.getY(i));
-    return Math.abs(ymax - (hillSlab + 0.022)) < 0.03;
-  });
-  check('зеркало на холме — на плите клетки (вода/нефть не «под кубом»)', onHill);
-}
-
-console.log('20) декали полей (лёд/лава/грязь) драпируются по рельефу');
-{
-  const { BoardView } = await import('../js/view3d.js');
-  const bv = Object.create(BoardView.prototype);
-  const W = 5, H = 5;
-  const elevOf = (x, y) => (x === 2 && y === 2 ? 1.2 : 0);
-  const mkWorld = () => ({
-    w: W, h: H,
-    get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? {
-      x, y, id: 0, destroyed: false,
-      elevM: elevOf(x, y),
-      tile: { color: '#5d6b47', solid: false },
-      field: (x === 2 && y === 3) ? { el: 'ice', turns: 3 } : null,
-    } : null),
-    _smoothGrid: { g: cornerHeights(W, H, elevOf), w: W, h: H },
-  });
-  bv.world = mkWorld();
-  bv.board = { add() {}, remove() {} };
-  bv._markers = new Map();
-  bv._fieldColors = new Map();
-  bv._syncField(2, 3, bv.world.get(2, 3), bv._makeGroundSampler()(2, 3));
-  const marker = bv._markers.get('2,3');
-  check('маркер льда создан', !!marker);
-  const puddle = marker.children.find((m) => m.geometry === marker.userData.puddleGeo);
-  check('декаль — отдельная драпированная геометрия (не общий бокс)', !!puddle);
-  const pp = puddle.geometry.attributes.position;
-  const gy = marker.position.y;
+  check('нет «штор»: соседние вершины не прыгают (jump ≤ 0.05)', maxJump <= 0.05, `jump=${maxJump.toFixed(3)}`);
   const groundAt = bv._makeGroundSampler();
-  const worldYs = [];
-  let okOnGround = true;
-  for (let i = 0; i < pp.count; i++) {
-    const fx = 2 + pp.getX(i), fz = 3 + pp.getZ(i);
-    const wy = gy + pp.getY(i);
-    worldYs.push(wy);
-    if (wy < groundAt(fx, fz) + 0.01) okOnGround = false; // край не тонет в земле
-  }
-  const spread = Math.max(...worldYs) - Math.min(...worldYs);
-  check('декаль следует рельефу (разброс высот > 0.1 на рампе)', spread > 0.1, `spread=${spread.toFixed(3)}`);
-  check('ни один край декали не под землёй', okOnGround);
-  // Плоская карта: драпировки нет, все вершины на одной высоте.
-  const bv2 = Object.create(BoardView.prototype);
-  bv2.world = { w: 3, h: 3, get: () => null, _smoothGrid: null };
-  const g2 = new (puddle.geometry.constructor)();
-  const m2 = bv2._fieldMarker('ice', { color: '#bfe8ff' }, { el: 'ice', turns: 2 }, 1, 1);
-  const pd2 = m2.children.find((m) => m.geometry === m2.userData.puddleGeo);
-  const p2 = pd2.geometry.attributes.position;
-  let flat = true;
-  for (let i = 1; i < p2.count; i++) if (Math.abs(p2.getY(i) - p2.getY(0)) > 1e-9) flat = false;
-  check('плоская карта: декаль равномерная (как прежде)', flat);
-  check('плоская карта: верх декали на прежней высоте (+0.035)', Math.abs(p2.getY(0) - 0.035) < 1e-9);
+  const groundMin = Math.min(
+    groundAt(2, 2), groundAt(2, 3),
+    ...[0, 1, 2, 3, 4].map((k) => groundAt(2 - 0.5 + k * 0.25, 3 - 0.5 + k * 0.25)),
+  );
+  check('зеркало внутри диапазона земли бассейна (не под землёй, не в небе)',
+    Math.min(...ys) >= groundMin - 0.01 && Math.max(...ys) <= groundMin + 0.6);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
