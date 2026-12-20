@@ -203,3 +203,22 @@ function pickBranchEdge(din, candEdges, edges) {
   }
   return best;
 }
+
+/**
+ * Рёбра границы объединения клеток (в координатах поля, единичной длины):
+ * каждое ребро — сторона клетки, не имеющей соседа с той стороны. Контур
+ * из рёбер не зависит от трассировки петель — «длинных» или перпендикулярных
+ * друг другу сегментов не бывает по построению.
+ */
+export function cellsBoundaryEdges(cells) {
+  const inside = new Set((cells || []).map((c) => `${c.x},${c.y}`));
+  const edges = [];
+  for (const key of inside) {
+    const [x, y] = key.split(',').map(Number);
+    if (!inside.has(`${x},${y - 1}`)) edges.push([[x, y], [x + 1, y]]);
+    if (!inside.has(`${x + 1},${y}`)) edges.push([[x + 1, y], [x + 1, y + 1]]);
+    if (!inside.has(`${x},${y + 1}`)) edges.push([[x + 1, y + 1], [x, y + 1]]);
+    if (!inside.has(`${x - 1},${y}`)) edges.push([[x, y + 1], [x, y]]);
+  }
+  return edges.map(([a, b]) => [[a[0] - 0.5, a[1] - 0.5], [b[0] - 0.5, b[1] - 0.5]]);
+}
