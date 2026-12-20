@@ -6,6 +6,7 @@ import {
 import { FLOOR_TOP_M } from '../js/scale.js';
 import { hoverRingHeightM, walkRibbonHeight } from '../js/world.js';
 import { TILES } from '../js/config.js';
+import { cellsOutline } from '../js/zoneShapes.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -51,9 +52,12 @@ console.log('3) smoothSurfaceY: билинейная поверхность');
   check('центр плато (3.5,3.5) = FLOOR+0.3',
     near(smoothSurfaceY(g, 3.5, 3.5), FLOOR_TOP_M + 0.3));
   check('далёкий угол (6.5,6.5) = FLOOR', near(smoothSurfaceY(g, 6.5, 6.5), FLOOR_TOP_M));
-  const edge = smoothSurfaceY(g, 5.5, 3.5); // клетка сразу за кромкой: середина склона
+  const edge = smoothSurfaceY(g, 4.75, 3.5); // на склоне за кромкой плато
   check('за кромкой — между FLOOR и FLOOR+0.3',
-    edge > FLOOR_TOP_M + 0.01 && edge < FLOOR_TOP_M + 0.3);
+    edge > FLOOR_TOP_M + 0.01 && edge < FLOOR_TOP_M + 0.299,
+    `edge=${edge?.toFixed?.(4)}`);
+  const center = smoothSurfaceY(g, 3.0, 3.0); // центр клетки 3: точен
+  check('центр клетки плато = FLOOR+0.3', near(center, FLOOR_TOP_M + 0.3));
   check('вне сетки → null', smoothSurfaceY(g, -1, 2) === null && smoothSurfaceY(g, 99, 2) === null);
   check('без сетки → null', smoothSurfaceY(null, 1, 1) === null);
 }
@@ -77,6 +81,30 @@ console.log('5) мировые высоты учитывают elevM (посад
   check('камень на холме выше камня на ровном', walkRibbonHeight(stoneHill) - walkRibbonHeight(stoneFlat) > 0.29);
   check('hover-кольцо над холмом выше',
     hoverRingHeightM(floorHill, floorHill.tile, false) > hoverRingHeightM(floorFlat, floorFlat.tile, false));
+}
+
+console.log('6) cellsOutline: контур объединения клеток (лента зоны)');
+{
+  const one = cellsOutline([{ x: 2, y: 3 }]);
+  check('одна клетка — 1 петля из 4 углов', one.length === 1 && one[0].length === 4);
+  const xs = one[0].map((p) => p[0]);
+  check('углы клетки (x,y) → поле (x±0.5)', Math.max(...xs) === 2.5 && Math.min(...xs) === 1.5);
+  const two = cellsOutline([{ x: 0, y: 0 }, { x: 1, y: 0 }]);
+  check('две клетки — одна петля', two.length === 1 && two[0].length === 6);
+  const block = cellsOutline([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }]);
+  const bx = block[0].map((p) => p[0]);
+  const by = block[0].map((p) => p[1]);
+  check('блок 2×2 — петля-квадрат (bbox 2×2, 8 вершин с коллинеарными)',
+    block.length === 1 && block[0].length === 8
+    && Math.max(...bx) === 1.5 && Math.min(...bx) === -0.5
+    && Math.max(...by) === 1.5 && Math.min(...by) === -0.5);
+  const ring = cellsOutline([
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+    { x: 0, y: 1 }, { x: 2, y: 1 },
+    { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 },
+  ]);
+  check('кольцо 3×3 с дыркой — 2 петли (внешняя + дырка)', ring.length === 2);
+  check('пустое множество — без петель', cellsOutline([]).length === 0);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
