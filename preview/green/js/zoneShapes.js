@@ -448,3 +448,66 @@ export function taubinSmoothClosedLoop(pts, iterations = 12, lambda = 0.6, mu = 
   }
   return cur;
 }
+
+/**
+ * Передискретизация замкнутой полилинии ровно в N точек по длине дуги
+ * (для спектральной фильтрации: равномерный шаг — строго периодический
+ * сигнал, DFT корректен).
+ */
+export function resampleClosedLoopN(pts, n = 256) {
+  const P = pts || [];
+  const count = P.length;
+  if (count < 3 || !(n >= 8)) return P.slice();
+  const cum = [0];
+  for (let i = 0; i < count; i++) {
+    const a = P[i], b = P[(i + 1) % count];
+    cum.push(cum[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  const total = cum[count];
+  if (!(total > 1e-9)) return P.slice();
+  const out = [];
+  let j = 0;
+  for (let k = 0; k < n; k++) {
+    const d = Math.min(k * total / n, total - 1e-9);
+    while (j < count - 1 && cum[j + 1] < d) j++;
+    const a = P[j], b = P[(j + 1) % count];
+    const segLen = cum[j + 1] - cum[j];
+    const t = segLen > 1e-9 ? Math.min(1, Math.max(0, (d - cum[j]) / segLen)) : 0;
+    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+  return out;
+}
+
+/**
+ * Низкочастотная фильтрация замкнутой кривой (DFT, первые keep гармоник):
+ * убивает ВСЕ высокочастотные волны (клеточные ступени, алиасинг сглаживания)
+ * разом; крупные заливы/мысы (период ≥ периметр/keep) сохраняются. Кривая
+ * остаётся замкнутой и проходит «по среднему» исходной границы.
+ */
+export function lowPassClosedLoop(pts, keep = 10) {
+  const P = pts || [];
+  const n = P.length;
+  if (n < 8) return P.slice();
+  const K = Math.max(1, Math.min(keep, Math.floor(n / 3)));
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    let x = 0, y = 0;
+    for (let k = 0; k <= K; k++) {
+      // косинусная/синусная проекции гармоник k (вес ×2 для k>0: −K..K без нуля)
+      let cx = 0, sx = 0, cy = 0, sy = 0;
+      for (let j = 0; j < n; j++) {
+        const ph = (2 * Math.PI * k * j) / n;
+        const c = Math.cos(ph), sn = Math.sin(ph);
+        cx += P[j][0] * c; sx += P[j][0] * sn;
+        cy += P[j][1] * c; sy += P[j][1] * sn;
+      }
+      cx /= n; sx /= n; cy /= n; sy /= n;
+      const ph = (2 * Math.PI * k * i) / n;
+      const w = k === 0 ? 1 : 2;
+      x += w * (cx * Math.cos(ph) + sx * Math.sin(ph));
+      y += w * (cy * Math.cos(ph) + sy * Math.sin(ph));
+    }
+    out.push([x, y]);
+  }
+  return out;
+}
