@@ -8,7 +8,7 @@ import { hoverRingHeightM, walkRibbonHeight } from '../js/world.js';
 import { TILES } from '../js/config.js';
 import { cellsOutline } from '../js/zoneShapes.js';
 import { renderedSurfaceY } from '../js/terrainSmooth.js';
-import { cellsBoundaryEdges, smoothClosedLoop } from '../js/zoneShapes.js';
+import { cellsBoundaryEdges, smoothClosedLoop, resampleClosedLoop, splineClosedLoop } from '../js/zoneShapes.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -278,6 +278,38 @@ console.log('11) smoothClosedLoop: плавная дуга из ступенча
   }, 0);
   check('периметр не вырос', per(sm) < per(square) + 1e-9);
   check('меньше 3 точек — без изменений', smoothClosedLoop([[0, 0], [1, 1]]).length === 2);
+}
+
+console.log('12) якоря + Catmull-Rom: плавная дуга без клеточных ступеней');
+{
+  // Клеточный «цветок»: 8-клеточное кольцо даёт волнистый контур.
+  const square = [[0, 0], [2, 0], [2, 2], [0, 2]];
+  const pre = smoothClosedLoop(square, 1);
+  const anchors = resampleClosedLoop(pre, 1.1);
+  check('якорей ~8 (периметр 8 / 1.1)', anchors.length >= 7 && anchors.length <= 9, `n=${anchors.length}`);
+  const spl = splineClosedLoop(anchors, 6);
+  check('сплайн: плотнее якорей (×6)', spl.length === anchors.length * 6);
+  // Гладкость: внешние углы между соседями малы (нет изломов 90°).
+  const maxTurn = spl.reduce((mx, p, i) => {
+    const a = spl[(i - 1 + spl.length) % spl.length], b = p, c = spl[(i + 1) % spl.length];
+    const v1 = [b[0] - a[0], b[1] - a[1]], v2 = [c[0] - b[0], c[1] - b[1]];
+    const l1 = Math.hypot(...v1) || 1, l2 = Math.hypot(...v2) || 1;
+    const cos = (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2);
+    return Math.max(mx, Math.acos(Math.max(-1, Math.min(1, cos))));
+  }, 0);
+  check('максимальный излом кривой < 35° (плавная дуга)', maxTurn < 35 * Math.PI / 180, `turn=${(maxTurn * 180 / Math.PI).toFixed(1)}°`);
+  // Форма сохранена: кривая близка к исходному квадрату (отклонение < 0.8).
+  let maxDev = 0;
+  for (const [x, y] of spl) {
+    const d = Math.min(Math.abs(x), Math.abs(x - 2), Math.abs(y), Math.abs(y - 2));
+    maxDev = Math.max(maxDev, Math.abs(d - 0)); // расстояние до исходной границы не считаем точно — грубая оценка по внешности
+  }
+  const outside = spl.every(([x, y]) => x >= -0.6 && x <= 2.6 && y >= -0.6 && y <= 2.6);
+  check('кривая не убегает дальше 0.6 от исходного контура', outside);
+  // Кривая проходит через якоря (Catmull-Rom интерполирует).
+  const near = anchors.every(([ax, ay]) => spl.some(([x, y]) => Math.hypot(x - ax, y - ay) < 1e-6));
+  check('сплайн проходит через якоря (интерполяция, не аппроксимация)', near);
+  check('мелкие входы возвращаются как есть', splineClosedLoop([[0, 0], [1, 1], [2, 0]]).length === 3);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');

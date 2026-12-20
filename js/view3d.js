@@ -26,7 +26,8 @@ import {
   jumpHoverFromDirectPick, slabPickMeta,
 } from './hoverPick.js?v=dev';
 import {
-  cellsBoundaryEdges, cellsOutline, holeField, platformFillContour, platformLoop, platformSpec, smoothClosedLoop,
+  cellsBoundaryEdges, cellsOutline, holeField, platformFillContour, platformLoop, platformSpec,
+  resampleClosedLoop, smoothClosedLoop, splineClosedLoop,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
@@ -2709,8 +2710,12 @@ export class BoardView {
     }
   }
 
-  /** Петли границы walk-области, сглаженные до плавной дуги (как кольцо
-   * классической зоны); обрывки диагональных касаний отброшены по площади. */
+  /**
+   * Петли границы walk-области → плавная дуга (как кольцо классической
+   * зоны): лёгкое срезание углов → якоря каждые ~1.1 м по дуге → замкнутый
+   * Catmull-Rom. Ступени клетки (< 1.1 м) в якоря не попадают и исчезают;
+   * крупные заливы/мысы сохраняются. Обрывки касаний отброшены по площади.
+   */
   _terrainWalkLoops(walkKeys) {
     const cells = [];
     for (const key of walkKeys) {
@@ -2720,7 +2725,9 @@ export class BoardView {
     const raw = cellsOutline(cells);
     if (!raw.length) return [];
     return raw
-      .map((l) => smoothClosedLoop(l, 2))
+      .map((l) => smoothClosedLoop(l, 1))
+      .map((l) => resampleClosedLoop(l, 1.1))
+      .map((l) => splineClosedLoop(l, 6))
       .filter((l) => this._ringArea(l) > 0.05);
   }
 

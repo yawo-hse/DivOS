@@ -243,3 +243,55 @@ export function smoothClosedLoop(pts, iterations = 2) {
   }
   return cur;
 }
+
+/**
+ * Равномерная передискретизация замкнутой полилинии по длине дуги:
+ * якоря для сплайна через равные интервалы — мелкие ступени (< spacing)
+ * в якоря не попадают и исчезают из итоговой кривой.
+ */
+export function resampleClosedLoop(pts, spacing) {
+  const P = pts || [];
+  const n = P.length;
+  if (n < 3 || !(spacing > 0)) return P.slice();
+  const cum = [0];
+  for (let i = 0; i < n; i++) {
+    const a = P[i], b = P[(i + 1) % n];
+    cum.push(cum[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  const total = cum[n];
+  if (!(total > 1e-9)) return P.slice();
+  const count = Math.max(8, Math.round(total / spacing));
+  const out = [];
+  let j = 0;
+  for (let k = 0; k < count; k++) {
+    const d = Math.min(k * total / count, total - 1e-9); // строго внутри периметра
+    while (j < n - 1 && cum[j + 1] < d) j++;
+    const a = P[j], b = P[(j + 1) % n];
+    const segLen = cum[j + 1] - cum[j];
+    const t = segLen > 1e-9 ? Math.min(1, Math.max(0, (d - cum[j]) / segLen)) : 0;
+    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+  return out;
+}
+
+/**
+ * Замкнутый Catmull-Rom сплайн через якоря: C1-гладкая дуга, проходящая
+ * через опорные точки (форма сохраняется, ступени сглаживаются).
+ */
+export function splineClosedLoop(anchors, samplesPerSeg = 6) {
+  const P = anchors || [];
+  const n = P.length;
+  if (n < 4) return P.slice();
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = P[(i - 1 + n) % n], p1 = P[i], p2 = P[(i + 1) % n], p3 = P[(i + 2) % n];
+    for (let j = 0; j < samplesPerSeg; j++) {
+      const t = j / samplesPerSeg, t2 = t * t, t3 = t2 * t;
+      out.push([
+        0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+        0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
+      ]);
+    }
+  }
+  return out;
+}
