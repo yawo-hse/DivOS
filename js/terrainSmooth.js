@@ -1,0 +1,73 @@
+// ============================================================
+// Сглаживание рельефа (визуальный слой): билинейные углы поверх
+// ступеней ElevM. Логика остаётся ступенчатой (ElevM в центре
+// клетки), геометрия/стопы интерполируются между углами сетки.
+// Угол (cx,cy) = среднее «базы» (FLOOR_TOP + elevM) 4 смежных
+// клеток → внутренность плато точна, границы дают склон.
+// ============================================================
+import { FLOOR_TOP_M } from './scale.js';
+
+/** Сетка углов (w+1)×(h+1) из elevAt(x,y) → метры рельефа клетки. */
+export function cornerHeights(w, h, elevAt) {
+  const g = new Float64Array((w + 1) * (h + 1));
+  for (let cy = 0; cy <= h; cy++) {
+    for (let cx = 0; cx <= w; cx++) {
+      let sum = 0, n = 0;
+      for (const [ox, oy] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
+        const gx = cx + ox, gy = cy + oy;
+        if (gx < 0 || gy < 0 || gx >= w || gy >= h) continue;
+        sum += FLOOR_TOP_M + elevAt(gx, gy); n++;
+      }
+      g[cy * (w + 1) + cx] = n ? sum / n : FLOOR_TOP_M;
+    }
+  }
+  return g;
+}
+
+/** Высота угла с клампом индексов (края карты тянутся внутрь). */
+export function cornerHeightAt(g, w, h, cx, cy) {
+  const x = Math.max(0, Math.min(w, cx));
+  const y = Math.max(0, Math.min(h, cy));
+  return g[y * (w + 1) + x];
+}
+
+/** Нормаль угла: центральные разности сетки (гладкое затенение склонов). */
+export function cornerNormalAt(g, w, h, cx, cy) {
+  const hl = cornerHeightAt(g, w, h, cx - 1, cy);
+  const hr = cornerHeightAt(g, w, h, cx + 1, cy);
+  const hd = cornerHeightAt(g, w, h, cx, cy - 1);
+  const hu = cornerHeightAt(g, w, h, cx, cy + 1);
+  const len = Math.hypot(hl - hr, 2, hd - hu) || 1;
+  return { x: (hl - hr) / len, y: 2 / len, z: (hd - hu) / len };
+}
+
+/** В 3×3-окрестности клетки есть рельеф (заразность сглаживания до плит). */
+export function nearTerrain(x, y, w, h, elevAt) {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const gx = x + dx, gy = y + dy;
+      if (gx < 0 || gy < 0 || gx >= w || gy >= h) continue;
+      if (elevAt(gx, gy) > 0) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Сглаженная поверхность пола в дробных координатах клетки (билинейная
+ * интерполяция углов). null — вне сетки/рельефа нет (стопы по логике).
+ */
+export function smoothSurfaceY(grid, x, y) {
+  if (!grid) return null;
+  const { g, w, h } = grid;
+  if (x < 0 || y < 0 || x > w || y > h) return null;
+  const cx = Math.min(w, Math.max(0, Math.floor(x)));
+  const cy = Math.min(h, Math.max(0, Math.floor(y)));
+  const tx = Math.min(1, Math.max(0, x - cx));
+  const ty = Math.min(1, Math.max(0, y - cy));
+  const h00 = cornerHeightAt(g, w, h, cx, cy);
+  const h10 = cornerHeightAt(g, w, h, cx + 1, cy);
+  const h01 = cornerHeightAt(g, w, h, cx, cy + 1);
+  const h11 = cornerHeightAt(g, w, h, cx + 1, cy + 1);
+  return (h00 * (1 - tx) + h10 * tx) * (1 - ty) + (h01 * (1 - tx) + h11 * tx) * ty;
+}

@@ -67,6 +67,8 @@ public class GameStateDto
     public int ControlledId { get; set; }
     /// <summary>Актёр стоит на объекте (Z над полом): зона считается от поверхности, земляная зона подавлена.</summary>
     public bool ZoneOnObject { get; set; }
+    /// <summary>На карте есть рельеф (зона рисуется квадами по всем reachable-поверхностям).</summary>
+    public bool Terrain { get; set; }
     /// <summary>Цены достижения поверхностей (градиент подсветки, вариант A).</summary>
     public List<PlatformCellDto> PlatformCells { get; set; } = new();
     public List<CellDto> Cells { get; set; } = new();
