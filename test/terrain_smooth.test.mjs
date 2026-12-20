@@ -34,6 +34,13 @@ console.log('1) cornerHeights: внутренность плато точна, �
   check('угол на углу плато — четверть склона',
     near(cornerHeightAt(grid, W, H, 5, 5), FLOOR_TOP_M + 0.075));
   check('кламп за картой не падает', Number.isFinite(cornerHeightAt(grid, W, H, -3, 99)));
+  // Кромка карты: клетки за краем = плоская земля (не урезанное усреднение).
+  const elev5 = (x, y) => (x >= 1 && x <= 4 && y >= 1 && y <= 4 ? 0.3 : 0);
+  const g5 = cornerHeights(5, 5, elev5);
+  check('кромка 5×5: угол (5,2) = половина склона (за краем — flat)',
+    near(cornerHeightAt(g5, 5, 5, 5, 2), FLOOR_TOP_M + 0.15));
+  check('кромка 5×5: угол (0,0) вне рельефа = FLOOR',
+    near(cornerHeightAt(g5, 5, 5, 0, 0), FLOOR_TOP_M));
 }
 
 console.log('2) nearTerrain: заразность 3×3');
