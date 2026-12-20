@@ -13,6 +13,7 @@ import {
   regionLoops, taubinSmoothClosedLoop, resampleClosedLoopN, lowPassClosedLoop,
 } from '../js/zoneShapes.js';
 import { fixGltfMaterials } from '../js/heroModel.js';
+import { drapeTriangle } from '../js/zoneShapes.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -377,6 +378,27 @@ console.log('15) fixGltfMaterials: металл glTF без envMap → види�
   check('уже матовый материал не тронут', matteMat.metalness === 0.05 && matteMat.roughness === 0.9);
   check('multi-material клампится у всех подматериалов', multiMesh.material[0].metalness === 0.2 && multiMesh.material[1].metalness === 0.2);
   check('не-меш объекты пропускаются', true);
+}
+
+console.log('16) drapeTriangle: заливка драпируется по рельефу (без провалов под землю)');
+{
+  // Горб: длинная хорда плоской грани срезает его → заливка проваливается.
+  const liftAt = (x, y) => 1.2 * Math.exp(-((x - 2) ** 2 + (y - 2) ** 2) / 1.5);
+  const big = drapeTriangle([0, 0], [6, 0], [0, 6], liftAt);
+  let maxEdge = 0;
+  const nTris = big.length / 9;
+  for (let i = 0; i < big.length; i += 9) {
+    for (const [p, q] of [[0, 3], [3, 6], [6, 0]]) {
+      maxEdge = Math.max(maxEdge, Math.hypot(big[i + p] - big[i + q], big[i + p + 1] - big[i + q + 1]));
+    }
+  }
+  check('большой треугольник разбит: рёбра ≤ 0.61', maxEdge <= 0.61, `edge=${maxEdge.toFixed(2)}`);
+  check('число граней разумно (16..4096)', nTris >= 16 && nTris <= 4096, `n=${nTris}`);
+  check('все вершины подняты по поверхности',
+    big.every((v, i) => (i % 3 !== 2) || Math.abs(v - liftAt(big[i - 2], big[i - 1])) < 1e-9));
+  const small = drapeTriangle([0, 0], [0.3, 0], [0, 0.3], liftAt);
+  check('мелкий треугольник не дробится', small.length === 9);
+  check('высота вершины = liftAt', Math.abs(small[2] - liftAt(0, 0)) < 1e-9);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
