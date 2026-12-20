@@ -10,7 +10,7 @@ import { cellsOutline } from '../js/zoneShapes.js';
 import { renderedSurfaceY } from '../js/terrainSmooth.js';
 import {
   cellsBoundaryEdges, smoothClosedLoop, resampleClosedLoop, splineClosedLoop,
-  regionLoops, taubinSmoothClosedLoop,
+  regionLoops, taubinSmoothClosedLoop, resampleClosedLoopN, lowPassClosedLoop,
 } from '../js/zoneShapes.js';
 
 let failed = 0;
@@ -322,7 +322,7 @@ console.log('13) regionLoops: marching squares по размытому полю 
   for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) if (Math.hypot(x, y) <= 3.0) disk.push({ x, y });
   const loops = regionLoops(disk);
   check('диск → одна замкнутая петля', loops.length === 1 && loops[0].length >= 20);
-  const smooth = loops.map((l) => taubinSmoothClosedLoop(resampleClosedLoop(l, 0.35), 40));
+  const smooth = loops.map((l) => lowPassClosedLoop(resampleClosedLoopN(l, 256), 6));
   const rs = smooth[0].map(([x, y]) => Math.hypot(x, y));
   const amp = Math.max(...rs) - Math.min(...rs);
   check('блоб круглый: разброс радиуса ≤ 0.5 (ступени исчезли)', amp <= 0.5, `amp=${amp.toFixed(2)}`);
@@ -333,6 +333,27 @@ console.log('13) regionLoops: marching squares по размытому полю 
     regionLoops([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 1 }, { x: 2, y: 1 }, { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 }]).length === 2);
   const box = smooth[0].reduce((a, [x, y]) => [Math.min(a[0], x), Math.max(a[1], y), Math.min(a[2], y), Math.max(a[3], y)], [9, -9, 9, -9]);
   check('петля не убегает дальше 0.6 от зоны', box[0] >= -3.6 && box[1] <= 3.6);
+  check('блоб почти идеальный круг: разброс ≤ 0.2', amp <= 0.2, `amp=${amp.toFixed(2)}`);
+  // Крупный залив («укус» из сектора) сохраняется даже при K=6.
+  const bitten = disk.filter((c) => !(c.y >= 1 && Math.abs(c.x) <= 1));
+  const spB = regionLoops(bitten).map((l) => lowPassClosedLoop(resampleClosedLoopN(l, 256), 6));
+  const yBottom = Math.max(...spB[0].filter(([x]) => Math.abs(x) < 0.6).map(([, y]) => y));
+  check('крупный залив сохранён (низ втянут)', yBottom < 2.2, `y=${yBottom.toFixed(2)}`);
+}
+
+console.log('14) spectral low-pass: изломы и интерполяция');
+{
+  const square = smoothClosedLoop([[0, 0], [2, 0], [2, 2], [0, 2]], 1);
+  const sp = lowPassClosedLoop(resampleClosedLoopN(square, 256), 6);
+  let maxTurn = 0;
+  for (let i = 0; i < sp.length; i++) {
+    const a = sp[(i - 1 + sp.length) % sp.length], b = sp[i], c = sp[(i + 1) % sp.length];
+    const v1 = [b[0] - a[0], b[1] - a[1]], v2 = [c[0] - b[0], c[1] - b[1]];
+    const l1 = Math.hypot(...v1) || 1, l2 = Math.hypot(...v2) || 1;
+    maxTurn = Math.max(maxTurn, Math.acos(Math.max(-1, Math.min(1, (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2)))));
+  }
+  check('максимальный излом < 25° (гладкая кривая)', maxTurn < 25 * Math.PI / 180, `turn=${(maxTurn * 180 / Math.PI).toFixed(1)}°`);
+  check('мелкий вход возвращается как есть', lowPassClosedLoop([[0, 0], [1, 1], [2, 0], [1, 1], [0, 1]], 6).length === 5);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');

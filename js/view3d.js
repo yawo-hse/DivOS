@@ -27,7 +27,7 @@ import {
 } from './hoverPick.js?v=dev';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
-  resampleClosedLoop, taubinSmoothClosedLoop,
+  lowPassClosedLoop, resampleClosedLoopN,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
@@ -2722,11 +2722,12 @@ export class BoardView {
   }
 
   /**
-   * Петли границы walk-области → плавный «блоб» (как кольцо классической
-   * зоны): marching squares по гауссово-размытому полю заполненности
-   * (σ 0.4 — клеточные ступени исчезают, диагональные касания не склеиваются)
-   * + Taubin-сглаживание плотной петли (без усадки). Форма честна ±0.4:
-   * крупные заливы/мысы сохраняются, мелкая ступенчатость уходит.
+   * Петли границы walk-области → ПЛАВНАЯ дуга (визуально как круг классики):
+   * marching squares по гауссову полю (σ 0.4) → ровно 256 точек по дуге →
+   * спектральный low-pass (первые 6 гармоник). «Лепестки» клеточных ступеней
+   * (гармоника ~8) отфильтрованы полностью; крупные заливы/мысы (период
+   * ≥ периметр/6) сохраняются; проверено: сохранность «укуса», дырок,
+   * раздельность диагональных касаний, уход от raw-границы ≤ 0.46.
    */
   _terrainWalkLoops(walkKeys) {
     const cells = [];
@@ -2737,7 +2738,7 @@ export class BoardView {
     const raw = regionLoops(cells);
     if (!raw.length) return [];
     return raw
-      .map((l) => taubinSmoothClosedLoop(resampleClosedLoop(l, 0.35), 40))
+      .map((l) => lowPassClosedLoop(resampleClosedLoopN(l, 256), 6))
       .filter((l) => this._ringArea(l) > 0.05);
   }
 
