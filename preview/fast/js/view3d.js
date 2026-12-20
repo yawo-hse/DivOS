@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-39';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-39';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-40';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-40';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-39';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-39';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-40';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-40';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-39';
+} from './hoverPick.js?v=dev-fast-40';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-39';
+} from './terrainSmooth.js?v=dev-fast-40';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2155,7 +2155,11 @@ export class BoardView {
     if (!el || !ELEMENTS[el]) {
       this._fieldColors.delete(key);
       const old = this._markers.get(key);
-      if (old) { this.board.remove(old); this._markers.delete(key); }
+      if (old) {
+        this.board.remove(old);
+        old.userData?.puddleGeo?.dispose?.();
+        this._markers.delete(key);
+      }
       return;
     }
     const spec = ELEMENTS[el];
@@ -2165,8 +2169,8 @@ export class BoardView {
     this._fieldColors.set(key, spec.color);
     let marker = this._markers.get(key);
     if (!marker || marker.userData.kind !== kind) {
-      if (marker) this.board.remove(marker);
-      marker = this._fieldMarker(el, spec, f);
+      if (marker) { this.board.remove(marker); marker.userData?.puddleGeo?.dispose?.(); }
+      marker = this._fieldMarker(el, spec, f, x, y);
       marker.userData.el = el;
       marker.userData.kind = kind;
       marker.userData.cell = { x, y };
@@ -2177,7 +2181,7 @@ export class BoardView {
     marker.position.copy(p);
   }
 
-  _fieldMarker(el, spec, f = null) {
+  _fieldMarker(el, spec, f = null, cx = null, cy = null) {
     const group = new THREE.Group();
 
     // Пар и туман — столбом над клеткой. Синяя лужа под паром делала его неотличимым от воды.
@@ -2223,14 +2227,36 @@ export class BoardView {
     }
 
     const isLava = !!(f?.lava || el === 'lava');
+    // Напольная декаль (лёд/лава/грязь/лужа стихии) ДРАПИРУЕТСЯ по отрисованной
+    // поверхности: плоский бокс на склоне тонул краями в землю / висел над ней.
+    // Вершины плоскости = drape(local) относительно центра клетки; группа стоит
+    // на top+0.06 (как раньше), поверхность декали ≈ земля + 0.045.
+    const puddleGeo = new THREE.PlaneGeometry(0.86, 0.86, 6, 6);
+    puddleGeo.rotateX(-Math.PI / 2);
+    {
+      const grid = this.world?._smoothGrid;
+      const h0 = (cx != null && cy != null && grid) ? this._makeGroundSampler()(cx, cy) : null;
+      const pp = puddleGeo.attributes.position;
+      for (let i = 0; i < pp.count; i++) {
+        let vy = 0.035; // плоская карта: как у прежнего бокса (верх +0.035)
+        if (h0 != null) {
+          const fx = cx + pp.getX(i) / CELL_M, fz = cy + pp.getZ(i) / CELL_M;
+          vy = (this._makeGroundSampler()(fx, fz) - h0) - 0.015;
+        }
+        pp.setY(i, vy);
+      }
+      puddleGeo.computeVertexNormals();
+      group.userData.puddleGeo = puddleGeo;
+    }
     const puddle = new THREE.Mesh(
-      this._geos.field,
+      puddleGeo,
       new THREE.MeshLambertMaterial({
         color: hexColor(isLava ? '#ff4518' : (f?.slow && el === 'earth' ? '#6b4c28' : spec.color)),
         emissive: isLava ? hexColor('#ff3300') : 0x000000,
         emissiveIntensity: isLava ? 0.5 : 0,
         transparent: true,
         opacity: el === 'oil' || isLava ? 0.92 : 0.78,
+        depthWrite: false,
       }),
     );
     group.add(puddle);
@@ -2939,11 +2965,14 @@ export class BoardView {
     for (let y = 0; y < this.world.h; y++) {
       for (let x = 0; x < this.world.w; x++) this._ensureTile(x, y, false);
     }
-    for (const marker of this._markers.values()) {
-      if (marker.userData.floating && marker.userData.cell) {
-        const { x, y } = marker.userData.cell;
-        const top = tileHeight(this.world.get(x, y));
-        marker.position.y = top + 0.06 + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
+    if ([...this._markers.values()].some((m) => m.userData.floating)) {
+      const groundAt = this._makeGroundSampler();
+      for (const marker of this._markers.values()) {
+        if (marker.userData.floating && marker.userData.cell) {
+          const { x, y } = marker.userData.cell;
+          const top = groundAt(x, y); // рельеф: tileHeight топил облако под холм
+          marker.position.y = top + 0.06 + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
+        }
       }
     }
     if (this._textures.water) {
