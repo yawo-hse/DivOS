@@ -1450,8 +1450,14 @@ export class BoardView {
    * иначе плита. Чистая renderedSurfaceY проваливалась под плиту лужи на
    * холме (тёмная клетка без заливки), max(рампа, плита) — висел над плитой
    * в flank-клетке склона (плита 0.05, рампа 0.35).
+   *
+   * zoneSet (клетки зоны ходьбы): точки ВНЕ зоны → всегда плавная рампа.
+   * Гладкий блоб зоны выходит за клетки на ±0.4 м: край попадаешь в клетку
+   * СТЕНЫ → сэмплер возвращал её плиту (верх стены) → лента/заливка влезали
+   * на стену; за гребнем холма → ныряли под склон (подсветка «уходит под
+   * землю»). Вне зоны рисовать нечего — рампа соседей честнее плиты.
    */
-  _makeGroundSampler() {
+  _makeGroundSampler(zoneSet = null) {
     const grid = this.world?._smoothGrid;
     const w = this.world?.w, h = this.world?.h;
     const memo = new Map();
@@ -1464,17 +1470,16 @@ export class BoardView {
       }
       return info;
     };
+    const ramp = (px, py) => {
+      const sy = renderedSurfaceY(grid, px, py);
+      return sy != null ? sy : FLOOR_TOP_M;
+    };
     return (px, py) => {
       const cx = Math.floor(px + 0.5), cy = Math.floor(py + 0.5);
-      if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) {
-        const sy = renderedSurfaceY(grid, px, py);
-        return sy != null ? sy : FLOOR_TOP_M;
-      }
+      if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) return ramp(px, py);
+      if (zoneSet && !zoneSet.has(`${cx},${cy}`)) return ramp(px, py);
       const info = cellInfo(cx, cy);
-      if (info.smoothed) {
-        const sy = renderedSurfaceY(grid, px, py);
-        return sy != null ? sy : FLOOR_TOP_M;
-      }
+      if (info.smoothed) return ramp(px, py);
       return Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M;
     };
   }
@@ -2422,8 +2427,12 @@ export class BoardView {
 
   _clearJumpHighlights() {
     if (!this._moveJumpHl) return;
-    for (const mesh of this._moveJumpHl.children) mesh.geometry?.dispose?.();
+    for (const mesh of this._moveJumpHl.children) {
+      mesh.geometry?.dispose?.();
+      if (mesh === this._terrainRibbonMesh) mesh.material?.dispose?.(); // отдельный материал ленты
+    }
     this._moveJumpHl.clear();
+    this._terrainRibbonMesh = null;
   }
 
   /** Контур зоны: из снапшота или buildZoneOutline (Core-диски+дырки, без +0.5). */
@@ -2751,7 +2760,7 @@ export class BoardView {
   _addTerrainWalkFill(walkKeys, fillLift = 0.03) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
-    const groundAt = this._makeGroundSampler();
+    const groundAt = this._makeGroundSampler(new Set(walkKeys));
     const liftAt = (px, py) => groundAt(px, py) + fillLift;
     // Внешние петли не лежат внутри других; петли внутри — их дырки.
     // Тест по ВЕРШИНЕ петли (центроид кольцеобразного контура попадает
@@ -2852,10 +2861,21 @@ export class BoardView {
       return Number.isFinite(h) ? h : FLOOR_TOP_M + 0.108;
     };
     const geo = this._ribbonGeometry(loops, 0.05, liftAt);
-    const mesh = new THREE.Mesh(geo, this._moveHighlightMaterials(!!this._moveHighlightJump, 0).line);
+    // Лента контура ВСЕГДА видима (depthTest false, как у hover-кольца):
+    // на гребне крутого холма отрезок за гребнем тонул в склоне и исчезал
+    // (скрин 2). Материал отдельный — общий .line сцены не трогаем.
+    const lineMat = new THREE.MeshBasicMaterial({
+      color: this._moveHighlightJump ? 0x9aa3ad : 0xffffff,
+      transparent: true,
+      opacity: this._moveHighlightJump ? 0.72 : 0.9,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const mesh = new THREE.Mesh(geo, lineMat);
     mesh.renderOrder = 6;
     mesh.raycast = () => {};
     this._moveJumpHl.add(mesh);
+    this._terrainRibbonMesh = mesh; // для dispose в _clearJumpHighlights
   }
 
   /** Квад пола вровень со сглаженной поверхностью рельефа (склоны — наклонные). */

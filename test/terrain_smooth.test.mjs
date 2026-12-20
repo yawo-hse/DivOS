@@ -561,5 +561,50 @@ console.log('19) бассейны: зеркало не образует верт
     Math.min(...ys) >= groundMin - 0.01 && Math.max(...ys) <= groundMin + 0.6);
 }
 
+console.log('21) край зоны: вне зоны — рампа (стена/гребень не тянут подсветку)');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const bv = Object.create(BoardView.prototype);
+  const W = 5, H = 5;
+  // Стена (solid, высота 2.6) в (3,2); зона ходьбы — только (2,2).
+  const elevOf = (x, y) => (x === 2 && y === 2 ? 1.2 : 0);
+  const cellAt = (x, y) => ({
+    x, y, id: 0, destroyed: false,
+    elevM: elevOf(x, y),
+    tile: (x === 3 && y === 2) ? { color: '#7a8a99', solid: true, topM: 2.6 } : { color: '#5d6b47', solid: false },
+    field: null,
+  });
+  bv.world = {
+    w: W, h: H,
+    get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? cellAt(x, y) : null),
+    _smoothGrid: { g: cornerHeights(W, H, elevOf), w: W, h: H },
+  };
+  const wallTop = bv._cellSig(3, 2).h;
+  const zone = new Set(['2,2']);
+  // Точка КРАЯ блоба (2.44, 2.0) лежит в клетке (2,2) — внутри зоны.
+  const gIn = bv._makeGroundSampler(zone)(2.44, 2.0);
+  check('внутри зоны: сглаженная рампа холма', Math.abs(gIn - renderedSurfaceY(bv.world._smoothGrid, 2.44, 2.0)) < 1e-9);
+  // Точка за гребнем/у стены (2.56, 2.0) — уже клетка стены (3,2).
+  const gOut = bv._makeGroundSampler(zone)(2.56, 2.0);
+  check('вне зоны (за гребнем): плавная рампа, а НЕ плита стены',
+    gOut < wallTop - 0.5 && Math.abs(gOut - renderedSurfaceY(bv.world._smoothGrid, 2.56, 2.0)) < 1e-9,
+    `out=${gOut.toFixed(3)} wallTop=${wallTop.toFixed(3)}`);
+  // Без zoneSet — прежняя семантика (плита чужой клетки): жидкости/маркеры не тронуты.
+  const gNoZone = bv._makeGroundSampler()(2.56, 2.0);
+  check('без zoneSet: прежняя семантика (плита не-сглаженной клетки)', Math.abs(gNoZone - wallTop) < 1e-9);
+  // Лента: отдельный материал, всегда видима (depthTest false).
+  const added = [];
+  bv._moveJumpHl = { add: (m) => added.push(m) };
+  bv._addTerrainWalkOutline(['2,2'], 0.03);
+  const ribbon = added[0];
+  check('лента: depthTest false (за гребнем не тонет)', ribbon.material.depthTest === false && ribbon.material.transparent === true);
+  check('лента: материал отдельный (не общий .line сцены)', ribbon.material !== bv._moveHighlightMaterials(false, 0).line);
+  // Заливка с zoneSet: край у стены — по рампе.
+  const added2 = [];
+  bv._moveJumpHl = { add: (m) => added2.push(m) };
+  bv._addTerrainWalkFill(['2,2'], 0.03);
+  check('заливка построена', added2.length === 1);
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);
