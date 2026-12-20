@@ -15,23 +15,23 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-36';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-36';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-37';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-37';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-36';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-36';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-37';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-37';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-36';
+} from './hoverPick.js?v=dev-fast-37';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-36';
+} from './terrainSmooth.js?v=dev-fast-37';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1416,6 +1416,59 @@ export class BoardView {
     return { h, color, key: `${h}|${color}` };
   }
 
+  /**
+   * Клетка рендерится СГЛАЖЕННОЙ (единый источник истины для слэбов и
+   * сэмплера земли): floor-цвет, не жидкость, в 3×3-окрестности есть рельеф.
+   * Жидкость (лужи дождя/нефть) НЕ сглаживается — плоская плита на sig.h.
+   */
+  _cellSmoothed(x, y) {
+    const w = this.world?.w, h = this.world?.h;
+    if (!this.world || x < 0 || y < 0 || x >= w || y >= h) return false;
+    const t = this.world.get(x, y);
+    if (!t || liquidKindAt(t)) return false;
+    if (this._cellSig(x, y).color !== TILES.FLOOR.color) return false;
+    const elevAt = (gx, gy) => {
+      if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
+      return this.world.get(gx, gy)?.elevM || 0;
+    };
+    return nearTerrain(x, y, w, h, elevAt);
+  }
+
+  /**
+   * Сэмплер ОТРИСОВАННОЙ поверхности земли (per-cell мемо). Сглаженные клетки —
+   * билинейно/треугольниками по smoothGrid; несглаженные (лужи, объекты,
+   * камень) — плоская плита на sig.h. Заливка зоны и лента обязаны идти по
+   * ЭТОЙ поверхности: по чистой smoothGrid они проваливаются под плоскую
+   * плиту лужи на склоне (плита выше рампы на нижней половине клетки —
+   * тёмный прямоугольник-клетка без заливки).
+   */
+  _makeGroundSampler() {
+    const grid = this.world?._smoothGrid;
+    const w = this.world?.w, h = this.world?.h;
+    const memo = new Map();
+    const cellInfo = (cx, cy) => {
+      const key = `${cx},${cy}`;
+      let info = memo.get(key);
+      if (!info) {
+        info = { smoothed: this._cellSmoothed(cx, cy), flat: this._cellSig(cx, cy).h };
+        memo.set(key, info);
+      }
+      return info;
+    };
+    return (px, py) => {
+      const sy = renderedSurfaceY(grid, px, py);
+      let hgt = sy != null ? sy : FLOOR_TOP_M;
+      const cx = Math.floor(px + 0.5), cy = Math.floor(py + 0.5);
+      if (grid && cx >= 0 && cy >= 0 && cx < w && cy < h) {
+        const info = cellInfo(cx, cy);
+        // Плита не-сглаженной клетки выше рампы → идём по плите (max):
+        // заливка никогда не ниже отрисованной земли.
+        if (!info.smoothed && Number.isFinite(info.flat) && info.flat > hgt) hgt = info.flat;
+      }
+      return hgt;
+    };
+  }
+
   // Соседние клетки одного цвета — одна сетка: общие рёбра, без внутренних стенок и щелей.
   _rebuildSlabs() {
     if (!this.world) return;
@@ -1475,13 +1528,7 @@ export class BoardView {
       const n = cornerNormalAt(chGrid, w, h, cx, cy);
       return new THREE.Vector3(n.x, n.y, n.z);
     };
-    const smoothCell = (x, y) => {
-      if (!nearTerrain(x, y, w, h, elevAt)) return false;
-      const t = this.world.get(x, y);
-      if (!t || liquidKindAt(t)) return false; // вода/нефть — плоские: жидкость не льётся на склоны
-      const sg = this._cellSig(x, y);
-      return sg.color === TILES.FLOOR.color;
-    };
+    const smoothCell = (x, y) => this._cellSmoothed(x, y); // единый источник истины с сэмплером земли
     const pushQuad4 = (g, vs, ns, uvs, reverse = false) => {
       const base = g.pos.length / 3;
       for (const v of vs) g.pos.push(v[0], v[1], v[2]);
@@ -2242,8 +2289,7 @@ export class BoardView {
   }
 
   _hoverSurfaceAt(fx, fy) {
-    const sy = renderedSurfaceY(this.world?._smoothGrid, fx, fy);
-    return sy != null ? sy : FLOOR_TOP_M;
+    return this._makeGroundSampler()(fx, fy);
   }
 
   _setHoverGeometry(mesh, pos, nrm, idx) {
@@ -2660,11 +2706,8 @@ export class BoardView {
   _addTerrainWalkFill(walkKeys, fillLift = 0.03) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
-    const grid = this.world._smoothGrid;
-    const liftAt = (px, py) => {
-      const sy = renderedSurfaceY(grid, px, py);
-      return (sy != null ? sy : FLOOR_TOP_M) + fillLift;
-    };
+    const groundAt = this._makeGroundSampler();
+    const liftAt = (px, py) => groundAt(px, py) + fillLift;
     // Внешние петли не лежат внутри других; петли внутри — их дырки.
     // Тест по ВЕРШИНЕ петли (центроид кольцеобразного контура попадает
     // в его же дырку и ложно назначает внешний петле внутреннюю).
@@ -2758,10 +2801,9 @@ export class BoardView {
   _addTerrainWalkOutline(walkKeys, fillLift = 0.012) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
-    const grid = this.world._smoothGrid;
+    const groundAt = this._makeGroundSampler();
     const liftAt = (px, py) => {
-      const sy = renderedSurfaceY(grid, px, py);
-      const h = (sy != null ? sy : FLOOR_TOP_M) + fillLift + 0.108;
+      const h = groundAt(px, py) + fillLift + 0.108;
       return Number.isFinite(h) ? h : FLOOR_TOP_M + 0.108;
     };
     const geo = this._ribbonGeometry(loops, 0.05, liftAt);
