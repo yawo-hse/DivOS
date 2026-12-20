@@ -182,5 +182,43 @@ console.log('7) renderedSurfaceY: разбиение как в рендере (2
   check('вне сетки → null', renderedSurfaceY(grid2, 99, 0) === null && renderedSurfaceY(null, 1, 1) === null);
 }
 
+console.log('8) флеш-квад зоны == триангуляции земли (копланарность, регрессия «висящих квадов»)');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const W3 = 7, H3 = 7;
+  const elevD = (x, y) => (x <= 2 && y <= 2 ? 0.3 : 0); // диагональный разрыв у угла (2,2)
+  const g3 = cornerHeights(W3, H3, elevD);
+  const grid3 = { g: g3, w: W3, h: H3 };
+  const bv = Object.create(BoardView.prototype);
+  bv.world = { w: W3, h: H3, _smoothGrid: grid3 };
+  const added = [];
+  bv._moveJumpHl = { add: (m) => added.push(m) };
+  bv._addTerrainFlushQuad(2, 3, 0.012, {});
+  const mesh = added[0];
+  const pos = mesh.geometry.attributes.position.array;
+  const idx = [...mesh.geometry.index.array];
+  check('флеш-квад — 2 треугольника (6 индексов)', idx.length === 6);
+  // Обратное преобразование cellPos: поле = мир + (N-1)/2 (TILE = 1 м).
+  const f = (wx, wz) => ({ x: wx + (W3 - 1) / 2, y: wz + (H3 - 1) / 2 });
+  let okV = true;
+  for (let i = 0; i < 4; i++) {
+    const fp = f(pos[i * 3], pos[i * 3 + 2]);
+    const want = renderedSurfaceY(grid3, fp.x, fp.y) + 0.012;
+    if (Math.abs(pos[i * 3 + 1] - want) > 1e-6) okV = false; // геометрия float32
+  }
+  check('вершины квада лежат на отрисованной поверхности (+lift)', okV);
+  // Центроид треугольника плоскости лежит в плоскости: грани квада совпадают
+  // с треугольниками рендера ⟺ не могут «висеть» ни в одной точке клетки.
+  let okC = true;
+  for (const t of [[0, 1, 2], [0, 2, 3]]) {
+    let cx = 0, cy = 0, cz = 0;
+    for (const i of t) { cx += pos[i * 3]; cy += pos[i * 3 + 1]; cz += pos[i * 3 + 2]; }
+    cx /= 3; cy /= 3; cz /= 3;
+    const fp = f(cx, cz);
+    if (Math.abs(renderedSurfaceY(grid3, fp.x, fp.y) + 0.012 - cy) > 1e-6) okC = false; // float32
+  }
+  check('грани квада копланарны треугольникам земли (центроид в плоскости)', okC);
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);
