@@ -15,14 +15,12 @@ export function hoverBoardPosition({ hover, tile, jumpKeys = [], climbKeys = [] 
   const inJump = jumpKeys.includes(jumpKey);
   const inClimb = climbKeys.includes(jumpKey);
   const onPlatform = inJump || inClimb || !!tile?.jumpable;
-  const snapCenter = onPlatform;
-  let hx = Number.isFinite(hover.fx) ? hover.fx : hover.x;
-  let hy = Number.isFinite(hover.fy) ? hover.fy : hover.y;
-  if (snapCenter) {
-    hx = hover.x;
-    hy = hover.y;
-  }
-  return { hx, hy, onPlatform, snapCenter, applyActorOffset: !onPlatform && !snapCenter };
+  // Hover непрерывный ВСЕГДА (как на земле): с посадки в точку клика (прыжок
+  // и лазание) снап в центр клетки врал бы о месте приземления. Высота
+  // кольца по-прежнему от поверхности (onPlatform → hoverRingHeightM).
+  const hx = Number.isFinite(hover.fx) ? hover.fx : hover.x;
+  const hy = Number.isFinite(hover.fy) ? hover.fy : hover.y;
+  return { hx, hy, onPlatform, snapCenter: false, applyActorOffset: !onPlatform };
 }
 
 /** Рисовать подсветку площадки на клетке (прыжок/лазание). */
