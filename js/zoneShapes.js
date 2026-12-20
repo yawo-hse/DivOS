@@ -511,3 +511,34 @@ export function lowPassClosedLoop(pts, keep = 10) {
   }
   return out;
 }
+
+/**
+ * Драпировка треугольника заливки по рельефу: рекурсивное разбиение на 4
+ * (середины рёбер), пока максимальное ребро > step. Длинная хорда плоской
+ * грани срезает горб кусочно-билинейной поверхности — заливка проваливается
+ * под землю (тёмные угловатые пятна внутри зоны, границы = рёбра грани).
+ * Возвращает плоский массив [x, y, h, …] вершин подтриугольников; высота
+ * каждой вершины = liftAt(x, y) (отрисованная поверхность + подъём).
+ */
+export function drapeTriangle(a, b, c, liftAt, step = 0.55, depthMax = 4) {
+  const out = [];
+  const rec = (p, q, r, depth) => {
+    const maxEdge = Math.max(
+      Math.hypot(q[0] - p[0], q[1] - p[1]),
+      Math.hypot(r[0] - q[0], r[1] - q[1]),
+      Math.hypot(p[0] - r[0], p[1] - r[1]),
+    );
+    if (depth >= depthMax || maxEdge <= step) {
+      for (const v of [p, q, r]) out.push(v[0], v[1], liftAt(v[0], v[1]));
+      return;
+    }
+    const mid = (u, v) => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2];
+    const pq = mid(p, q), qr = mid(q, r), rp = mid(r, p);
+    rec(p, pq, rp, depth + 1);
+    rec(pq, q, qr, depth + 1);
+    rec(rp, qr, r, depth + 1);
+    rec(pq, qr, rp, depth + 1);
+  };
+  rec(a, b, c, 0);
+  return out;
+}
