@@ -15,16 +15,16 @@ import {
   collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=m152';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m152';
+import { Ragdoll } from './ragdoll.js?v=m153';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m153';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m152';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m152';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m153';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m153';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=m152';
+} from './hoverPick.js?v=m153';
 import {
   holeField, platformFillContour, platformLoop, platformSpec,
 } from './zoneShapes.js';
@@ -2131,10 +2131,16 @@ export class BoardView {
         : `k:${[...(zone.res?.dist?.keys() || [])].sort().join(';')}`);
     const jumpPart = (jumpKeys || []).slice().sort().join('|');
     const climbPart = (climbKeys || []).slice().sort().join('|');
-    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}`;
+    // Цены поверхностей (вариант A): входят в ключ кеша (слайдер АП меняет градиент).
+    const pc = zone?.platformCosts;
+    const pcPart = pc && pc.size
+      ? [...pc.entries()].map(([k, v]) => `${k}:${v.ap.toFixed(2)}:${v.mode?.[0] || 'w'}`).sort().join(';')
+      : '';
+    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}`;
     this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
     this._moveJumpKeys = jumpKeys || [];
     this._moveClimbKeys = climbKeys || [];
+    this._movePlatformCosts = pc || null;
     if (key === this._moveHlKey) return;
     try {
       this._rebuildMoveHighlight(zone, key, jumpKeys, climbKeys);
@@ -2146,23 +2152,29 @@ export class BoardView {
     }
   }
 
-  _moveHighlightMaterials(jumpStyle) {
+  // Уровни цены (вариант A): 0 = ≤1 АП (ярко), 1 = ≤2 АП, 2 = дальше — приглушение.
+  _platformTier(ap) { return ap <= 1.01 ? 0 : (ap <= 2.01 ? 1 : 2); }
+  _moveHighlightMaterials(jumpStyle, tier = 0) {
     const line = jumpStyle ? 0x9aa3ad : 0xffffff;
     const fill = jumpStyle ? 0x889098 : 0xffffff;
     const lineOp = jumpStyle ? 0.72 : 0.9;
     const fillOp = jumpStyle ? 0.11 : 0.17;
-    if (!this._moveHlMat || this._moveHlStyleJump !== jumpStyle) {
-      this._moveHlMat?.dispose?.();
-      this._moveHlMat = new THREE.MeshBasicMaterial({
-        color: line, transparent: true, opacity: lineOp, depthWrite: false,
+    if (!this._moveHlMats || this._moveHlStyleJump !== jumpStyle) {
+      this._moveHlMats?.forEach((m) => m?.dispose?.());
+      this._moveWalkFillMats?.forEach((m) => m?.dispose?.());
+      this._moveHlMats = [0, 1, 2].map((t) => {
+        const d = [1, 0.55, 0.32][t];
+        return new THREE.MeshBasicMaterial({ color: line, transparent: true, opacity: lineOp * d, depthWrite: false });
       });
-      this._moveWalkFillMat?.dispose?.();
-      this._moveWalkFillMat = new THREE.MeshBasicMaterial({
-        color: fill, transparent: true, opacity: fillOp,
-        depthWrite: false, depthTest: true, side: THREE.DoubleSide,
+      this._moveWalkFillMats = [0, 1, 2].map((t) => {
+        const d = [1, 0.55, 0.32][t];
+        return new THREE.MeshBasicMaterial({ color: fill, transparent: true, opacity: fillOp * d, depthWrite: false, depthTest: true, side: THREE.DoubleSide });
       });
+      this._moveHlMat = this._moveHlMats[0];
+      this._moveWalkFillMat = this._moveWalkFillMats[0];
       this._moveHlStyleJump = jumpStyle;
     }
+    return { line: this._moveHlMats[Math.min(2, Math.max(0, tier))], fill: this._moveWalkFillMats[Math.min(2, Math.max(0, tier))] };
   }
 
   _rebuildMoveHighlight(zone, key, jumpKeys, climbKeys) {
@@ -2310,9 +2322,9 @@ export class BoardView {
    * @param {number} liftY — высота в метрах
    * @param {THREE.Group} parent
    */
-  _addBoardZoneHighlight(loop, liftY, parent) {
+  _addBoardZoneHighlight(loop, liftY, parent, tier = 0) {
     if (!loop?.length || loop.length < 3) return;
-    this._moveHighlightMaterials(!!this._moveHighlightJump);
+    const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
     const contour = loop.map((p) => new THREE.Vector2(p[0], p[1]));
     let signed = 0;
     for (let i = 0; i < contour.length; i++) {
@@ -2333,7 +2345,7 @@ export class BoardView {
       }
       const fillGeo = new THREE.BufferGeometry();
       fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
-      const fill = new THREE.Mesh(fillGeo, this._moveWalkFillMat);
+      const fill = new THREE.Mesh(fillGeo, tierMats.fill);
       fill.renderOrder = 6;
       fill.raycast = () => {};
       parent.add(fill);
@@ -2341,7 +2353,7 @@ export class BoardView {
     const ribbonLift = liftY + 0.02;
     const ribbonGeo = this._ribbonGeometry([loop], 0.05, ribbonLift);
     if (ribbonGeo) {
-      const ribbon = new THREE.Mesh(ribbonGeo, this._moveHlMat);
+      const ribbon = new THREE.Mesh(ribbonGeo, tierMats.line);
       ribbon.renderOrder = 8;
       ribbon.raycast = () => {};
       parent.add(ribbon);
@@ -2368,7 +2380,8 @@ export class BoardView {
       const surfaceY = platformSurfaceM(tile);
       const liftY = surfaceY + fillLift;
       const loop = platformLoop(x, y, spec);
-      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl);
+      const cost = this._movePlatformCosts?.get(key); // {ap, mode} | undefined
+      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, cost ? this._platformTier(cost.ap) : 0);
     }
   }
 
