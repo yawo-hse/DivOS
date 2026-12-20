@@ -222,3 +222,24 @@ export function cellsBoundaryEdges(cells) {
   }
   return edges.map(([a, b]) => [[a[0] - 0.5, a[1] - 0.5], [b[0] - 0.5, b[1] - 0.5]]);
 }
+
+/**
+ * Сглаживание замкнутой полилинии (Chaikin, срезание углов): ступенчатый
+ * контур клеточной зоны превращается в плавную дугу, как кольцо классической
+ * зоны. Точки остаются внутри выпуклой оболочки исходного контура.
+ */
+export function smoothClosedLoop(pts, iterations = 2) {
+  let cur = (pts || []).map((p) => [p[0], p[1]]);
+  if (cur.length < 3) return cur;
+  for (let it = 0; it < iterations; it++) {
+    const n = cur.length;
+    const next = [];
+    for (let i = 0; i < n; i++) {
+      const a = cur[i], b = cur[(i + 1) % n];
+      next.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]]);
+      next.push([0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
+    }
+    cur = next;
+  }
+  return cur;
+}
