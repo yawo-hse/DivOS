@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-68';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-68';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-69';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-69';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-68';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-68';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-69';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-69';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-68';
+} from './hoverPick.js?v=dev-fast-69';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-68';
+} from './terrainSmooth.js?v=dev-fast-69';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -260,6 +260,22 @@ export class BoardView {
     this._hover.renderOrder = 6;
     this._hover.visible = false;
     this.scene.add(this._hover);
+    // ВЕРТИКАЛЬНЫЙ ХОВЕР (запрос юзера): кольцо на крутой грани (стена/
+    // обрыв), когда луч указателя сначала протыкает вертикальную поверхность.
+    // Стоит в тангентной плоскости грани, честная окклюзия (depthTest).
+    this._hoverSurf = new THREE.Group();
+    const surfDiscMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false });
+    const surfRingMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
+    this._hoverSurfDisc = new THREE.Mesh(new THREE.BufferGeometry(), surfDiscMat);
+    this._hoverSurfRing = new THREE.Mesh(new THREE.BufferGeometry(), surfRingMat);
+    for (const m of [this._hoverSurfDisc, this._hoverSurfRing]) {
+      m.renderOrder = 8;
+      m.raycast = () => {};
+      m.visible = false;
+    }
+    this._hoverSurf.add(this._hoverSurfDisc, this._hoverSurfRing);
+    this._hoverSurf.visible = false;
+    this.scene.add(this._hoverSurf);
 
     this._heroGltf = null;
     this._heroModelId = HERO_DEFAULT_MODEL;
@@ -2607,6 +2623,132 @@ export class BoardView {
     this._setHoverGeometry(this._hoverTerrainDisc, dpos, dnrm, didx);
   }
 
+  /**
+   * ВЕРТИКАЛЬНЫЙ ХОВЕР: ближайшая поверхность под курсором из _slabs.
+   * Первое попадание решает: верх/скат (n.y ≥ 0.55) — null (обычный
+   * маркер посадки), крутая грань — {point, normal} → кольцо встанет
+   * НА ГРАНЬ. В отличие от hitGround/pick НЕ ищет «верх за стеной» —
+   * именно это раньше уводило ховер на землю позади стены.
+   */
+  _hoverSurfaceHit() {
+    if (!this._slabs?.length) return null;
+    this.raycaster.setFromCamera(this._ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this._slabs, false);
+    for (const hit of hits) {
+      const wn = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld);
+      if (!wn) return null;
+      if (wn.y >= 0.55) return null; // ближайшая поверхность — верх/скат
+      return { point: hit.point.clone(), normal: wn };
+    }
+    return null;
+  }
+
+  /**
+   * Чистый построитель кольца+диска в тангентной плоскости грани.
+   * n — нормаль грани [x,y,z], center — точка на грани; yMin/yMax —
+   * вертикальный диапазон перепада (пол рядом → крыша): центр кольца
+   * зажимается так, чтобы окружность оставалась на грани. Базис:
+   * t1 = up×n (горизонталь вдоль стены), t2 = n×t1 («вверх по грани»);
+   * вершины = center + t1·r·cos(a) + t2·r·sin(a) + n·lift. Возвращает
+   * {ring, disc} с pos/nrm/idx и фактический center — тесты 16d.
+   */
+  _surfaceHoverParts(n, center, yMin, yMax) {
+    const seg = 80, rIn = 0.35, rOut = 0.43, discR = 0.4, lift = 0.035;
+    const norm = (v) => {
+      const l = Math.hypot(v[0], v[1], v[2]) || 1;
+      return [v[0] / l, v[1] / l, v[2] / l];
+    };
+    const cross = (a, b) => [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+    ];
+    // Зажим по вертикали: окружность (r=rOut) не должна вылезать за
+    // перепад; слишком низкая стена — центр посередине.
+    const pad = rOut + 0.05;
+    let cy = center[1];
+    if (Number.isFinite(yMin) && Number.isFinite(yMax) && yMax > yMin) {
+      const lo = yMin + pad, hi = yMax - pad;
+      cy = hi >= lo ? Math.min(Math.max(cy, lo), hi) : (yMin + yMax) / 2;
+    }
+    const C = [center[0], cy, center[2]];
+    const N = norm(n);
+    let t1 = cross([0, 1, 0], N);
+    if (Math.hypot(t1[0], t1[1], t1[2]) < 1e-6) t1 = [1, 0, 0]; // n вертикальна
+    t1 = norm(t1);
+    const t2 = norm(cross(N, t1));
+    const at = (r, a) => [
+      C[0] + t1[0] * r * Math.cos(a) + t2[0] * r * Math.sin(a) + N[0] * lift,
+      C[1] + t1[1] * r * Math.cos(a) + t2[1] * r * Math.sin(a) + N[1] * lift,
+      C[2] + t1[2] * r * Math.cos(a) + t2[2] * r * Math.sin(a) + N[2] * lift,
+    ];
+    const rpos = [], rnrm = [], ridx = [];
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      for (const r of [rIn, rOut]) {
+        const v = at(r, a);
+        rpos.push(...v);
+        rnrm.push(...N);
+      }
+    }
+    for (let i = 0; i < seg; i++) {
+      const b = i * 2;
+      ridx.push(b, b + 1, b + 3, b, b + 3, b + 2);
+    }
+    const dpos = [...C].map((v, i) => v + N[i] * lift), dnrm = [], didx = [];
+    dpos[1] = C[1] + N[1] * lift;
+    for (let i = 0; i <= seg; i++) {
+      const v = at(discR, (i / seg) * Math.PI * 2);
+      dpos.push(...v);
+      dnrm.push(...N);
+    }
+    for (let i = 1; i <= seg; i++) didx.push(0, i, i + 1);
+    return { center: C, n: N, t1, t2, ring: { pos: rpos, nrm: rnrm, idx: ridx }, disc: { pos: dpos, nrm: dnrm, idx: didx } };
+  }
+
+  /**
+   * Ставит кольцо на грань: диапазон перепада берётся сэмплером (низ —
+   * пол рядом по нормали, верх — поверхность за точкой), геометрия —
+   * _surfaceHoverParts. Перестройка только при смене точки/нормали.
+   */
+  _updateSurfaceHover(hit) {
+    const key = `${hit.point.x.toFixed(2)}|${hit.point.y.toFixed(2)}|${hit.point.z.toFixed(2)}`
+      + `|${hit.normal.x.toFixed(2)}|${hit.normal.y.toFixed(2)}|${hit.normal.z.toFixed(2)}`;
+    if (key !== this._hoverSurfKey) {
+      this._hoverSurfKey = key;
+      let yMin = null, yMax = null;
+      if (this.world) {
+        const s = this._makeGroundSampler()();
+        const nx = hit.normal.x, nz = hit.normal.z;
+        const hl = Math.hypot(nx, nz);
+        if (hl > 1e-4) {
+          // нормаль смотрит на НИЗКУЮ сторону: пол рядом — по нормали,
+          // крыша — за точкой против нормали.
+          const lx = hit.point.x + (nx / hl) * 0.15, lz = hit.point.z + (nz / hl) * 0.15;
+          const hx = hit.point.x - (nx / hl) * 0.15, hz = hit.point.z - (nz / hl) * 0.15;
+          yMin = s(lx, lz);
+          yMax = s(hx, hz);
+          if (yMin > yMax) [yMin, yMax] = [yMax, yMin];
+        }
+      }
+      this._hoverSurfRange = { yMin, yMax };
+      const parts = this._surfaceHoverParts(
+        [hit.normal.x, hit.normal.y, hit.normal.z],
+        [hit.point.x, hit.point.y, hit.point.z], yMin, yMax);
+      this._setHoverGeometry(this._hoverSurfRing, parts.ring.pos, parts.ring.nrm, parts.ring.idx);
+      this._setHoverGeometry(this._hoverSurfDisc, parts.disc.pos, parts.disc.nrm, parts.disc.idx);
+      this._hoverSurfParts = parts;
+    }
+    this._hoverSurfInfo = {
+      mode: 'грань',
+      point: hit.point.clone(),
+      normal: hit.normal.clone(),
+      yMin: this._hoverSurfRange?.yMin ?? null,
+      yMax: this._hoverSurfRange?.yMax ?? null,
+      center: this._hoverSurfParts?.center ?? null,
+    };
+  }
+
   _clearMoveHighlight() {
     if (!this._moveHl) return;
     for (const mesh of this._moveHl.children) mesh.geometry?.dispose?.();
@@ -3314,6 +3456,44 @@ export class BoardView {
   }
 
   /**
+   * Отладка ховера (админка): живой отчёт указателя — режим (плоский/
+   * рельеф-драпировка/ГРАНЬ), точка и нормаль попадания в грань,
+   * диапазон зажима, базис, клетка hover. Правило AGENTS.md: сложная
+   * фича → окно отладки в админке.
+   */
+  setHoverDebug(on) {
+    this._hoverDebug = !!on;
+    this._ensureHoverReport();
+    if (this._hoverReportEl) this._hoverReportEl.hidden = !this._hoverDebug;
+    if (this._hoverDebug && this._hoverReportEl) this._hoverReportEl.textContent = this._hoverReportText();
+  }
+
+  _ensureHoverReport() {
+    if (this._hoverReportEl || typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.id = 'divos-hover-report';
+    el.style.cssText = 'position:fixed;left:8px;bottom:150px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#c8ffd4;background:rgba(6,30,14,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
+    document.body.appendChild(el);
+    this._hoverReportEl = el;
+  }
+
+  _hoverReportText() {
+    const i = this._hoverSurfInfo || {};
+    const f = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
+    const vec = (v) => (v ? `(${f(v.x)}, ${f(v.y)}, ${f(v.z)})` : '—');
+    const lines = [`ХОВЕР: режим=${i.mode || 'нет'}`];
+    if (i.mode === 'грань') {
+      lines.push(
+        `точка ${vec(i.point)}  нормаль ${vec(i.normal)} (n.y=${f(i.normal?.y)})`,
+        `перепад y: ${i.yMin != null ? f(i.yMin) : '—'}..${i.yMax != null ? f(i.yMax) : '—'} → центр y=${f(i.center?.[1])}`,
+        `кольцо: ${this._hoverSurfParts?.ring?.idx?.length / 3 ?? 0} трис, диск: ${this._hoverSurfParts?.disc?.idx?.length / 3 ?? 0} трис`,
+      );
+    }
+    if (i.cell) lines.push(`клетка hover: (${i.cell.x},${i.cell.y})  targeting=${i.targeting ? 'да' : 'нет'}`);
+    return lines.join('\n');
+  }
+
+  /**
    * unpackRGBAToDepth — точная JS-копия канона three r170 (packing.glsl):
    * dot(bytes/255, (255/256)/vec4(1, 256, 65536, 16777216)). Белый фон
    * (255,255,255,255) → 1.0; упакованная глубина близкой поверхности —
@@ -3734,6 +3914,10 @@ export class BoardView {
     // (CanLand-паритет, шаг 2 плана nav-refactor-plan.md) — точка в поле
     // зоны (диски минус дырки, zone.contains от bridge) и клетка свободна.
     // Fallback замороженного JS-режима — старая проверка по полигону/якорям.
+    // ВЕРТИКАЛЬНЫЙ ХОВЕР (запрос юзера): сначала смотрим, не протыкает ли
+    // луч крутую грань (стена/обрыв) — тогда кольцо встанет НА ГРАНЬ, а
+    // маркер посадки на земле за стеной скрывается (иначе два кольца).
+    const wallHit = state.hover ? this._hoverSurfaceHit() : null;
     let showHover = !!hover;
     if (showHover && !state.targeting) {
       const z = state.moveZone;
@@ -3767,6 +3951,7 @@ export class BoardView {
       // nav-refactor-plan.md (в правиле это проверяет CanLand).
       if (occupied && !ownCell) showHover = false;
     }
+    if (wallHit) showHover = false; // кольцо на грани вместо маркера за стеной
     this._hover.visible = showHover;
     let hoverPlacement = null;
     let hoverRingY = null;
@@ -3791,6 +3976,12 @@ export class BoardView {
       this._hoverTerrain.visible = useTerrainHover;
       if (useTerrainHover) this._updateTerrainHover(hoverPlacement.hx, hoverPlacement.hy, p);
     }
+    // Surface-hover на грани: видимость каждый кадр, геометрия — по смене
+    // точки/нормали; для отчёта — режим «земля», когда грани нет.
+    this._hoverSurf.visible = !!wallHit;
+    if (wallHit) this._updateSurfaceHover(wallHit);
+    else if (hover) this._hoverSurfInfo = { mode: 'земля', cell: { x: hover.x, y: hover.y }, targeting: !!state.targeting };
+    else this._hoverSurfInfo = { mode: 'нет' };
 
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
     const heroProbe = (state.actors || []).find((a) => a.isPlayer);
@@ -4797,6 +4988,11 @@ export class BoardView {
     if (this._shadowDebug && this._shadowReportEl) {
       this._shadowFrame = (this._shadowFrame || 0) + 1;
       if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
+    }
+    // Живой отчёт отладки ховера (админка) — тот же ритм.
+    if (this._hoverDebug && this._hoverReportEl) {
+      this._hoverFrame = (this._hoverFrame || 0) + 1;
+      if (this._hoverFrame % 20 === 0) this._hoverReportEl.textContent = this._hoverReportText();
     }
   }
 }
