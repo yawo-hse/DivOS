@@ -808,14 +808,39 @@ console.log('24) солнце и тени: фрустум под доску, ф�
     return c.right === 16 && c.left === -16 && c.top === 16 && c.bottom === -16 && c.near === 2 && c.far === 60 && c.updated === true;
   })());
   check('_initSunShadowDefaults без солнца не падает', (() => { const b = mk(); b.sun = null; b._initSunShadowDefaults(); b.sun = { shadow: { camera: null } }; b._initSunShadowDefaults(); return true; })());
-  check('debug: helper фрустума тени включается setDebug(true)', (() => {
+  check('отладка теней: helper фрустума + отчёт вкл/выкл', (() => {
     const b = mk();
     b._sunShadowHelper = { visible: false };
-    b._refreshBuildBadge = () => {};
-    b.setDebug(true);
-    const on = b._sunShadowHelper.visible === true;
-    b.setDebug(false);
-    return on && b._sunShadowHelper.visible === false;
+    let reportHidden = null, reportText = '';
+    b._ensureShadowReport = function () {
+      if (this._shadowReportEl) return;
+      this._shadowReportEl = { hidden: true, textContent: '' };
+    };
+    b._shadowReportText = () => 'shadowMap: enabled=true\nмеши: cast=3 receive=3';
+    b.setShadowDebug(true);
+    const on = b._sunShadowHelper.visible === true && b._shadowReportEl.hidden === false && b._shadowReportEl.textContent.includes('shadowMap');
+    b.setShadowDebug(false);
+    return on && b._sunShadowHelper.visible === false && b._shadowReportEl.hidden === true;
+  })());
+  check('отчёт теней содержит ключевые поля (текст-функция по стабу рендерера)', (() => {
+    const b = mk();
+    b.renderer = {
+      shadowMap: { enabled: true, autoUpdate: true, type: { toString() { return 'PCFSoft'; } } },
+      capabilities: { isWebGL2: true },
+    };
+    b.scene = { traverse: (f) => {
+      f({ isMesh: true, castShadow: true, receiveShadow: true, material: { isMeshLambertMaterial: true } });
+      f({ isMesh: true, castShadow: false, receiveShadow: true, material: { isMeshBasicMaterial: true } });
+    } };
+    b.dpr = 2;
+    const t = b._shadowReportText();
+    return t.includes('shadowMap: enabled=true') && t.includes('autoUpdate=true') && t.includes('в сцене=false')
+      && t.includes('меши: cast=1 receive=2 Lambert=1 Basic(unlit)=1') && t.includes('WebGL2=true') && t.includes('dpr=2');
+  })());
+  check('отчёт: renderer null → понятный текст', (() => {
+    const b = mk();
+    b.renderer = null;
+    return b._shadowReportText().includes('renderer НЕТ');
   })());
 }
 
