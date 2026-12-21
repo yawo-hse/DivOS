@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-66';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-66';
+import { Ragdoll } from './ragdoll.js?v=dev-green-67';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-67';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-66';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-66';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-67';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-67';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-66';
+} from './hoverPick.js?v=dev-green-67';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-66';
+} from './terrainSmooth.js?v=dev-green-67';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2493,30 +2493,49 @@ export class BoardView {
       return [v.x, v.y, v.z];
     };
     // Лента кольца: 2 вершины на сегмент (внутр/внеш радиусы).
+    // Запрос юзера: у стены сегмент между пробами становится почти
+    // ВЕРТИКАЛЬНЫМ «языком» (ступенька пол→крыша в сэмплере) — такие
+    // сегменты НЕ индексируются (правило m192, как у заливки): кольцо
+    // обрывается у стены и продолжается на её крыше.
+    const slopeLimit = 1 / Math.tan((3 * Math.PI) / 180); // ~19.1: в допуске 3° от вертикали
     const pos = [], nrm = [], idx = [];
+    const hMid = [];
     for (let i = 0; i <= seg; i++) {
       const a = (i / seg) * Math.PI * 2;
       const ca = Math.cos(a), sa = Math.sin(a);
+      let ySum = 0;
       for (const r of [rIn, rOut]) {
         const bx = fx + ca * r, by = fy + sa * r;
-        pos.push(ca * r, surf(bx, by) - center + ringLift, sa * r);
+        const y = surf(bx, by) - center + ringLift;
+        ySum += y;
+        pos.push(ca * r, y, sa * r);
         nrm.push(...nAt(bx, by));
       }
+      hMid.push(ySum / 2);
     }
+    const chordRing = 2 * ((rIn + rOut) / 2) * Math.sin(Math.PI / seg);
     for (let i = 0; i < seg; i++) {
+      if (Math.abs(hMid[i + 1] - hMid[i]) > chordRing * slopeLimit) continue; // вертикальный «язык» — скрыт
       const b = i * 2;
       idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
     }
     this._setHoverGeometry(this._hoverTerrainRing, pos, nrm, idx);
     // Диск-подложка: веер из центра (высоты те же, чуть ниже кольца).
     const dpos = [0, discLift, 0], dnrm = [...nAt(fx, fy)], didx = [];
+    const dh = [];
     for (let i = 0; i <= seg; i++) {
       const a = (i / seg) * Math.PI * 2;
       const bx = fx + Math.cos(a) * discR, by = fy + Math.sin(a) * discR;
-      dpos.push(Math.cos(a) * discR, surf(bx, by) - center + discLift, Math.sin(a) * discR);
+      const y = surf(bx, by) - center + discLift;
+      dh.push(y);
+      dpos.push(Math.cos(a) * discR, y, Math.sin(a) * discR);
       dnrm.push(...nAt(bx, by));
     }
-    for (let i = 1; i <= seg; i++) didx.push(0, i, i + 1);
+    const chordDisc = 2 * discR * Math.sin(Math.PI / seg);
+    for (let i = 1; i <= seg; i++) {
+      if (Math.abs(dh[i % seg] - dh[i - 1]) > chordDisc * slopeLimit) continue; // треугольник перепада — скрыт
+      didx.push(0, i, i + 1);
+    }
     this._setHoverGeometry(this._hoverTerrainDisc, dpos, dnrm, didx);
   }
 
