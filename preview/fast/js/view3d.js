@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-73';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-73';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-74';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-74';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-73';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-73';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-74';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-74';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-73';
+} from './hoverPick.js?v=dev-fast-74';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-73';
+} from './terrainSmooth.js?v=dev-fast-74';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -3996,9 +3996,12 @@ export class BoardView {
     // «убивал» кольцо — падение кадра не видно снаружи). Ховер не имеет
     // права ломать кадр: любая ошибка ловится и попадает в отчёт отладки
     // (режим «ошибка»), вид — при включённой галке админки.
-    this._hoverLastError = null;
+    // wallHit объявлен ДО try: const внутри try-блока мёртв после закрывающей
+    // скобки (блочный скоуп) — строка гашения подписи ниже ловила
+    // ReferenceError и роняла кадр (CI #214).
+    let wallHit = null;
     try {
-      const wallHit = this._hoverSurfaceHit();
+      wallHit = this._hoverSurfaceHit();
       let showHover = !!hover;
       if (showHover && !state.targeting) {
         const z = state.moveZone;
