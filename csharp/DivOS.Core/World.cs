@@ -471,7 +471,7 @@ public class World
                 else if (f.Spread > 0) { var flat = OrthogonalNeighbors(t.X, t.Y).Where(n => !spawned.Contains($"{n.X},{n.Y}") && n.Field == null && CanWalk(n.X, n.Y) && n.Elevation <= t.Elevation).ToList(); if (flat.Count > 0) { var dest = flat[0]; SetField(dest, Physics.MakeField("water", Math.Max(2, f.Turns), 1)); spawned.Add($"{dest.X},{dest.Y}"); } }
                 continue;
             }
-            if (f.El == "ice") { bool hotNear = OrthogonalNeighbors(t.X, t.Y).Any(n => n.Field?.El == "fire" || n.Field?.El == "lava" || n.Field.Lava == true); if (hotNear) { SetField(t, Physics.MakeField("water", 2, 1)); spawned.Add($"{t.X},{t.Y}"); } continue; }
+            if (f.El == "ice") { bool hotNear = OrthogonalNeighbors(t.X, t.Y).Any(n => n.Field?.El == "fire" || n.Field?.El == "lava" || n.Field?.Lava == true); if (hotNear) { SetField(t, Physics.MakeField("water", 2, 1)); spawned.Add($"{t.X},{t.Y}"); } continue; }
             if (f.El == "poison") { int nx = t.X + Wind.Dx, ny = t.Y + Wind.Dy; var dest = Get(nx, ny); if (dest != null && CanWalk(nx, ny)) poisonMoves.Add((t, dest, f)); }
         }
         foreach (var m in poisonMoves) { if (m.from.Field?.El == "poison") m.from.Field = null; }
