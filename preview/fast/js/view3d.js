@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-54';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-54';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-55';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-55';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-54';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-54';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-55';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-55';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-54';
+} from './hoverPick.js?v=dev-fast-55';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-54';
+} from './terrainSmooth.js?v=dev-fast-55';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2557,7 +2557,11 @@ export class BoardView {
       });
       this._moveWalkFillMats = [0, 1, 2].map((t) => {
         const d = [1, 0.55, 0.32][t];
-        return new THREE.MeshBasicMaterial({ color: fill, transparent: true, opacity: fillOp * d, depthWrite: false, depthTest: true, side: THREE.DoubleSide });
+        // Освещаемый материал (запрос юзера: тени солнца на заливке) —
+        // MeshBasicMaterial unlit, карту теней не читал и стирал их
+        // ровной белой вуалью. Цвет в шкале освещения: под солнцем —
+        // прежний белый, в тени заливка темнеет вместе с землёй.
+        return new THREE.MeshLambertMaterial({ color: this._scaleColorLit(fill), transparent: true, opacity: fillOp * d, depthWrite: false, depthTest: true, side: THREE.DoubleSide });
       });
       this._moveHlMat = this._moveHlMats[0];
       this._moveWalkFillMat = this._moveWalkFillMats[0];
@@ -2682,6 +2686,7 @@ export class BoardView {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals(); // заливка освещаемая (Lambert, m195)
     const mesh = new THREE.Mesh(geo, this._moveWalkFillMat);
     mesh.renderOrder = 5;
     mesh.raycast = () => {};
@@ -2886,6 +2891,9 @@ export class BoardView {
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      // Нормали для Lambert (заливка освещаемая, m195): свет и тени
+      // считаются по драпированной поверхности.
+      geo.computeVertexNormals();
       // «Поверх своей земли, но ПОД стенами/объектами»: depthTest true +
       // polygonOffset (сдвиг глубины к камере) — заливка выигрывает глубину
       // у драпированной земли (lift 0.03 + offset), но честно заслоняется
@@ -2896,8 +2904,11 @@ export class BoardView {
       const jumpStyle = !!this._moveHighlightJump;
       if (!this._terrainFillMat || this._terrainFillMatJump !== jumpStyle) {
         this._terrainFillMat?.dispose?.();
-        this._terrainFillMat = new THREE.MeshBasicMaterial({
-          color: jumpStyle ? 0x889098 : 0xffffff,
+        // Освещаемый материал (запрос юзера: тени солнца на заливке;
+        // unlit basic карту теней не читал). Цвет в шкале освещения —
+        // под солнцем прежний белый/серый, в тени честно темнеет.
+        this._terrainFillMat = new THREE.MeshLambertMaterial({
+          color: this._scaleColorLit(jumpStyle ? 0x889098 : 0xffffff),
           transparent: true,
           opacity: jumpStyle ? 0.11 : 0.17,
           depthWrite: false,
@@ -2954,6 +2965,19 @@ export class BoardView {
       o.castShadow = on && !transparent;
       o.receiveShadow = on;
     });
+  }
+
+  /**
+   * Цвет заливки для ОСВЕЩАЕМОГО материала: суммарный свет сцены на
+   * горизонтальной поверхности (солнце ~1.0 + hemi ~0.9 + fill ~0.26)
+   * ≈ 2.1 от шкалы — множитель 0.47 даёт под полным солнцем прежний
+   * белый; в тени солнца заливка темнеет вместе с землёй.
+   */
+  _scaleColorLit(hex, k = 0.47) {
+    const r = Math.round(((hex >> 16) & 255) * k);
+    const g = Math.round(((hex >> 8) & 255) * k);
+    const b = Math.round((hex & 255) * k);
+    return (r << 16) | (g << 8) | b;
   }
 
   /** Тумблер админки: тени от солнца вкл/выкл (без пересборки сцены). */
