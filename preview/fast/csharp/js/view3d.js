@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-55';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-55';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-56';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-56';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-55';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-55';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-56';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-56';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-55';
+} from './hoverPick.js?v=dev-fast-56';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-55';
+} from './terrainSmooth.js?v=dev-fast-56';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -154,6 +154,22 @@ export class BoardView {
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.02;
     this.sun = sun;
+    this._initSunShadowDefaults();
+    // Видимое «условное солнце» (запрос юзера «источник света ты поставил?»):
+    // яркий unlit-диск в положении источника — виден глазами и служит
+    // проверкой свежести сборки; raycast выключен, теней не делает.
+    const sunDisc = new THREE.Mesh(
+      new THREE.SphereGeometry(0.55, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfff3c4 }),
+    );
+    sunDisc.position.copy(sun.position);
+    sunDisc.raycast = () => {};
+    this._sunDisc = sunDisc;
+    this.scene.add(sunDisc);
+    // Helper фрустума тени — в debug-режиме (setDebug).
+    this._sunShadowHelper = new THREE.CameraHelper(sun.shadow.camera);
+    this._sunShadowHelper.visible = false;
+    this.scene.add(this._sunShadowHelper);
     const fill = new THREE.DirectionalLight(0x9db4ff, 0.35);
     fill.position.set(-6, 8, -4);
     this.scene.add(hemi, sun, fill);
@@ -257,6 +273,7 @@ export class BoardView {
   setDebug(on) {
     this._debug = !!on;
     try { localStorage.setItem('divosDebug', this._debug ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    if (this._sunShadowHelper) this._sunShadowHelper.visible = this._debug; // фрустум тени солнца
     this._refreshBuildBadge([]);
   }
 
@@ -385,6 +402,13 @@ export class BoardView {
     this._rebuildSlabs();
     this._fitSunToBoard(world); // фрустум тени — под размер доски
     this._applyShadowFlags();
+    // Страховка: shadowMap обязана быть включена до первого рендера —
+    // после потребовался бы needsUpdate всех материалов.
+    if (this.renderer) {
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.autoUpdate = true;
+    }
+    if (this._sunShadowHelper) this._sunShadowHelper.visible = false;
     // Маркеры полей (огонь/лужи/туман) стоят на ОТРИСОВАННОЙ поверхности:
     // tileHeight без elevM топил маркер под плиту холма.
     const groundAt = this._makeGroundSampler();
@@ -2925,6 +2949,23 @@ export class BoardView {
       mesh.raycast = () => {};
       this._moveJumpHl.add(mesh);
     }
+  }
+
+  /**
+   * Дефолты фрустума тени ДО setWorld (конструктор): скромная карта ±16 м —
+   * тени в центре поля есть даже если setWorld ещё не звался; setWorld
+   * перезаписывает точным фитом (_fitSunToBoard).
+   */
+  _initSunShadowDefaults() {
+    if (!this.sun?.shadow?.camera) return;
+    const cam = this.sun.shadow.camera;
+    cam.left = -16;
+    cam.right = 16;
+    cam.top = 16;
+    cam.bottom = -16;
+    cam.near = 2;
+    cam.far = 60;
+    cam.updateProjectionMatrix();
   }
 
   /**
