@@ -633,14 +633,43 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
     added2.every((m) => m.material.depthTest === true && m.material.transparent === true));
   check('заливка: polygonOffset к камере (побеждает свою землю без depthTest-хака)',
     added2.every((m) => m.material.polygonOffset === true && m.material.polygonOffsetFactor < 0));
-  check('заливка: Lambert (тени солнца на ней видны — basic unlit их стирал)',
-    added2.every((m) => m.material.isMeshLambertMaterial === true));
-  check('заливка: нормали геометрии (свет/тени по поверхности)',
+  check('заливка: unlit Basic — стабильный белый вне света/теней (отзыв: «вернём белую», эксперимент Lambert отозван)',
+    added2.every((m) => m.material.isMeshBasicMaterial === true));
+  check('заливка: нормали геометрии (готовность к возврату Lambert, не мешают unlit)',
     (added2[0].geometry.attributes.normal?.count || 0) > 0);
-  check('заливка: цвет в шкале освещения (0x787878 → под солнцем прежний белый)',
-    added2.every((m) => m.material.color.getHex() === 0x787878));
+  check('заливка: эталонный белый 0xffffff (opacity 0.17)',
+    added2.every((m) => m.material.color.getHex() === 0xffffff && m.material.opacity === 0.17));
   check('заливка: материал отдельный (не общий .fill сцены)',
     added2.every((m) => m.material !== bv._moveHighlightMaterials(false, 0).fill));
+}
+
+console.log('16b) тумблер админки «Подсветка зоны хода»: off снимает и не строит, on перестраивает');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const bv = Object.create(BoardView.prototype);
+  bv.zoneHighlight = true;
+  const added = [];
+  bv._moveHl = { children: [], clear() { this.children.length = 0; }, add(m) { this.children.push(m); } };
+  bv._moveJumpHl = { children: [], clear() { this.children.length = 0; }, add(m) { this.children.push(m); } };
+  bv._clearWalkZoneFill = () => {};
+  bv.world = { w: 5, h: 5, get: () => null };
+  bv._moveHighlightJump = false;
+  bv._terrainZone = false;
+  bv._syncMoveHighlight({ type: 'circle', cx: 2, cy: 2, r: 2.5 }, [], [], []);
+  const builtWhenOn = bv._moveHl.children.length > 0;
+  // off: снимает построенное и не строит новое.
+  bv.setZoneHighlight(false);
+  const clearedOff = bv._moveHl.children.length === 0 && bv._moveJumpHl.children.length === 0 && bv._moveHlKey === '';
+  bv._syncMoveHighlight({ type: 'circle', cx: 2, cy: 2, r: 2.5 }, [], [], []);
+  const staysOff = bv._moveHl.children.length === 0 && bv._moveJumpHl.children.length === 0;
+  // on: ключ сброшен → следующая синхронизация строит зону заново.
+  bv.setZoneHighlight(true);
+  const keyReset = bv._moveHlKey === '';
+  bv._syncMoveHighlight({ type: 'circle', cx: 2, cy: 2, r: 2.5 }, [], [], []);
+  const rebuilt = bv._moveHl.children.length > 0;
+  check('off: построенная подсветка снята, кэш-ключ сброшен', builtWhenOn && clearedOff);
+  check('off: новые зоны не строятся', staysOff);
+  check('on: ключ сброшен, зона перестроилась', keyReset && rebuilt);
 }
 
 console.log('22) пан WASD по горизонтальной плоскости: направление экранное, стены не ломают');
