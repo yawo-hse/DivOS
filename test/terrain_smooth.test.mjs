@@ -1456,6 +1456,70 @@ console.log('16g) ховер НАД стеной: верх стены — тож
 }
 
 
+console.log('16h) стены НЕ прозрачны для луча указателя: ближайшая поверхность (директива юзера)');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const { TILES } = await import('../js/config.js');
+  const THREE = await import('../js/vendor/three.module.js');
+  const W = 26;
+  const cells = {};
+  for (let x = 0; x < W; x++) for (let y = 0; y < W; y++) {
+    cells[`${x},${y}`] = (x === 9 && y >= 8 && y <= 16)
+      ? { x, y, tile: TILES.STONE, id: TILES.STONE.id, elevM: 0, destroyed: false }
+      : { x, y, tile: TILES.FLOOR, id: TILES.FLOOR.id, elevM: 0, destroyed: false };
+  }
+  const bv = Object.create(BoardView.prototype);
+  bv.world = { w: W, h: W, get: (x, y) => cells[`${x},${y}`] ?? null };
+  bv.mode = 'tactical';
+  const mkBox = (cx, cz, w, d, hTop, hBot = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, hTop - hBot, d), new THREE.MeshBasicMaterial());
+    m.position.set(cx, (hTop + hBot) / 2, cz);
+    m.updateMatrixWorld(true);
+    return m;
+  };
+  const wallSlab = mkBox(-3.5, 0, 1, 9, 2.8, 0.05);
+  const floor = mkBox(0, 0, 30, 30, 0.05);
+  bv._slabs = [floor, wallSlab];
+  bv._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.05);
+  bv.raycaster = new THREE.Raycaster();
+  bv._ndc = new THREE.Vector2(0, 0);
+  bv.w = 800; bv.h = 600;
+  bv.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  bv.camera.position.set(-8, 3.2, 7);
+  bv.camera.lookAt(-3.5, 1.5, 0);
+  bv.camera.updateMatrixWorld();
+  bv._setRay(400, 300);
+  const th = bv._terrainSlabHit();
+  check('луч в фасад стены: ближайшее попадание = фасад (не пол за стеной; точка вдавлена в стену на 1 см)',
+    !!th && Math.abs(th.point.x + 4) < 0.02, th ? `x=${th.point.x.toFixed(2)}` : 'null');
+  const cell = bv.worldToCell(th.point.x, th.point.z);
+  check('клетка указателя = клетка СТЕНЫ (9,13), луч остановлен',
+    cell.x === 9 && cell.y === 13, JSON.stringify(cell));
+  // Низкий луч у основания — тоже фасад, не пролёт.
+  bv.camera.position.set(-8, 1.0, 5);
+  bv.camera.lookAt(-3.5, 0.6, 0);
+  bv.camera.updateMatrixWorld();
+  bv._setRay(400, 300);
+  const th2 = bv._terrainSlabHit();
+  const c2 = bv.worldToCell(th2.point.x, th2.point.z);
+  check('низкий луч у основания стены: клетка стены, не за ней',
+    c2.x === 9, JSON.stringify(c2));
+  // Плоская карта (нет рельефа): стены всё равно останавливают луч
+  // (раньше гейт _hasTerrain отдавал всё плоскости-фоллбеку).
+  check('raycast без гейта _hasTerrain: функция работает и без рельефа',
+    (() => { bv._hasTerrain = false; const t = bv._terrainSlabHit(); bv._hasTerrain = undefined; return !!t; })());
+  // Луч в чистый пол — клетка пола.
+  bv.camera.position.set(-1, 4, 8);
+  bv.camera.lookAt(-1, 0.05, 0);
+  bv.camera.updateMatrixWorld();
+  bv._setRay(400, 300);
+  const th3 = bv._terrainSlabHit();
+  const c3 = bv.worldToCell(th3.point.x, th3.point.z);
+  check('луч в чистый пол: клетка пола (мировой x=−1 → поле 11.5, не стена)',
+    c3.x >= 10 && c3.x !== 9, JSON.stringify(c3));
+}
+
+
 console.log('16d) вертикальный ховер: кольцо на грани стены (raycast + тангент-плоскость, отладка в админке)');
 {
   const { BoardView } = await import('../js/view3d.js');
