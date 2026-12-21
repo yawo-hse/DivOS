@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-71';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-71';
+import { Ragdoll } from './ragdoll.js?v=dev-green-72';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-72';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-71';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-71';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-72';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-72';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-71';
+} from './hoverPick.js?v=dev-green-72';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-71';
+} from './terrainSmooth.js?v=dev-green-72';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -267,9 +267,12 @@ export class BoardView {
     // обрыв), когда луч указателя сначала протыкает вертикальную поверхность.
     // Стоит в тангентной плоскости грани, честная окклюзия (depthTest).
     this._hoverSurf = new THREE.Group();
-    // UNLIT Basic: единый белый с остальными ховерами (урок #211 — Lambert).
+    // UNLIT Basic: единый белый с остальными ховерами (урок #211 — Lambert);
+    // ссылки на материалы сохранены — update() перекрашивает белый/серый.
     const surfDiscMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false });
     const surfRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
+    this._hoverSurfDiscMat = surfDiscMat;
+    this._hoverSurfRingMat = surfRingMat;
     this._hoverSurfDisc = new THREE.Mesh(new THREE.BufferGeometry(), surfDiscMat);
     this._hoverSurfRing = new THREE.Mesh(new THREE.BufferGeometry(), surfRingMat);
     for (const m of [this._hoverSurfDisc, this._hoverSurfRing]) {
@@ -3521,6 +3524,7 @@ export class BoardView {
       );
     }
     if (i.cell) lines.push(`клетка hover: (${i.cell.x},${i.cell.y})  targeting=${i.targeting ? 'да' : 'нет'}`);
+    if (i.gray !== undefined) lines.push(`серый (вне зоны/стена): ${i.gray ? 'да' : 'нет'}`);
     return lines.join('\n');
   }
 
@@ -3983,10 +3987,15 @@ export class BoardView {
       if (occupied && !ownCell) showHover = false;
     }
     if (wallHit) showHover = false; // кольцо на грани вместо маркера за стеной
-    this._hover.visible = showHover;
+    this._hoverValid = showHover;
+    // ЗАПРОС ЮЗЕРА: кольцо НЕ скрывать вне зоны доходимости, а ПЕРЕКРАШИВАТЬ
+    // В СЕРЫЙ — видно всегда, независимо от зоны/расстояния. showHover теперь
+    // только «валидность» (цвет), не видимость. На грани стены — только
+    // кольцо на грани (_hover скрыт, _hoverSurf показан).
+    this._hover.visible = !!hover && !wallHit;
     let hoverPlacement = null;
     let hoverRingY = null;
-    if (hover && showHover) {
+    if (hover && !wallHit) {
       const ht = this.world.get(hover.x, hover.y);
       const tile = this._tileAtCell(hover.x, hover.y) ?? ht?.tile;
       hoverPlacement = hoverBoardPosition({
@@ -4013,6 +4022,16 @@ export class BoardView {
     if (wallHit) this._updateSurfaceHover(wallHit);
     else if (hover) this._hoverSurfInfo = { mode: 'земля', cell: { x: hover.x, y: hover.y }, targeting: !!state.targeting };
     else this._hoverSurfInfo = { mode: 'нет' };
+    // Цвет ховера: белый в зоне доходимости, СЕРЫЙ вне (стена/занято/вне
+    // зоны). Unlit Basic — цвет меняется мгновенно и стабилен при любом
+    // свете. Серый виден и на тёмном камне, и на траве.
+    const hcol = (wallHit || this._hoverValid === false) ? 0x9aa0a8 : 0xffffff;
+    for (const m of this._hoverFlatParts) m.material.color.setHex(hcol);
+    this._hoverTerrainRingMat.color.setHex(hcol);
+    this._hoverTerrainDiscMat.color.setHex(hcol);
+    this._hoverSurfRingMat.color.setHex(hcol);
+    this._hoverSurfDiscMat.color.setHex(hcol);
+    if (this._hoverSurfInfo) this._hoverSurfInfo.gray = hcol !== 0xffffff;
 
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
     const heroProbe = (state.actors || []).find((a) => a.isPlayer);
