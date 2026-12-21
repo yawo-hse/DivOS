@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt, JUMP_REACH } from './world.js?v=dev-fast-78';
-import { hoverLabelText } from './hoverPick.js?v=dev-fast-78';
-import { BoardView } from './view3d.js?v=dev-fast-78';
+import { boardCellAt, JUMP_REACH } from './world.js?v=dev-fast-79';
+import { hoverLabelText } from './hoverPick.js?v=dev-fast-79';
+import { BoardView } from './view3d.js?v=dev-fast-79';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -310,6 +310,7 @@ export class UI {
     this.canvas.addEventListener('mousemove', (e) => {
       const { x: sx, y: sy } = rectOf(e);
       this.lastMouse = { x: sx, y: sy };
+      if (this.view) this.view._pointerOnCanvas = true;
       if (this.dragging && this._panStart) {
         const dx = sx - this._panStart.x; const dy = sy - this._panStart.y;
         if (this.dragMode === 'pan') this.panBy(dx, dy); else this.orbitBy(dx, dy);
@@ -319,7 +320,7 @@ export class UI {
       this.hover = this.world?.get(g.x, g.y) ? g : null;
       this.updateAim();
     });
-    this.canvas.addEventListener('mouseleave', () => { this.hover = null; });
+    this.canvas.addEventListener('mouseleave', () => { this.hover = null; if (this.view) this.view._pointerOnCanvas = false; });
     this.canvas.addEventListener('mousedown', (e) => {
       if (e.button !== 2 && e.button !== 1) return;
       const { x: sx, y: sy } = rectOf(e);
