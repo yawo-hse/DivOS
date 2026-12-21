@@ -1093,7 +1093,7 @@ console.log('24) солнце и тени: фрустум под доску, ф�
   })());
 }
 
-console.log('16c) hover ходит по любым поверхностям: лента взбирается по грани стены (отзыв сокрытия #208)');
+console.log('16c) кольцо-драп: замкнуто на любой поверхности, у стены — частично на земле/стене, без полос и разрывов');
 {
   const { BoardView } = await import('../js/view3d.js');
   const mkHover = () => {
@@ -1104,7 +1104,8 @@ console.log('16c) hover ходит по любым поверхностям: л�
     b._hoverTerrainDisc = { geometry: null };
     return b;
   };
-  // Ступенька поверхности (стена): верхняя часть кольца — на крыше (2.55), нижняя — на полу.
+  // Ступенька (стена 2.55 при py>0.2, пол 0.05); мешей нет → луч вниз
+  // падает на аналитический сэмплер (fallback surfY).
   const b = mkHover();
   b._makeGroundSampler = () => ((px, py) => (py > 0.2 ? 2.55 : 0.05));
   b._updateTerrainHover(0, 0, { x: 0, z: 0 });
@@ -1112,37 +1113,20 @@ console.log('16c) hover ходит по любым поверхностям: л�
   check('геометрии кольца и диска построены', !!ring?.index && !!disc?.index);
   const rIdx = [...ring.index.array], rPos = ring.attributes.position.array;
   const V = rPos.length / 3;
-  check('кольцо ничего не выбрасывает: 97 станций → 96 квадов (80 + 2 грани × 8 ступеней)',
-    rIdx.length === 576, `idx=${rIdx.length}`);
-  const P = (v) => [rPos[v * 3], rPos[v * 3 + 1], rPos[v * 3 + 2]];
-  const climbV = [];
-  for (let v = 0; v < V; v++) if (P(v)[1] > 0.1 && P(v)[1] < 2.4) climbV.push(v);
-  check('на гранях вставлены ступени: 32 вершины промежуточной высоты (2 грани × 8 × 2 кромки)',
-    climbV.length === 32, `n=${climbV.length}`);
-  const nrmArr = ring.attributes.normal.array;
-  check('нормали ступеней строго горизонтальны (лента прилегает к стене)',
-    climbV.every((v) => Math.abs(nrmArr[v * 3 + 1]) < 1e-9));
-  // Кластеры ступеней: вершины одного пересечения с гранью (обе кромки)
-  // кучкуются в плане у точки пересечения и по высоте покрывают перепад.
-  const clusters = [];
-  for (const v of climbV) {
-    const c = clusters.find((cl) => Math.hypot(P(v)[0] - cl.x, P(v)[2] - cl.z) < 0.12);
-    if (c) c.vs.push(v); else clusters.push({ x: P(v)[0], z: P(v)[2], vs: [v] });
-  }
-  check('два пересечения с гранью (вход на крышу и сход с неё)', clusters.length === 2, `n=${clusters.length}`);
-  const full = clusters.every((c) => {
-    const ys = c.vs.map((v) => P(v)[1]);
-    const cx = c.vs.reduce((s, v) => s + P(v)[0], 0) / c.vs.length;
-    const cz = c.vs.reduce((s, v) => s + P(v)[2], 0) / c.vs.length;
-    return c.vs.length >= 14
-      && Math.max(...ys) - Math.min(...ys) > 1.5
-      && Math.abs(Math.hypot(cx, cz) - 0.39) < 0.05;
-  });
-  check('каждый пробег: ≥14 вершин, разброс высот >1.5, план на средней окружности (r=0.39)', full);
+  check('кольцо замкнуто БЕЗ разрывов: индексов ровно (V/2−1)·6 (квад между всеми соседними станциями)',
+    rIdx.length === (V / 2 - 1) * 6, `V=${V} idx=${rIdx.length}`);
+  const ys = [];
+  for (let v = 0; v < V; v++) ys.push(rPos[v * 3 + 1]);
+  check('вертикальная полоса исчезла: ни одна вершина не выше 0.6 (драп ≤ полрадиуса)',
+    Math.max(...ys) < 0.6, `max=${Math.max(...ys).toFixed(3)}`);
+  check('драп есть: кольцо взбирается по грани (есть вершины выше 0.15)',
+    Math.max(...ys) > 0.15, `max=${Math.max(...ys).toFixed(3)}`);
+  check('и лежит на земле (нижние вершины у уровня пола)',
+    Math.min(...ys) < 0.1, `min=${Math.min(...ys).toFixed(3)}`);
   const dIdx = [...disc.index.array];
-  check('диск — наземная площадка: треугольники перепада по-прежнему скрыты (<240, >0)',
+  check('диск: веерные треугольники на грань скрыты (<240, >0)',
     dIdx.length < 240 && dIdx.length > 0, `n=${dIdx.length}`);
-  // Плоская поверхность — кольцо и диск полные, кромки точно rIn/rOut.
+  // Плоская поверхность — полное кольцо, кромки точно rIn/rOut, полный диск.
   b._hoverTerrainKey = null;
   b._makeGroundSampler = () => (() => 0.05);
   b._updateTerrainHover(0, 0, { x: 0, z: 0 });
@@ -1152,7 +1136,7 @@ console.log('16c) hover ходит по любым поверхностям: л�
     const r = Math.hypot(fPos[v * 3], fPos[v * 3 + 2]);
     radiiOk.push(Math.abs(r - 0.35) < 1e-3 || Math.abs(r - 0.43) < 1e-3);
   }
-  check('плоская поверхность: кольцо полное (480), кромки в 1 мм от rIn/rOut, диск полный (240)',
+  check('плоская поверхность: 480 индексов, кромки в 1 мм от rIn/rOut, диск 240',
     [...b._hoverTerrainRing.geometry.index.array].length === 480
     && radiiOk.every(Boolean)
     && [...b._hoverTerrainDisc.geometry.index.array].length === 240);
