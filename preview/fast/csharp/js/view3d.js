@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-59';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-59';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-60';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-60';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-59';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-59';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-60';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-60';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-59';
+} from './hoverPick.js?v=dev-fast-60';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-59';
+} from './terrainSmooth.js?v=dev-fast-60';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -3131,6 +3131,20 @@ export class BoardView {
     this._shadowReportEl = el;
   }
 
+  /**
+   * unpackRGBAToDepth — точная JS-копия канона three r170 (packing.glsl):
+   * dot(bytes/255, (255/256)/vec4(1, 256, 65536, 16777216)). Белый фон
+   * (255,255,255,255) → 1.0; упакованная глубина близкой поверхности —
+   * заметно меньше.
+   */
+  _unpackDepthRGBA(r8, g8, b8, a8) {
+    const s = 255 / 256;
+    return (r8 / 255) * s
+      + (g8 / 255) * (s / 256)
+      + (b8 / 255) * (s / 65536)
+      + (a8 / 255) * (1 / 16777216);
+  }
+
   _shadowReportText() {
     const r = this.renderer;
     const s = this.sun;
@@ -3156,16 +3170,20 @@ export class BoardView {
       'фрустум: x=' + (cam ? (cam.left + '..' + cam.right) : '?') + ' near/far=' + (cam ? (cam.near + '/' + cam.far) : '?'),
       'карта=' + (map ? (map.width + 'x' + map.height) : 'НЕТ') + ' · проход: ' + (this._shadowMapOwn ? 'СВОЙ (bypass three)' : 'three (native)') + (this._shadowDepthDone ? ' — рендерился' : ''),
     ];
-    // Статистика карты после СВОЕГО прохода: центр 128², не-белые пиксели =
-    // силуэты кастеров. 0 = в карту не попало ничего.
+    // Статистика карты после СВОЕГО прохода: центр 128², распаковка по
+    // канону three (см. _unpackDepthRGBA): силуэт = глубина < 0.995.
     if (map && this._shadowDepthDone && typeof r.readRenderTargetPixels === 'function') {
       try {
         const S = 128;
         const buf = new Uint8Array(S * S * 4);
         r.readRenderTargetPixels(map, (map.width - S) >> 1, (map.height - S) >> 1, S, S, buf);
-        let nonWhite = 0;
-        for (let i = 0; i < buf.length; i += 4) if (buf[i] < 250 || buf[i + 1] < 250 || buf[i + 2] < 250) nonWhite++;
-        lines.push('центр 128²: силуэтов ' + nonWhite + '/' + (S * S) + (nonWhite === 0 ? ' — ПУСТО!' : ' — есть'));
+        let sil = 0, minD = 1, sum = 0;
+        for (let i = 0; i < buf.length; i += 4) {
+          const d = this._unpackDepthRGBA(buf[i], buf[i + 1], buf[i + 2], buf[i + 3]);
+          if (d < 0.995) { sil++; sum += d; if (d < minD) minD = d; }
+        }
+        lines.push('центр 128²: силуэтов ' + sil + '/' + (S * S)
+          + (sil ? ' (ближняя ' + minD.toFixed(3) + ', ср ' + (sum / sil).toFixed(3) + ')' : ' — ПУСТО!'));
       } catch (e) { lines.push('статистика недоступна: ' + (e?.message || e)); }
     }
     // Пиксельные пробы карты: фон карты — белый (255,255,255); силуэты
@@ -3187,7 +3205,7 @@ export class BoardView {
     const cTail = (typeof window !== 'undefined' && window.__divosConsoleTail) || [];
     const errs = cTail.filter((l) => l.includes('[error]')).slice(-2);
     if (errs.length) lines.push('консоль: ' + errs.join(' || ').slice(0, 380));
-    lines.push('просмотр карты (правый нижний угол): белое=пусто, серое=силуэты', 'WebGL2=' + !!r.capabilities?.isWebGL2 + ' dpr=' + (this.dpr ?? '?'));
+    lines.push('просмотр карты (правый нижний угол): чёрный фон=пусто, светлые пятна=силуэты', 'WebGL2=' + !!r.capabilities?.isWebGL2 + ' dpr=' + (this.dpr ?? '?'));
     lines.push('меши: cast=' + cast + ' receive=' + recv + ' Lambert=' + lambert + ' Basic(unlit)=' + basic);
     return lines.join('\n');
   }
@@ -3209,12 +3227,14 @@ export class BoardView {
         new THREE.ShaderMaterial({
           uniforms: { tDepth: { value: map.texture } },
           vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-          // unpackRGBA: карта теней хранит depth в RGBA-байтах; фон — белый.
+          // unpackRGBAToDepth — ТОЧНЫЕ константы three r170 (packing.glsl):
+          // UnpackFactors4 = (255/256) / vec4(1, 256, 65536, 16777216).
+          // Фон (белый) → d≈1 → чёрный; силуэты (близко) → светлые пятна.
           fragmentShader: [
             'varying vec2 vUv;',
             'uniform sampler2D tDepth;',
-            'const vec4 UF = vec4(1.0/(256.0*256.0*256.0), 1.0/(256.0*256.0), 1.0/256.0, 1.0);',
-            'void main(){ float d = dot(texture2D(tDepth, vUv).rgba, UF); gl_FragColor = vec4(vec3(clamp(d, 0.0, 1.0)), 1.0); }',
+            'const vec4 UF = (255.0 / 256.0) / vec4(1.0, 256.0, 256.0 * 256.0, 256.0 * 256.0 * 256.0);',
+            'void main(){ float d = dot(texture2D(tDepth, vUv).rgba, UF); gl_FragColor = vec4(vec3(clamp(1.0 - d, 0.0, 1.0)), 1.0); }',
           ].join('\n'),
           depthTest: false,
           depthWrite: false,
