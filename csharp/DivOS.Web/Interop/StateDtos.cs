@@ -69,6 +69,9 @@ public class GameStateDto
     public bool ZoneOnObject { get; set; }
     /// <summary>На карте есть рельеф (зона рисуется квадами по всем reachable-поверхностям).</summary>
     public bool Terrain { get; set; }
+    /// <summary>Номер сборки РАБОТАЮЩЕГО ядра (InformationalVersion): бейдж
+    /// сверяет с build.json страницы — расхождение = устаревший .NET-кэш.</summary>
+    public string CoreBuild { get; set; }
     /// <summary>Цены достижения поверхностей (градиент подсветки, вариант A).</summary>
     public List<PlatformCellDto> PlatformCells { get; set; } = new();
     public List<CellDto> Cells { get; set; } = new();

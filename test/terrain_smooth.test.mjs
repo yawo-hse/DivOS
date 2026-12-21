@@ -796,6 +796,21 @@ console.log('24) солнце и тени: фрустум под доску, ф�
   check('кастеры: frustumCulled=false (куллинг не может опустошить depth-проход)',
     b2.meshes[0].frustumCulled === false && b2.meshes[1].frustumCulled === undefined);
 
+  // Актёры кастуют ВСЕГДА (GLTF-модели с alpha-материалами выпадали из
+  // depth-прохода — тень героя исчезала); unlit-полоски HP не кастуют.
+  const b5 = mk();
+  const heroCloak = { isMesh: true, castShadow: false, receiveShadow: false, material: { transparent: true, isMeshLambertMaterial: true } };
+  const hpBar = { isMesh: true, castShadow: false, material: { isMeshBasicMaterial: true } };
+  const actorGroup = { traverse(f) { f(heroCloak); f(hpBar); } };
+  b5._actors = new Map([['a1', actorGroup]]);
+  b5.setSunShadows(true);
+  check('актёры: alpha-меш кастует тень (герой на ящиках)',
+    heroCloak.castShadow === true && heroCloak.receiveShadow === true && heroCloak.frustumCulled === false);
+  check('актёры: unlit-полоска HP не кастует', hpBar.castShadow === false);
+  b5.setSunShadows(false);
+  check('актёры: тумблер выкл снимает и с актёров',
+    heroCloak.castShadow === false && hpBar.castShadow === false);
+
   // Свой depth-проход: кастер остаётся видимым, не-кастеры скрыты и
   // восстановлены; overrideMaterial/RT/clearColor восстановлены.
   const b4 = mk();
