@@ -501,7 +501,7 @@ export function init(containerId, dotnetRef) {
     get shadows() { return shadows; },
     get world() { return shadowWorld; },
     get zoneDebug() { return window.__divosZoneDebug; },
-    get coreBuild() { return mirror.state?.coreBuild || null; }, // сборка РАБОТАЮЩЕГО .NET-ядра
+    get coreBuild() { return mirror.coreBuild || null; }, // сборка РАБОТАЮЩЕГО .NET-ядра
   };
 
   // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
