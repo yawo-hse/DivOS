@@ -1092,6 +1092,9 @@ export function applyViewSettings(s) {
   if (ui?.view) ui.view.poseGuardEnabled = !!on;
   const labelCenter = savedSettings?.hoverLabelAtTileCenter ?? savedSettings?.HoverLabelAtTileCenter ?? false;
   if (ui?.view) ui.view.labelAtTileCenter = !!labelCenter;
+  // Тени от солнца (админка): по умолчанию ВКЛ.
+  const sunShadows = savedSettings?.sunShadows ?? savedSettings?.SunShadows ?? true;
+  ui?.view?.setSunShadows?.(sunShadows !== false);
   const as = Number(savedSettings?.animSpeed);
   if (Number.isFinite(as) && ui) ui.animSpeed = Math.min(4, Math.max(0.25, as));
 }

@@ -16,6 +16,8 @@ namespace DivOS.Web
         public bool PoseGuard { get; set; } = true;
         /// <summary>Подпись типа тайла над центром клетки (иначе над кольцом hover).</summary>
         public bool HoverLabelAtTileCenter { get; set; } = false;
+        /// <summary>Тени от солнца на 3D-доске (направленный свет с картой теней).</summary>
+        public bool SunShadows { get; set; } = true;
 
         // Мастер (LLM)
         public bool LlmEnabled { get; set; } = false;
