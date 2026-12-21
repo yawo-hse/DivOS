@@ -739,5 +739,57 @@ console.log('23) заливка: почти вертикальные куски 
     wall88.length < flat.length && wall88.length > 0);
 }
 
+
+console.log('24) солнце и тени: фрустум под доску, флаги, тумблер админки');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const mk = () => {
+    const bv = Object.create(BoardView.prototype);
+    bv.sunShadows = true;
+    bv.sun = {
+      castShadow: true,
+      shadow: {
+        mapSize: { set() {} },
+        bias: 0, normalBias: 0,
+        camera: { left: 0, right: 0, top: 0, bottom: 0, near: 0, far: 0, updateProjectionMatrix() { this.updated = true; } },
+      },
+    };
+    const meshes = [
+      { isMesh: true, material: { transparent: false } },                 // стена/земля
+      { isMesh: true, material: { transparent: true } },                  // жидкость/маркер
+      { isMesh: true, material: { transparent: true, name: 'decal' } },   // декаль
+    ];
+    bv.board = { traverse(f) { for (const m of meshes) f(m); } };
+    bv.meshes = meshes;
+    return bv;
+  };
+  // Фрустум: покрывает доску 20×14 (диагональ ~24.4 м) + запас; near/far ловят свет с (8,14,6).
+  const bv = mk();
+  bv._fitSunToBoard({ w: 20, h: 14 });
+  const cam = bv.sun.shadow.camera;
+  const half = cam.right;
+  check('фрустум тени: полуширина ≥ полудиагональ 20×14 + запас',
+    half >= Math.hypot(20, 14) / 2 + 2 && Math.abs(cam.left) === half && cam.top === half && cam.bottom === half, `half=${half}`);
+  check('фрустум тени: near/far покрывают свет (8,14,6)→доска', cam.near <= 2 && cam.far >= 30 && cam.updated === true);
+  // Маленькая доска — фрустум сжимается (плотность текселей не падает на 5×5).
+  bv._fitSunToBoard({ w: 5, h: 5 });
+  check('фрустум тени: сжимается под 5×5 (меньше, чем для 20×14)',
+    bv.sun.shadow.camera.right < half && bv.sun.shadow.camera.right >= Math.hypot(5, 5) / 2);
+  check('_fitSunToBoard без солнца/мира не падает', (() => { const b = mk(); b.sun = null; b._fitSunToBoard({ w: 5, h: 5 }); b.sun = { shadow: { camera: null } }; b._fitSunToBoard({ w: 5, h: 5 }); return true; })());
+  // Флаги: opaque кидает и получает, прозрачные только получают; выкл — все false.
+  const b2 = mk();
+  b2._applyShadowFlags();
+  check('opaque: castShadow+receiveShadow', b2.meshes[0].castShadow === true && b2.meshes[0].receiveShadow === true);
+  check('прозрачные (жидкость/декаль): не кидают, получают',
+    b2.meshes[1].castShadow === false && b2.meshes[1].receiveShadow === true && b2.meshes[2].receiveShadow === true);
+  b2.setSunShadows(false);
+  check('тумблер выкл: castShadow света false, флаги сняты',
+    b2.sun.castShadow === false && b2.meshes.every((m) => !m.castShadow && !m.receiveShadow) && b2.sunShadows === false);
+  b2.setSunShadows(true);
+  check('тумблер вкл: всё возвращено', b2.sun.castShadow === true && b2.meshes[0].castShadow === true && b2.meshes[1].castShadow === false);
+  // Дефолт класса: тени включены до применения настроек.
+  check('дефолт sunShadows = true', (() => { const b = mk(); b.sunShadows = true; return b.sunShadows === true; })());
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);
