@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-67';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-67';
+import { Ragdoll } from './ragdoll.js?v=dev-green-68';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-68';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-67';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-67';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-68';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-68';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-67';
+} from './hoverPick.js?v=dev-green-68';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-67';
+} from './terrainSmooth.js?v=dev-green-68';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2492,35 +2492,103 @@ export class BoardView {
       const v = new THREE.Vector3(surf(x - e, y) - surf(x + e, y), 2 * e, surf(x, y - e) - surf(x, y + e)).normalize();
       return [v.x, v.y, v.z];
     };
-    // Лента кольца: 2 вершины на сегмент (внутр/внеш радиусы).
-    // Запрос юзера: у стены сегмент между пробами становится почти
-    // ВЕРТИКАЛЬНЫМ «языком» (ступенька пол→крыша в сэмплере) — такие
-    // сегменты НЕ индексируются (правило m192, как у заливки): кольцо
-    // обрывается у стены и продолжается на её крыше.
-    const slopeLimit = 1 / Math.tan((3 * Math.PI) / 180); // ~19.1: в допуске 3° от вертикали
-    const pos = [], nrm = [], idx = [];
-    const hMid = [];
+    // ХОВЕР ХОДИТ ПО ЛЮБЫМ ПОВЕРХНОСТЯМ (запрос юзера: «начнём вертикальность
+    // с ховера» — горизонтальные, вертикальные, кривые). Отзыв сокрытия #208
+    // (правило m192) для КОЛЬЦА: перепад между соседними угловыми пробами —
+    // это грань стены/обрыва, и лента теперь ВЗБИРАЕТСЯ по ней. Строим ОСЬ
+    // ленты (spine): пробы средней окружности + ступени в плоскости грани
+    // (бисекцией находим пересечение с гранью — грани проходят по границам
+    // клеток, сэмплер там скачком меняет высоту; шаг ступеней ~0.3 м, нормаль
+    // ступени — горизонталь стены). Кромки = spine ± половина ширины
+    // перпендикуляром к пути В ПЛОСКОСТИ ПОВЕРХНОСТИ (W = normalize(n×T)):
+    // на земле это радиус (кромки точно rIn/rOut), на грани — горизонталь
+    // ВДОЛЬ стены, поэтому лента прилегает к стене полосой, а не прыгает
+    // одним растянутым «языком». Сглаженные склоны (перепад на хорде ниже
+    // wallEps) драпируются непрерывно, как раньше.
+    const wallEps = 0.08;  // перепад на хорде больше — считаем гранью
+    const climbStep = 0.3; // шаг ступеней вдоль вертикальной грани
+    const halfW = (rOut - rIn) / 2;
+    const rMid = (rIn + rOut) / 2;
+    const rel = (y) => y - center + ringLift;
+    const yMidAt = (a) => (surf(fx + Math.cos(a) * rIn, fy + Math.sin(a) * rIn)
+      + surf(fx + Math.cos(a) * rOut, fy + Math.sin(a) * rOut)) / 2;
+    // Угол пересечения средней окружности с гранью на интервале [a0,a1]:
+    // бисекция по середине перепада.
+    const crossAt = (a0, a1) => {
+      const y0 = yMidAt(a0), y1 = yMidAt(a1);
+      const mid = (y0 + y1) / 2, up = y1 > y0;
+      let lo = a0, hi = a1;
+      for (let k = 0; k < 14; k++) {
+        const m = (lo + hi) / 2;
+        const below = up ? yMidAt(m) < mid : yMidAt(m) > mid;
+        if (below) lo = m; else hi = m;
+      }
+      return (lo + hi) / 2;
+    };
+    const slopeLimit = 1 / Math.tan((3 * Math.PI) / 180); // допуск 3° от вертикали — только для диска
+    // Ось ленты: станции {a, x, z, y, n}.
+    const coarse = [];
     for (let i = 0; i <= seg; i++) {
       const a = (i / seg) * Math.PI * 2;
-      const ca = Math.cos(a), sa = Math.sin(a);
-      let ySum = 0;
-      for (const r of [rIn, rOut]) {
-        const bx = fx + ca * r, by = fy + sa * r;
-        const y = surf(bx, by) - center + ringLift;
-        ySum += y;
-        pos.push(ca * r, y, sa * r);
-        nrm.push(...nAt(bx, by));
-      }
-      hMid.push(ySum / 2);
+      const px = fx + Math.cos(a) * rMid, py = fy + Math.sin(a) * rMid;
+      coarse.push({ a, x: Math.cos(a) * rMid, z: Math.sin(a) * rMid, y: rel(surf(px, py)), n: nAt(px, py) });
     }
-    const chordRing = 2 * ((rIn + rOut) / 2) * Math.sin(Math.PI / seg);
+    const stations = [coarse[0]];
     for (let i = 0; i < seg; i++) {
-      if (Math.abs(hMid[i + 1] - hMid[i]) > chordRing * slopeLimit) continue; // вертикальный «язык» — скрыт
-      const b = i * 2;
+      const A = coarse[i], B = coarse[i + 1];
+      const dMid = Math.abs(B.y - A.y);
+      if (dMid > wallEps) {
+        const K = Math.max(2, Math.ceil(dMid / climbStep));
+        const aStar = crossAt(A.a, B.a);
+        // Нормаль ступени — горизонталь от высокой стороны к низкой (грань
+        // принадлежит высокой клетке и «смотрит» на низкую).
+        const aLo = B.y < A.y ? B.a : A.a;
+        const dx = Math.cos(aLo) - Math.cos(aStar), dz = Math.sin(aLo) - Math.sin(aStar);
+        const dl = Math.hypot(dx, dz) || 1;
+        const nWall = [dx / dl, 0, dz / dl];
+        for (let k = 1; k < K; k++) {
+          const t = k / K;
+          stations.push({
+            a: aStar, x: Math.cos(aStar) * rMid, z: Math.sin(aStar) * rMid,
+            y: A.y + (B.y - A.y) * t, n: nWall,
+          });
+        }
+      }
+      stations.push(B);
+    }
+    // Кромки: W = normalize(n × T) — перпендикуляр пути в плоскости поверхности.
+    const pos = [], nrm = [], idx = [];
+    const N = stations.length;
+    let prevW = null;
+    for (let s = 0; s < N; s++) {
+      const S = stations[s];
+      const P0 = stations[Math.max(0, s - 1)], P1 = stations[Math.min(N - 1, s + 1)];
+      const tx = P1.x - P0.x, ty = P1.y - P0.y, tz = P1.z - P0.z;
+      const [nx, ny, nz] = S.n;
+      let wx = ny * tz - nz * ty, wy = nz * tx - nx * tz, wz = nx * ty - ny * tx;
+      const wl = Math.hypot(wx, wy, wz);
+      if (wl < 1e-7 || !Number.isFinite(wl)) {
+        if (prevW) [wx, wy, wz] = prevW;
+        else { wx = Math.cos(S.a); wy = 0; wz = Math.sin(S.a); }
+      } else {
+        wx /= wl; wy /= wl; wz /= wl;
+      }
+      prevW = [wx, wy, wz];
+      pos.push(S.x - wx * halfW, S.y, S.z - wz * halfW);
+      nrm.push(nx, ny, nz);
+      pos.push(S.x + wx * halfW, S.y, S.z + wz * halfW);
+      nrm.push(nx, ny, nz);
+    }
+    for (let s = 0; s + 1 < N; s++) {
+      const b = s * 2;
       idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
     }
     this._setHoverGeometry(this._hoverTerrainRing, pos, nrm, idx);
     // Диск-подложка: веер из центра (высоты те же, чуть ниже кольца).
+    // Диск остаётся НАЗЕМНОЙ ПЛОЩАДКОЙ: треугольник веера, перепрыгивающий
+    // грань (почти вертикальный), по-прежнему не индексируется (правило
+    // m192 для диска) — «юбка» на стене от диска смысла не имеет; саму
+    // грань при этом проходит кольцо (см. выше).
     const dpos = [0, discLift, 0], dnrm = [...nAt(fx, fy)], didx = [];
     const dh = [];
     for (let i = 0; i <= seg; i++) {
