@@ -148,8 +148,15 @@ export class BoardView {
     sun.position.set(8, 14, 6);
     // Тени от солнца (запрос юзера): карта теней на направленном свете;
     // границы фрустума — под размер доски (_fitSunToBoard в setWorld).
-    this.sunShadows = true; // дефолт до применения настроек админки
-    sun.castShadow = true;
+    this.sunShadows = true;
+    // Персист тумблера админки — сильнее дефолта настроек: если юзер
+    // выключил тени галкой админки, настройки их не включат обратно.
+    try {
+      const v = localStorage.getItem('divosSunShadows');
+      if (v === '0') this.sunShadows = false;
+      else if (v === '1') this.sunShadows = true;
+    } catch { /* storage может быть закрыт */ }
+    sun.castShadow = this.sunShadows;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.02;
@@ -273,7 +280,6 @@ export class BoardView {
   setDebug(on) {
     this._debug = !!on;
     try { localStorage.setItem('divosDebug', this._debug ? '1' : '0'); } catch { /* storage может быть закрыт */ }
-    if (this._sunShadowHelper) this._sunShadowHelper.visible = this._debug; // фрустум тени солнца
     this._refreshBuildBadge([]);
   }
 
@@ -3026,6 +3032,57 @@ export class BoardView {
     this.sunShadows = !!on;
     if (this.sun) this.sun.castShadow = !!on;
     this._applyShadowFlags();
+    try { localStorage.setItem('divosSunShadows', this.sunShadows ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+  }
+
+  /**
+   * Отладка теней (админка): helper фрустума + ЖИВОЙ отчёт теневого
+   * конвейера (shadowMap/sun/фрустум/карта/счётчики мешей) — по нему
+   * видно, где рвётся цепочка.
+   */
+  setShadowDebug(on) {
+    this._shadowDebug = !!on;
+    if (this._sunShadowHelper) this._sunShadowHelper.visible = this._shadowDebug;
+    this._ensureShadowReport();
+    if (this._shadowReportEl) this._shadowReportEl.hidden = !this._shadowDebug;
+    if (this._shadowDebug) this._shadowReportEl.textContent = this._shadowReportText();
+  }
+
+  _ensureShadowReport() {
+    if (this._shadowReportEl || typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.id = 'divos-shadow-report';
+    el.style.cssText = 'position:fixed;left:8px;bottom:96px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#ffe9b8;background:rgba(34,22,4,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
+    document.body.appendChild(el);
+    this._shadowReportEl = el;
+  }
+
+  _shadowReportText() {
+    const r = this.renderer;
+    const s = this.sun;
+    if (!r) return 'renderer НЕТ — webgl недоступен';
+    let cast = 0, recv = 0, lambert = 0, basic = 0;
+    this.scene?.traverse?.((o) => {
+      if (!o.isMesh) return;
+      if (o.castShadow === true) cast++;
+      if (o.receiveShadow === true) recv++;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      if (mats.some((m) => m?.isMeshLambertMaterial)) lambert++;
+      if (mats.some((m) => m?.isMeshBasicMaterial)) basic++;
+    });
+    const cam = s?.shadow?.camera;
+    const map = s?.shadow?.map;
+    const sm = r.shadowMap;
+    return [
+      'shadowMap: enabled=' + !!sm?.enabled + ' autoUpdate=' + !!sm?.autoUpdate,
+      'тип=' + (sm?.type === THREE.PCFSoftShadowMap ? 'PCFSoft' : String(sm?.type)),
+      'sun: castShadow=' + !!s?.castShadow + ' visible=' + !!s?.visible + ' в сцене=' + (s?.parent === this.scene),
+      'интенсивность=' + (s?.intensity ?? '?'),
+      'фрустум: x=' + (cam ? (cam.left + '..' + cam.right) : '?') + ' near/far=' + (cam ? (cam.near + '/' + cam.far) : '?'),
+      'карта=' + (map ? (map.width + 'x' + map.height) : 'НЕТ — проход не выполнялся!'),
+      'WebGL2=' + !!r.capabilities?.isWebGL2 + ' dpr=' + (this.dpr ?? '?'),
+      'меши: cast=' + cast + ' receive=' + recv + ' Lambert=' + lambert + ' Basic(unlit)=' + basic,
+    ].join('\n');
   }
 
   /**
@@ -4311,5 +4368,10 @@ export class BoardView {
 
   renderFrame() {
     if (this.renderer) this.renderer.render(this.scene, this.camera);
+    // Живой отчёт отладки теней — обновление раз в ~20 кадров.
+    if (this._shadowDebug && this._shadowReportEl) {
+      this._shadowFrame = (this._shadowFrame || 0) + 1;
+      if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
+    }
   }
 }
