@@ -3996,9 +3996,12 @@ export class BoardView {
     // «убивал» кольцо — падение кадра не видно снаружи). Ховер не имеет
     // права ломать кадр: любая ошибка ловится и попадает в отчёт отладки
     // (режим «ошибка»), вид — при включённой галке админки.
-    this._hoverLastError = null;
+    // wallHit объявлен ДО try: const внутри try-блока мёртв после закрывающей
+    // скобки (блочный скоуп) — строка гашения подписи ниже ловила
+    // ReferenceError и роняла кадр (CI #214).
+    let wallHit = null;
     try {
-      const wallHit = this._hoverSurfaceHit();
+      wallHit = this._hoverSurfaceHit();
       let showHover = !!hover;
       if (showHover && !state.targeting) {
         const z = state.moveZone;
