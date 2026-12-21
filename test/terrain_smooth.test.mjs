@@ -633,6 +633,12 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
     added2.every((m) => m.material.depthTest === true && m.material.transparent === true));
   check('заливка: polygonOffset к камере (побеждает свою землю без depthTest-хака)',
     added2.every((m) => m.material.polygonOffset === true && m.material.polygonOffsetFactor < 0));
+  check('заливка: Lambert (тени солнца на ней видны — basic unlit их стирал)',
+    added2.every((m) => m.material.isMeshLambertMaterial === true));
+  check('заливка: нормали геометрии (свет/тени по поверхности)',
+    (added2[0].geometry.attributes.normal?.count || 0) > 0);
+  check('заливка: цвет в шкале освещения (0x787878 → под солнцем прежний белый)',
+    added2.every((m) => m.material.color.getHex() === 0x787878));
   check('заливка: материал отдельный (не общий .fill сцены)',
     added2.every((m) => m.material !== bv._moveHighlightMaterials(false, 0).fill));
 }
