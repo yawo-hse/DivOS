@@ -49,6 +49,9 @@ for (const t of tests) {
     const out = (e.stdout || '') + (e.stderr || '');
     process.stdout.write(out);
     console.error(`✖ ${t} ПАЛ`);
+    // Аннотация джобы читается через API, если лог недоступен.
+    const tail = out.trim().split('\n').slice(-18).join('\n').slice(0, 3500);
+    console.error(`::error title=DivOS suite failed: ${t}::${tail.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`);
   }
 }
 
