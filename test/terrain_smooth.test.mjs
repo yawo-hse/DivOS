@@ -793,6 +793,51 @@ console.log('24) солнце и тени: фрустум под доску, ф�
     b2.meshes[1].castShadow === false && b2.meshes[1].receiveShadow === true && b2.meshes[2].receiveShadow === true);
   check('unlit (небо/подсветка): не тронут (иначе купол затенит всё)',
     b2.meshes[3].castShadow === 'untouched' && b2.meshes[3].receiveShadow === 'untouched');
+  check('кастеры: frustumCulled=false (куллинг не может опустошить depth-проход)',
+    b2.meshes[0].frustumCulled === false && b2.meshes[1].frustumCulled === undefined);
+
+  // Свой depth-проход: кастер остаётся видимым, не-кастеры скрыты и
+  // восстановлены; overrideMaterial/RT/clearColor восстановлены.
+  const b4 = mk();
+  b4.renderer = {
+    shadowMap: { enabled: true, autoUpdate: true, type: {} },
+    capabilities: { isWebGL2: true },
+    getRenderTarget: () => 'MAIN',
+    setRenderTarget(rt) { this._rt = rt; },
+    setClearColor(c, a) { this._cc = [c, a]; },
+    getClearColor(t) { t.r = 0; t.g = 0; t.b = 0; return t; },
+    getClearAlpha: () => 1,
+    clear() {},
+    render(scene, cam) { this._overrideDuring = scene.overrideMaterial; this._cam = cam; },
+  };
+  b4.sun.castShadow = true;
+  b4.sun.updateMatrixWorld = () => {};
+  b4.sun.shadow.updateMatrices = () => {};
+  const caster = { isMesh: true, visible: true, castShadow: true };
+  const prop = { isMesh: true, visible: true, castShadow: false };
+  const sprite = { isSprite: true, visible: true, castShadow: false };
+  b4.scene = { traverse(f) { f(caster); f(prop); f(sprite); }, overrideMaterial: null };
+  b4._renderShadowDepth();
+  check('depth-проход: RT своя и подставлена в sun.shadow.map',
+    b4._shadowMapRT && b4.sun.shadow.map === b4._shadowMapRT && b4._shadowMapOwn === true && b4.renderer.shadowMap.autoUpdate === false);
+  check('depth-проход: override = MeshDepthMaterial (RGBADepthPacking), камера — тени',
+    b4.renderer._overrideDuring === b4._shadowDepthMat && b4.renderer._cam === b4.sun.shadow.camera);
+  check('depth-проход: не-кастеры скрыты и восстановлены, кастер не тронут',
+    prop.visible === true && sprite.visible === true && caster.visible === true && b4._shadowDepthDone === true);
+  check('depth-проход: overrideMaterial/RT/clearColor восстановлены',
+    b4.scene.overrideMaterial === null && b4.renderer._rt === 'MAIN'
+    && b4.renderer._cc[0]?.getHex?.() === 0 && b4.renderer._cc[1] === 1);
+  check('depth-проход: castShadow=false у солнца → тихий выход', (() => {
+    b4.sun.castShadow = false;
+    b4._shadowDepthDone = false;
+    b4._renderShadowDepth();
+    return b4._shadowDepthDone === false;
+  })());
+  check('ensureShadowMap: идемпотентен (второй вызов ничего не меняет)', (() => {
+    const rt = b4._shadowMapRT;
+    b4._ensureShadowMap();
+    return b4._shadowMapRT === rt && b4.sun.shadow.map === rt;
+  })());
   b2.setSunShadows(false);
   check('тумблер выкл: castShadow света false, флаги сняты',
     b2.sun.castShadow === false && b2.meshes.slice(0, 3).every((m) => !m.castShadow && !m.receiveShadow) && b2.sunShadows === false);

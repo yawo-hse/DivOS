@@ -60,6 +60,7 @@
                         Array.prototype.map.call(args, function (a) { return String(a && a.message ? a.message : a); }).join(' ');
                     logTail.push(line.slice(0, 400));
                     while (logTail.length > 40) logTail.shift();
+                    window.__divosConsoleTail = logTail; // доступ из view3d (отчёт теней)
                 } catch (e) { }
             }
             // Игровой контекст на момент сбоя (window.__divos ставит bridge):
