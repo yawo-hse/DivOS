@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-72';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-72';
+import { Ragdoll } from './ragdoll.js?v=dev-green-74';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-74';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-72';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-72';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-74';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-74';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-72';
+} from './hoverPick.js?v=dev-green-74';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-72';
+} from './terrainSmooth.js?v=dev-green-74';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1584,6 +1584,20 @@ export class BoardView {
    * лента взбиралась на склон за зоной и пряталась за гребнем. Зажатая
    * лента упирается в препятствие на уровне зоны и честно им заслоняется.
    */
+  /**
+   * Высота ГРУНТА клетки (семантика «все клетки — земля»): у сплошных
+   * не-объектных клеток (каменная стена) — база под столбом (пол + ElevM),
+   * у объектов/сущностей — их ровное основание (пол + ElevM), у обычной
+   * земли — высота плиты. Сэмплер земли и hover всегда видят ГРУНТ клетки,
+   * а не верх стоящего на ней объекта.
+   */
+  _cellGroundH(x, y) {
+    const t = this.world?.get(x, y);
+    if (!t) return FLOOR_TOP_M;
+    if (t.tile?.solid && !isSceneObject(t)) return FLOOR_TOP_M + (t.elevM || 0);
+    return this._cellSig(x, y).h;
+  }
+
   _makeGroundSampler(zoneSet = null, clampRange = null) {
     const grid = this.world?._smoothGrid;
     const w = this.world?.w, h = this.world?.h;
@@ -1592,7 +1606,7 @@ export class BoardView {
       const key = `${cx},${cy}`;
       let info = memo.get(key);
       if (!info) {
-        info = { smoothed: this._cellSmoothed(cx, cy), flat: this._cellSig(cx, cy).h };
+        info = { smoothed: this._cellSmoothed(cx, cy), flat: this._cellGroundH(cx, cy) };
         memo.set(key, info);
       }
       return info;
@@ -1722,6 +1736,27 @@ export class BoardView {
         const uvRect = ground
           ? { u0: x0 * uvScale, v0: z1 * uvScale, u1: x1 * uvScale, v1: z0 * uvScale }
           : null;
+        // ЗЕМЛЯ ВЕЗДЕ (семантика юзера: «все клетки карты — земля; стены —
+        // объект НА земле»): под сплошными клетками (каменная стена),
+        // которые рисуются столбом от соседей до верха, добавляем грунт
+        // (пол + ElevM, цвет/текстура земли) — лучи вниз, подсветка и
+        // драп-кольцо видят землю ПОД стеной, как под ящиком/бочкой.
+        const cellT = this.world.get(x, y);
+        if (cellT?.tile?.solid && !isSceneObject(cellT)) {
+          let gF = groups.get(TILES.FLOOR.color);
+          if (!gF) {
+            gF = { pos: [], nrm: [], uv: [], idx: [] };
+            groups.set(TILES.FLOOR.color, gF);
+          }
+          const bh = FLOOR_TOP_M + (cellT.elevM || 0);
+          const gUv = terrainTex
+            ? [[x0 * uvScale, z1 * uvScale], [x1 * uvScale, z1 * uvScale], [x1 * uvScale, z0 * uvScale], [x0 * uvScale, z0 * uvScale]]
+            : [[0, 0], [1, 0], [1, 1], [0, 1]];
+          pushQuad4(gF,
+            [[x0, bh, z1], [x1, bh, z1], [x1, bh, z0], [x0, bh, z0]],
+            [{ x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }],
+            gUv);
+        }
         if (smoothCell(x, y)) {
           // Сглаженный верх: 4 угла = среднее рельефа 4 смежных клеток,
           // нормали по градиенту сетки; центры клеток дают точный ElevM.
@@ -3524,7 +3559,10 @@ export class BoardView {
       );
     }
     if (i.cell) lines.push(`клетка hover: (${i.cell.x},${i.cell.y})  targeting=${i.targeting ? 'да' : 'нет'}`);
+    if (i.tile) lines.push(`тайл клетки: ${i.tile}  на земле: ${i.ground || '—'}`);
     if (i.gray !== undefined) lines.push(`серый (вне зоны/стена): ${i.gray ? 'да' : 'нет'}`);
+    if (i.mode === 'ошибка') lines.push(`ОШИБКА КАДРА: ${i.error || '—'}`);
+    if (this._hoverLastError && i.mode !== 'ошибка') lines.push(`последняя ошибка: ${this._hoverLastError}`);
     return lines.join('\n');
   }
 
@@ -3952,86 +3990,101 @@ export class BoardView {
     // ВЕРТИКАЛЬНЫЙ ХОВЕР: луч по крутой грани — КАЖДЫЙ кадр, независимо от
     // валидности клетки hover (за стеной клетки может не быть — урок #211:
     // гейт на state.hover прятал кольцо на стенах у края карты).
-    const wallHit = this._hoverSurfaceHit();
-    let showHover = !!hover;
-    if (showHover && !state.targeting) {
-      const z = state.moveZone;
-      const hx0 = Number.isFinite(hover.fx) ? hover.fx : hover.x;
-      const hy0 = Number.isFinite(hover.fy) ? hover.fy : hover.y;
-      const heroA = (state.actors || []).find((a) => a.isPlayer);
-      const ownCell = !!heroA && heroA.x === hover.x && heroA.y === hover.y;
-      const occupied = (state.actors || []).some((a) =>
-        (!heroA || a !== heroA) && a.x === hover.x && a.y === hover.y);
-      const directJump = jumpHoverFromDirectPick({
-        pickDirect: !!hover.pickDirect,
-        x: hover.x,
-        y: hover.y,
-        jumpKeys: this._moveJumpKeys || [],
-        climbKeys: this._moveClimbKeys || [],
-        occupied,
-        ownCell,
-      });
-      if (directJump === true) {
-        showHover = true;
-      } else if (directJump === false) {
-        showHover = false;
-      } else if (z && z.ruleCore) {
-        showHover = ownCell || (!occupied && typeof z.contains === 'function' && z.contains(hx0, hy0));
-      } else if (this._moveHlSet && this._moveHlSet.size > 0
-          && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
-        const zl = z && z.loops;
-        showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
-      }
-      // Занятая клетка (кроме своей) — посадки нет: шаг 0 плана
-      // nav-refactor-plan.md (в правиле это проверяет CanLand).
-      if (occupied && !ownCell) showHover = false;
-    }
-    if (wallHit) showHover = false; // кольцо на грани вместо маркера за стеной
-    this._hoverValid = showHover;
-    // ЗАПРОС ЮЗЕРА: кольцо НЕ скрывать вне зоны доходимости, а ПЕРЕКРАШИВАТЬ
-    // В СЕРЫЙ — видно всегда, независимо от зоны/расстояния. showHover теперь
-    // только «валидность» (цвет), не видимость. На грани стены — только
-    // кольцо на грани (_hover скрыт, _hoverSurf показан).
-    this._hover.visible = !!hover && !wallHit;
     let hoverPlacement = null;
     let hoverRingY = null;
-    if (hover && !wallHit) {
-      const ht = this.world.get(hover.x, hover.y);
-      const tile = this._tileAtCell(hover.x, hover.y) ?? ht?.tile;
-      hoverPlacement = hoverBoardPosition({
-        hover,
-        tile,
-        jumpKeys: this._moveJumpKeys,
-        climbKeys: this._moveClimbKeys,
-      });
-      hoverRingY = hoverRingHeightM(ht, tile, hoverPlacement.onPlatform);
-      const hero = (state.actors || []).find((a) => a.isPlayer);
-      const p = this.cellPos(hoverPlacement.hx, hoverPlacement.hy, hoverRingY);
-      if (hero && hoverPlacement.applyActorOffset) p.add(this._actorVisualOffset(hero));
-      this._hover.position.copy(p);
-      // Рельеф: кольцо проецируется на сглаженную землю (не плоское — не
-      // втыкается в склон и не висит); объекты/плоские карты — плоский круг.
-      const useTerrainHover = !!(this.world?._smoothGrid && ht && !ht.destroyed && !(ht.tile?.solid));
-      for (const m of this._hoverFlatParts) m.visible = !useTerrainHover;
-      this._hoverTerrain.visible = useTerrainHover;
-      if (useTerrainHover) this._updateTerrainHover(hoverPlacement.hx, hoverPlacement.hy, p);
+    // СТРАХОВКА КАДРА (урок #210–#212: скрытый TypeError в ховере дважды
+    // «убивал» кольцо — падение кадра не видно снаружи). Ховер не имеет
+    // права ломать кадр: любая ошибка ловится и попадает в отчёт отладки
+    // (режим «ошибка»), вид — при включённой галке админки.
+    // wallHit объявлен ДО try: const внутри try-блока мёртв после закрывающей
+    // скобки (блочный скоуп) — строка гашения подписи ниже ловила
+    // ReferenceError и роняла кадр (CI #214).
+    let wallHit = null;
+    try {
+      wallHit = this._hoverSurfaceHit();
+      let showHover = !!hover;
+      if (showHover && !state.targeting) {
+        const z = state.moveZone;
+        const hx0 = Number.isFinite(hover.fx) ? hover.fx : hover.x;
+        const hy0 = Number.isFinite(hover.fy) ? hover.fy : hover.y;
+        const heroA = (state.actors || []).find((a) => a.isPlayer);
+        const ownCell = !!heroA && heroA.x === hover.x && heroA.y === hover.y;
+        const occupied = (state.actors || []).some((a) =>
+          (!heroA || a !== heroA) && a.x === hover.x && a.y === hover.y);
+        const directJump = jumpHoverFromDirectPick({
+          pickDirect: !!hover.pickDirect,
+          x: hover.x,
+          y: hover.y,
+          jumpKeys: this._moveJumpKeys || [],
+          climbKeys: this._moveClimbKeys || [],
+          occupied,
+          ownCell,
+        });
+        if (directJump === true) {
+          showHover = true;
+        } else if (directJump === false) {
+          showHover = false;
+        } else if (z && z.ruleCore) {
+          showHover = ownCell || (!occupied && typeof z.contains === 'function' && z.contains(hx0, hy0));
+        } else if (this._moveHlSet && this._moveHlSet.size > 0
+            && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
+          const zl = z && z.loops;
+          showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
+        }
+        // Занятая клетка (кроме своей) — посадки нет: шаг 0 плана
+        // nav-refactor-plan.md (в правиле это проверяет CanLand).
+        if (occupied && !ownCell) showHover = false;
+      }
+      if (wallHit) showHover = false; // кольцо на грани вместо маркера за стеной
+      this._hoverValid = showHover;
+      // ЗАПРОС ЮЗЕРА: кольцо НЕ скрывать вне зоны доходимости, а ПЕРЕКРАШИВАТЬ
+      // В СЕРЫЙ — видно всегда, независимо от зоны/расстояния. showHover теперь
+      // только «валидность» (цвет), не видимость. На грани стены — только
+      // кольцо на грани (_hover скрыт, _hoverSurf показан).
+      this._hover.visible = !!hover && !wallHit;
+      if (hover && !wallHit) {
+        const ht = this.world.get(hover.x, hover.y);
+        const tile = this._tileAtCell(hover.x, hover.y) ?? ht?.tile;
+        hoverPlacement = hoverBoardPosition({
+          hover,
+          tile,
+          jumpKeys: this._moveJumpKeys,
+          climbKeys: this._moveClimbKeys,
+        });
+        hoverRingY = hoverRingHeightM(ht, tile, hoverPlacement.onPlatform);
+        const hero = (state.actors || []).find((a) => a.isPlayer);
+        const p = this.cellPos(hoverPlacement.hx, hoverPlacement.hy, hoverRingY);
+        if (hero && hoverPlacement.applyActorOffset) p.add(this._actorVisualOffset(hero));
+        this._hover.position.copy(p);
+        // Рельеф: кольцо проецируется на сглаженную землю (не плоское — не
+        // втыкается в склон и не висит); объекты/плоские карты — плоский круг.
+        const useTerrainHover = !!(this.world?._smoothGrid && ht && !ht.destroyed && !(ht.tile?.solid));
+        for (const m of this._hoverFlatParts) m.visible = !useTerrainHover;
+        this._hoverTerrain.visible = useTerrainHover;
+        if (useTerrainHover) this._updateTerrainHover(hoverPlacement.hx, hoverPlacement.hy, p);
+      }
+      // Surface-hover на грани: видимость каждый кадр, геометрия — по смене
+      // точки/нормали; для отчёта — режим «земля», когда грани нет.
+      this._hoverSurf.visible = !!wallHit;
+      if (wallHit) this._updateSurfaceHover(wallHit);
+    else if (hover) this._hoverSurfInfo = { mode: 'земля', cell: { x: hover.x, y: hover.y }, targeting: !!state.targeting,
+      tile: this._tileAtCell(hover.x, hover.y)?.name || '—',
+      ground: groundOccupant(this.world.get(hover.x, hover.y)).kind };
+      else this._hoverSurfInfo = { mode: 'нет' };
+      // Цвет ховера: белый в зоне доходимости, СЕРЫЙ вне (стена/занято/вне
+      // зоны). Unlit Basic — цвет меняется мгновенно и стабилен при любом
+      // свете. Серый виден и на тёмном камне, и на траве.
+      const hcol = (wallHit || this._hoverValid === false) ? 0x9aa0a8 : 0xffffff;
+      for (const m of this._hoverFlatParts) m.material.color.setHex(hcol);
+      this._hoverTerrainRingMat.color.setHex(hcol);
+      this._hoverTerrainDiscMat.color.setHex(hcol);
+      this._hoverSurfRingMat.color.setHex(hcol);
+      this._hoverSurfDiscMat.color.setHex(hcol);
+      if (this._hoverSurfInfo) this._hoverSurfInfo.gray = hcol !== 0xffffff;
+    } catch (e) {
+      this._hoverLastError = String(e?.message || e);
+      this._hoverSurfInfo = { mode: 'ошибка', error: this._hoverLastError };
     }
-    // Surface-hover на грани: видимость каждый кадр, геометрия — по смене
-    // точки/нормали; для отчёта — режим «земля», когда грани нет.
-    this._hoverSurf.visible = !!wallHit;
-    if (wallHit) this._updateSurfaceHover(wallHit);
-    else if (hover) this._hoverSurfInfo = { mode: 'земля', cell: { x: hover.x, y: hover.y }, targeting: !!state.targeting };
-    else this._hoverSurfInfo = { mode: 'нет' };
-    // Цвет ховера: белый в зоне доходимости, СЕРЫЙ вне (стена/занято/вне
-    // зоны). Unlit Basic — цвет меняется мгновенно и стабилен при любом
-    // свете. Серый виден и на тёмном камне, и на траве.
-    const hcol = (wallHit || this._hoverValid === false) ? 0x9aa0a8 : 0xffffff;
-    for (const m of this._hoverFlatParts) m.material.color.setHex(hcol);
-    this._hoverTerrainRingMat.color.setHex(hcol);
-    this._hoverTerrainDiscMat.color.setHex(hcol);
-    this._hoverSurfRingMat.color.setHex(hcol);
-    this._hoverSurfDiscMat.color.setHex(hcol);
-    if (this._hoverSurfInfo) this._hoverSurfInfo.gray = hcol !== 0xffffff;
 
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
     const heroProbe = (state.actors || []).find((a) => a.isPlayer);
