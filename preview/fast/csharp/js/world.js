@@ -624,7 +624,7 @@ export class World {
         continue;
       }
       if (f.el === 'ice') {
-        const hotNear = this.orthogonalNeighbors(t.x, t.y).some((n) => n.field?.el === 'fire' || n.field?.el === 'lava' || n.field.lava);
+        const hotNear = this.orthogonalNeighbors(t.x, t.y).some((n) => n.field?.el === 'fire' || n.field?.el === 'lava' || n.field?.lava);
         if (hotNear) { this.setField(t, makeField('water', 2, 1)); spawned.add(keyOf(t)); }
         continue;
       }
