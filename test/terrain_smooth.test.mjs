@@ -800,6 +800,23 @@ console.log('24) солнце и тени: фрустум под доску, ф�
   check('тумблер вкл: всё возвращено', b2.sun.castShadow === true && b2.meshes[0].castShadow === true && b2.meshes[1].castShadow === false);
   // Дефолт класса: тени включены до применения настроек.
   check('дефолт sunShadows = true', (() => { const b = mk(); b.sunShadows = true; return b.sunShadows === true; })());
+  // Дефолты фрустума до setWorld (конструктор): тени в центре поля есть всегда.
+  const b3 = mk();
+  b3._initSunShadowDefaults();
+  check('дефолт фрустума тени: ±16, near 2 / far 60', (() => {
+    const c = b3.sun.shadow.camera;
+    return c.right === 16 && c.left === -16 && c.top === 16 && c.bottom === -16 && c.near === 2 && c.far === 60 && c.updated === true;
+  })());
+  check('_initSunShadowDefaults без солнца не падает', (() => { const b = mk(); b.sun = null; b._initSunShadowDefaults(); b.sun = { shadow: { camera: null } }; b._initSunShadowDefaults(); return true; })());
+  check('debug: helper фрустума тени включается setDebug(true)', (() => {
+    const b = mk();
+    b._sunShadowHelper = { visible: false };
+    b._refreshBuildBadge = () => {};
+    b.setDebug(true);
+    const on = b._sunShadowHelper.visible === true;
+    b.setDebug(false);
+    return on && b._sunShadowHelper.visible === false;
+  })());
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
