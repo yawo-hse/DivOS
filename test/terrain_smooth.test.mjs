@@ -1157,5 +1157,81 @@ console.log('16c) hover ходит по любым поверхностям: л�
     && radiiOk.every(Boolean)
     && [...b._hoverTerrainDisc.geometry.index.array].length === 240);
 }
+console.log('16d) вертикальный ховер: кольцо на грани стены (raycast + тангент-плоскость, отладка в админке)');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const THREE = await import('../js/vendor/three.module.js');
+  const bv = Object.create(BoardView.prototype);
+
+  // --- Чистый построитель: вертикальная стена (нормаль (1,0,0)) ---
+  const wall = bv._surfaceHoverParts([1, 0, 0], [1.0, 1.3, 0.5], 0.05, 2.55);
+  check('кольцо на грани: 81×2 вершин, 480 индексов (80 квадов); диск: 240',
+    wall.ring.pos.length === 486 && wall.ring.idx.length === 480 && wall.disc.idx.length === 240,
+    `r=${wall.ring.pos.length}/${wall.ring.idx.length} d=${wall.disc.idx.length}`);
+  check('нормали всех вершин = нормали грани (плоский «декаль» на стене)',
+    [...wall.ring.nrm].every((v, k) => Math.abs(v - [1, 0, 0][k % 3]) < 1e-9));
+  const cy = wall.center[1];
+  check('центр не зажат (1.3 внутри диапазона), плоскость кольца параллельна грани (x const = lift)',
+    Math.abs(cy - 1.3) < 1e-9 && [...wall.ring.pos].filter((_, k) => k % 3 === 0).every((x) => Math.abs(x - 1.035) < 1e-9));
+  const rys = [], rzs = [];
+  for (let k = 1; k < wall.ring.pos.length; k += 3) { rys.push(wall.ring.pos[k]); rzs.push(wall.ring.pos[k + 1]); }
+  const radii = rys.map((y, i) => Math.hypot(y - cy, rzs[i] - 0.5));
+  check('вершины лежат на кромках 0.35/0.43 в плоскости грани',
+    radii.every((r) => Math.abs(r - 0.35) < 1e-6 || Math.abs(r - 0.43) < 1e-6));
+  check('кольцо СТОИТ вертикально: разброс по Y = 0.86 (2×rOut)',
+    Math.max(...rys) - Math.min(...rys) > 0.859);
+  check('кольцо целиком в перепаде стены (0.05..2.55)',
+    Math.min(...rys) > 0.05 && Math.max(...rys) < 2.55);
+
+  // --- Зажим у верха стены ---
+  const clamped = bv._surfaceHoverParts([1, 0, 0], [1.0, 2.5, 0.5], 0.05, 2.55);
+  const cys = [];
+  for (let k = 1; k < clamped.ring.pos.length; k += 3) cys.push(clamped.ring.pos[k]);
+  check('центр у верха зажат: y = yMax − (rOut+0.05), окружность не вылезает за крышу',
+    Math.abs(clamped.center[1] - 2.07) < 1e-9 && Math.max(...cys) <= 2.55 + 1e-9);
+
+  // --- Вырожденный диапазон (низкая стенка) ---
+  const mid = bv._surfaceHoverParts([1, 0, 0], [1.0, 0.4, 0.5], 0.05, 0.5);
+  check('низкая грань: центр посередине перепада', Math.abs(mid.center[1] - 0.275) < 1e-9);
+
+  // --- Крутой склон: базис ортонормирован, нормаль единичная ---
+  const slope = bv._surfaceHoverParts([0.6, 0.8, 0], [2, 3, 4], null, null);
+  const dot = [0, 1, 2].map((k) => slope.n[k] * slope.t2[k]).reduce((s, v) => s + v, 0);
+  check('крутой склон: базис n⊥t2, |n|=1', Math.abs(Math.hypot(...slope.n) - 1) < 1e-9
+    && Math.abs(dot) < 1e-9);
+
+  // --- _hoverSurfaceHit: рейкаст по настоящим THREE-мешам ---
+  bv.raycaster = new THREE.Raycaster();
+  bv._ndc = new THREE.Vector2(0, 0);
+  bv.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  bv.camera.position.set(0, 3, 8);
+  bv.camera.lookAt(0, 1.3, 0);
+  bv.camera.updateMatrixWorld();
+  const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2.5, 0.3), new THREE.MeshBasicMaterial());
+  wallMesh.position.set(0, 1.3, 0);
+  wallMesh.updateMatrixWorld(true);
+  const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(10, 0.1, 10), new THREE.MeshBasicMaterial());
+  floorMesh.position.set(0, -0.05, 0);
+  floorMesh.updateMatrixWorld(true);
+  bv._slabs = [wallMesh];
+  const hit = bv._hoverSurfaceHit();
+  check('луч в стену: ближайшая грань крутая → wallHit с нормалью ≈ (0,0,1)',
+    !!hit && Math.abs(hit.normal.z - 1) < 1e-6 && Math.abs(hit.normal.y) < 1e-6);
+  check('точка попадания на передней грани (z ≈ 0.15)', !!hit && Math.abs(hit.point.z - 0.15) < 1e-3);
+  bv._slabs = [floorMesh];
+  check('луч в пол: ближайшая грань верхняя (n.y=1) → null (обычный ховер)',
+    bv._hoverSurfaceHit() === null);
+  bv._slabs = [];
+  check('нет рельефа → null', bv._hoverSurfaceHit() === null);
+
+  // --- Отчёт отладки ---
+  bv._hoverSurfInfo = { mode: 'грань', point: hit.point, normal: hit.normal, yMin: 0.05, yMax: 2.55, center: wall.center };
+  bv._hoverSurfParts = wall;
+  const rep = bv._hoverReportText();
+  check('отчёт отладки: режим, точка, нормаль, перепад', rep.includes('режим=грань')
+    && rep.includes('нормаль') && rep.includes('0.05') && rep.includes('2.55'));
+  check('setHoverDebug переключает флаг', (bv.setHoverDebug(true), bv._hoverDebug === true));
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);
