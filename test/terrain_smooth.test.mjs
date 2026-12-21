@@ -827,7 +827,10 @@ console.log('24) солнце и тени: фрустум под доску, ф�
     b.renderer = {
       shadowMap: { enabled: true, autoUpdate: true, type: { toString() { return 'PCFSoft'; } } },
       capabilities: { isWebGL2: true },
+      readRenderTargetPixels: (rt, x, y, w, h, buf) => { buf[0] = 255; buf[1] = 255; buf[2] = 255; buf[3] = 255; },
     };
+    b.sun.target = { parent: null };
+    b.sun.shadow.map = { width: 8, height: 8 };
     b.scene = { traverse: (f) => {
       f({ isMesh: true, castShadow: true, receiveShadow: true, material: { isMeshLambertMaterial: true } });
       f({ isMesh: true, castShadow: false, receiveShadow: true, material: { isMeshBasicMaterial: true } });
@@ -835,7 +838,28 @@ console.log('24) солнце и тени: фрустум под доску, ф�
     b.dpr = 2;
     const t = b._shadowReportText();
     return t.includes('shadowMap: enabled=true') && t.includes('autoUpdate=true') && t.includes('в сцене=false')
+      && t.includes('target в сцене=false') && t.includes('ВСЕ БЕЛЫЕ: силуэтов нет!')
       && t.includes('меши: cast=1 receive=2 Lambert=1 Basic(unlit)=1') && t.includes('WebGL2=true') && t.includes('dpr=2');
+  })());
+  check('пробы карты: не-белый пиксель → «силуэты есть»', (() => {
+    const b = mk();
+    b.renderer = {
+      shadowMap: { enabled: true, autoUpdate: true, type: {} },
+      capabilities: { isWebGL2: true },
+      readRenderTargetPixels: (rt, x, y, w, h, buf) => { buf[0] = 30; buf[1] = 40; buf[2] = 50; buf[3] = 66; },
+    };
+    b.sun.target = { parent: b.scene };
+    b.sun.shadow.map = { width: 8, height: 8 };
+    return b._shadowReportText().includes('— силуэты есть');
+  })());
+  check('просмотр карты: без рендерера/карты тихий выход', (() => {
+    const b = mk();
+    b.renderer = null;
+    b.sun = { shadow: { map: null } };
+    b._drawShadowViewer();
+    b.renderer = { setViewport() {}, setScissor() {}, setScissorTest() {}, render() {}, autoClear: true };
+    b._drawShadowViewer(); // карты нет → тихий выход, квад не строится
+    return b._shadowViewer === null || b._shadowViewer === undefined;
   })());
   check('отчёт: renderer null → понятный текст', (() => {
     const b = mk();
