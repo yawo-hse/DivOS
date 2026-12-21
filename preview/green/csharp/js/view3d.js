@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-74';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-74';
+import { Ragdoll } from './ragdoll.js?v=dev-green-75';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-75';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-74';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-74';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-75';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-75';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-74';
+} from './hoverPick.js?v=dev-green-75';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-74';
+} from './terrainSmooth.js?v=dev-green-75';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1598,7 +1598,19 @@ export class BoardView {
     return this._cellSig(x, y).h;
   }
 
-  _makeGroundSampler(zoneSet = null, clampRange = null) {
+  /**
+   * Верх СТОЯЩЕГО на земле клетки (полный сэмплер, opts.full): сплошные
+   * клетки → верх меша (стена 2.8, ящик 0.8, бочка 1.05), остальное —
+   * высота плиты. Нужен пробникам hover по грани: диапазон «пол..верх»
+   * должен видеть ВЕРХ стены, а не грунт под ней (#215).
+   */
+  _cellStandingTop(x, y) {
+    const t = this.world?.get(x, y);
+    if (t?.tile?.solid) return meshTop(t) + (t.elevM || 0);
+    return this._cellSig(x, y).h;
+  }
+
+  _makeGroundSampler(zoneSet = null, clampRange = null, opts = {}) {
     const grid = this.world?._smoothGrid;
     const w = this.world?.w, h = this.world?.h;
     const memo = new Map();
@@ -1606,7 +1618,13 @@ export class BoardView {
       const key = `${cx},${cy}`;
       let info = memo.get(key);
       if (!info) {
-        info = { smoothed: this._cellSmoothed(cx, cy), flat: this._cellGroundH(cx, cy) };
+        info = {
+          smoothed: this._cellSmoothed(cx, cy),
+          // ПОЛНАЯ поверхность (opts.full — пробники hover по грани): верх
+          // стоящего на земле; по умолчанию — ГРУНТ («все клетки — земля»,
+          // #214): драп/заливка видят землю под стеной/объектом.
+          flat: opts.full ? this._cellStandingTop(cx, cy) : this._cellGroundH(cx, cy),
+        };
         memo.set(key, info);
       }
       return info;
@@ -1622,8 +1640,14 @@ export class BoardView {
       // никак не «парит». Кламп m184 здесь поднимал заливку за гребнем на
       // высоту вершины → щели-«осколки» между ней и дальним склоном (скрин).
       if (inZone) {
-        if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) return ramp(px, py);
+        // info считается ДО раннего выхода (урок #215: при !grid — плоские
+        // карты — прежний `return ramp` игнорировал flat, и пробник hover
+        // в клетке стены возвращал грунт вместо верха столба).
         const info = cellInfo(cx, cy);
+        if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) {
+          return info.smoothed ? ramp(px, py)
+            : (Number.isFinite(info.flat) ? info.flat : ramp(px, py));
+        }
         return info.smoothed ? ramp(px, py)
           : (Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M);
       }
@@ -2784,19 +2808,26 @@ export class BoardView {
       let yMin = null, yMax = null;
       if (this.world) {
         // Урок #211: _makeGroundSampler() ВОЗВРАЩАЕТ сэмплер — двойной вызов
-        // ()() делал из s число и ронял кадр TypeError'ом при наведении на
-        // стену (вертикальное кольцо никогда не строилось — «на стене его
-        // не видно»).
-        const s = this._makeGroundSampler();
+        // ()() делал из s число и ронял кадр TypeError'ом (стена без кольца).
+        // Урок #215: пробникам нужен ПОЛНЫЙ сэмплер {full:true} — грунтовый
+        // сэмплер (#214) внутри клетки стены возвращает ГРУНТ (0.05), а не
+        // верх столба → перепад вырождался (0.05..0.14), зажим схлопывал
+        // кольцо к основанию стены («центр y=0.11» на скрине юзера).
+        const s = this._makeGroundSampler(null, null, { full: true });
         const nx = hit.normal.x, nz = hit.normal.z;
         const hl = Math.hypot(nx, nz);
         if (hl > 1e-4) {
           // нормаль смотрит на НИЗКУЮ сторону: пол рядом — по нормали,
-          // крыша — за точкой против нормали.
-          const lx = hit.point.x + (nx / hl) * 0.15, lz = hit.point.z + (nz / hl) * 0.15;
-          const hx = hit.point.x - (nx / hl) * 0.15, hz = hit.point.z - (nz / hl) * 0.15;
-          yMin = s(lx, lz);
-          yMax = s(hx, hz);
+          // крыша — за точкой против нормали. hit.point — МИРОВЫЕ координаты:
+          // в сэмплер идёт поле (мир/TILE + (w−1)/2, паритет pickPoint) —
+          // урок #215: мировые координаты попадали в чужие клетки сэмплера
+          // и перепад вырождался.
+          const bw2 = this.world?.w || 1, bh2 = this.world?.h || 1;
+          const toField = (wx, wz) => [wx / TILE + (bw2 - 1) / 2, wz / TILE + (bh2 - 1) / 2];
+          const [lx0, lz0] = toField(hit.point.x + (nx / hl) * 0.15, hit.point.z + (nx === 0 && nz === 0 ? 0 : (nz / hl) * 0.15));
+          const [hx0, hz0] = toField(hit.point.x - (nx / hl) * 0.15, hit.point.z - (nz / hl) * 0.15);
+          yMin = s(lx0, lz0);
+          yMax = s(hx0, hz0);
           if (yMin > yMax) [yMin, yMax] = [yMax, yMin];
         }
       }
@@ -4102,6 +4133,13 @@ export class BoardView {
       this._shadowFrame = (this._shadowFrame || 0) + 1;
       if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
       this._drawShadowViewer();
+    }
+    // Живой отчёт отладки ховера — здесь, в sync (урок #215: живой цикл
+    // ui.render зовёт только sync; renderFrame не участвует — отчёт,
+    // обновляемый только в renderFrame, замирал на одном кадре).
+    if (this._hoverDebug && this._hoverReportEl) {
+      this._hoverFrame = (this._hoverFrame || 0) + 1;
+      if (this._hoverFrame % 20 === 0) this._hoverReportEl.textContent = this._hoverReportText();
     }
     // Бейдж: строка «ядро: …» приходит с первым state — проверяем раз в ~30 кадров.
     this._shadowFrame = (this._shadowFrame || 0) + 1;
