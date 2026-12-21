@@ -1520,6 +1520,61 @@ console.log('16h) стены НЕ прозрачны для луча указа�
 }
 
 
+console.log('16i) анти-фантом + декор стен непрозрачен: кольцо-основание на стене запрещено (#219)');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const { TILES } = await import('../js/config.js');
+  const THREE = await import('../js/vendor/three.module.js');
+  const W = 26;
+  const cells = {};
+  for (let x = 0; x < W; x++) for (let y = 0; y < W; y++) {
+    cells[`${x},${y}`] = (x === 9 && y >= 8 && y <= 16)
+      ? { x, y, tile: TILES.STONE, id: TILES.STONE.id, elevM: 0, destroyed: false }
+      : { x, y, tile: TILES.FLOOR, id: TILES.FLOOR.id, elevM: 0, destroyed: false };
+  }
+  const bv = Object.create(BoardView.prototype);
+  bv.world = { w: W, h: W, get: (x, y) => cells[`${x},${y}`] ?? null };
+  const mkBox = (cx, cz, w, d, hTop, hBot = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, hTop - hBot, d), new THREE.MeshBasicMaterial());
+    m.position.set(cx, (hTop + hBot) / 2, cz);
+    m.updateMatrixWorld(true);
+    return m;
+  };
+  const wallSlab = mkBox(-3.5, 0, 1, 9, 2.8, 0.05);
+  const floor = mkBox(0, 0, 30, 30, 0.05);
+  bv._slabs = [floor, wallSlab];
+  bv._objMeshes = new Map();
+  bv._wallDecor = new THREE.Group();
+  const merlon = mkBox(-3.5, 0, 0.3, 0.3, 3.2, 2.8); // зубец над стеной
+  bv._wallDecor.add(merlon);
+  bv.raycaster = new THREE.Raycaster();
+  bv._ndc = new THREE.Vector2(0, 0);
+  bv.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  const aim = (from, to) => {
+    bv.camera.position.set(...from);
+    bv.camera.lookAt(...to);
+    bv.camera.updateMatrixWorld();
+    return bv._hoverSurfaceHit();
+  };
+  // Декор больше не прозрачен: луч в зубец → грань зубца (над стеной).
+  const mHit = aim([-6, 3.4, 4], [-3.5, 3.0, 0.05]);
+  check('луч в МЕРЛОН (декор): wallHit есть, грань крутая — не пролетает за стену',
+    !!mHit && Math.abs(mHit.normal.y) < 0.55 && mHit.point.y > 2.7,
+    mHit ? `y=${mHit.point.y.toFixed(2)}` : 'null');
+  const mCell = bv.worldToCell(mHit.point.x, mHit.point.z);
+  check('точка зубца резолвится в клетку СТЕНЫ (9,13)', mCell.x === 9 && mCell.y === 13, JSON.stringify(mCell));
+  // Фантом-гвард: у солидной клетки без wallHit нет наземного кольца.
+  const guard = (h, wh) => !!(h && !wh && !(h && bv._tileAtCell(h.x, h.y)?.solid));
+  check('инвариант наземного кольца: клетка стены + wallHit=null → кольцо НЕ рисуется',
+    guard({ x: 9, y: 12 }, null) === false);
+  check('инвариант: клетка земли + wallHit=null → кольцо рисуется',
+    guard({ x: 5, y: 12 }, null) === true
+    && guard({ x: 5, y: 12 }, { point: [0], normal: [0] }) === false);
+  check('_tileAtCell(стена) solid, _tileAtCell(пол) не solid',
+    bv._tileAtCell(9, 12)?.solid === true && !bv._tileAtCell(5, 12)?.solid);
+}
+
+
 console.log('16d) вертикальный ховер: кольцо на грани стены (raycast + тангент-плоскость, отладка в админке)');
 {
   const { BoardView } = await import('../js/view3d.js');

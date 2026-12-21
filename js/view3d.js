@@ -1283,8 +1283,14 @@ export class BoardView {
    * (луч в небо за краем карты).
    */
   _terrainSlabHit() {
-    if (!this._slabs?.length) return null;
-    const hits = this.raycaster.intersectObjects(this._slabs, false);
+    // Цели: плиты + декор стен (мерлоны/башни — не прозрачны, отзыв юзера):
+    // луч в зубец останавливается и резолвится в клетку стены, а не в пол за ней.
+    const targets = [
+      ...(this._slabs || []),
+      ...(this._wallDecor ? this._wallDecor.children : []),
+    ];
+    if (!targets.length) return null;
+    const hits = this.raycaster.intersectObjects(targets, false);
     for (const hit of hits) {
       if (!hit.face?.normal) continue;
       const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
@@ -2734,7 +2740,14 @@ export class BoardView {
    * быть невалидна — кольцо на грани всё равно должно работать).
    */
   _hoverSurfaceHit() {
-    const targets = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
+    // Декор стен (мерлоны/башни/факелы) — ТОЖЕ ЦЕЛЬ (отзыв юзера: старая
+    // защита `raycast = () => {}` у декора делала верх стены прозрачным:
+    // луч сквозь зубцы улетал в пол за стеной). Актёры НЕ цели.
+    const targets = [
+      ...(this._slabs || []),
+      ...(this._objMeshes ? [...this._objMeshes.values()] : []),
+      ...(this._wallDecor ? this._wallDecor.children : []),
+    ];
     if (!targets.length) return null;
     this.raycaster.setFromCamera(this._ndc, this.camera);
     const hits = this.raycaster.intersectObjects(targets, false);
@@ -4096,14 +4109,20 @@ export class BoardView {
         // nav-refactor-plan.md (в правиле это проверяет CanLand).
         if (occupied && !ownCell) showHover = false;
       }
-      if (wallHit) showHover = false; // кольцо на грани вместо маркера за стеной
-      this._hoverValid = showHover;
-      // ЗАПРОС ЮЗЕРА: кольцо НЕ скрывать вне зоны доходимости, а ПЕРЕКРАШИВАТЬ
-      // В СЕРЫЙ — видно всегда, независимо от зоны/расстояния. showHover теперь
-      // только «валидность» (цвет), не видимость. На грани стены — только
-      // кольцо на грани (_hover скрыт, _hoverSurf показан).
-      this._hover.visible = !!hover && !wallHit;
-      if (hover && !wallHit) {
+    if (wallHit) showHover = false; // кольцо на грани вместо маркера за стеной
+    this._hoverValid = showHover;
+    // ЗАПРОС ЮЗЕРА: кольцо НЕ скрывать вне зоны доходимости, а ПЕРЕКРАШИВАТЬ
+    // В СЕРЫЙ — видно всегда, независимо от зоны/расстояния. showHover теперь
+    // только «валидность» (цвет), не видимость. На грани стены — только
+    // кольцо на грани (_hover скрыт, _hoverSurf показан).
+    // АНТИ-ФАНТОМ (отзыв юзера «кольцо уходит на пол под стеной»): если клетка
+    // под курсором СОЛИДНАЯ (стена/объект), а крутой грани в луче нет
+    // (wallHit=null — курсор между гранью и верхом, луч в декор, крайний
+    // случай) — плоское кольцо-основание (0.17 м у подножия) НЕ рисуем:
+    // у стены нет «пола-ховера», есть только кольцо на поверхности.
+    const hoverSolid = !!(hover && this._tileAtCell(hover.x, hover.y)?.solid);
+    this._hover.visible = !!hover && !wallHit && !hoverSolid;
+      if (hover && !wallHit && !hoverSolid) {
         const ht = this.world.get(hover.x, hover.y);
         const tile = this._tileAtCell(hover.x, hover.y) ?? ht?.tile;
         hoverPlacement = hoverBoardPosition({
