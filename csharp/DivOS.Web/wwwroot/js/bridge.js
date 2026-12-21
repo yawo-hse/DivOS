@@ -501,6 +501,7 @@ export function init(containerId, dotnetRef) {
     get shadows() { return shadows; },
     get world() { return shadowWorld; },
     get zoneDebug() { return window.__divosZoneDebug; },
+    get coreBuild() { return mirror.state?.coreBuild || null; }, // сборка РАБОТАЮЩЕГО .NET-ядра
   };
 
   // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
@@ -694,6 +695,7 @@ function applyStateInner(s) {
   mirror.canMove = !!s.canMove;
   mirror.selectedSpell = s.selectedSpell;
   mirror.jumpMode = !!s.jumpMode;
+  mirror.coreBuild = s.coreBuild || null; // сборка работающего ядра (бейдж сверяет с build.json)
   gameHost?.querySelector('#btnJump')?.classList.toggle('active', !!s.jumpMode);
   mirror.shapePreview = s.shapePreview || {};
   mirror.turn = s.turn;

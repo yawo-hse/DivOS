@@ -70,6 +70,7 @@ public sealed class UiInterop : IUi
             HeroClass = game.HeroClass, HeroId = game.Hero?.Id ?? 0,
             ControlledId = game.ControlledActor?.Id ?? 0,
             SelectedSpell = game.Combat.SelectedSpell, JumpMode = game.Combat.JumpMode, DmStatus = game.Dm?.Status ?? "scripted",
+            CoreBuild = WebBuild.Label,
         };
 
         for (int y = 0; y < world.H; y++) for (int x = 0; x < world.W; x++)
