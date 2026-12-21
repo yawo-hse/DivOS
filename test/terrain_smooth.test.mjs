@@ -863,6 +863,57 @@ console.log('24) солнце и тени: фрустум под доску, ф�
     b4._renderShadowDepth();
     return b4._shadowDepthDone === false;
   })());
+  check('A/B: native-режим пропускает свой пасс и включает autoUpdate', (() => {
+    b4.setShadowNativePass(true);
+    const skipped = (() => { b4._shadowDepthDone = false; b4._renderShadowDepth(); return b4._shadowDepthDone === false; })();
+    const on = b4.renderer.shadowMap.autoUpdate === true;
+    b4.setShadowNativePass(false);
+    const off = b4.renderer.shadowMap.autoUpdate === false;
+    return skipped && on && off;
+  })());
+  check('счётчики пасса: разница info до/после рендера', (() => {
+    const b = mk();
+    let calls = 100, tris = 500;
+    b.renderer = {
+      shadowMap: { enabled: true, autoUpdate: false, type: {} },
+      capabilities: { isWebGL2: true },
+      info: { autoReset: true, render: { get calls() { return calls; }, get triangles() { return tris; } } },
+      getRenderTarget: () => 'MAIN',
+      setRenderTarget() {},
+      setClearColor() {},
+      getClearColor: (t) => t,
+      getClearAlpha: () => 1,
+      clear() {},
+      render() { calls = 103; tris = 650; }, // пасс нарисовал 3 вызова / 150 трис
+    };
+    b.sun.castShadow = true;
+    b.sun.updateMatrixWorld = () => {};
+    b.sun.shadow.updateMatrices = () => {};
+    b.scene = { traverse() {}, overrideMaterial: null };
+    b._renderShadowDepth();
+    return b._shadowPassInfo.calls === 3 && b._shadowPassInfo.tris === 150 && b.renderer.info.autoReset === true;
+  })());
+  // Проба героя: формула (viewZ+near)/(near-far) — та же, что в three.
+  check('проба героя: expected-глубина по ортографической формуле', (() => {
+    const b = mk();
+    b._heroProbePos = { x: 0, y: 0.3, z: 0, clone() { const s = { x: this.x, y: this.y, z: this.z, applyMatrix4: () => s }; return s; } };
+    b.sun.shadow.camera.matrixWorldInverse = {};
+    b.sun.shadow.camera.near = 2;
+    b.sun.shadow.camera.far = 60;
+    b.sun.castShadow = true;
+    b.sun.updateMatrixWorld = () => {};
+    b.sun.shadow.updateMatrices = () => {};
+    b.scene = { traverse() {}, overrideMaterial: null };
+    b.renderer.getRenderTarget = () => 'MAIN';
+    b.renderer.setRenderTarget = () => {};
+    b.renderer.setClearColor = () => {};
+    b.renderer.getClearColor = (t) => t;
+    b.renderer.getClearAlpha = () => 1;
+    b.renderer.clear = () => {};
+    b.renderer.render = () => {};
+    b._renderShadowDepth();
+    return b._heroProbe && Math.abs(b._heroProbe.expect - ((0.3 + 2) / (2 - 60))) < 1e-9;
+  })());
   check('ensureShadowMap: идемпотентен (второй вызов ничего не меняет)', (() => {
     const rt = b4._shadowMapRT;
     b4._ensureShadowMap();
