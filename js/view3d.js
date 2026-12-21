@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev';
+import { Ragdoll } from './ragdoll.js?v=m193';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m193';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m193';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m193';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev';
+} from './hoverPick.js?v=m193';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev';
+} from './terrainSmooth.js?v=m193';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2935,17 +2935,22 @@ export class BoardView {
   }
 
   /**
-   * Флаги теней на мешах доски. Прозрачные (жидкости, маркеры полей, декали)
-   * тени не КИДАЮТ (искусственные пятна), но чужие получают. Zone fill и
-   * лента — unlit (MeshBasicMaterial), флаги им не вредят. Вызовы: setWorld,
+   * Флаги теней на мешах СЦЕНЫ (не только board: трава/скала/река в env
+   * тоже принимают тени). Unlit (MeshBasicMaterial — небо, подсветка зоны,
+   * лента) не трогаем: свет они не получают, а castShadow от небесного
+   * купола затенил бы всё. Прозрачные (жидкости, маркеры, декали) не
+   * КИДАЮТ (искусственные пятна), но чужие получают. Вызовы: setWorld,
    * sync состояния, setSunShadows — не каждый кадр.
    */
   _applyShadowFlags() {
-    if (!this.board?.traverse) return;
+    if (!this.scene?.traverse) return;
     const on = this.sunShadows !== false;
-    this.board.traverse((o) => {
+    this.scene.traverse((o) => {
       if (!o.isMesh || !o.material) return;
-      const transparent = o.material.transparent === true;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const unlit = mats.some((m) => m.isMeshBasicMaterial);
+      if (unlit) return;
+      const transparent = mats.every((m) => m.transparent === true);
       o.castShadow = on && !transparent;
       o.receiveShadow = on;
     });
