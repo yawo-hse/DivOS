@@ -758,8 +758,9 @@ console.log('24) солнце и тени: фрустум под доску, ф�
       { isMesh: true, material: { transparent: false } },                 // стена/земля
       { isMesh: true, material: { transparent: true } },                  // жидкость/маркер
       { isMesh: true, material: { transparent: true, name: 'decal' } },   // декаль
+      { isMesh: true, material: { isMeshBasicMaterial: true } },          // небо/подсветка (unlit)
     ];
-    bv.board = { traverse(f) { for (const m of meshes) f(m); } };
+    bv.scene = { traverse(f) { for (const m of meshes) f(m); } };
     bv.meshes = meshes;
     return bv;
   };
@@ -776,15 +777,19 @@ console.log('24) солнце и тени: фрустум под доску, ф�
   check('фрустум тени: сжимается под 5×5 (меньше, чем для 20×14)',
     bv.sun.shadow.camera.right < half && bv.sun.shadow.camera.right >= Math.hypot(5, 5) / 2);
   check('_fitSunToBoard без солнца/мира не падает', (() => { const b = mk(); b.sun = null; b._fitSunToBoard({ w: 5, h: 5 }); b.sun = { shadow: { camera: null } }; b._fitSunToBoard({ w: 5, h: 5 }); return true; })());
-  // Флаги: opaque кидает и получает, прозрачные только получают; выкл — все false.
+  // Флаги: opaque кидает и получает, прозрачные только получают, unlit не тронут.
   const b2 = mk();
+  b2.meshes[3].castShadow = 'untouched';
+  b2.meshes[3].receiveShadow = 'untouched';
   b2._applyShadowFlags();
   check('opaque: castShadow+receiveShadow', b2.meshes[0].castShadow === true && b2.meshes[0].receiveShadow === true);
   check('прозрачные (жидкость/декаль): не кидают, получают',
     b2.meshes[1].castShadow === false && b2.meshes[1].receiveShadow === true && b2.meshes[2].receiveShadow === true);
+  check('unlit (небо/подсветка): не тронут (иначе купол затенит всё)',
+    b2.meshes[3].castShadow === 'untouched' && b2.meshes[3].receiveShadow === 'untouched');
   b2.setSunShadows(false);
   check('тумблер выкл: castShadow света false, флаги сняты',
-    b2.sun.castShadow === false && b2.meshes.every((m) => !m.castShadow && !m.receiveShadow) && b2.sunShadows === false);
+    b2.sun.castShadow === false && b2.meshes.slice(0, 3).every((m) => !m.castShadow && !m.receiveShadow) && b2.sunShadows === false);
   b2.setSunShadows(true);
   check('тумблер вкл: всё возвращено', b2.sun.castShadow === true && b2.meshes[0].castShadow === true && b2.meshes[1].castShadow === false);
   // Дефолт класса: тени включены до применения настроек.
