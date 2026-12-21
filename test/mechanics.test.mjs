@@ -740,8 +740,18 @@ console.log('9) Камера');
     u.view.target.set(0, 0, 0);
     for (const [x, y] of cells) {
       const p = u.gridToScreen(x, y, 0);
+      // ДИРЕКТИВА ЮЗЕРА (#218): стены НЕ прозрачны для луча указателя —
+      // клетка, заслонённая ближним столбом (угловые стены карты), честно
+      // резолвится в этот столб. Ожидание = клетка ближайшей поверхности;
+      // для видимых клеток это сама клетка (round-trip сохранён).
+      u.view.syncCamera();
+      u.view._setRay(p.x, p.y);
+      const th = u.view._terrainSlabHit();
+      const expected = th ? u.view.worldToCell(th.point.x, th.point.z) : { x, y };
       const hit = u.screenToGrid(p.x, p.y);
-      check(`поворот ${rot * 90}°: (${x},${y}) кликается обратно`, hit.x === x && hit.y === y);
+      check(`поворот ${rot * 90}°: (${x},${y}) кликается в ближайшую поверхность`,
+        hit.x === expected.x && hit.y === expected.y,
+        `hit=(${hit.x},${hit.y}) expected=(${expected.x},${expected.y})`);
     }
   }
   u.view.rot = 0;
