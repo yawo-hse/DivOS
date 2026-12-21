@@ -1093,5 +1093,47 @@ console.log('24) солнце и тени: фрустум под доску, ф�
   })());
 }
 
+console.log('16c) hover: почти вертикальные сегменты кольца у стены скрыты (правило m192)');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const mkHover = () => {
+    const b = Object.create(BoardView.prototype);
+    b._hover = { position: { set() {} } };
+    b._hoverTerrainKey = null;
+    b._hoverTerrainRing = { geometry: null };
+    b._hoverTerrainDisc = { geometry: null };
+    return b;
+  };
+  const nearVertTri = (pos, i1, i2, i3) => {
+    const P = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+    const [ax, ay, az] = P(i1), [bx, by, bz] = P(i2), [cx, cy, cz] = P(i3);
+    const nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay);
+    const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+    const nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    const len = Math.hypot(nx, ny, nz);
+    return len < 1e-9 || Math.abs(ny) / len <= Math.sin((3 * Math.PI) / 180);
+  };
+  // Ступенька поверхности (стена): верхняя часть кольца — на крыше (2.55), нижняя — на полу.
+  const b = mkHover();
+  b._makeGroundSampler = () => ((px, py) => (py > 0.2 ? 2.55 : 0.05));
+  b._updateTerrainHover(0, 0, { x: 0, z: 0 });
+  const ring = b._hoverTerrainRing.geometry, disc = b._hoverTerrainDisc.geometry;
+  check('геометрии кольца и диска построены', !!ring?.index && !!disc?.index);
+  const rIdx = [...ring.index.array], rPos = ring.attributes.position.array;
+  let vertTris = 0;
+  for (let k = 0; k + 2 < rIdx.length; k += 3) if (nearVertTri(rPos, rIdx[k], rIdx[k + 1], rIdx[k + 2])) vertTris++;
+  check('в кольце нет почти вертикальных треугольников', vertTris === 0, `vert=${vertTris}`);
+  check('сегменты-перепады отброшены (индексов меньше полных 480)', rIdx.length < 480 && rIdx.length > 0, `n=${rIdx.length}`);
+  const dIdx = [...disc.index.array];
+  check('диск: треугольники перепада отброшены (<240, >0)', dIdx.length < 240 && dIdx.length > 0, `n=${dIdx.length}`);
+  // Плоская поверхность — кольцо и диск полные, ничего не отброшено.
+  b._hoverTerrainKey = null;
+  b._makeGroundSampler = () => (() => 0.05);
+  b._updateTerrainHover(0, 0, { x: 0, z: 0 });
+  check('плоская поверхность: кольцо полное (480), диск полный (240)',
+    [...b._hoverTerrainRing.geometry.index.array].length === 480
+    && [...b._hoverTerrainDisc.geometry.index.array].length === 240);
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);
