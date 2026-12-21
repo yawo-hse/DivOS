@@ -775,8 +775,8 @@ console.log('24) солнце и тени: фрустум под доску, ф�
   bv._fitSunToBoard({ w: 20, h: 14 });
   const cam = bv.sun.shadow.camera;
   const half = cam.right;
-  check('фрустум тени: полуширина ≥ полудиагональ 20×14 + запас',
-    half >= Math.hypot(20, 14) / 2 + 2 && Math.abs(cam.left) === half && cam.top === half && cam.bottom === half, `half=${half}`);
+  check('фрустум тени: полуширина ≥ полудиагональ 20×14 + запас (bottom = −top!)',
+    half >= Math.hypot(20, 14) / 2 + 2 && Math.abs(cam.left) === half && cam.top === half && cam.bottom === -half, `half=${half}`);
   check('фрустум тени: near/far покрывают свет (8,14,6)→доска', cam.near <= 2 && cam.far >= 30 && cam.updated === true);
   // Маленькая доска — фрустум сжимается (плотность текселей не падает на 5×5).
   bv._fitSunToBoard({ w: 5, h: 5 });
@@ -864,13 +864,12 @@ console.log('24) солнце и тени: фрустум под доску, ф�
     b4._renderShadowDepth();
     return b4._shadowDepthDone === false;
   })());
-  check('A/B: native-режим пропускает свой пасс и включает autoUpdate', (() => {
-    b4.setShadowNativePass(true);
-    const skipped = (() => { b4._shadowDepthDone = false; b4._renderShadowDepth(); return b4._shadowDepthDone === false; })();
-    const on = b4.renderer.shadowMap.autoUpdate === true;
-    b4.setShadowNativePass(false);
-    const off = b4.renderer.shadowMap.autoUpdate === false;
-    return skipped && on && off;
+  check('режимы пасса: custom=true → autoUpdate=false, custom=false → native', (() => {
+    b4.setShadowCustomPass(true);
+    const custom = b4._shadowCustomPass === true && b4.renderer.shadowMap.autoUpdate === false;
+    b4.setShadowCustomPass(false);
+    const native = b4._shadowCustomPass === false && b4.renderer.shadowMap.autoUpdate === true;
+    return custom && native;
   })());
   check('счётчики пасса: разница info до/после рендера', (() => {
     const b = mk();
@@ -901,24 +900,29 @@ console.log('24) солнце и тени: фрустум под доску, ф�
     b.sun.shadow.camera.matrixWorldInverse = {};
     b.sun.shadow.camera.near = 2;
     b.sun.shadow.camera.far = 60;
-    b.sun.castShadow = true;
-    b.sun.updateMatrixWorld = () => {};
-    b.sun.shadow.updateMatrices = () => {};
-    b.scene = { traverse() {}, overrideMaterial: null };
-    b.renderer = {
-      shadowMap: { enabled: true, autoUpdate: false, type: {} },
-      capabilities: { isWebGL2: true },
-      info: { autoReset: true, render: { calls: 0, triangles: 0 } },
-      getRenderTarget: () => 'MAIN',
-      setRenderTarget() {},
-      setClearColor() {},
-      getClearColor: (t) => t,
-      getClearAlpha: () => 1,
-      clear() {},
-      render() {},
-    };
-    b._renderShadowDepth();
-    return b._heroProbe && Math.abs(b._heroProbe.expect - ((0 + 2) / (2 - 60))) < 1e-9;
+    const expect = b._heroProbeExpect();
+    b._heroProbePos = null;
+    const guarded = b._heroProbeExpect() === null;
+    return expect !== null && Math.abs(expect - ((0 + 2) / (2 - 60))) < 1e-9 && guarded;
+  })());
+  // РЕГРЕССИЯ #204 (top===bottom → p5=Infinity, NaN-фрустум, пустая карта):
+  // фит фрустума обязан давать bottom<top и КОНЕЧНУЮ проекцию.
+  check('РЕГРЕССИЯ top===bottom: фит даёт bottom<top, p5 конечен', await (async () => {
+    const v3 = await import('../js/vendor/three.module.js');
+    const b = mk();
+    b.sun.shadow.camera = new v3.OrthographicCamera(-1, 1, 1, 1, 0.5, 500); // вырожденная, как был баг
+    b._fitSunToBoard({ w: 20, h: 14 });
+    const cam = b.sun.shadow.camera;
+    const p5 = cam.projectionMatrix.elements[5];
+    const ok = cam.bottom < cam.top && cam.top === cam.right && Number.isFinite(p5) && p5 > 0
+      && cam.projectionMatrix.elements.every((x) => Number.isFinite(x));
+    b._initSunShadowDefaults(); // дефолт тоже здоров (±16)
+    const cam2 = b.sun.shadow.camera;
+    return ok && cam2.bottom < cam2.top;
+  })());
+  check('дефолт: native-пасс (свой проход только по галке админки)', (() => {
+    const b = mk();
+    return b._shadowCustomPass === undefined; // sync-гейт: falsy → three рендерит
   })());
   check('ensureShadowMap: идемпотентен (второй вызов ничего не меняет)', (() => {
     const rt = b4._shadowMapRT;
