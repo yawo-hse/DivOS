@@ -683,5 +683,61 @@ console.log('22) пан WASD по горизонтальной плоскост�
   check('луч параллелен плоскости → null (без рывков)', hor.intersectPlane(plane, new v3.Vector3()) === null);
 }
 
+console.log('23) заливка: почти вертикальные куски (грани стен) не отображаются');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const bv = Object.create(BoardView.prototype);
+  const tri = (a, b, c) => [...a, ...b, ...c];
+  // Юнит правила: |n·up|/|n| ≤ sin(3°) → вертикальна.
+  check('горизонтальный кусок рисуется', bv._triNearVertical(tri([0, 0, 0], [1, 0, 0], [0, 1, 0]), 0) === false);
+  check('стена 89° не рисуется', bv._triNearVertical(tri([0, 0, 0], [0.017, 0, 1], [0, 1, 0]), 0) === true);
+  check('скат 45° рисуется', bv._triNearVertical(tri([0, 0, 0], [1, 0, 1], [0, 1, 0]), 0) === false);
+  check('87.5° от горизонтали — вертикальна (в допуске 3°)', (() => {
+    const r = 1 / Math.tan((87.5 * Math.PI) / 180);
+    return bv._triNearVertical(tri([0, 0, 0], [r, 0, 1], [0, 1, 0]), 0) === true;
+  })());
+  check('86° от горизонтали — ещё рисуется (граница допуска)', (() => {
+    const r = 1 / Math.tan((86 * Math.PI) / 180);
+    return bv._triNearVertical(tri([0, 0, 0], [r, 0, 1], [0, 1, 0]), 0) === false;
+  })());
+  check('вырожденный (нулевая площадь) пропускается', bv._triNearVertical(tri([1, 1, 1], [1, 1, 1], [1, 1, 1]), 0) === true);
+
+  // Интеграция через реальный путь: sheer-уступ со стабом сэмплера.
+  const W5 = 5, H5 = 5, elev0 = () => 0;
+  const nearVertCount = (arr) => {
+    // Скан готовой геометрии (мировые координаты, up = Y): сколько
+    // подтреугольников почти вертикальны (или вырождены).
+    let n = 0;
+    for (let i = 0; i < arr.length; i += 9) {
+      const ax = arr[i], ay = arr[i + 1], az = arr[i + 2];
+      const ux = arr[i + 3] - ax, uy = arr[i + 4] - ay, uz = arr[i + 5] - az;
+      const vx = arr[i + 6] - ax, vy = arr[i + 7] - ay, vz = arr[i + 8] - az;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz);
+      if (len < 1e-9 || Math.abs(ny) / len <= Math.sin((3 * Math.PI) / 180)) n++;
+    }
+    return n;
+  };
+  const mk = (hAt) => {
+    const b = Object.create(BoardView.prototype);
+    b.world = { w: W5, h: H5, get: () => null, _smoothGrid: { g: cornerHeights(W5, H5, elev0), w: W5, h: H5 } };
+    b._makeGroundSampler = () => hAt;
+    const added = [];
+    b._moveJumpHl = { add: (m) => added.push(m) };
+    b._addTerrainWalkFill(['2,2'], 0.03);
+    return added[0]?.geometry.attributes.position.array || [];
+  };
+  const tanDeg = (d) => Math.tan((d * Math.PI) / 180);
+  const flat = mk(() => 0.05); // без наклона
+  const steep80 = mk((px) => 0.05 + (px - 1.5) * tanDeg(80)); // вся зона на плоскости 80°
+  const wall88 = mk((px) => (px <= 2.0 ? 0.05 : 0.05 + (px - 2.0) * tanDeg(88))); // пол + стена 88° (2° от вертикали)
+  check('без наклона: ничего не отброшено', nearVertCount(flat) === 0 && flat.length > 0);
+  check('скат 80°: правило молчит (геометрия как раньше)',
+    nearVertCount(steep80) === 0 && steep80.length === flat.length);
+  check('стена 88° (в допуске 3° от вертикали): вертикальных кусков нет', nearVertCount(wall88) === 0);
+  check('стена 88°: куски стены отброшены, пол остался покрыт',
+    wall88.length < flat.length && wall88.length > 0);
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);

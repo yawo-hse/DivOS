@@ -2858,9 +2858,16 @@ export class BoardView {
           [verts[t[2]].x, verts[t[2]].y],
           liftAt,
         );
-        for (let i = 0; i < pts.length; i += 3) {
-          const cc = this.cellPos(pts[i], pts[i + 1], pts[i + 2]);
-          pos.push(cc.x, cc.y, cc.z);
+        for (let i = 0; i < pts.length; i += 9) {
+          // Запрос юзера: почти вертикальные куски заливки (в допуске 3° от
+          // вертикали) не отображаются — это грани стен: лежат на плоскости
+          // стены, polygonOffset выталкивает их наружу (белые лоскуты).
+          // Пологие скаты рисуются как раньше.
+          if (this._triNearVertical(pts, i)) continue;
+          for (let k = 0; k < 9; k += 3) {
+            const cc = this.cellPos(pts[i + k], pts[i + k + 1], pts[i + k + 2]);
+            pos.push(cc.x, cc.y, cc.z);
+          }
         }
       }
       const geo = new THREE.BufferGeometry();
@@ -2893,6 +2900,23 @@ export class BoardView {
       mesh.raycast = () => {};
       this._moveJumpHl.add(mesh);
     }
+  }
+
+  /**
+   * Почти вертикальный подтреугольник заливки (грань стены) — запрос юзера:
+   * такие куски не отображать (допуск tiltDeg). Нормаль в pts-пространстве
+   * (x, y — план, z — высота): у вертикального куска нормаль горизонтальна,
+   * т.е. |n·up| / |n| ≤ sin(tiltDeg). Вырожденные (нулевая площадь) — тоже.
+   */
+  _triNearVertical(pts, i, tiltDeg = 3) {
+    const ux = pts[i + 3] - pts[i], uy = pts[i + 4] - pts[i + 1], uh = pts[i + 5] - pts[i + 2];
+    const vx = pts[i + 6] - pts[i], vy = pts[i + 7] - pts[i + 1], vh = pts[i + 8] - pts[i + 2];
+    const nx = uy * vh - uh * vy;
+    const ny = uh * vx - ux * vh;
+    const nh = ux * vy - uy * vx; // |nh| — проекция нормали на вертикаль
+    const len = Math.hypot(nx, ny, nh);
+    if (len < 1e-9) return true;
+    return Math.abs(nh) / len <= Math.sin((tiltDeg * Math.PI) / 180);
   }
 
   /**
