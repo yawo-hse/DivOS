@@ -3045,6 +3045,17 @@ export class BoardView {
         if (on) o.frustumCulled = false;
       });
     }
+    // env — декорации ВОКРУГ доски (травяной диск r=80, скала-цоколь,
+    // река, горы): кастовать НЕ должны. Гигантский травяной диск (Lambert,
+    // непрозрачный) заполнял ВСЮ карту теней своей глубиной ≈ дистанции до
+    // центра доски — силуэтов не видно, а плиты на той же высоте давали
+    // глубину карты → теней нет (пробы 0.272 во всех точках, мин=ср).
+    // receiveShadow остаётся: тени стен падают на траву вокруг поля.
+    if (this.env?.traverse) {
+      this.env.traverse((o) => {
+        if (o.isMesh) o.castShadow = false;
+      });
+    }
   }
 
   /**
@@ -3195,13 +3206,19 @@ export class BoardView {
         const S = 128;
         const buf = new Uint8Array(S * S * 4);
         r.readRenderTargetPixels(map, (map.width - S) >> 1, (map.height - S) >> 1, S, S, buf);
-        let sil = 0, minD = 1, sum = 0;
+        let sil = 0, minD = 1, maxD = 0, sum = 0;
         for (let i = 0; i < buf.length; i += 4) {
           const d = this._unpackDepthRGBA(buf[i], buf[i + 1], buf[i + 2], buf[i + 3]);
-          if (d < 0.995) { sil++; sum += d; if (d < minD) minD = d; }
+          if (d < 0.995) { sil++; sum += d; if (d < minD) minD = d; if (d > maxD) maxD = d; }
         }
-        lines.push('центр 128²: силуэтов ' + sil + '/' + (S * S)
-          + (sil ? ' (ближняя ' + minD.toFixed(3) + ', ср ' + (sum / sil).toFixed(3) + ')' : ' — ПУСТО!'));
+        let stat = 'центр 128²: силуэтов ' + sil + '/' + (S * S);
+        if (sil) {
+          stat += ' (ближняя ' + minD.toFixed(3) + ', ср ' + (sum / sil).toFixed(3) + ')';
+          // Разброс < 0.005 → в карте одна поверхность (кастеры одной
+          // высоты заполнили её целиком) — теней не будет: силуэтов нет.
+          if (maxD - minD < 0.005) stat += ' · ОДНОРОДНА — в карте одна поверхность, теней не будет!';
+        } else stat += ' — ПУСТО!';
+        lines.push(stat);
       } catch (e) { lines.push('статистика недоступна: ' + (e?.message || e)); }
     }
     // Пиксельные пробы карты: фон карты — белый (255,255,255); силуэты
@@ -3595,6 +3612,12 @@ export class BoardView {
       this._shadowFrame = (this._shadowFrame || 0) + 1;
       if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
       this._drawShadowViewer();
+    }
+    // Бейдж: строка «ядро: …» приходит с первым state — проверяем раз в ~30 кадров.
+    this._shadowFrame = (this._shadowFrame || 0) + 1;
+    if (this._shadowFrame % 30 === 0) {
+      const core = (typeof window !== 'undefined' && window.__divos?.coreBuild) || null;
+      if (core !== this._badgeCore) { this._badgeCore = core; this._refreshBuildBadge([]); }
     }
   }
 

@@ -811,6 +811,21 @@ console.log('24) солнце и тени: фрустум под доску, ф�
   check('актёры: тумблер выкл снимает и с актёров',
     heroCloak.castShadow === false && hpBar.castShadow === false);
 
+  // env-декорации (травяной диск r=80, скала, река) не кастуют: диск
+  // заполнял ВСЮ карту теней своей глубиной → силуэтов не видно.
+  const b6 = mk();
+  const grassDisc = { isMesh: true, castShadow: true, receiveShadow: false, material: { isMeshLambertMaterial: true } };
+  const cliff = { isMesh: true, castShadow: true, receiveShadow: false, material: { isMeshLambertMaterial: true } };
+  b6.scene = { traverse(f) { f(grassDisc); f(cliff); } };
+  b6.env = { traverse(f) { f(grassDisc); f(cliff); } };
+  b6._applyShadowFlags();
+  check('env: травяной диск/скала не кастуют (иначе карта однородна)',
+    grassDisc.castShadow === false && cliff.castShadow === false);
+  check('env: receiveShadow остался (тени стен падают на траву)',
+    grassDisc.receiveShadow === true);
+  check('env при выключенных тенях: тоже без каста',
+    (() => { b6.setSunShadows(false); const ok = grassDisc.castShadow === false; b6.setSunShadows(true); return ok; })());
+
   // Свой depth-проход: кастер остаётся видимым, не-кастеры скрыты и
   // восстановлены; overrideMaterial/RT/clearColor восстановлены.
   const b4 = mk();
@@ -950,7 +965,27 @@ console.log('24) солнце и тени: фрустум под доску, ф�
     b.sun.shadow.map = { width: 256, height: 256 };
     b._shadowDepthDone = true;
     const t = b._shadowReportText();
-    return t.includes('силуэтов 16384/16384 (ближняя 0.273, ср 0.273)');
+    return t.includes('силуэтов 16384/16384 (ближняя 0.273, ср 0.273)') && t.includes('ОДНОРОДНА — в карте одна поверхность');
+  })());
+  // Разнородная карта (пол + близкий кастер) — БЕЗ предупреждения.
+  check('статистика: разнородная карта → без «ОДНОРОДНА»', (() => {
+    const b = mk();
+    b.renderer = {
+      shadowMap: { enabled: true, autoUpdate: false, type: {} },
+      capabilities: { isWebGL2: true },
+      readRenderTargetPixels: (rt, x, y, w, h, buf) => {
+        const far = packDepthRGBA(0.28), near = packDepthRGBA(0.22);
+        for (let i = 0; i < buf.length; i += 4) {
+          const px = (i / 4) % 128 < 64 ? near : far;
+          buf[i] = px[0]; buf[i + 1] = px[1]; buf[i + 2] = px[2]; buf[i + 3] = px[3];
+        }
+      },
+    };
+    b.sun.target = { parent: b.scene };
+    b.sun.shadow.map = { width: 256, height: 256 };
+    b._shadowDepthDone = true;
+    const t = b._shadowReportText();
+    return t.includes('силуэтов') && !t.includes('ОДНОРОДНА');
   })());
   check('просмотр карты: без рендерера/карты тихий выход', (() => {
     const b = mk();
