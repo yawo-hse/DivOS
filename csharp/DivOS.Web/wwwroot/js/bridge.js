@@ -317,6 +317,7 @@ export function init(containerId, dotnetRef) {
               <div class="dadmin-col">
                 <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
+                <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Пасс three вместо своего (A/B)</label>
               </div>
             </section>
           </div>
@@ -478,6 +479,11 @@ export function init(containerId, dotnetRef) {
   if (shadowDbgCb) {
     shadowDbgCb.checked = !!ui.view?._shadowDebug;
     shadowDbgCb.addEventListener('change', () => ui.view?.setShadowDebug?.(shadowDbgCb.checked));
+  }
+  const shadowNativeCb = godPanelEl.querySelector('#tuneShadowNative');
+  if (shadowNativeCb) {
+    shadowNativeCb.checked = !!ui.view?._useNativePass;
+    shadowNativeCb.addEventListener('change', () => ui.view?.setShadowNativePass?.(shadowNativeCb.checked));
   }
   // Слайдер анимаций показывает сохранённое значение (остальные — дефолты ядра).
   const animInput = godPanelEl.querySelector('#tuneAnim');

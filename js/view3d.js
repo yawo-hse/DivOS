@@ -3087,10 +3087,12 @@ export class BoardView {
     const r = this.renderer;
     const s = this.sun;
     if (!r || !s?.castShadow || !this.scene) return;
+    if (this._useNativePass) return; // A/B: родной пасс three (autoUpdate=true)
     this._ensureShadowMap();
     const rt = this._shadowMapRT;
     if (!rt) return;
     s.updateMatrixWorld(true);
+    s.shadow.camera.updateProjectionMatrix(); // страховка от устаревшей проекции
     s.shadow.updateMatrices(s); // shadow.matrix (сэмплинг) + камера + фрустум
     const hide = [];
     this.scene.traverse((o) => {
@@ -3106,15 +3108,40 @@ export class BoardView {
     const prevClearColor = new THREE.Color();
     r.getClearColor(prevClearColor);
     const prevClearAlpha = r.getClearAlpha();
+    const prevAutoReset = r.info.autoReset;
+    r.info.autoReset = false; // счётчики пасса не сбросятся до чтения
+    const callsB = r.info.render.calls, trisB = r.info.render.triangles;
     r.setClearColor(0xffffff, 1); // «далеко» = белый (конвенция packed depth)
     r.setRenderTarget(rt);
     r.clear();
     r.render(this.scene, s.shadow.camera);
+    this._shadowPassInfo = {
+      calls: r.info.render.calls - callsB,
+      tris: r.info.render.triangles - trisB,
+    };
+    r.info.autoReset = prevAutoReset;
     this.scene.overrideMaterial = prevOverride;
     r.setRenderTarget(prevRT);
     r.setClearColor(prevClearColor, prevClearAlpha);
     for (const o of hide) o.visible = true;
     this._shadowDepthDone = true;
+    // Проба героя: ожидаемая глубина его позиции через матрицу тени vs факт.
+    if (this._heroProbePos) {
+      const v = this._heroProbePos.clone().applyMatrix4(s.shadow.camera.matrixWorldInverse);
+      const cam = s.shadow.camera;
+      const expect = (v.z + cam.near) / (cam.near - cam.far); // viewZToOrthographicDepth
+      this._heroProbe = { expect };
+    } else this._heroProbe = null;
+  }
+
+  /**
+   * A/B: родной пасс three вместо своего (диагностика). true → пропускаем
+   * свой проход, shadowMap.autoUpdate=true — three рисует в НАШУ карту
+   * (non-null map three не пересоздаёт).
+   */
+  setShadowNativePass(on) {
+    this._useNativePass = !!on;
+    if (this.renderer) this.renderer.shadowMap.autoUpdate = !!on;
   }
 
   /**
@@ -3197,8 +3224,27 @@ export class BoardView {
       'target в сцене=' + (s ? s.target?.parent === this.scene : '?'),
       'интенсивность=' + (s?.intensity ?? '?'),
       'фрустум: x=' + (cam ? (cam.left + '..' + cam.right) : '?') + ' near/far=' + (cam ? (cam.near + '/' + cam.far) : '?'),
-      'карта=' + (map ? (map.width + 'x' + map.height) : 'НЕТ') + ' · проход: ' + (this._shadowMapOwn ? 'СВОЙ (bypass three)' : 'three (native)') + (this._shadowDepthDone ? ' — рендерился' : ''),
+      'карта=' + (map ? (map.width + 'x' + map.height) : 'НЕТ') + ' · проход: ' + (this._useNativePass ? 'three (native)' : 'СВОЙ (bypass)') + (this._shadowDepthDone ? ' — рендерился' : ''),
     ];
+    // Счётчики СВОЕГО пасса: сколько вызовов/треугольников реально ушло в карту.
+    if (this._shadowPassInfo) lines.push('пасс: ' + this._shadowPassInfo.calls + ' вызовов / ' + this._shadowPassInfo.tris + ' трис' + (this._shadowPassInfo.tris === 0 ? ' — НИЧЕГО НЕ НАРИСОВАНО!' : ''));
+    // Матрицы/фрустум: дегенеративные значения = источник однородной карты.
+    if (cam) {
+      const p = cam.projectionMatrix?.elements || [];
+      const planes = s?.shadow?._frustum?.planes || [];
+      const pOk = p.length && p.every((v) => Number.isFinite(v));
+      lines.push('проекция: p0=' + (p[0]?.toFixed(4) ?? '?') + ' p5=' + (p[5]?.toFixed(4) ?? '?') + ' p10=' + (p[10]?.toFixed(4) ?? '?') + (pOk ? '' : ' — ДЕГЕНЕРАЦИЯ!'));
+      lines.push('фрустум-плоскости: ' + (planes.length ? planes.map((pl) => pl.constant.toFixed(1)).join(',') : '?'));
+      lines.push('камера тени: ' + (cam.position ? [cam.position.x, cam.position.y, cam.position.z].map((v) => v.toFixed(2)).join(',') : '?') + ' | свет: ' + (s ? [s.position.x, s.position.y, s.position.z].join(',') : '?'));
+    }
+    // Угол карты (10,10) — вне геометрии: должен быть белым (=далеко).
+    if (map && typeof r.readRenderTargetPixels === 'function') {
+      try {
+        const b = new Uint8Array(4);
+        r.readRenderTargetPixels(map, 10, 10, 1, 1, b);
+        lines.push('угол карты (10,10): ' + b.join(',') + ' → ' + this._unpackDepthRGBA(b[0], b[1], b[2], b[3]).toFixed(3));
+      } catch (e) { /* недоступно — не критично */ }
+    }
     // Статистика карты после СВОЕГО прохода: центр 128², распаковка по
     // канону three (см. _unpackDepthRGBA): силуэт = глубина < 0.995.
     if (map && this._shadowDepthDone && typeof r.readRenderTargetPixels === 'function') {
@@ -3235,10 +3281,27 @@ export class BoardView {
         lines.push('пробы RGBA (центр/±25%): ' + vals.join(' | ') + (vals.every((v) => v === '255,255,255,255') ? ' — ВСЕ БЕЛЫЕ: силуэтов нет!' : ' — силуэты есть'));
       } catch (e) { lines.push('пробы недоступны: ' + (e?.message || e)); }
     } else if (!map) lines.push('пробы: карты ещё нет');
+    // Проба героя: ожидаемая глубина (математика камеры тени) vs факт в карте.
+    if (map && this._heroProbe?.expect != null && typeof r.readRenderTargetPixels === 'function') {
+      try {
+        const cam = s.shadow.camera;
+        const v = this._heroProbePos.clone().applyMatrix4(cam.matrixWorldInverse);
+        const clip = v.applyMatrix4(cam.projectionMatrix);
+        const u = Math.floor((clip.x / clip.w * 0.5 + 0.5) * map.width);
+        const vv = Math.floor((clip.y / clip.w * 0.5 + 0.5) * map.height);
+        if (u >= 0 && vv >= 0 && u < map.width && vv < map.height) {
+          const b = new Uint8Array(4);
+          r.readRenderTargetPixels(map, u, vv, 1, 1, b);
+          const fact = this._unpackDepthRGBA(b[0], b[1], b[2], b[3]);
+          lines.push('герой: uv=(' + u + ',' + vv + ') ожид d=' + this._heroProbe.expect.toFixed(3) + ', в карте d=' + fact.toFixed(3)
+            + (Math.abs(fact - this._heroProbe.expect) < 0.02 ? ' — СОВПАДАЕТ (герой в карте!)' : ' — РАСХОЖДЕНИЕ'));
+        } else lines.push('герой: uv=(' + u + ',' + vv + ') вне карты');
+      } catch (e) { lines.push('проба героя недоступна: ' + (e?.message || e)); }
+    }
     // Хвост консоли (ошибки three/шейдеров пишутся в console.error —
     // crash-модуль держит кольцевой буфер и отдаёт через window).
     const cTail = (typeof window !== 'undefined' && window.__divosConsoleTail) || [];
-    const errs = cTail.filter((l) => l.includes('[error]')).slice(-2);
+    const errs = cTail.filter((l) => l.includes('[error]') && !l.includes('последний сбой')).slice(-2);
     if (errs.length) lines.push('консоль: ' + errs.join(' || ').slice(0, 380));
     lines.push('просмотр карты (правый нижний угол): чёрный фон=пусто, светлые пятна=силуэты', 'WebGL2=' + !!r.capabilities?.isWebGL2 + ' dpr=' + (this.dpr ?? '?'));
     lines.push('меши: cast=' + cast + ' receive=' + recv + ' Lambert=' + lambert + ' Basic(unlit)=' + basic);
@@ -3602,6 +3665,8 @@ export class BoardView {
     }
 
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
+    const heroProbe = (state.actors || []).find((a) => a.isPlayer);
+    this._heroProbePos = heroProbe ? this.cellPos(heroProbe.x, heroProbe.y, 0.3) : null;
     this._syncPropMeshes();
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
