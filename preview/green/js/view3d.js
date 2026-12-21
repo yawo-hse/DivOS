@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-75';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-75';
+import { Ragdoll } from './ragdoll.js?v=dev-green-76';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-76';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-75';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-75';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-76';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-76';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-75';
+} from './hoverPick.js?v=dev-green-76';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-75';
+} from './terrainSmooth.js?v=dev-green-76';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2726,7 +2726,17 @@ export class BoardView {
         const cell = this.worldToCell(hit.point.x, hit.point.z);
         const tile = this._tileAtCell(cell.x, cell.y);
         if (!tile?.solid) return null; // земля/крыша объекта — обычный ховер
-        continue; // верх стены — ждём переднюю грань
+        // ВЕРХ СТЕНЫ — ТОЖЕ ПОВЕРХНОСТЬ ДЛЯ КОЛЬЦА (вопрос юзера: «это не
+        // мешает видеть ховер НАД стеной?»). Прежнее «пропустить, ждём
+        // переднюю грань» работало только при взгляде сбоку: из тактического
+        // ракурса сверху луч СНАЧАЛА ловит верх стены, передняя грань им не
+        // берётся вовсе → wallHit=null → кольцо уезжало на землю ЗА стеной.
+        // Кольцо на крыше стены — горизонтальное, СЕРЫЕ (стена непроходима).
+        // У прыжковых/разрушаемых платформ (ящик, бочка, кристалл, низкая
+        // стена) верх НЕ трогаем: там обычный ховер площадки с высотами.
+        const wallTop = tile.solid && !tile.jumpable && !tile.destructible;
+        if (!wallTop) return null;
+        return { point: hit.point.clone(), normal: wn };
       }
     }
     return null;
