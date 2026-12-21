@@ -318,6 +318,7 @@ export function init(containerId, dotnetRef) {
                 <label class="god-check"><input id="tuneZoneHighlight" type="checkbox" /> Подсветка зоны хода (белая)</label>
                 <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
+                <label class="god-check"><input id="tuneHoverDebug" type="checkbox" /> Отладка ховера (режим + грань)</label>
                 <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
               </div>
             </section>
@@ -490,6 +491,11 @@ export function init(containerId, dotnetRef) {
   if (shadowDbgCb) {
     shadowDbgCb.checked = !!ui.view?._shadowDebug;
     shadowDbgCb.addEventListener('change', () => ui.view?.setShadowDebug?.(shadowDbgCb.checked));
+  }
+  const hoverDbgCb = godPanelEl.querySelector('#tuneHoverDebug');
+  if (hoverDbgCb) {
+    hoverDbgCb.checked = !!ui.view?._hoverDebug;
+    hoverDbgCb.addEventListener('change', () => ui.view?.setHoverDebug?.(hoverDbgCb.checked));
   }
   const shadowNativeCb = godPanelEl.querySelector('#tuneShadowNative');
   if (shadowNativeCb) {
