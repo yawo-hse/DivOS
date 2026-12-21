@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-57';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-57';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-58';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-58';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-57';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-57';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-58';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-58';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-57';
+} from './hoverPick.js?v=dev-fast-58';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-57';
+} from './terrainSmooth.js?v=dev-fast-58';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -180,6 +180,10 @@ export class BoardView {
     const fill = new THREE.DirectionalLight(0x9db4ff, 0.35);
     fill.position.set(-6, 8, -4);
     this.scene.add(hemi, sun, fill);
+    // Цель направленного света обязана быть в графе сцены (каноничное
+    // требование three для DirectionalLight): у не-добавленной цели
+    // matrixWorld не обновляется автоматически. Дефолт (0,0,0) — центр поля.
+    this.scene.add(sun.target);
 
     this.env = new THREE.Group();
     this.scene.add(this.env);
@@ -3073,16 +3077,90 @@ export class BoardView {
     const cam = s?.shadow?.camera;
     const map = s?.shadow?.map;
     const sm = r.shadowMap;
-    return [
+    const lines = [
       'shadowMap: enabled=' + !!sm?.enabled + ' autoUpdate=' + !!sm?.autoUpdate,
       'тип=' + (sm?.type === THREE.PCFSoftShadowMap ? 'PCFSoft' : String(sm?.type)),
       'sun: castShadow=' + !!s?.castShadow + ' visible=' + !!s?.visible + ' в сцене=' + (s?.parent === this.scene),
+      'target в сцене=' + (s ? s.target?.parent === this.scene : '?'),
       'интенсивность=' + (s?.intensity ?? '?'),
       'фрустум: x=' + (cam ? (cam.left + '..' + cam.right) : '?') + ' near/far=' + (cam ? (cam.near + '/' + cam.far) : '?'),
       'карта=' + (map ? (map.width + 'x' + map.height) : 'НЕТ — проход не выполнялся!'),
-      'WebGL2=' + !!r.capabilities?.isWebGL2 + ' dpr=' + (this.dpr ?? '?'),
-      'меши: cast=' + cast + ' receive=' + recv + ' Lambert=' + lambert + ' Basic(unlit)=' + basic,
-    ].join('\n');
+    ];
+    // Пиксельные пробы карты: фон карты — белый (255,255,255); силуэты
+    // кастеров дают значения меньше 255. Все 255 → в карте НЕТ силуэтов.
+    if (map && typeof r.readRenderTargetPixels === 'function') {
+      try {
+        const pts = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]];
+        const vals = [];
+        for (const [fx, fy] of pts) {
+          const b = new Uint8Array(4);
+          r.readRenderTargetPixels(map, Math.min(map.width - 1, Math.floor(fx * map.width)), Math.min(map.height - 1, Math.floor(fy * map.height)), 1, 1, b);
+          vals.push(b.join(','));
+        }
+        lines.push('пробы RGBA (центр/±25%): ' + vals.join(' | ') + (vals.every((v) => v === '255,255,255,255') ? ' — ВСЕ БЕЛЫЕ: силуэтов нет!' : ' — силуэты есть'));
+      } catch (e) { lines.push('пробы недоступны: ' + (e?.message || e)); }
+    } else if (!map) lines.push('пробы: карты ещё нет');
+    lines.push('просмотр карты: правый нижний угол', 'WebGL2=' + !!r.capabilities?.isWebGL2 + ' dpr=' + (this.dpr ?? '?'));
+    lines.push('меши: cast=' + cast + ' receive=' + recv + ' Lambert=' + lambert + ' Basic(unlit)=' + basic);
+    return lines.join('\n');
+  }
+
+  /**
+   * Просмотр карты теней (отладка): маленький квадрат в правом нижнем углу
+   * canvas — прямая картинка depth-текстуры света (RGBA-packed depth →
+   * серые силуэты на чёрном). Scissor+viewport после основного рендера.
+   */
+  _drawShadowViewer() {
+    const r = this.renderer;
+    if (!r) return;
+    const map = this.sun?.shadow?.map;
+    if (!map) return;
+    if (!this._shadowViewer || this._shadowViewerTex !== map.texture) {
+      this._disposeShadowViewer();
+      const quad = new THREE.Mesh(
+        new THREE.PlaneGeometry(2, 2),
+        new THREE.ShaderMaterial({
+          uniforms: { tDepth: { value: map.texture } },
+          vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+          // unpackRGBA: карта теней хранит depth в RGBA-байтах; фон — белый.
+          fragmentShader: [
+            'varying vec2 vUv;',
+            'uniform sampler2D tDepth;',
+            'const vec4 UF = vec4(1.0/(256.0*256.0*256.0), 1.0/(256.0*256.0), 1.0/256.0, 1.0);',
+            'void main(){ float d = dot(texture2D(tDepth, vUv).rgba, UF); gl_FragColor = vec4(vec3(clamp(1.0 - d, 0.0, 1.0)), 1.0); }',
+          ].join('\n'),
+          depthTest: false,
+          depthWrite: false,
+        }),
+      );
+      const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      const scene = new THREE.Scene();
+      scene.add(quad);
+      this._shadowViewer = { scene, cam };
+      this._shadowViewerTex = map.texture;
+    }
+    const size = Math.max(120, Math.min(220, Math.round(this.h * 0.22)));
+    const x = Math.max(0, Math.round(this.w) - size - 12);
+    const y = 12;
+    r.autoClear = false;
+    r.setScissorTest(true);
+    r.setViewport(x, y, size, size);
+    r.setScissor(x, y, size, size);
+    r.render(this._shadowViewer.scene, this._shadowViewer.cam);
+    r.setScissorTest(false);
+    r.setViewport(0, 0, this.w, this.h);
+    r.autoClear = true;
+  }
+
+  _disposeShadowViewer() {
+    if (!this._shadowViewer) return;
+    this._shadowViewer.scene.traverse((o) => {
+      o.geometry?.dispose?.();
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      mats.forEach((m) => m?.dispose?.());
+    });
+    this._shadowViewer = null;
+    this._shadowViewerTex = null;
   }
 
   /**
@@ -3387,6 +3465,11 @@ export class BoardView {
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
     if (this.renderer) this.renderer.render(this.scene, this.camera);
+    if (this._shadowDebug && this._shadowReportEl) {
+      this._shadowFrame = (this._shadowFrame || 0) + 1;
+      if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
+      this._drawShadowViewer();
+    }
   }
 
   /** Позиция покоя актёра в мире: его логическая клетка (куда пришёл
