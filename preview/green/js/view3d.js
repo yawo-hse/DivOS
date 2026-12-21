@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-65';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-65';
+import { Ragdoll } from './ragdoll.js?v=dev-green-66';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-66';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-65';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-65';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-66';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-66';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-65';
+} from './hoverPick.js?v=dev-green-66';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-65';
+} from './terrainSmooth.js?v=dev-green-66';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -161,6 +161,11 @@ export class BoardView {
       else if (v === '1') this.sunShadows = true;
     } catch { /* storage может быть закрыт */ }
     sun.castShadow = this.sunShadows;
+    // Подсветка зоны доходимости: персист админки, дефолт ВКЛ.
+    this.zoneHighlight = true;
+    try {
+      if (localStorage.getItem('divosZoneHighlight') === '0') this.zoneHighlight = false;
+    } catch { /* storage может быть закрыт */ }
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.02;
@@ -2563,6 +2568,17 @@ export class BoardView {
     if (opts.externalZone && zone && zone.type === 'cells' && !zone.ruleCore) {
       return;
     }
+    // Галка админки «Подсветка зоны хода» (отзыв юзера: включать/выключать
+    // подсветку): off — подсветка снята и не строится; ключ кэша сброшен,
+    // чтобы включение перестроило зону сразу.
+    if (this.zoneHighlight === false) {
+      if (this._moveHlKey !== '' || this._moveHl.children.length || this._moveJumpHl.children.length) {
+        this._clearMoveHighlight();
+        this._moveJumpHl.clear();
+        this._moveHlKey = '';
+      }
+      return;
+    }
     const loops = this._resolveZoneLoops(zone);
     const zonePart = !zone ? '' : (loops.length
       ? `p:${loops.length}:${loops[0].length}:${(loops[0][0] || []).join(',')}`
@@ -2612,11 +2628,12 @@ export class BoardView {
       });
       this._moveWalkFillMats = [0, 1, 2].map((t) => {
         const d = [1, 0.55, 0.32][t];
-        // Освещаемый материал (запрос юзера: тени солнца на заливке) —
-        // MeshBasicMaterial unlit, карту теней не читал и стирал их
-        // ровной белой вуалью. Цвет в шкале освещения: под солнцем —
-        // прежний белый, в тени заливка темнеет вместе с землёй.
-        return new THREE.MeshLambertMaterial({ color: this._scaleColorLit(fill), transparent: true, opacity: fillOp * d, depthWrite: false, depthTest: true, side: THREE.DoubleSide });
+        // ВОЗВРАТ к эталону (отзыв юзера: «вернём белую подсветку… она
+        // весьма капризна»): unlit MeshBasicMaterial — стабильный белый
+        // независимо от света/теней (эксперимент #196 с Lambert отозван:
+        // после ребаланса света #202 заливка темнела пятнами под тенями
+        // и теряла «белую» идентичность). Честная окклюзия сохранена.
+        return new THREE.MeshBasicMaterial({ color: fill, transparent: true, opacity: fillOp * d, depthWrite: false, depthTest: true, side: THREE.DoubleSide });
       });
       this._moveHlMat = this._moveHlMats[0];
       this._moveWalkFillMat = this._moveWalkFillMats[0];
@@ -2959,11 +2976,11 @@ export class BoardView {
       const jumpStyle = !!this._moveHighlightJump;
       if (!this._terrainFillMat || this._terrainFillMatJump !== jumpStyle) {
         this._terrainFillMat?.dispose?.();
-        // Освещаемый материал (запрос юзера: тени солнца на заливке;
-        // unlit basic карту теней не читал). Цвет в шкале освещения —
-        // под солнцем прежний белый/серый, в тени честно темнеет.
-        this._terrainFillMat = new THREE.MeshLambertMaterial({
-          color: this._scaleColorLit(jumpStyle ? 0x889098 : 0xffffff),
+        // ВОЗВРАТ к эталону m185 (отзыв юзера: «вернём белую подсветку»):
+        // unlit — стабильный белый вне зависимости от света и теней.
+        // Честная окклюзия (m187) и вертикальное правило (m192) сохранены.
+        this._terrainFillMat = new THREE.MeshBasicMaterial({
+          color: jumpStyle ? 0x889098 : 0xffffff,
           transparent: true,
           opacity: jumpStyle ? 0.11 : 0.17,
           depthWrite: false,
@@ -3163,19 +3180,28 @@ export class BoardView {
    * ≈ 2.1 от шкалы — множитель 0.47 даёт под полным солнцем прежний
    * белый; в тени солнца заливка темнеет вместе с землёй.
    */
-  _scaleColorLit(hex, k = 0.47) {
-    const r = Math.round(((hex >> 16) & 255) * k);
-    const g = Math.round(((hex >> 8) & 255) * k);
-    const b = Math.round((hex & 255) * k);
-    return (r << 16) | (g << 8) | b;
-  }
-
   /** Тумблер админки: тени от солнца вкл/выкл (без пересборки сцены). */
   setSunShadows(on = true) {
     this.sunShadows = !!on;
     if (this.sun) this.sun.castShadow = !!on;
     this._applyShadowFlags();
     try { localStorage.setItem('divosSunShadows', this.sunShadows ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+  }
+
+  /**
+   * Тумблер админки: подсветка зоны доходимости (лента + заливка + площадки
+   * прыжка). off — текущая подсветка снимается и новые зоны не строятся;
+   * on — ключ кэша сбрасывается, следующая синхронизация перестроит.
+   * Прицеливание заклинаниями не затрагивается (отдельный визуал).
+   */
+  setZoneHighlight(on = true) {
+    this.zoneHighlight = !!on;
+    try { localStorage.setItem('divosZoneHighlight', this.zoneHighlight ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    if (!on) {
+      this._clearMoveHighlight();
+      this._moveJumpHl.clear();
+    }
+    this._moveHlKey = ''; // принудительная перестройка при включении
   }
 
   /**
