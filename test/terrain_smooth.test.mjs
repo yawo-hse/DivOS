@@ -1314,6 +1314,91 @@ console.log('16e) все клетки — земля: грунт под стен
 }
 
 
+console.log('16f) hover по грани: полный сэмплер (верх стоящего), мировые→полевые пробники, зажим без «схлопывания» (#215)');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const { TILES } = await import('../js/config.js');
+  const THREE = await import('../js/vendor/three.module.js');
+  const W = 26, OFF = (W - 1) / 2;
+  const cells = {};
+  for (let x = 0; x < W; x++) for (let y = 0; y < W; y++) {
+    cells[`${x},${y}`] = (x === 9 && y >= 8 && y <= 16)
+      ? { x, y, tile: TILES.STONE, id: TILES.STONE.id, elevM: 0, destroyed: false }
+      : (x === 4 && y === 12)
+        ? { x, y, tile: TILES.CRATE, id: TILES.CRATE.id, elevM: 0, destroyed: false }
+        : { x, y, tile: TILES.FLOOR, id: TILES.FLOOR.id, elevM: 0, destroyed: false };
+  }
+  const bv = Object.create(BoardView.prototype);
+  bv.world = { w: W, h: W, get: (x, y) => cells[`${x},${y}`] ?? null, _smoothGrid: null };
+  const mkBox = (cx, cz, w, d, hTop, hBot = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, hTop - hBot, d), new THREE.MeshBasicMaterial());
+    m.position.set(cx, (hTop + hBot) / 2, cz);
+    m.updateMatrixWorld(true);
+    return m;
+  };
+  // Плиты в МИРОВЫХ координатах: клетка (9,y) → x = 9−12.5 = −3.5.
+  const wallSlab = mkBox(-3.5, 0, 1, 9, 2.8, 0.05);
+  const crateMesh = mkBox(-8.5, -0.5, 0.8, 0.8, 0.85, 0.05);
+  const floor = mkBox(0, 0, 30, 30, 0.05);
+  bv._slabs = [floor, wallSlab];
+  bv._objMeshes = new Map([['crate', crateMesh]]);
+  bv.raycaster = new THREE.Raycaster();
+  bv.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  bv._ndc = new THREE.Vector2(0, 0);
+  bv._hoverSurfRing = { geometry: null };
+  bv._hoverSurfDisc = { geometry: null };
+
+  // Полный vs грунтовый сэмплер (семантика #214/#215).
+  const full = bv._makeGroundSampler(null, null, { full: true });
+  const ground = bv._makeGroundSampler();
+  check('полный сэмплер в клетке стены → верх стоящего (2.8), грунтовый → грунт (0.05)',
+    Math.abs(full(9.35, 12.5) - 2.8) < 1e-9 && Math.abs(ground(9.35, 12.5) - 0.05) < 1e-9,
+    `full=${full(9.35, 12.5)} ground=${ground(9.35, 12.5)}`);
+  check('сэмплер без сглаженной сетки (!grid) тоже видит flat (плоские карты)',
+    Math.abs(full(9.35, 16.4) - 2.8) < 1e-9);
+
+  // Кольцо на грани: рейкаст + ставка через _updateSurfaceHover.
+  bv._hoverSurfRing = { geometry: null };
+  bv._hoverSurfDisc = { geometry: null };
+  const aim = (from, to) => {
+    bv.camera.position.set(...from);
+    bv.camera.lookAt(...to);
+    bv.camera.updateMatrixWorld();
+    const h = bv._hoverSurfaceHit();
+    if (!h) return null;
+    bv._updateSurfaceHover(h);
+    return bv._hoverSurfRange;
+  };
+  const r1 = aim([-8, 2.5, 0], [-3, 1.4, 0]);
+  check('стена, длинная грань: перепад 0.05..2.8 (верх стоящего виден)',
+    Math.abs(r1.yMin - 0.05) < 1e-3 && Math.abs(r1.yMax - 2.8) < 1e-3,
+    `y=${r1.yMin.toFixed(2)}..${r1.yMax.toFixed(2)}`);
+  const c1 = bv._hoverSurfParts.center[1];
+  check('центр кольца в перепаде стены (не у основания, не выше крыши)',
+    c1 > 0.53 && c1 < 2.32, `cy=${c1.toFixed(2)}`);
+  const r2 = aim([-8, 1.2, 0], [-3, 0.35, 0]);
+  const c2 = bv._hoverSurfParts.center[1];
+  check('низкое попадание: центр зажат ≥ yMin+0.48 (кольцо не уходит под пол)',
+    Math.abs(c2 - (r2.yMin + 0.48)) < 1e-3 && c2 >= 0.5, `cy=${c2.toFixed(2)}`);
+  const r3 = aim([-8.5, 1.0, 6], [-8.5, 0.4, -0.1]);
+  check('бок ящика: перепад 0.05..0.8 (верх меша ящика)',
+    Math.abs(r3.yMax - 0.8) < 1e-3, `yMax=${r3.yMax.toFixed(2)}`);
+  bv.camera.position.set(-8, 2.5, 0);
+  bv.camera.lookAt(-3, 1.4, 0);
+  bv.camera.updateMatrixWorld();
+  bv._hoverSurfaceHit();
+  bv._updateSurfaceHover(bv._hoverSurfaceHit());
+  const g = bv._hoverSurfRing.geometry;
+  let lo = 1e9, hi = -1e9;
+  for (let v = 0; v < g.attributes.position.count; v++) {
+    lo = Math.min(lo, g.attributes.position.getY(v));
+    hi = Math.max(hi, g.attributes.position.getY(v));
+  }
+  check('геометрия кольца вертикальна и в границах стены (y ∈ 0..2.8)',
+    hi - lo > 0.7 && lo > -0.01 && hi <= 2.8 + 1e-6, `y ${lo.toFixed(2)}..${hi.toFixed(2)}`);
+}
+
+
 console.log('16d) вертикальный ховер: кольцо на грани стены (raycast + тангент-плоскость, отладка в админке)');
 {
   const { BoardView } = await import('../js/view3d.js');
