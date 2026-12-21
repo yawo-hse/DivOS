@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-69';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-69';
+import { Ragdoll } from './ragdoll.js?v=dev-green-70';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-70';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-69';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-69';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-70';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-70';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-69';
+} from './hoverPick.js?v=dev-green-70';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-69';
+} from './terrainSmooth.js?v=dev-green-70';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2456,6 +2456,8 @@ export class BoardView {
     const group = new THREE.Group();
     // Кольцо поверх всей геометрии (depthTest false): дальняя дуга за гребнем
     // холма не исчезает; диск — с глубиной (естественно тонет за рельефом).
+    // Юзер (драп-кольцо): «кольцо видно целиком всегда» — у драпа все точки
+    // на ближних поверхностях, глубинное сокрытие кольцу не нужно.
     this._hoverTerrainRingMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
     this._hoverTerrainDiscMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
     this._hoverTerrainRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat);
@@ -2508,69 +2510,72 @@ export class BoardView {
       const v = new THREE.Vector3(surf(x - e, y) - surf(x + e, y), 2 * e, surf(x, y - e) - surf(x, y + e)).normalize();
       return [v.x, v.y, v.z];
     };
-    // ХОВЕР ХОДИТ ПО ЛЮБЫМ ПОВЕРХНОСТЯМ (запрос юзера: «начнём вертикальность
-    // с ховера» — горизонтальные, вертикальные, кривые). Отзыв сокрытия #208
-    // (правило m192) для КОЛЬЦА: перепад между соседними угловыми пробами —
-    // это грань стены/обрыва, и лента теперь ВЗБИРАЕТСЯ по ней. Строим ОСЬ
-    // ленты (spine): пробы средней окружности + ступени в плоскости грани
-    // (бисекцией находим пересечение с гранью — грани проходят по границам
-    // клеток, сэмплер там скачком меняет высоту; шаг ступеней ~0.3 м, нормаль
-    // ступени — горизонталь стены). Кромки = spine ± половина ширины
-    // перпендикуляром к пути В ПЛОСКОСТИ ПОВЕРХНОСТИ (W = normalize(n×T)):
-    // на земле это радиус (кромки точно rIn/rOut), на грани — горизонталь
-    // ВДОЛЬ стены, поэтому лента прилегает к стене полосой, а не прыгает
-    // одним растянутым «языком». Сглаженные склоны (перепад на хорде ниже
-    // wallEps) драпируются непрерывно, как раньше.
-    const wallEps = 0.08;  // перепад на хорде больше — считаем гранью
-    const climbStep = 0.3; // шаг ступеней вдоль вертикальной грани
+    // КОЛЬЦО-ДРАП (запрос юзера: «кольцо видно целиком, без разрывов; водить
+    // по всем поверхностям и объектам, кроме акторов — кривые холмы, ящики,
+    // бочки, стены»; у стены — «частично на земле, частично на стене»).
+    // Высоты — ЧЕСТНЫМ лучом ВНИЗ по мешам (плиты рельефа/стен + объекты),
+    // поэтому кольцо едет по любому мешу и повторяет кривые холмы. Высокая
+    // ступень (|h−центр| > cap: стена, обрыв) НЕ создаёт вертикальной полосы
+    // и разрыва: образующая, «уехавшая» в препятствие, притягивается назад
+    // к его ближней грани (бисекция по лучу вниз), а остаток дуги поднимается
+    // по этой грани на величину затраченной дуги (≤ полрадиуса): кольцо
+    // частично на земле, частично на стене и замкнуто целиком; соседние
+    // точки на грани соединяются ВДОЛЬ грани (без пилы). Низкие препятствия
+    // (≤ cap) кольцо переезжает сверху. Видимость сквозь препятствия —
+    // depthTest:false материалов кольца (юзер: «видно целиком всегда»).
+    const cap = 0.75; // ступени выше — драп по грани, ниже — переезд сверху
     const halfW = (rOut - rIn) / 2;
     const rMid = (rIn + rOut) / 2;
     const rel = (y) => y - center + ringLift;
-    const yMidAt = (a) => (surf(fx + Math.cos(a) * rIn, fy + Math.sin(a) * rIn)
-      + surf(fx + Math.cos(a) * rOut, fy + Math.sin(a) * rOut)) / 2;
-    // Угол пересечения средней окружности с гранью на интервале [a0,a1]:
-    // бисекция по середине перепада.
-    const crossAt = (a0, a1) => {
-      const y0 = yMidAt(a0), y1 = yMidAt(a1);
-      const mid = (y0 + y1) / 2, up = y1 > y0;
-      let lo = a0, hi = a1;
-      for (let k = 0; k < 14; k++) {
+    if (!this._hoverRay) this._hoverRay = new THREE.Raycaster();
+    const hRay = this._hoverRay;
+    const hMeshes = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
+    const hOrig = new THREE.Vector3(), hDown = new THREE.Vector3(0, -1, 0);
+    // Честная высота поверхности (x,z): первый луч вниз по плитам и объектам.
+    const surfY = (px, pz) => {
+      if (!hMeshes.length) return surf(px, pz);
+      hOrig.set(px, center + 8, pz);
+      hRay.set(hOrig, hDown);
+      hRay.far = 16;
+      const hits = hRay.intersectObjects(hMeshes, false);
+      return hits.length ? hits[0].point.y : surf(px, pz);
+    };
+    // Бисекция: последний t на луче центр→точка, где высота ещё в допуске
+    // cap от центра; дальше начинается грань препятствия.
+    const boundaryT = (ca, sa) => {
+      const ok = (t) => Math.abs(surfY(fx + ca * t * rMid, fy + sa * t * rMid) - center) <= cap;
+      if (ok(1)) return 1;
+      let lo = 0, hi = 1;
+      for (let k = 0; k < 12; k++) {
         const m = (lo + hi) / 2;
-        const below = up ? yMidAt(m) < mid : yMidAt(m) > mid;
-        if (below) lo = m; else hi = m;
+        if (ok(m)) lo = m; else hi = m;
       }
-      return (lo + hi) / 2;
+      return lo;
     };
     const slopeLimit = 1 / Math.tan((3 * Math.PI) / 180); // допуск 3° от вертикали — только для диска
-    // Ось ленты: станции {a, x, z, y, n}.
-    const coarse = [];
+    // Ось ленты: станции {x, z, y (rel), n}. У высокой ступени — пара
+    // «подошва + точка на грани» с одним планом XZ (вертикальный квад
+    // драпа); точки НА грани у соседних лучей идут подряд (без пилы):
+    // подошва ставится только на ВХОДЕ на грань.
+    const stations = [];
+    let prevWall = false;
     for (let i = 0; i <= seg; i++) {
       const a = (i / seg) * Math.PI * 2;
-      const px = fx + Math.cos(a) * rMid, py = fy + Math.sin(a) * rMid;
-      coarse.push({ a, x: Math.cos(a) * rMid, z: Math.sin(a) * rMid, y: rel(surf(px, py)), n: nAt(px, py) });
-    }
-    const stations = [coarse[0]];
-    for (let i = 0; i < seg; i++) {
-      const A = coarse[i], B = coarse[i + 1];
-      const dMid = Math.abs(B.y - A.y);
-      if (dMid > wallEps) {
-        const K = Math.max(2, Math.ceil(dMid / climbStep));
-        const aStar = crossAt(A.a, B.a);
-        // Нормаль ступени — горизонталь от высокой стороны к низкой (грань
-        // принадлежит высокой клетке и «смотрит» на низкую).
-        const aLo = B.y < A.y ? B.a : A.a;
-        const dx = Math.cos(aLo) - Math.cos(aStar), dz = Math.sin(aLo) - Math.sin(aStar);
-        const dl = Math.hypot(dx, dz) || 1;
-        const nWall = [dx / dl, 0, dz / dl];
-        for (let k = 1; k < K; k++) {
-          const t = k / K;
-          stations.push({
-            a: aStar, x: Math.cos(aStar) * rMid, z: Math.sin(aStar) * rMid,
-            y: A.y + (B.y - A.y) * t, n: nWall,
-          });
-        }
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const px = fx + ca * rMid, py = fy + sa * rMid;
+      const h = surfY(px, py);
+      if (Math.abs(h - center) <= cap) {
+        stations.push({ x: ca * rMid, z: sa * rMid, y: rel(h), n: nAt(px, py) });
+        prevWall = false;
+        continue;
       }
-      stations.push(B);
+      const t = boundaryT(ca, sa);
+      const bx = ca * t * rMid, bz = sa * t * rMid;
+      const hBase = surfY(fx + bx, fy + bz);
+      const climb = Math.min(Math.abs(h - hBase), (1 - t) * rMid) * Math.sign(h - hBase);
+      if (!prevWall) stations.push({ x: bx, z: bz, y: rel(hBase), n: nAt(fx + bx, fy + bz) });
+      stations.push({ x: bx, z: bz, y: rel(hBase + climb), n: [-ca, 0, -sa] });
+      prevWall = true;
     }
     // Кромки: W = normalize(n × T) — перпендикуляр пути в плоскости поверхности.
     const pos = [], nrm = [], idx = [];
@@ -2603,8 +2608,8 @@ export class BoardView {
     // Диск-подложка: веер из центра (высоты те же, чуть ниже кольца).
     // Диск остаётся НАЗЕМНОЙ ПЛОЩАДКОЙ: треугольник веера, перепрыгивающий
     // грань (почти вертикальный), по-прежнему не индексируется (правило
-    // m192 для диска) — «юбка» на стене от диска смысла не имеет; саму
-    // грань при этом проходит кольцо (см. выше).
+    // m192 для диска) — «юбка» на стене от диска смысла не имеет; у стены
+    // диск честно срезается стеной (depthTest, см. материалы).
     const dpos = [0, discLift, 0], dnrm = [...nAt(fx, fy)], didx = [];
     const dh = [];
     for (let i = 0; i <= seg; i++) {
@@ -2631,9 +2636,13 @@ export class BoardView {
    * именно это раньше уводило ховер на землю позади стены.
    */
   _hoverSurfaceHit() {
-    if (!this._slabs?.length) return null;
+    // Плиты (рельеф/стены) + ОБЪЕКТЫ (ящики/бочки — «водить по объектам»);
+    // актёры НЕ в целях (юзер: «кроме акторов») — сквозь них луч ловит
+    // поверхность за ними (обычный ховер).
+    const targets = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
+    if (!targets.length) return null;
     this.raycaster.setFromCamera(this._ndc, this.camera);
-    const hits = this.raycaster.intersectObjects(this._slabs, false);
+    const hits = this.raycaster.intersectObjects(targets, false);
     for (const hit of hits) {
       const wn = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld);
       if (!wn) return null;
