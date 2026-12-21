@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-61';
+import { UI } from '../js/ui.js?v=dev-fast-62';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-61';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-61';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-62';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-62';
 
 let ui = null;
 let audio = null;
@@ -501,7 +501,7 @@ export function init(containerId, dotnetRef) {
     get shadows() { return shadows; },
     get world() { return shadowWorld; },
     get zoneDebug() { return window.__divosZoneDebug; },
-    get coreBuild() { return mirror.state?.coreBuild || null; }, // сборка РАБОТАЮЩЕГО .NET-ядра
+    get coreBuild() { return mirror.coreBuild || null; }, // сборка РАБОТАЮЩЕГО .NET-ядра
   };
 
   // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
