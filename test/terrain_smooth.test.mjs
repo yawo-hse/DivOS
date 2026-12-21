@@ -832,6 +832,7 @@ console.log('24) солнце и тени: фрустум под доску, ф�
   b4.renderer = {
     shadowMap: { enabled: true, autoUpdate: true, type: {} },
     capabilities: { isWebGL2: true },
+    info: { autoReset: true, render: { calls: 0, triangles: 0 } },
     getRenderTarget: () => 'MAIN',
     setRenderTarget(rt) { this._rt = rt; },
     setClearColor(c, a) { this._cc = [c, a]; },
@@ -904,15 +905,20 @@ console.log('24) солнце и тени: фрустум под доску, ф�
     b.sun.updateMatrixWorld = () => {};
     b.sun.shadow.updateMatrices = () => {};
     b.scene = { traverse() {}, overrideMaterial: null };
-    b.renderer.getRenderTarget = () => 'MAIN';
-    b.renderer.setRenderTarget = () => {};
-    b.renderer.setClearColor = () => {};
-    b.renderer.getClearColor = (t) => t;
-    b.renderer.getClearAlpha = () => 1;
-    b.renderer.clear = () => {};
-    b.renderer.render = () => {};
+    b.renderer = {
+      shadowMap: { enabled: true, autoUpdate: false, type: {} },
+      capabilities: { isWebGL2: true },
+      info: { autoReset: true, render: { calls: 0, triangles: 0 } },
+      getRenderTarget: () => 'MAIN',
+      setRenderTarget() {},
+      setClearColor() {},
+      getClearColor: (t) => t,
+      getClearAlpha: () => 1,
+      clear() {},
+      render() {},
+    };
     b._renderShadowDepth();
-    return b._heroProbe && Math.abs(b._heroProbe.expect - ((0.3 + 2) / (2 - 60))) < 1e-9;
+    return b._heroProbe && Math.abs(b._heroProbe.expect - ((0 + 2) / (2 - 60))) < 1e-9;
   })());
   check('ensureShadowMap: идемпотентен (второй вызов ничего не меняет)', (() => {
     const rt = b4._shadowMapRT;

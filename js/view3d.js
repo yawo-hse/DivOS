@@ -3108,18 +3108,20 @@ export class BoardView {
     const prevClearColor = new THREE.Color();
     r.getClearColor(prevClearColor);
     const prevClearAlpha = r.getClearAlpha();
-    const prevAutoReset = r.info.autoReset;
-    r.info.autoReset = false; // счётчики пасса не сбросятся до чтения
-    const callsB = r.info.render.calls, trisB = r.info.render.triangles;
+    const prevAutoReset = r.info?.autoReset;
+    if (r.info) r.info.autoReset = false; // счётчики пасса не сбросятся до чтения
+    const callsB = r.info?.render?.calls ?? 0, trisB = r.info?.render?.triangles ?? 0;
     r.setClearColor(0xffffff, 1); // «далеко» = белый (конвенция packed depth)
     r.setRenderTarget(rt);
     r.clear();
     r.render(this.scene, s.shadow.camera);
-    this._shadowPassInfo = {
-      calls: r.info.render.calls - callsB,
-      tris: r.info.render.triangles - trisB,
-    };
-    r.info.autoReset = prevAutoReset;
+    if (r.info) {
+      this._shadowPassInfo = {
+        calls: r.info.render.calls - callsB,
+        tris: r.info.render.triangles - trisB,
+      };
+      r.info.autoReset = prevAutoReset;
+    } else this._shadowPassInfo = null;
     this.scene.overrideMaterial = prevOverride;
     r.setRenderTarget(prevRT);
     r.setClearColor(prevClearColor, prevClearAlpha);
@@ -3235,7 +3237,9 @@ export class BoardView {
       const pOk = p.length && p.every((v) => Number.isFinite(v));
       lines.push('проекция: p0=' + (p[0]?.toFixed(4) ?? '?') + ' p5=' + (p[5]?.toFixed(4) ?? '?') + ' p10=' + (p[10]?.toFixed(4) ?? '?') + (pOk ? '' : ' — ДЕГЕНЕРАЦИЯ!'));
       lines.push('фрустум-плоскости: ' + (planes.length ? planes.map((pl) => pl.constant.toFixed(1)).join(',') : '?'));
-      lines.push('камера тени: ' + (cam.position ? [cam.position.x, cam.position.y, cam.position.z].map((v) => v.toFixed(2)).join(',') : '?') + ' | свет: ' + (s ? [s.position.x, s.position.y, s.position.z].join(',') : '?'));
+      const fmt3 = (v) => (Number.isFinite(v) ? v.toFixed(2) : '?');
+      lines.push('камера тени: ' + (cam.position ? [cam.position.x, cam.position.y, cam.position.z].map(fmt3).join(',') : '?')
+        + ' | свет: ' + (s?.position ? [s.position.x, s.position.y, s.position.z].map(fmt3).join(',') : '?'));
     }
     // Угол карты (10,10) — вне геометрии: должен быть белым (=далеко).
     if (map && typeof r.readRenderTargetPixels === 'function') {
