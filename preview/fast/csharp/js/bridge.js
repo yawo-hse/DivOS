@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-56';
+import { UI } from '../js/ui.js?v=dev-fast-57';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-56';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-56';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-57';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-57';
 
 let ui = null;
 let audio = null;
@@ -313,6 +313,11 @@ export function init(containerId, dotnetRef) {
                   <span id="tuneAnimVal">1.00×</span>
                 </label>
               </div>
+              <h4>Вид — тени от солнца</h4>
+              <div class="dadmin-col">
+                <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
+                <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
+              </div>
             </section>
           </div>
         </div>
@@ -462,6 +467,18 @@ export function init(containerId, dotnetRef) {
   bindTune('tuneMove', (v) => dotnet.invokeMethodAsync('TuneMove', Math.round(v)));
   bindTune('tuneAp', (v) => dotnet.invokeMethodAsync('TuneAp', Math.round(v)));
   bindTune('tuneAnim', (v) => applyAnimSpeed(v), (x) => `${parseFloat(x).toFixed(2)}×`);
+  // Тени от солнца (админка): чекбокс — персист view (localStorage), галка
+  // «Отладка теней» — helper фрустума + живой отчёт конвейера.
+  const sunCb = godPanelEl.querySelector('#tuneSunShadows');
+  if (sunCb) {
+    sunCb.checked = ui.view?.sunShadows !== false;
+    sunCb.addEventListener('change', () => ui.view?.setSunShadows?.(sunCb.checked));
+  }
+  const shadowDbgCb = godPanelEl.querySelector('#tuneShadowDebug');
+  if (shadowDbgCb) {
+    shadowDbgCb.checked = !!ui.view?._shadowDebug;
+    shadowDbgCb.addEventListener('change', () => ui.view?.setShadowDebug?.(shadowDbgCb.checked));
+  }
   // Слайдер анимаций показывает сохранённое значение (остальные — дефолты ядра).
   const animInput = godPanelEl.querySelector('#tuneAnim');
   if (animInput && Number.isFinite(Number(savedSettings?.animSpeed)) && savedSettings.animSpeed !== 1) {
@@ -1092,9 +1109,12 @@ export function applyViewSettings(s) {
   if (ui?.view) ui.view.poseGuardEnabled = !!on;
   const labelCenter = savedSettings?.hoverLabelAtTileCenter ?? savedSettings?.HoverLabelAtTileCenter ?? false;
   if (ui?.view) ui.view.labelAtTileCenter = !!labelCenter;
-  // Тени от солнца (админка): по умолчанию ВКЛ.
+  // Тени от солнца: явный персист админки (localStorage) сильнее настроек;
+  // без него — дефолт настроек (ВКЛ).
   const sunShadows = savedSettings?.sunShadows ?? savedSettings?.SunShadows ?? true;
-  ui?.view?.setSunShadows?.(sunShadows !== false);
+  let storedSun = null;
+  try { storedSun = localStorage.getItem('divosSunShadows'); } catch { /* storage может быть закрыт */ }
+  if (storedSun === null) ui?.view?.setSunShadows?.(sunShadows !== false);
   const as = Number(savedSettings?.animSpeed);
   if (Number.isFinite(as) && ui) ui.animSpeed = Math.min(4, Math.max(0.25, as));
 }
