@@ -20,6 +20,32 @@ export function meshTop(t) {
   return FLOOR_TOP_M;
 }
 
+/**
+ * СЕМАНТИКА МИРА (запрос юзера, вертикальность шаг 2): ВСЕ клетки карты —
+ * земля; тайл клетки — это объект (ящик, бочка, куст, кристалл, невысокая
+ * стена, каменная стена) или сущность (лужа воды, лужа нефти, ледяная
+ * корка, мост), СТОЯЩИЙ на этой земле. Плавающих клеток нет и пока не
+ * планируется: жидкости — лужи НА земле (мост — настил на земле).
+ * groundLevel — высота ГРУНТА клетки: то, что под объектом/сущностью
+ * (пол + ElevM клетки). От неё считается всё, что «стоит».
+ */
+export function groundLevel(t) {
+  return FLOOR_TOP_M + (t?.elevM || 0);
+}
+
+/**
+ * Тайл клетки как «то, что стоит на земле»: null/destroyed — пустая земля;
+ * solid — объект-преграда; иначе — сущность/настил. Для hover/подсветки:
+ * «клетка земли с объектом» vs «просто земля».
+ */
+export function groundOccupant(t) {
+  if (!t || t.destroyed) return { kind: 'ground' };
+  const tile = t.tile;
+  if (!tile || tile === TILES.FLOOR) return { kind: 'ground' };
+  if (tile.solid) return { kind: 'object', tile };
+  return { kind: 'entity', tile };
+}
+
 /** Высота белой ленты контура зоны хода: пол у дна предметов/куста/врага; настил моста; «уступ» у стены. */
 export function walkRibbonHeight(t) {
   const elev = t?.elevM || 0;
