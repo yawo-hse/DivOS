@@ -1,0 +1,210 @@
+// ТЕСТ 17 (#220): ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ — полный кадр sync() на
+// STARTER_MAP. Спека юзера: ховер генерируется ВСЕГДА у указателя на
+// БЛИЖАЙШЕЙ поверхности (кроме наведения на акторов — тогда скрывается);
+// ровный пол — горизонтальный кружок, вертикальная грань стены/ящика —
+// ровный кружок в плоскости грани; переход пол↔стена непрерывен («перелаз»);
+// работает даже за краем карты (плоскость земли).
+import { BoardView } from '../js/view3d.js';
+import { World } from '../js/world.js';
+import { STARTER_MAP } from '../js/config.js';
+import * as THREE from '../js/vendor/three.module.js';
+
+let failed = 0;
+const check = (name, cond, extra = '') => {
+  console.log(`  ${cond ? 'OK  ' : 'FAIL'} ${name}${cond ? '' : ` ${extra}`}`);
+  if (!cond) failed++;
+};
+
+// ── Стенд: реальная сборка плит/объектов STARTER_MAP, меши «в сцене» ──
+const world = new World(STARTER_MAP);
+const bv = Object.create(BoardView.prototype);
+bv.world = world;
+bv.mode = 'tactical';
+bv.board = new THREE.Group();
+bv.scene = new THREE.Group();
+bv._slabs = []; bv._tileOf = new Map();
+bv._wallDecor = new THREE.Group();
+bv._objects = new THREE.Group(); bv._objMeshes = new Map();
+bv._liquids = new THREE.Group(); bv._liquidMeshes = []; bv._waterMeshes = []; bv._liquidKey = '';
+bv._slabKey = null;
+bv._propSlides = new Map();
+bv._fieldColors = new Map(); bv._fieldMeshes = new Map(); bv._markers = new Map();
+bv._textures = {};
+bv._geos = { sphere: new THREE.SphereGeometry(0.3, 8, 6), cylinder: new THREE.CylinderGeometry(0.3, 0.3, 1, 8) };
+bv._makeTerrainTexture = () => null; bv._makeStoneTexture = () => null;
+bv._makeWoodTexture = () => null; bv._makeFoliageTexture = () => null;
+bv._makeWaterTexture = () => null; bv._makeOilTexture = () => null;
+bv._makeBarrelMaterial = () => new THREE.MeshLambertMaterial();
+bv._makeCrystalMaterial = () => new THREE.MeshLambertMaterial();
+bv._makeOilMaterial = () => new THREE.MeshLambertMaterial();
+bv._makeIceMaterial = () => new THREE.MeshLambertMaterial();
+bv._rebuildSlabs();
+bv.raycaster = new THREE.Raycaster();
+bv._hoverRay = new THREE.Raycaster();
+bv._ndc = new THREE.Vector2(0, 0);
+bv.w = 800; bv.h = 600;
+bv.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+bv._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.05);
+bv._hit = new THREE.Vector3();
+// маркеры/оверлеи (sync рисует их через instanced-меши)
+const stubInst = { material: { color: { set() {} } }, instanceMatrix: { needsUpdate: false }, count: 0 };
+bv._moveInst = stubInst; bv._spellInst = stubInst; bv._aoeInst = stubInst;
+bv._syncActors = () => {}; bv._syncPropMeshes = () => {}; bv._syncFx = () => {};
+bv._syncLabel = () => {}; bv._applyShadowFlags = () => {};
+// как в игре: матрицы мешей актуальны (сцена обновляет их на рендере)
+bv._objMeshes.forEach((m) => m.updateMatrixWorld?.(true));
+bv._slabs.forEach((m) => m.updateMatrixWorld?.(true));
+bv._wallDecor.updateMatrixWorld(true);
+// маркеры ховера — реальными билдерами (в конструкторе их создаёт this.*)
+bv._hover = new THREE.Group();
+bv._hoverTerrain = bv._makeTerrainHover();
+bv.scene.add(bv._hoverTerrain);
+bv._hoverSurfRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide });
+bv._hoverSurfDiscMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide });
+bv._hoverSurfRing = new THREE.Mesh(new THREE.BufferGeometry(), bv._hoverSurfRingMat);
+bv._hoverSurfDisc = new THREE.Mesh(new THREE.BufferGeometry(), bv._hoverSurfDiscMat);
+bv._hoverSurfRing.raycast = () => {}; bv._hoverSurfDisc.raycast = () => {};
+bv._hoverSurf = new THREE.Group();
+bv._hoverSurf.add(bv._hoverSurfDisc, bv._hoverSurfRing);
+bv._hoverSurf.visible = false;
+bv.scene.add(bv._hoverSurf);
+bv._hoverSurfKey = null; bv._hoverSurfParts = null; bv._hoverSurfRange = null;
+
+// Кадр целиком — как игра: state → sync().
+const state = {
+  time: 0, dt: 0.016, weather: 'clear', actors: [], flashes: [],
+  moveZone: null, moveHoverKeys: [], moveJumpKeys: [], moveClimbKeys: [],
+  externalZone: false, spellTiles: [], aoeTiles: [], label: null, targeting: false,
+};
+const aim = (wx, wy, wz) => {
+  // тактическая камера: (0,7,8) смотрит в точку указателя; NDC в центре.
+  bv.camera.position.set(0, 7, 8);
+  bv.camera.lookAt(wx, wy, wz);
+  bv.camera.updateMatrixWorld();
+  bv._ndc.set(0, 0);
+};
+const frame = (hover) => { state.hover = hover; bv.sync(state); };
+
+console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайшая поверхность, полный кадр sync (спека #220)');
+{
+  // ── 1. Ровный пол: горизонтальный драп-кружок, белый ──
+  aim(-0.5, 0.05, -0.5); // клетка (9,6), мир (−0.5,−0.5)
+  frame({ x: 9, y: 6, fx: 9, fy: 6 });
+  check('пол: горизонтальный драп-кружок виден, вертикальный скрыт',
+    bv._hoverTerrain.visible === true && bv._hoverSurf.visible === false);
+  check('пол: кружок ПЛОСКИЙ (разброс Y < 1 см)', (() => {
+    const g = bv._hoverTerrainRing.geometry;
+    let lo = 1e9, hi = -1e9;
+    for (let v = 0; v < g.attributes.position.count; v++) {
+      lo = Math.min(lo, g.attributes.position.getY(v));
+      hi = Math.max(hi, g.attributes.position.getY(v));
+    }
+    return hi - lo < 0.01;
+  })());
+  check('пол: БЕЛЫЙ (в зоне доходимости)', bv._hoverSurfInfo?.gray === false);
+  check('пол: режим «поверхность»', bv._hoverSurfInfo?.mode === 'поверхность');
+
+  // ── 2. Фасад стены: вертикальный кружок в плоскости грани, серый ──
+  aim(-8.5, 1.4, -0.5);
+  frame({ x: 0, y: 6, fx: 0, fy: 6 });
+  check('стена (фасад): вертикальный кружок виден, драп скрыт',
+    bv._hoverSurf.visible === true && bv._hoverTerrain.visible === false);
+  check('стена (фасад): нормаль грани горизонтальная (n.y < 0.55)',
+    Math.abs(bv._hoverSurfInfo?.normal?.y ?? 1) < 0.55,
+    `n=(${bv._hoverSurfInfo?.normal?.x?.toFixed(2)},${bv._hoverSurfInfo?.normal?.y?.toFixed(2)})`);
+  check('стена (фасад): кружок в плоскости грани — все вершины на x грани ±2 см',
+    (() => {
+      const g = bv._hoverSurfRing.geometry;
+      const xs = [];
+      for (let v = 0; v < g.attributes.position.count; v++) xs.push(g.attributes.position.getX(v));
+      const x0 = xs[0];
+      return xs.every((x) => Math.abs(x - x0) < 0.02);
+    })());
+  check('стена (фасад): центр кружка на высоте попадания (не у основания)',
+    Math.abs(bv._hoverSurfParts?.center?.[1] - 1.4) < 0.5,
+    `cy=${bv._hoverSurfParts?.center?.[1]?.toFixed(2)}`);
+  check('стена (фасад): СЕРЫЙ (стена не прыгаема)', bv._hoverSurfInfo?.gray === true);
+
+  // ── 3. Верх стены: горизонтальный драп на крыше ──
+  aim(-9, 2.8, -0.5);
+  frame({ x: 0, y: 6, fx: 0, fy: 6 });
+  check('верх стены: драп-кружок на крыше (Y ≈ 2.8+lift), не у основания',
+    bv._hoverTerrain.visible === true
+    && (() => {
+      const g = bv._hoverTerrainRing.geometry;
+      let lo = 1e9;
+      for (let v = 0; v < g.attributes.position.count; v++) lo = Math.min(lo, g.attributes.position.getY(v));
+      return lo > 2.7;
+    })());
+
+  // ── 4/5. Ящик: бок = вертикальный кружок, верх = горизонтальный ──
+  aim(2.5, 0.45, -1.0); // настоящий объект клетки (12,5): грань z=−1.0
+  frame({ x: 12, y: 5, fx: 12, fy: 5 });
+  check('ящик (бок): вертикальный кружок на грани, тайл Ящик',
+    bv._hoverSurf.visible === true && bv._hoverSurfInfo?.mode === 'грань'
+    && bv._hoverSurfInfo?.tile === 'Ящик');
+  check('ящик (бок): СЕРЫЙ (не прыгаемая грань)', bv._hoverSurfInfo?.gray === true);
+  aim(2.5, 0.8, -1.5);
+  frame({ x: 12, y: 5, fx: 12, fy: 5 });
+  check('ящик (верх): горизонтальный драп на крыше ящика',
+    bv._hoverTerrain.visible === true && bv._hoverSurfInfo?.mode === 'поверхность'
+    && bv._hoverSurfInfo?.tile === 'Ящик');
+
+  // ── 6. За краем карты: луч ловит плоскость земли — ховер есть ВСЕГДА ──
+  aim(-20, 3, -14);
+  frame(null);
+  check('за краем карты: драп-кружок виден (ховер у указателя всегда)',
+    bv._hoverTerrain.visible === true || bv._hoverSurf.visible === true);
+  check('за краем карты: точка далеко от карты (плоскость), серый',
+    (bv._hoverSurfInfo?.point?.x ?? 0) < -12 && bv._hoverSurfInfo?.gray === true);
+
+  // ── 7. Актёр: ховер СКРЫВАЕТСЯ (единственное скрытие) ──
+  aim(-0.5, 0.05, -0.5);
+  frame({ x: 9, y: 6, fx: 9, fy: 6, pickDirect: true, kind: 'actor' });
+  check('актёр: оба маркера скрыты', bv._hoverTerrain.visible === false && bv._hoverSurf.visible === false);
+  check('актёр: режим «актор»', bv._hoverSurfInfo?.mode === 'актор');
+
+  // ── 8. Курсор вне канваса: скрыт ──
+  bv._pointerOnCanvas = false;
+  aim(-0.5, 0.05, -0.5);
+  frame({ x: 9, y: 6, fx: 9, fy: 6 });
+  check('вне канваса: маркеры скрыты', bv._hoverTerrain.visible === false && bv._hoverSurf.visible === false);
+  bv._pointerOnCanvas = true;
+
+  // ── 9. Перелаз стена↔пол: непрерывность, ни NaN, маркер всегда есть ──
+  let bad = 0;
+  for (let i = 0; i <= 20; i++) {
+    const t = i / 20;
+    aim(-9 + t * 1.5, 1.07 * (1 - t) + 0.05 * t, -1.0);
+    frame({ x: 0, y: 6, fx: 0, fy: 6 });
+    const vis = bv._hoverTerrain.visible || bv._hoverSurf.visible;
+    const geo = bv._hoverTerrain.visible ? bv._hoverTerrainRing.geometry : bv._hoverSurfRing.geometry;
+    let nan = false;
+    if (geo) {
+      const p = geo.attributes.position;
+      for (let v = 0; v < p.count; v++) {
+        if (!Number.isFinite(p.getX(v)) || !Number.isFinite(p.getY(v)) || !Number.isFinite(p.getZ(v))) nan = true;
+      }
+    }
+    if (!vis || nan) bad++;
+  }
+  check('перелаз стена↔пол: 21 луч — маркер всегда виден, без NaN', bad === 0, `проблем=${bad}`);
+
+  // ── 10. Устойчивость: маркеры скрыты по умолчанию (до первого кадра) ──
+  const b2 = Object.create(BoardView.prototype);
+  b2._hoverTerrain = b2._makeTerrainHover();
+  b2._hoverSurf = new THREE.Group();
+  b2._hoverSurf.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()));
+  b2._hoverSurf.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()));
+  b2._hoverSurf.visible = false;
+  check('билдеры: маркеры скрыты по умолчанию',
+    b2._hoverTerrain.visible === false && b2._hoverSurf.visible === false);
+
+  // ── 11. Материалы unlit (кольцо не может стать чёрным от освещения) ──
+  check('материалы ховера unlit Basic',
+    bv._hoverTerrainRingMat?.isMeshBasicMaterial && bv._hoverTerrainDiscMat?.isMeshBasicMaterial
+    && bv._hoverSurfRingMat?.isMeshBasicMaterial && bv._hoverSurfDiscMat?.isMeshBasicMaterial);
+}
+
+console.log(failed ? `\n✖ ЕДИНЫЙ ХОВЕР: ПРОВАЛЕНО ${failed}` : '\nТЕСТ 17 ЕДИНЫЙ ХОВЕР ПРОЙДЕН ✔');
+process.exit(failed ? 1 : 0);

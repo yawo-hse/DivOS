@@ -310,6 +310,7 @@ export class UI {
     this.canvas.addEventListener('mousemove', (e) => {
       const { x: sx, y: sy } = rectOf(e);
       this.lastMouse = { x: sx, y: sy };
+      if (this.view) this.view._pointerOnCanvas = true;
       if (this.dragging && this._panStart) {
         const dx = sx - this._panStart.x; const dy = sy - this._panStart.y;
         if (this.dragMode === 'pan') this.panBy(dx, dy); else this.orbitBy(dx, dy);
@@ -319,7 +320,7 @@ export class UI {
       this.hover = this.world?.get(g.x, g.y) ? g : null;
       this.updateAim();
     });
-    this.canvas.addEventListener('mouseleave', () => { this.hover = null; });
+    this.canvas.addEventListener('mouseleave', () => { this.hover = null; if (this.view) this.view._pointerOnCanvas = false; });
     this.canvas.addEventListener('mousedown', (e) => {
       if (e.button !== 2 && e.button !== 1) return;
       const { x: sx, y: sy } = rectOf(e);
