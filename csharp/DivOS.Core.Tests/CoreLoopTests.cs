@@ -30,6 +30,46 @@ public class WorldEnvTests
         Assert.True(f.FireBoost);
     }
 
+    // Регрессия краша из прод-отчёта (NRE в лямбде b__71_2): у соседа льда НЕТ поля —
+    // третье условие «горячо рядом» читало n.Field.Lava без ?., падало
+    // NullReferenceException на каждом конце хода (лёд не распадался, т.к.
+    // TickFields падал до цикла распада, погода/победа пропускались).
+    [Fact]
+    public void Propagate_Ice_With_NullFieldNeighbor_DoesNotThrow()
+    {
+        var w = NewWorld();
+        var ice = FloorWithNeighbor(w);
+        w.SetField(ice, MakeField("ice", 3, 1));
+        foreach (var n in w.OrthogonalNeighbors(ice.X, ice.Y)) n.Field = null;
+        var ex = Record.Exception(() => w.PropagateFields());
+        Assert.Null(ex);
+        Assert.Equal("ice", ice.Field.El); // без огня рядом лёд жив
+    }
+
+    // Семантика «горячо рядом» после фикса: лёд от огня соседа превращается в воду
+    [Fact]
+    public void Propagate_Ice_Melts_When_Neighbor_On_Fire()
+    {
+        var w = NewWorld();
+        var ice = FloorWithNeighbor(w);
+        w.SetField(ice, MakeField("ice", 3, 1));
+        var nb = w.OrthogonalNeighbors(ice.X, ice.Y).First(n => n != ice && n.Tile == TILES["FLOOR"]);
+        w.SetField(nb, MakeField("fire", 3, 1));
+        var ex = Record.Exception(() => w.PropagateFields());
+        Assert.Null(ex);
+        Assert.Equal("water", ice.Field.El);
+    }
+
+    static Cell FloorWithNeighbor(World w)
+    {
+        for (int y = 0; y < w.H; y++) for (int x = 0; x < w.W; x++)
+        {
+            var t = w.Get(x, y);
+            if (t != null && t.Tile == TILES["FLOOR"] && w.OrthogonalNeighbors(x, y).Any(nn => nn.Tile == TILES["FLOOR"])) return t;
+        }
+        return null;
+    }
+
     // Огонь перекидывается на соседнюю нефть (поле oil) и оставляет горение
     [Fact]
     public void Propagate_Fire_Ignites_Oil_Field()
