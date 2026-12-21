@@ -1399,6 +1399,63 @@ console.log('16f) hover по грани: полный сэмплер (верх �
 }
 
 
+console.log('16g) ховер НАД стеной: верх стены — тоже поверхность (кольцо на крыше), верх ящика — площадка (#217)');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const { TILES } = await import('../js/config.js');
+  const THREE = await import('../js/vendor/three.module.js');
+  const W = 26;
+  const cells = {};
+  for (let x = 0; x < W; x++) for (let y = 0; y < W; y++) {
+    cells[`${x},${y}`] = (x === 9 && y >= 8 && y <= 16)
+      ? { x, y, tile: TILES.STONE, id: TILES.STONE.id, elevM: 0, destroyed: false }
+      : (x === 4 && y === 12)
+        ? { x, y, tile: TILES.CRATE, id: TILES.CRATE.id, elevM: 0, destroyed: false }
+        : { x, y, tile: TILES.FLOOR, id: TILES.FLOOR.id, elevM: 0, destroyed: false };
+  }
+  const bv = Object.create(BoardView.prototype);
+  bv.world = { w: W, h: W, get: (x, y) => cells[`${x},${y}`] ?? null, _smoothGrid: null };
+  const mkBox = (cx, cz, w, d, hTop, hBot = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, hTop - hBot, d), new THREE.MeshBasicMaterial());
+    m.position.set(cx, (hTop + hBot) / 2, cz);
+    m.updateMatrixWorld(true);
+    return m;
+  };
+  const wallSlab = mkBox(-3.5, 0, 1, 9, 2.8, 0.05);
+  const crateMesh = mkBox(-8.5, -0.5, 0.8, 0.8, 0.85, 0.05);
+  const floor = mkBox(0, 0, 30, 30, 0.05);
+  bv._slabs = [floor, wallSlab];
+  bv._objMeshes = new Map([['crate', crateMesh]]);
+  bv.raycaster = new THREE.Raycaster();
+  bv.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  bv._ndc = new THREE.Vector2(0, 0);
+  bv._hoverSurfRing = { geometry: null };
+  bv._hoverSurfDisc = { geometry: null };
+  const aim = (from, to) => {
+    bv.camera.position.set(...from);
+    bv.camera.lookAt(...to);
+    bv.camera.updateMatrixWorld();
+    const h = bv._hoverSurfaceHit();
+    if (!h) return null;
+    bv._updateSurfaceHover(h);
+    return h;
+  };
+  // Ракурс СВЕРХУ: луч сначала ловит верх стены — кольцо на крыше, не за стеной.
+  const topHit = aim([-3.5, 12, 6], [-3.5, 2.8, 0]);
+  check('верх стены из тактического ракурса: wallHit есть (не «пропустить»)',
+    !!topHit && Math.abs(topHit.normal.y - 1) < 1e-6);
+  const topCenter = bv._hoverSurfParts.center[1];
+  check('кольцо лежит на крыше стены (центр ≈ 2.8 + зажим не схлопнул в основание)',
+    Math.abs(topCenter - 2.8) < 1e-3, `cy=${topCenter.toFixed(2)}`);
+  // Верх прыжковой платформы (ящик) НЕ перехватывается — обычный ховер площадки.
+  bv.camera.position.set(-8.5, 6, 2);
+  bv.camera.lookAt(-8.5, 0.85, -0.5);
+  bv.camera.updateMatrixWorld();
+  check('верх ящика (jumpable) → null: обычный ховер площадки сохранён',
+    bv._hoverSurfaceHit() === null);
+}
+
+
 console.log('16d) вертикальный ховер: кольцо на грани стены (raycast + тангент-плоскость, отладка в админке)');
 {
   const { BoardView } = await import('../js/view3d.js');
