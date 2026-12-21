@@ -315,6 +315,7 @@ export function init(containerId, dotnetRef) {
               </div>
               <h4>Вид — тени от солнца</h4>
               <div class="dadmin-col">
+                <label class="god-check"><input id="tuneZoneHighlight" type="checkbox" /> Подсветка зоны хода (белая)</label>
                 <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
                 <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
@@ -468,6 +469,16 @@ export function init(containerId, dotnetRef) {
   bindTune('tuneMove', (v) => dotnet.invokeMethodAsync('TuneMove', Math.round(v)));
   bindTune('tuneAp', (v) => dotnet.invokeMethodAsync('TuneAp', Math.round(v)));
   bindTune('tuneAnim', (v) => applyAnimSpeed(v), (x) => `${parseFloat(x).toFixed(2)}×`);
+  // Подсветка зоны хода (админка): персист view; при смене — мгновенная
+  // перестройка (ui.refresh перерисует или снимет зону).
+  const zoneHlCb = godPanelEl.querySelector('#tuneZoneHighlight');
+  if (zoneHlCb) {
+    zoneHlCb.checked = ui.view?.zoneHighlight !== false;
+    zoneHlCb.addEventListener('change', () => {
+      ui.view?.setZoneHighlight?.(zoneHlCb.checked);
+      ui.refresh();
+    });
+  }
   // Тени от солнца (админка): чекбокс — персист view (localStorage), галка
   // «Отладка теней» — helper фрустума + живой отчёт конвейера.
   const sunCb = godPanelEl.querySelector('#tuneSunShadows');
