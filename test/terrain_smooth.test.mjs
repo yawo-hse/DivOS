@@ -589,9 +589,12 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
   check('вне зоны (за гребнем): плавная рампа, а НЕ плита стены',
     gOut < wallTop - 0.5 && Math.abs(gOut - renderedSurfaceY(bv.world._smoothGrid, 2.56, 2.0)) < 1e-9,
     `out=${gOut.toFixed(3)} wallTop=${wallTop.toFixed(3)}`);
-  // Без zoneSet — прежняя семантика (плита чужой клетки): жидкости/маркеры не тронуты.
+  // Без zoneSet — новая семантика «все клетки — земля»: в сплошной клетке
+  // сэмплер возвращает ГРУНТ (пол+ElevM), а не верх столба; жидкости/сущности
+  // не тронуты (несolid → прежняя высота плиты).
   const gNoZone = bv._makeGroundSampler()(2.56, 2.0);
-  check('без zoneSet: прежняя семантика (плита не-сглаженной клетки)', Math.abs(gNoZone - wallTop) < 1e-9);
+  check('без zoneSet: в клетке стены сэмплер видит ГРУНТ (0.05), не верх столба (16e)',
+    Math.abs(gNoZone - 0.05) < 1e-9, `g=${gNoZone.toFixed(3)}`);
   // Кламп: рампа ЗА обрывом выше зоны → зажата в [min−0.2, max+0.2].
   const range = bv._zoneHeightRange(['2,2']);
   const hillTop = range.max;
@@ -1202,6 +1205,112 @@ console.log('16c2) драп-кольцо по НАСТОЯЩИМ мешам: х�
   bv._makeTerrainHover();
   check('hover-материалы unlit Basic (кольцо не может стать чёрным от освещения)',
     bv._hoverTerrainRingMat.isMeshBasicMaterial && bv._hoverTerrainDiscMat.isMeshBasicMaterial);
+}
+
+
+console.log('16e) все клетки — земля: грунт под стеной (вью+сэмплер), семантика groundLevel/groundOccupant');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const worldMod = await import('../js/world.js?v=m193');
+  const { TILES } = await import('../js/config.js');
+  const THREE = await import('../js/vendor/three.module.js');
+
+  // --- Семантика: клетка = земля, тайл = объект/сущность НА ней ---
+  const stoneCell = { tile: TILES.STONE, elevM: 1.2 };
+  const crateCell = { tile: TILES.CRATE, elevM: 0.4 };
+  const waterCell = { tile: TILES.WATER, elevM: 0 };
+  check('groundLevel: грунт любой клетки = пол + ElevM (под стеной/ящиком/лужей — земля)',
+    worldMod.groundLevel(stoneCell) === 0.05 + 1.2
+    && worldMod.groundLevel(crateCell) === 0.05 + 0.4
+    && worldMod.groundLevel(waterCell) === 0.05
+    && worldMod.groundLevel(null) === 0.05);
+  check('groundOccupant: стена/ящик = object, вода = entity, пусто/пол = ground',
+    worldMod.groundOccupant(stoneCell).kind === 'object'
+    && worldMod.groundOccupant(crateCell).kind === 'object'
+    && worldMod.groundOccupant(waterCell).kind === 'entity'
+    && worldMod.groundOccupant(null).kind === 'ground'
+    && worldMod.groundOccupant({ tile: TILES.FLOOR }).kind === 'ground'
+    && worldMod.groundOccupant({ tile: TILES.STONE, destroyed: true }).kind === 'ground');
+
+  // --- Вью: грунт-квад ПОД каменной стеной в реальной сборке плит ---
+  const bv = Object.create(BoardView.prototype);
+  const W = 3;
+  const cells = [];
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    cells.push((x === 1 && y === 1) ? { x, y, tile: TILES.STONE, id: TILES.STONE.id, elevM: 0, destroyed: false } : { x, y, tile: TILES.FLOOR, id: TILES.FLOOR.id, elevM: 0, destroyed: false });
+  }
+  bv.world = { w: W, h: W, get: (x, y) => cells.find((c) => c.x === x && c.y === y) ?? null, _smoothGrid: null };
+  bv.board = new THREE.Group();
+  bv._slabs = [];
+  bv._tileOf = new Map();
+  bv._wallDecor = new THREE.Group();
+  bv._objects = new THREE.Group();
+  bv._objMeshes = new Map();
+  bv._liquids = new THREE.Group();
+  bv._liquidMeshes = [];
+  bv._waterMeshes = [];
+  bv._liquidKey = '';
+  bv._slabKey = null;
+  bv._makeTerrainTexture = () => null;
+  bv._makeStoneTexture = () => null;
+  bv._rebuildSlabs();
+  check('плиты собрались (столб стены + земля)', bv._slabs.length >= 2, `n=${bv._slabs.length}`);
+  // Грунт под стеной: дельта-сравнение с той же картой БЕЗ стены — земляная
+  // (не-каменная) геометрия несёт ровно +4 вершины (квад грунта 0.05 в клетке
+  // стены), а клетка стены ушла из земляной группы в каменный столб.
+  const floorVertsOf = (world) => {
+    const b2 = Object.create(BoardView.prototype);
+    b2.world = world;
+    b2.board = new THREE.Group();
+    b2._slabs = [];
+    b2._tileOf = new Map();
+    b2._wallDecor = new THREE.Group();
+    b2._objects = new THREE.Group();
+    b2._objMeshes = new Map();
+    b2._liquids = new THREE.Group();
+    b2._liquidMeshes = [];
+    b2._waterMeshes = [];
+    b2._liquidKey = '';
+    b2._slabKey = null;
+    b2._makeTerrainTexture = () => null;
+    b2._makeStoneTexture = () => null;
+    b2._rebuildSlabs();
+    let n = 0;
+    for (const mesh of b2._slabs) {
+      // getHexString(): sRGB-представление (Color.r — линейное, сравнение по
+      // сырому r ломалось из-за color management three r170).
+      const isStone = mesh.material.color.getHexString() === '6b6f78';
+      if (!isStone) n += mesh.geometry.attributes.position.count;
+    }
+    return n;
+  };
+  // Решающая проверка: в земляной геометрии есть ТРЕУГОЛЬНИК, целиком
+  // лежащий в границах клетки стены ([−0.5..0.5]², y=0.05). Верхние квады
+  // соседних клеток выходят за эти границы, у столба стены каменный цвет —
+  // такой треугольник может быть только ГРУНТОМ ПОД СТЕНОЙ.
+  let groundTri = false;
+  for (const mesh of bv._slabs) {
+    if (mesh.material.color.getHexString() === '6b6f78') continue; // камень
+    const pos = mesh.geometry.attributes.position;
+    const idx = mesh.geometry.index;
+    for (let k = 0; k + 2 < idx.count; k += 3) {
+      let inside = true;
+      for (const vi of [idx.getX(k), idx.getX(k + 1), idx.getX(k + 2)]) {
+        const x = pos.getX(vi), y = pos.getY(vi), z = pos.getZ(vi);
+        if (Math.abs(y - 0.05) > 1e-6 || Math.abs(x) > 0.5 + 1e-6 || Math.abs(z) > 0.5 + 1e-6) inside = false;
+      }
+      if (inside) groundTri = true;
+    }
+  }
+  check('грунт-квад под каменной стеной: земляной треугольник целиком в клетке стены на высоте пола',
+    groundTri);
+  // Сэмплер: грунт клетки стены = база, а не верх столба (верх из TILES.STONE.topM).
+  check('_cellGroundH: под стеной — база (0.05), не верх столба',
+    Math.abs(bv._cellGroundH(1, 1) - 0.05) < 1e-9
+    && Math.abs(bv._cellSig(1, 1).h - (TILES.STONE.topM ?? 2.8)) < 1e-6);
+  const s = bv._makeGroundSampler();
+  check('сэмплер земли: в клетке стены возвращает ГРУНТ (base), вне — пол',
+    Math.abs(s(1, 1) - 0.05) < 1e-9 && Math.abs(s(0, 1) - 0.05) < 1e-9);
 }
 
 
