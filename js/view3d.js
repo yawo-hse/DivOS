@@ -233,16 +233,19 @@ export class BoardView {
 
     // Курсор наведения — мягкий круг (диск + кольцо), а не квадрат клетки:
     // квадрат выдаёт сетку даже там, где её не должно быть видно.
+    // UNLIT Basic (урок #211): Lambert на обмотке «фронт вниз» давал ЧЁРНОЕ
+    // кольцо (шейдер DoubleSide переворачивает нормаль → тёмная полусфера);
+    // ховер = UI-маркер, цвет должен быть стабильным как у зоны (эталон).
     this._hover = new THREE.Group();
     const hoverDisc = new THREE.Mesh(
       new THREE.CylinderGeometry(0.4, 0.4, 0.03, 24),
-      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false }),
     );
     const hoverRing = new THREE.Mesh(
       new THREE.RingGeometry(0.36, 0.44, 32),
       // Курсор всегда виден: за гребнем холма/ящиком дуга кольца не тонет
       // (перекрытие «дальней» стороны — главный residual на склонах).
-      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, depthTest: false }),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, depthTest: false }),
     );
     hoverRing.rotation.x = -Math.PI / 2;
     hoverDisc.renderOrder = 6;
@@ -264,8 +267,9 @@ export class BoardView {
     // обрыв), когда луч указателя сначала протыкает вертикальную поверхность.
     // Стоит в тангентной плоскости грани, честная окклюзия (depthTest).
     this._hoverSurf = new THREE.Group();
-    const surfDiscMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false });
-    const surfRingMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
+    // UNLIT Basic: единый белый с остальными ховерами (урок #211 — Lambert).
+    const surfDiscMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false });
+    const surfRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
     this._hoverSurfDisc = new THREE.Mesh(new THREE.BufferGeometry(), surfDiscMat);
     this._hoverSurfRing = new THREE.Mesh(new THREE.BufferGeometry(), surfRingMat);
     for (const m of [this._hoverSurfDisc, this._hoverSurfRing]) {
@@ -2456,10 +2460,12 @@ export class BoardView {
     const group = new THREE.Group();
     // Кольцо поверх всей геометрии (depthTest false): дальняя дуга за гребнем
     // холма не исчезает; диск — с глубиной (естественно тонет за рельефом).
-    // Юзер (драп-кольцо): «кольцо видно целиком всегда» — у драпа все точки
-    // на ближних поверхностях, глубинное сокрытие кольцу не нужно.
-    this._hoverTerrainRingMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
-    this._hoverTerrainDiscMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
+    // UNLIT Basic (урок #211): чёрное кольцо на земле было шейдингом Lambert
+    // на перевёрнутой обмотке; hover-маркер = unlit белый (эталон зоны) —
+    // цвет стабилен и одинаков на земле, стенах и объектах (вопрос юзера
+    // «почему на земле чёрный, а на предметах серо-белый»).
+    this._hoverTerrainRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+    this._hoverTerrainDiscMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
     this._hoverTerrainRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat);
     this._hoverTerrainDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainDiscMat);
     for (const m of [this._hoverTerrainRing, this._hoverTerrainDisc]) {
@@ -2513,28 +2519,33 @@ export class BoardView {
     // КОЛЬЦО-ДРАП (запрос юзера: «кольцо видно целиком, без разрывов; водить
     // по всем поверхностям и объектам, кроме акторов — кривые холмы, ящики,
     // бочки, стены»; у стены — «частично на земле, частично на стене»).
-    // Высоты — ЧЕСТНЫМ лучом ВНИЗ по мешам (плиты рельефа/стен + объекты),
-    // поэтому кольцо едет по любому мешу и повторяет кривые холмы. Высокая
-    // ступень (|h−центр| > cap: стена, обрыв) НЕ создаёт вертикальной полосы
-    // и разрыва: образующая, «уехавшая» в препятствие, притягивается назад
-    // к его ближней грани (бисекция по лучу вниз), а остаток дуги поднимается
-    // по этой грани на величину затраченной дуги (≤ полрадиуса): кольцо
-    // частично на земле, частично на стене и замкнуто целиком; соседние
-    // точки на грани соединяются ВДОЛЬ грани (без пилы). Низкие препятствия
-    // (≤ cap) кольцо переезжает сверху. Видимость сквозь препятствия —
-    // depthTest:false материалов кольца (юзер: «видно целиком всегда»).
+    // Высоты — ЧЕСТНЫМ лучом ВНИЗ по мешам (плиты рельефа/стен + объекты).
+    // ВАЖНО (урок #211): меши живут в МИРОВЫХ координатах (x=(field−(w−1)/2)·
+    // ·TILE, см. cellPos), а пробы приходят в ПОЛЕВЫХ — обязательно
+    // пересчитывать поле→мир, иначе лучи зондируют чужой угол карты и кольцо
+    // становится плоским (отзыв юзера скрином dev-green-70).
+    // Высокая ступень (|h−центр| > cap: стена, обрыв) НЕ создаёт вертикальной
+    // полосы и разрыва: образующая, «уехавшая» в препятствие, притягивается
+    // назад к его ближней грани (бисекция по лучу вниз), а остаток дуги
+    // поднимается по этой грани на величину затраченной дуги (≤ полрадиуса):
+    // кольцо частично на земле, частично на стене и замкнуто целиком.
+    // Низкие препятствия (≤ cap) кольцо переезжает сверху. Видимость сквозь
+    // препятствия — depthTest:false материалов кольца (юзер: «видно целиком»).
     const cap = 0.75; // ступени выше — драп по грани, ниже — переезд сверху
     const halfW = (rOut - rIn) / 2;
     const rMid = (rIn + rOut) / 2;
     const rel = (y) => y - center + ringLift;
+    const bw = this.world?.w || 1, bh = this.world?.h || 1;
+    const toWorld = (px, pz) => [(px - (bw - 1) / 2) * TILE, (pz - (bh - 1) / 2) * TILE];
     if (!this._hoverRay) this._hoverRay = new THREE.Raycaster();
     const hRay = this._hoverRay;
     const hMeshes = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
     const hOrig = new THREE.Vector3(), hDown = new THREE.Vector3(0, -1, 0);
-    // Честная высота поверхности (x,z): первый луч вниз по плитам и объектам.
+    // Честная высота поверхности (field px,pz): луч вниз по плитам и объектам.
     const surfY = (px, pz) => {
       if (!hMeshes.length) return surf(px, pz);
-      hOrig.set(px, center + 8, pz);
+      const [wx, wz] = toWorld(px, pz);
+      hOrig.set(wx, center + 8, wz);
       hRay.set(hOrig, hDown);
       hRay.far = 16;
       const hits = hRay.intersectObjects(hMeshes, false);
@@ -2629,25 +2640,32 @@ export class BoardView {
   }
 
   /**
-   * ВЕРТИКАЛЬНЫЙ ХОВЕР: ближайшая поверхность под курсором из _slabs.
-   * Первое попадание решает: верх/скат (n.y ≥ 0.55) — null (обычный
-   * маркер посадки), крутая грань — {point, normal} → кольцо встанет
-   * НА ГРАНЬ. В отличие от hitGround/pick НЕ ищет «верх за стеной» —
-   * именно это раньше уводило ховер на землю позади стены.
+   * ВЕРТИКАЛЬНЫЙ ХОВЕР: ближайшая КРУТАЯ грань под курсором (плиты + объекты;
+   * актёры НЕ цели — «кроме акторов»). Правило (урок #211: «первое попадание
+   * решает» ломало стену при взгляде сверху — луч сначала цеплял её ВЕРХ):
+   * - крутая грань (n.y ∈ (−0.05, 0.55)) → {point, normal} — кольцо НА грань;
+   * - верхняя грань НЕсплошной клетки — земля, куда целится юзер → null
+   *   (обычный ховере на земле/крыше объекта);
+   * - верхняя грань СТЕНЫ — пропустить: луч далее поймает её переднюю грань;
+   * - низ/тыл (n.y ≤ −0.05) — внутренние пересечения, пропускаем.
+   * Вызывается КАЖДЫЙ кадр независимо от state.hover (клетка за стеной может
+   * быть невалидна — кольцо на грани всё равно должно работать).
    */
   _hoverSurfaceHit() {
-    // Плиты (рельеф/стены) + ОБЪЕКТЫ (ящики/бочки — «водить по объектам»);
-    // актёры НЕ в целях (юзер: «кроме акторов») — сквозь них луч ловит
-    // поверхность за ними (обычный ховер).
     const targets = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
     if (!targets.length) return null;
     this.raycaster.setFromCamera(this._ndc, this.camera);
     const hits = this.raycaster.intersectObjects(targets, false);
     for (const hit of hits) {
       const wn = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld);
-      if (!wn) return null;
-      if (wn.y >= 0.55) return null; // ближайшая поверхность — верх/скат
-      return { point: hit.point.clone(), normal: wn };
+      if (!wn) continue;
+      if (wn.y > -0.05 && wn.y < 0.55) return { point: hit.point.clone(), normal: wn };
+      if (wn.y >= 0.55) {
+        const cell = this.worldToCell(hit.point.x, hit.point.z);
+        const tile = this._tileAtCell(cell.x, cell.y);
+        if (!tile?.solid) return null; // земля/крыша объекта — обычный ховер
+        continue; // верх стены — ждём переднюю грань
+      }
     }
     return null;
   }
@@ -2727,7 +2745,11 @@ export class BoardView {
       this._hoverSurfKey = key;
       let yMin = null, yMax = null;
       if (this.world) {
-        const s = this._makeGroundSampler()();
+        // Урок #211: _makeGroundSampler() ВОЗВРАЩАЕТ сэмплер — двойной вызов
+        // ()() делал из s число и ронял кадр TypeError'ом при наведении на
+        // стену (вертикальное кольцо никогда не строилось — «на стене его
+        // не видно»).
+        const s = this._makeGroundSampler();
         const nx = hit.normal.x, nz = hit.normal.z;
         const hl = Math.hypot(nx, nz);
         if (hl > 1e-4) {
@@ -3923,10 +3945,10 @@ export class BoardView {
     // (CanLand-паритет, шаг 2 плана nav-refactor-plan.md) — точка в поле
     // зоны (диски минус дырки, zone.contains от bridge) и клетка свободна.
     // Fallback замороженного JS-режима — старая проверка по полигону/якорям.
-    // ВЕРТИКАЛЬНЫЙ ХОВЕР (запрос юзера): сначала смотрим, не протыкает ли
-    // луч крутую грань (стена/обрыв) — тогда кольцо встанет НА ГРАНЬ, а
-    // маркер посадки на земле за стеной скрывается (иначе два кольца).
-    const wallHit = state.hover ? this._hoverSurfaceHit() : null;
+    // ВЕРТИКАЛЬНЫЙ ХОВЕР: луч по крутой грани — КАЖДЫЙ кадр, независимо от
+    // валидности клетки hover (за стеной клетки может не быть — урок #211:
+    // гейт на state.hover прятал кольцо на стенах у края карты).
+    const wallHit = this._hoverSurfaceHit();
     let showHover = !!hover;
     if (showHover && !state.targeting) {
       const z = state.moveZone;
@@ -3998,6 +4020,9 @@ export class BoardView {
     this._syncPropMeshes();
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
+    // На грани стены подпись клетки ЗА стеной («Земля») врёт — гасим (запрос
+    // юзера: мышь над стеной, а надпись «Земля»).
+    if (wallHit && this._label) this._label.visible = false;
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
     if (this._shadowCustomPass && this.sunShadows !== false && this.sun?.castShadow) this._renderShadowDepth(); // запасной depth-проход
     if (this.renderer) this.renderer.render(this.scene, this.camera);
