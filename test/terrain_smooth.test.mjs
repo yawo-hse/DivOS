@@ -1141,6 +1141,70 @@ console.log('16c) кольцо-драп: замкнуто на любой пов
     && radiiOk.every(Boolean)
     && [...b._hoverTerrainDisc.geometry.index.array].length === 240);
 }
+console.log('16c2) драп-кольцо по НАСТОЯЩИМ мешам: холм-плита, стена-плита, ящик (регрессия «плоского кольца» и «невидимой стены» #211)');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const THREE = await import('../js/vendor/three.module.js');
+  const W = 26, OFF = (W - 1) / 2;
+  const mkBox = (cx, cz, w, d, hTop, hBot = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, hTop - hBot, d), new THREE.MeshBasicMaterial());
+    m.position.set(cx, (hTop + hBot) / 2, cz);
+    m.updateMatrixWorld(true);
+    return m;
+  };
+  const bv = Object.create(BoardView.prototype);
+  bv.world = { w: W, h: W, get: (x, y) => ({}) };
+  const floor = mkBox(0, 0, 30, 30, 0.05);
+  const hill = mkBox(6.5, 0, 7, 30, 1.5, 0.05);      // world x 3..10
+  const wallSlab = mkBox(-3, 0, 1, 8, 4.0, 0.05);    // каменная стена = плита (как в игре)
+  const crate = mkBox(2.5, 2.5, 0.9, 0.9, 0.95, 0.05);
+  bv._slabs = [floor, hill, wallSlab];
+  bv._objMeshes = new Map([['crate', crate]]);
+  bv._makeGroundSampler = () => ((fx, fy) => {
+    const wx = fx - OFF, wz = fy - OFF;
+    if (wx >= 3 && wx <= 10) return 1.5;
+    if (Math.abs(wx - (-3)) <= 0.5 && Math.abs(wz) <= 4) return 4.0;
+    if (Math.abs(wx - 2.5) <= 0.45 && Math.abs(wz - 2.5) <= 0.45) return 0.95;
+    return 0.05;
+  });
+  bv._hover = { position: { set() {} } };
+  bv._hoverTerrainKey = null;
+  bv._hoverTerrainRing = { geometry: null };
+  bv._hoverTerrainDisc = { geometry: null };
+  // Курсор на полу вплотную к холму: кольцо частично на земле, частично на грани.
+  bv._updateTerrainHover(15.35, 12.5, { x: 15.35 - OFF, z: 0 });
+  const ys = [];
+  const g = bv._hoverTerrainRing.geometry;
+  for (let v = 0; v < g.attributes.position.count; v++) ys.push(g.attributes.position.getY(v));
+  check('драп по реальному холму: кольцо взобралось на грань (max Y > 0.15)',
+    Math.max(...ys) > 0.15, `max=${Math.max(...ys).toFixed(3)}`);
+  check('и лежит на земле (min Y ≈ lift)', Math.min(...ys) < 0.1, `min=${Math.min(...ys).toFixed(3)}`);
+  // Рейкаст ховера: горизонтальный луч в стену-плиту → грань; в пол → null.
+  bv.raycaster = new THREE.Raycaster();
+  bv.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  bv._ndc = new THREE.Vector2(0, 0);
+  bv.camera.position.set(-8, 2, 0);
+  bv.camera.lookAt(-2.5, 2, 0);
+  bv.camera.updateMatrixWorld();
+  const hit = bv._hoverSurfaceHit();
+  check('луч в стену-плиту: крутая грань найдена (n горизонтальна)',
+    !!hit && Math.abs(hit.normal.y) < 1e-6, hit ? `n.y=${hit.normal.y.toFixed(2)}` : 'null');
+  bv.camera.position.set(0, 5, 8);
+  bv.camera.lookAt(1, 0, 2);
+  bv.camera.updateMatrixWorld();
+  check('луч в пол (далеко от стен): null → обычный ховере', bv._hoverSurfaceHit() === null);
+  bv.camera.position.set(2.5, 1.2, 6);
+  bv.camera.lookAt(2.5, 0.6, 2.5);
+  bv.camera.updateMatrixWorld();
+  const hitCrate = bv._hoverSurfaceHit();
+  check('луч в ящик сбоку: грань объекта найдена («водить по объектам»)', !!hitCrate);
+  // Материалы unlit (анти-«чёрное кольцо»): все ховер-материалы MeshBasic.
+  bv._makeTerrainHover();
+  check('hover-материалы unlit Basic (кольцо не может стать чёрным от освещения)',
+    bv._hoverTerrainRingMat.isMeshBasicMaterial && bv._hoverTerrainDiscMat.isMeshBasicMaterial);
+}
+
+
 console.log('16d) вертикальный ховер: кольцо на грани стены (raycast + тангент-плоскость, отладка в админке)');
 {
   const { BoardView } = await import('../js/view3d.js');
