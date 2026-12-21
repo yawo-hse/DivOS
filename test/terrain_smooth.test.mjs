@@ -897,6 +897,46 @@ console.log('24) солнце и тени: фрустум под доску, ф�
     b.sun.shadow.map = { width: 8, height: 8 };
     return b._shadowReportText().includes('— силуэты есть');
   })());
+  // JS-копия packDepthToRGBA three r170 (packing.glsl, modf-цепочка) — для
+  // roundtrip-проверки базы распаковки _unpackDepthRGBA.
+  const packDepthRGBA = (v) => {
+    if (v <= 0) return [0, 0, 0, 0];
+    if (v >= 1) return [1, 1, 1, 1];
+    let af = v * 16777216; let vuf = Math.floor(af); af -= vuf;
+    let bf = vuf / 256; vuf = Math.floor(bf); bf -= vuf;
+    let gf = vuf / 256; vuf = Math.floor(gf); gf -= vuf;
+    return [Math.round(vuf / 255 * 255), Math.round(gf * 256), Math.round(bf * 256), Math.round(Math.min(1, af) * 255)];
+  };
+  check('распаковка: roundtrip pack→unpack восстанавливает глубину', (() => {
+    const b = mk();
+    let ok = true;
+    for (const d of [0.05, 0.2729, 0.5, 0.9, 0.999]) {
+      const [r8, g8, b8, a8] = packDepthRGBA(d);
+      const back = b._unpackDepthRGBA(r8, g8, b8, a8);
+      if (Math.abs(back - d) > 0.002) ok = false;
+    }
+    return ok;
+  })());
+  check('распаковка: белый фон → ~1.0 (пусто)', (() => {
+    const b = mk();
+    return Math.abs(b._unpackDepthRGBA(255, 255, 255, 255) - 1) < 0.005;
+  })());
+  check('статистика: карта с глубиной 0.2729 → силуэты 16384/16384', (() => {
+    const b = mk();
+    const [r8, g8, b8, a8] = packDepthRGBA(0.2729);
+    b.renderer = {
+      shadowMap: { enabled: true, autoUpdate: false, type: {} },
+      capabilities: { isWebGL2: true },
+      readRenderTargetPixels: (rt, x, y, w, h, buf) => {
+        for (let i = 0; i < buf.length; i += 4) { buf[i] = r8; buf[i + 1] = g8; buf[i + 2] = b8; buf[i + 3] = a8; }
+      },
+    };
+    b.sun.target = { parent: b.scene };
+    b.sun.shadow.map = { width: 256, height: 256 };
+    b._shadowDepthDone = true;
+    const t = b._shadowReportText();
+    return t.includes('силуэтов 16384/16384 (ближняя 0.273, ср 0.273)');
+  })());
   check('просмотр карты: без рендерера/карты тихий выход', (() => {
     const b = mk();
     b.renderer = null;
