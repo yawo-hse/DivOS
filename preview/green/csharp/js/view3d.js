@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-51';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-51';
+import { Ragdoll } from './ragdoll.js?v=dev-green-52';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-52';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-51';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-51';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-52';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-52';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-51';
+} from './hoverPick.js?v=dev-green-52';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-51';
+} from './terrainSmooth.js?v=dev-green-52';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -146,6 +146,14 @@ export class BoardView {
     const hemi = new THREE.HemisphereLight(0xe8eeff, 0x3a342c, 0.95);
     const sun = new THREE.DirectionalLight(0xfff6ea, 1.25);
     sun.position.set(8, 14, 6);
+    // Тени от солнца (запрос юзера): карта теней на направленном свете;
+    // границы фрустума — под размер доски (_fitSunToBoard в setWorld).
+    this.sunShadows = true; // дефолт до применения настроек админки
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
+    this.sun = sun;
     const fill = new THREE.DirectionalLight(0x9db4ff, 0.35);
     fill.position.set(-6, 8, -4);
     this.scene.add(hemi, sun, fill);
@@ -342,6 +350,10 @@ export class BoardView {
       this.renderer.setPixelRatio(this.dpr);
       this.renderer.setSize(this.w, this.h, false);
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      // Shadow map включена ДО первого рендера (после — требовала бы
+      // needsUpdate на всех материалах). Тени режутся флагом sun.castShadow.
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     } catch {
       this.renderer = null;
     }
@@ -371,6 +383,8 @@ export class BoardView {
     this.target.set(0, 0, 0);
     this._slabKey = '';
     this._rebuildSlabs();
+    this._fitSunToBoard(world); // фрустум тени — под размер доски
+    this._applyShadowFlags();
     // Маркеры полей (огонь/лужи/туман) стоят на ОТРИСОВАННОЙ поверхности:
     // tileHeight без elevM топил маркер под плиту холма.
     const groundAt = this._makeGroundSampler();
@@ -2903,6 +2917,48 @@ export class BoardView {
   }
 
   /**
+   * Фрустум карты теней солнца — под размер доски (запрос юзера: тени от
+   * солнца). Ортокамера света смотрит на (0,0,0); полуширина — половина
+   * диагонали доски + запас на драпированные края и кластеры жидкостей.
+   */
+  _fitSunToBoard(world) {
+    if (!this.sun?.shadow?.camera || !world) return;
+    const half = (Math.hypot(world.w, world.h) * TILE) / 2 + 3;
+    const cam = this.sun.shadow.camera;
+    cam.left = -half;
+    cam.right = half;
+    cam.top = half;
+    cam.bottom = half;
+    cam.near = 2;
+    cam.far = 60;
+    cam.updateProjectionMatrix();
+  }
+
+  /**
+   * Флаги теней на мешах доски. Прозрачные (жидкости, маркеры полей, декали)
+   * тени не КИДАЮТ (искусственные пятна), но чужие получают. Zone fill и
+   * лента — unlit (MeshBasicMaterial), флаги им не вредят. Вызовы: setWorld,
+   * sync состояния, setSunShadows — не каждый кадр.
+   */
+  _applyShadowFlags() {
+    if (!this.board?.traverse) return;
+    const on = this.sunShadows !== false;
+    this.board.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      const transparent = o.material.transparent === true;
+      o.castShadow = on && !transparent;
+      o.receiveShadow = on;
+    });
+  }
+
+  /** Тумблер админки: тени от солнца вкл/выкл (без пересборки сцены). */
+  setSunShadows(on = true) {
+    this.sunShadows = !!on;
+    if (this.sun) this.sun.castShadow = !!on;
+    this._applyShadowFlags();
+  }
+
+  /**
    * Почти вертикальный подтреугольник заливки (грань стены) — запрос юзера:
    * такие куски не отображать (допуск tiltDeg). Нормаль в pts-пространстве
    * (x, y — план, z — высота): у вертикального куска нормаль горизонтальна,
@@ -3202,6 +3258,7 @@ export class BoardView {
     this._syncPropMeshes();
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
+    this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
     if (this.renderer) this.renderer.render(this.scene, this.camera);
   }
 

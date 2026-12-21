@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-green-51';
+import { UI } from '../js/ui.js?v=dev-green-52';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-51';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-51';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-52';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-52';
 
 let ui = null;
 let audio = null;
@@ -1092,6 +1092,9 @@ export function applyViewSettings(s) {
   if (ui?.view) ui.view.poseGuardEnabled = !!on;
   const labelCenter = savedSettings?.hoverLabelAtTileCenter ?? savedSettings?.HoverLabelAtTileCenter ?? false;
   if (ui?.view) ui.view.labelAtTileCenter = !!labelCenter;
+  // Тени от солнца (админка): по умолчанию ВКЛ.
+  const sunShadows = savedSettings?.sunShadows ?? savedSettings?.SunShadows ?? true;
+  ui?.view?.setSunShadows?.(sunShadows !== false);
   const as = Number(savedSettings?.animSpeed);
   if (Number.isFinite(as) && ui) ui.animSpeed = Math.min(4, Math.max(0.25, as));
 }
