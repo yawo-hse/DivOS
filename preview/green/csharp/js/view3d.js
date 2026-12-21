@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-58';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-58';
+import { Ragdoll } from './ragdoll.js?v=dev-green-59';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-59';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-58';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-58';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-59';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-59';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-58';
+} from './hoverPick.js?v=dev-green-59';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-58';
+} from './terrainSmooth.js?v=dev-green-59';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -177,6 +177,13 @@ export class BoardView {
     this._sunShadowHelper = new THREE.CameraHelper(sun.shadow.camera);
     this._sunShadowHelper.visible = false;
     this.scene.add(this._sunShadowHelper);
+    // Собственный depth-проход (bypass): родной пасс three (r170) на этом
+    // рантайме даёт ПУСТУЮ карту (пробы 255,255,255,255 — белая = «далеко»)
+    // при здоровой конфигурации. Рисуем силуэты сами тем же материалом
+    // (MeshDepthMaterial RGBADepthPacking) в ту же карту; сэмплинг — родной.
+    this._shadowDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    this._shadowMapRT = null;
+    this._shadowDepthDone = false;
     const fill = new THREE.DirectionalLight(0x9db4ff, 0.35);
     fill.position.set(-6, 8, -4);
     this.scene.add(hemi, sun, fill);
@@ -381,6 +388,7 @@ export class BoardView {
       // needsUpdate на всех материалах). Тени режутся флагом sun.castShadow.
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this._ensureShadowMap();
     } catch {
       this.renderer = null;
     }
@@ -416,7 +424,7 @@ export class BoardView {
     // после потребовался бы needsUpdate всех материалов.
     if (this.renderer) {
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.autoUpdate = true;
+      this._ensureShadowMap();
     }
     if (this._sunShadowHelper) this._sunShadowHelper.visible = false;
     // Маркеры полей (огонь/лужи/туман) стоят на ОТРИСОВАННОЙ поверхности:
@@ -3015,7 +3023,69 @@ export class BoardView {
       const transparent = mats.every((m) => m.transparent === true);
       o.castShadow = on && !transparent;
       o.receiveShadow = on;
+      // Свой depth-проход: кастеры не режутся фрустумом ни в глубине,
+      // ни в основном проходе — устраняет целый класс culling-сбоев.
+      if (o.castShadow) o.frustumCulled = false;
     });
+  }
+
+  /**
+   * Карта теней — СВОЯ: создаётся один раз и отдаётся в sun.shadow.map.
+   * Родной пасс three отключается (shadowMap.autoUpdate=false), СЭМПЛИНГ
+   * остаётся родным (shadowMap.enabled=true — юниформы света биндятся).
+   */
+  _ensureShadowMap() {
+    if (this._shadowMapRT || !this.renderer || !this.sun) return;
+    const rt = new THREE.WebGLRenderTarget(2048, 2048, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      format: THREE.RGBAFormat,
+    });
+    rt.texture.name = 'divos.shadowMap';
+    this.sun.shadow.map = rt;
+    this._shadowMapRT = rt;
+    this._shadowMapOwn = true;
+    this.renderer.shadowMap.autoUpdate = false; // пасс three off, сэмплинг on
+  }
+
+  /**
+   * Свой depth-проход: силуэты кастеров в карту теней (MeshDepthMaterial
+   * RGBADepthPacking — тот же, что у three). Не-кастеры (unlit/небо/hover/
+   * fx/диск солнца) на время прохода скрываются. До рендера: updateMatrices
+   * (матрица сэмплинга shadow.matrix + камера света).
+   */
+  _renderShadowDepth() {
+    const r = this.renderer;
+    const s = this.sun;
+    if (!r || !s?.castShadow || !this.scene) return;
+    this._ensureShadowMap();
+    const rt = this._shadowMapRT;
+    if (!rt) return;
+    s.updateMatrixWorld(true);
+    s.shadow.updateMatrices(s); // shadow.matrix (сэмплинг) + камера + фрустум
+    const hide = [];
+    this.scene.traverse((o) => {
+      if (!o.isMesh && !o.isSprite && !o.isPoints && !o.isLine) return;
+      if (o.visible === false) return;
+      if (o.castShadow === true) return; // кастер — остаётся
+      o.visible = false;
+      hide.push(o);
+    });
+    const prevOverride = this.scene.overrideMaterial;
+    this.scene.overrideMaterial = this._shadowDepthMat;
+    const prevRT = r.getRenderTarget();
+    const prevClearColor = new THREE.Color();
+    r.getClearColor(prevClearColor);
+    const prevClearAlpha = r.getClearAlpha();
+    r.setClearColor(0xffffff, 1); // «далеко» = белый (конвенция packed depth)
+    r.setRenderTarget(rt);
+    r.clear();
+    r.render(this.scene, s.shadow.camera);
+    this.scene.overrideMaterial = prevOverride;
+    r.setRenderTarget(prevRT);
+    r.setClearColor(prevClearColor, prevClearAlpha);
+    for (const o of hide) o.visible = true;
+    this._shadowDepthDone = true;
   }
 
   /**
@@ -3078,14 +3148,26 @@ export class BoardView {
     const map = s?.shadow?.map;
     const sm = r.shadowMap;
     const lines = [
-      'shadowMap: enabled=' + !!sm?.enabled + ' autoUpdate=' + !!sm?.autoUpdate,
+      'shadowMap: enabled=' + !!sm?.enabled + ' autoUpdate=' + !!sm?.autoUpdate + ' (наш пасс: autoUpdate=false — норма)',
       'тип=' + (sm?.type === THREE.PCFSoftShadowMap ? 'PCFSoft' : String(sm?.type)),
       'sun: castShadow=' + !!s?.castShadow + ' visible=' + !!s?.visible + ' в сцене=' + (s?.parent === this.scene),
       'target в сцене=' + (s ? s.target?.parent === this.scene : '?'),
       'интенсивность=' + (s?.intensity ?? '?'),
       'фрустум: x=' + (cam ? (cam.left + '..' + cam.right) : '?') + ' near/far=' + (cam ? (cam.near + '/' + cam.far) : '?'),
-      'карта=' + (map ? (map.width + 'x' + map.height) : 'НЕТ — проход не выполнялся!'),
+      'карта=' + (map ? (map.width + 'x' + map.height) : 'НЕТ') + ' · проход: ' + (this._shadowMapOwn ? 'СВОЙ (bypass three)' : 'three (native)') + (this._shadowDepthDone ? ' — рендерился' : ''),
     ];
+    // Статистика карты после СВОЕГО прохода: центр 128², не-белые пиксели =
+    // силуэты кастеров. 0 = в карту не попало ничего.
+    if (map && this._shadowDepthDone && typeof r.readRenderTargetPixels === 'function') {
+      try {
+        const S = 128;
+        const buf = new Uint8Array(S * S * 4);
+        r.readRenderTargetPixels(map, (map.width - S) >> 1, (map.height - S) >> 1, S, S, buf);
+        let nonWhite = 0;
+        for (let i = 0; i < buf.length; i += 4) if (buf[i] < 250 || buf[i + 1] < 250 || buf[i + 2] < 250) nonWhite++;
+        lines.push('центр 128²: силуэтов ' + nonWhite + '/' + (S * S) + (nonWhite === 0 ? ' — ПУСТО!' : ' — есть'));
+      } catch (e) { lines.push('статистика недоступна: ' + (e?.message || e)); }
+    }
     // Пиксельные пробы карты: фон карты — белый (255,255,255); силуэты
     // кастеров дают значения меньше 255. Все 255 → в карте НЕТ силуэтов.
     if (map && typeof r.readRenderTargetPixels === 'function') {
@@ -3100,7 +3182,12 @@ export class BoardView {
         lines.push('пробы RGBA (центр/±25%): ' + vals.join(' | ') + (vals.every((v) => v === '255,255,255,255') ? ' — ВСЕ БЕЛЫЕ: силуэтов нет!' : ' — силуэты есть'));
       } catch (e) { lines.push('пробы недоступны: ' + (e?.message || e)); }
     } else if (!map) lines.push('пробы: карты ещё нет');
-    lines.push('просмотр карты: правый нижний угол', 'WebGL2=' + !!r.capabilities?.isWebGL2 + ' dpr=' + (this.dpr ?? '?'));
+    // Хвост консоли (ошибки three/шейдеров пишутся в console.error —
+    // crash-модуль держит кольцевой буфер и отдаёт через window).
+    const cTail = (typeof window !== 'undefined' && window.__divosConsoleTail) || [];
+    const errs = cTail.filter((l) => l.includes('[error]')).slice(-2);
+    if (errs.length) lines.push('консоль: ' + errs.join(' || ').slice(0, 380));
+    lines.push('просмотр карты (правый нижний угол): белое=пусто, серое=силуэты', 'WebGL2=' + !!r.capabilities?.isWebGL2 + ' dpr=' + (this.dpr ?? '?'));
     lines.push('меши: cast=' + cast + ' receive=' + recv + ' Lambert=' + lambert + ' Basic(unlit)=' + basic);
     return lines.join('\n');
   }
@@ -3127,7 +3214,7 @@ export class BoardView {
             'varying vec2 vUv;',
             'uniform sampler2D tDepth;',
             'const vec4 UF = vec4(1.0/(256.0*256.0*256.0), 1.0/(256.0*256.0), 1.0/256.0, 1.0);',
-            'void main(){ float d = dot(texture2D(tDepth, vUv).rgba, UF); gl_FragColor = vec4(vec3(clamp(1.0 - d, 0.0, 1.0)), 1.0); }',
+            'void main(){ float d = dot(texture2D(tDepth, vUv).rgba, UF); gl_FragColor = vec4(vec3(clamp(d, 0.0, 1.0)), 1.0); }',
           ].join('\n'),
           depthTest: false,
           depthWrite: false,
@@ -3464,6 +3551,7 @@ export class BoardView {
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
+    if (this.sunShadows !== false && this.sun?.castShadow) this._renderShadowDepth(); // свой depth-проход
     if (this.renderer) this.renderer.render(this.scene, this.camera);
     if (this._shadowDebug && this._shadowReportEl) {
       this._shadowFrame = (this._shadowFrame || 0) + 1;
