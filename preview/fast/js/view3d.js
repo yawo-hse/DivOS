@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-60';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-60';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-61';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-61';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-60';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-60';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-61';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-61';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-60';
+} from './hoverPick.js?v=dev-fast-61';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-60';
+} from './terrainSmooth.js?v=dev-fast-61';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -143,8 +143,12 @@ export class BoardView {
       sphere: new THREE.SphereGeometry(0.18, 10, 8),
     };
 
-    const hemi = new THREE.HemisphereLight(0xe8eeff, 0x3a342c, 0.95);
-    const sun = new THREE.DirectionalLight(0xfff6ea, 1.25);
+    // Контраст теней (отзыв юзера: «тени еле видно»): линейный перепад
+    // 46% после sRGB-конверсии выглядит на ~25% — washout от амбиента.
+    // Новые значения держат общую освещённость той же (~2.1, см.
+    // _scaleColorLit), но режут тени до ~0.375 шкалы (визуально −36%).
+    const hemi = new THREE.HemisphereLight(0xe8eeff, 0x3a342c, 0.62);
+    const sun = new THREE.DirectionalLight(0xfff6ea, 1.6);
     sun.position.set(8, 14, 6);
     // Тени от солнца (запрос юзера): карта теней на направленном свете;
     // границы фрустума — под размер доски (_fitSunToBoard в setWorld).
@@ -184,7 +188,7 @@ export class BoardView {
     this._shadowDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     this._shadowMapRT = null;
     this._shadowDepthDone = false;
-    const fill = new THREE.DirectionalLight(0x9db4ff, 0.35);
+    const fill = new THREE.DirectionalLight(0x9db4ff, 0.16);
     fill.position.set(-6, 8, -4);
     this.scene.add(hemi, sun, fill);
     // Цель направленного света обязана быть в графе сцены (каноничное
@@ -298,7 +302,9 @@ export class BoardView {
     const el = this._debugBadge;
     if (!el) return;
     const build = Ragdoll.build || 'ragdoll.js из кэша';
+    const core = (typeof window !== 'undefined' && window.__divos?.coreBuild) || null;
     const lines = [`сборка ${build}`];
+    if (core) lines.push(`ядро: ${core}`); // расхождение с «сборка» = устаревший .NET-кэш
     const lastPose = this.poseLog?.[this.poseLog.length - 1];
     if (lastPose && this._debug) lines.push(lastPose.text);
     if (this._debug) {
@@ -3027,6 +3033,18 @@ export class BoardView {
       // ни в основном проходе — устраняет целый класс culling-сбоев.
       if (o.castShadow) o.frustumCulled = false;
     });
+    // Актёры кастуют ВСЕГДА, даже с alpha-материалами (отзыв юзера: герой
+    // на ящиках не отбрасывает тень — GLTF-модели с плащами/волосами
+    // часто прозрачные и по общему правилу выпадали из depth-прохода).
+    // Unlit-части (полоски HP) не кастуют — плоские «блики» над тенью.
+    for (const group of this._actors?.values() || []) {
+      group.traverse((o) => {
+        if (!o.isMesh || o.material?.isMeshBasicMaterial) return;
+        o.castShadow = on;
+        o.receiveShadow = on;
+        if (on) o.frustumCulled = false;
+      });
+    }
   }
 
   /**

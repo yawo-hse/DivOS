@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-60';
+import { UI } from '../js/ui.js?v=dev-fast-61';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-60';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-60';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-61';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-61';
 
 let ui = null;
 let audio = null;
@@ -501,6 +501,7 @@ export function init(containerId, dotnetRef) {
     get shadows() { return shadows; },
     get world() { return shadowWorld; },
     get zoneDebug() { return window.__divosZoneDebug; },
+    get coreBuild() { return mirror.state?.coreBuild || null; }, // сборка РАБОТАЮЩЕГО .NET-ядра
   };
 
   // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
@@ -694,6 +695,7 @@ function applyStateInner(s) {
   mirror.canMove = !!s.canMove;
   mirror.selectedSpell = s.selectedSpell;
   mirror.jumpMode = !!s.jumpMode;
+  mirror.coreBuild = s.coreBuild || null; // сборка работающего ядра (бейдж сверяет с build.json)
   gameHost?.querySelector('#btnJump')?.classList.toggle('active', !!s.jumpMode);
   mirror.shapePreview = s.shapePreview || {};
   mirror.turn = s.turn;
