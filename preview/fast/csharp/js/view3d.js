@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-76';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-76';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-77';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-77';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-76';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-76';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-77';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-77';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-76';
+} from './hoverPick.js?v=dev-fast-77';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-76';
+} from './terrainSmooth.js?v=dev-fast-77';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1272,21 +1272,41 @@ export class BoardView {
   }
 
   /**
-   * Луч по фактической поверхности рельефа (плиты пола со сглаживанием):
-   * верхние грани приоритетны, боковые — запасной вариант. null — нет рельефа.
+   * Ближайшая поверхность под курсором (плиты: земля, холмы, стены).
+   * ДИРЕКТИВА ЮЗЕРА (давно висело): стены НЕ прозрачны для луча указателя.
+   * Прежний приоритет «верхних граней» пропускал луч СКВОЗЬ фасад стены:
+   * фасад складывался в `any`, а луч летел дальше и возвращал пол ЗА стеной
+   * (его верхняя грань) — hover вставал «там, где был бы без стены».
+   * Теперь возвращается ПЕРВОЕ (ближайшее) попадание любой ориентации:
+   * навёл на холм — верх холма (ближний), на фасад стены — фасад, в пол — пол.
+   * Плоскость-фоллбек в hitGround осталась только для истинного промаха
+   * (луч в небо за краем карты).
    */
   _terrainSlabHit() {
-    if (!this._hasTerrain || !this._slabs?.length) return null;
+    if (!this._slabs?.length) return null;
     const hits = this.raycaster.intersectObjects(this._slabs, false);
-    let any = null;
     for (const hit of hits) {
-      if (hit.face?.normal) {
-        const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-        if (n.y >= 0.55) return hit; // верх/скат — то, куда целимся
-        if (!any) any = hit;
+      if (!hit.face?.normal) continue;
+      const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      if (n.y >= 0.55) return hit; // верх/скат — то, куда целимся
+      // Крутая грань: СТЕНА останавливает луч (ДИРЕКТИВА ЮЗЕРА: стены не
+      // прозрачны для указателя — «hover ровно там, где был бы без стены»),
+      // юбка холма/плиты — ПРОЗРАЧНА (прежняя семантика: луч достреливает
+      // до видимого верха за юбкой — на ней держится round-trip кликов по
+      // углам карты, тест «поворот N°»). Стена vs юбка — по тайлу клетки
+      // грани (точка на границе → сдвиг ВНУТРЬ по −нормали на 1 см).
+      const cell = this.worldToCell(
+        hit.point.x - n.x * 0.01,
+        hit.point.z - n.z * 0.01,
+      );
+      const tile = this._tileAtCell(cell.x, cell.y);
+      if (tile?.solid && !tile.destructible) {
+        hit.point.addScaledVector(n, -0.01); // внутрь стены → её клетка
+        return hit;
       }
+      // несолидная юбка — пропустить (прозрачная для указателя, как было)
     }
-    return any;
+    return null;
   }
 
   hitGround(sx, sy) {
