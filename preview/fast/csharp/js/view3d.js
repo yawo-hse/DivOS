@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-64';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-64';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-65';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-65';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-64';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-64';
+import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-65';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-65';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-64';
+} from './hoverPick.js?v=dev-fast-65';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-64';
+} from './terrainSmooth.js?v=dev-fast-65';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -188,6 +188,10 @@ export class BoardView {
     this._shadowDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     this._shadowMapRT = null;
     this._shadowDepthDone = false;
+    // Дефолт — РОДНОЙ пасс three: пустая карта была следствием вырожденной
+    // проекции (top===bottom, #204), а не пасса. Свой depth-проход —
+    // запасной режим (галка админки, setShadowCustomPass).
+    this._shadowCustomPass = false;
     const fill = new THREE.DirectionalLight(0x9db4ff, 0.16);
     fill.position.set(-6, 8, -4);
     this.scene.add(hemi, sun, fill);
@@ -392,9 +396,12 @@ export class BoardView {
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       // Shadow map включена ДО первого рендера (после — требовала бы
       // needsUpdate на всех материалах). Тени режутся флагом sun.castShadow.
+      // Дефолт — РОДНОЙ пасс three (autoUpdate=true): вырожденная матрица
+      // была единственной причиной пустой карты (#204), кастомный пасс —
+      // запасной режим (галка админки).
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      this._ensureShadowMap();
+      this._shadowCustomPass = false;
     } catch {
       this.renderer = null;
     }
@@ -428,9 +435,9 @@ export class BoardView {
     this._applyShadowFlags();
     // Страховка: shadowMap обязана быть включена до первого рендера —
     // после потребовался бы needsUpdate всех материалов.
-    if (this.renderer) {
+    if (this.renderer && !this._shadowCustomPass) {
       this.renderer.shadowMap.enabled = true;
-      this._ensureShadowMap();
+      this.renderer.shadowMap.autoUpdate = true; // native-дефолт
     }
     if (this._sunShadowHelper) this._sunShadowHelper.visible = false;
     // Маркеры полей (огонь/лужи/туман) стоят на ОТРИСОВАННОЙ поверхности:
@@ -3004,7 +3011,8 @@ export class BoardView {
     cam.left = -half;
     cam.right = half;
     cam.top = half;
-    cam.bottom = half;
+    cam.bottom = -half; // РЕГРЕССИЯ #204: было `= half` (top===bottom →
+    // проекция вырождена: p5=Infinity, фрустум NaN, карта пуста, теней нет)
     cam.near = 2;
     cam.far = 60;
     cam.updateProjectionMatrix();
@@ -3087,7 +3095,6 @@ export class BoardView {
     const r = this.renderer;
     const s = this.sun;
     if (!r || !s?.castShadow || !this.scene) return;
-    if (this._useNativePass) return; // A/B: родной пасс three (autoUpdate=true)
     this._ensureShadowMap();
     const rt = this._shadowMapRT;
     if (!rt) return;
@@ -3127,23 +3134,27 @@ export class BoardView {
     r.setClearColor(prevClearColor, prevClearAlpha);
     for (const o of hide) o.visible = true;
     this._shadowDepthDone = true;
-    // Проба героя: ожидаемая глубина его позиции через матрицу тени vs факт.
-    if (this._heroProbePos) {
-      const v = this._heroProbePos.clone().applyMatrix4(s.shadow.camera.matrixWorldInverse);
-      const cam = s.shadow.camera;
-      const expect = (v.z + cam.near) / (cam.near - cam.far); // viewZToOrthographicDepth
-      this._heroProbe = { expect };
-    } else this._heroProbe = null;
   }
 
   /**
-   * A/B: родной пасс three вместо своего (диагностика). true → пропускаем
-   * свой проход, shadowMap.autoUpdate=true — three рисует в НАШУ карту
-   * (non-null map three не пересоздаёт).
+   * Ожидаемая глубина позиции героя в карте тени (viewZToOrthographicDepth
+   * three): (viewZ + near) / (near - far). null — нет данных для расчёта.
    */
-  setShadowNativePass(on) {
-    this._useNativePass = !!on;
-    if (this.renderer) this.renderer.shadowMap.autoUpdate = !!on;
+  _heroProbeExpect() {
+    if (!this._heroProbePos || !this.sun?.shadow?.camera?.matrixWorldInverse) return null;
+    const cam = this.sun.shadow.camera;
+    const v = this._heroProbePos.clone().applyMatrix4(cam.matrixWorldInverse);
+    return (v.z + cam.near) / (cam.near - cam.far);
+  }
+
+  /**
+   * Запасной depth-пасс (диагностика/фолбэк): true → свой проход (RT создаётся,
+   * autoUpdate=false), false → родной пасс three (autoUpdate=true; три
+   * рисует в существующую карту, non-null map не пересоздаёт).
+   */
+  setShadowCustomPass(on) {
+    this._shadowCustomPass = !!on;
+    if (this.renderer) this.renderer.shadowMap.autoUpdate = !on;
   }
 
   /**
@@ -3225,8 +3236,8 @@ export class BoardView {
       'sun: castShadow=' + !!s?.castShadow + ' visible=' + !!s?.visible + ' в сцене=' + (s?.parent === this.scene),
       'target в сцене=' + (s ? s.target?.parent === this.scene : '?'),
       'интенсивность=' + (s?.intensity ?? '?'),
-      'фрустум: x=' + (cam ? (cam.left + '..' + cam.right) : '?') + ' near/far=' + (cam ? (cam.near + '/' + cam.far) : '?'),
-      'карта=' + (map ? (map.width + 'x' + map.height) : 'НЕТ') + ' · проход: ' + (this._useNativePass ? 'three (native)' : 'СВОЙ (bypass)') + (this._shadowDepthDone ? ' — рендерился' : ''),
+      'фрустум: x=' + (cam ? (cam.left + '..' + cam.right) : '?') + ' y=' + (cam ? (cam.bottom + '..' + cam.top) : '?') + ' near/far=' + (cam ? (cam.near + '/' + cam.far) : '?') + (cam && cam.bottom >= cam.top ? ' — ВЫРОЖДЕН (bottom≥top)!' : ''),
+      'карта=' + (map ? (map.width + 'x' + map.height) : 'НЕТ') + ' · проход: ' + (this._shadowCustomPass ? 'СВОЙ (запасной)' : 'three (native)') + (this._shadowDepthDone ? ' · свой рендерился' : ''),
     ];
     // Счётчики СВОЕГО пасса: сколько вызовов/треугольников реально ушло в карту.
     if (this._shadowPassInfo) lines.push('пасс: ' + this._shadowPassInfo.calls + ' вызовов / ' + this._shadowPassInfo.tris + ' трис' + (this._shadowPassInfo.tris === 0 ? ' — НИЧЕГО НЕ НАРИСОВАНО!' : ''));
@@ -3236,7 +3247,7 @@ export class BoardView {
       const planes = s?.shadow?._frustum?.planes || [];
       const pOk = p.length && p.every((v) => Number.isFinite(v));
       lines.push('проекция: p0=' + (p[0]?.toFixed(4) ?? '?') + ' p5=' + (p[5]?.toFixed(4) ?? '?') + ' p10=' + (p[10]?.toFixed(4) ?? '?') + (pOk ? '' : ' — ДЕГЕНЕРАЦИЯ!'));
-      lines.push('фрустум-плоскости: ' + (planes.length ? planes.map((pl) => pl.constant.toFixed(1)).join(',') : '?'));
+      lines.push('фрустум-плоскости: ' + (planes.length ? planes.map((pl) => pl.constant.toFixed(1)).join(',') : '?') + (planes.some((pl) => !Number.isFinite(pl.constant)) ? ' — NaN: вырожденный фрустум!' : ''));
       const fmt3 = (v) => (Number.isFinite(v) ? v.toFixed(2) : '?');
       lines.push('камера тени: ' + (cam.position ? [cam.position.x, cam.position.y, cam.position.z].map(fmt3).join(',') : '?')
         + ' | свет: ' + (s?.position ? [s.position.x, s.position.y, s.position.z].map(fmt3).join(',') : '?'));
@@ -3286,19 +3297,19 @@ export class BoardView {
       } catch (e) { lines.push('пробы недоступны: ' + (e?.message || e)); }
     } else if (!map) lines.push('пробы: карты ещё нет');
     // Проба героя: ожидаемая глубина (математика камеры тени) vs факт в карте.
-    if (map && this._heroProbe?.expect != null && typeof r.readRenderTargetPixels === 'function') {
+    const heroExpect = this._heroProbeExpect();
+    if (map && heroExpect != null && cam?.projectionMatrix && typeof r.readRenderTargetPixels === 'function') {
       try {
-        const cam = s.shadow.camera;
-        const v = this._heroProbePos.clone().applyMatrix4(cam.matrixWorldInverse);
-        const clip = v.applyMatrix4(cam.projectionMatrix);
+        const view = this._heroProbePos.clone().applyMatrix4(cam.matrixWorldInverse);
+        const clip = view.clone().applyMatrix4(cam.projectionMatrix);
         const u = Math.floor((clip.x / clip.w * 0.5 + 0.5) * map.width);
         const vv = Math.floor((clip.y / clip.w * 0.5 + 0.5) * map.height);
         if (u >= 0 && vv >= 0 && u < map.width && vv < map.height) {
           const b = new Uint8Array(4);
           r.readRenderTargetPixels(map, u, vv, 1, 1, b);
           const fact = this._unpackDepthRGBA(b[0], b[1], b[2], b[3]);
-          lines.push('герой: uv=(' + u + ',' + vv + ') ожид d=' + this._heroProbe.expect.toFixed(3) + ', в карте d=' + fact.toFixed(3)
-            + (Math.abs(fact - this._heroProbe.expect) < 0.02 ? ' — СОВПАДАЕТ (герой в карте!)' : ' — РАСХОЖДЕНИЕ'));
+          lines.push('герой: uv=(' + u + ',' + vv + ') ожид d=' + heroExpect.toFixed(3) + ', в карте d=' + fact.toFixed(3)
+            + (Math.abs(fact - heroExpect) < 0.02 ? ' — СОВПАДАЕТ (герой в карте!)' : ' — РАСХОЖДЕНИЕ'));
         } else lines.push('герой: uv=(' + u + ',' + vv + ') вне карты');
       } catch (e) { lines.push('проба героя недоступна: ' + (e?.message || e)); }
     }
@@ -3675,7 +3686,7 @@ export class BoardView {
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
-    if (this.sunShadows !== false && this.sun?.castShadow) this._renderShadowDepth(); // свой depth-проход
+    if (this._shadowCustomPass && this.sunShadows !== false && this.sun?.castShadow) this._renderShadowDepth(); // запасной depth-проход
     if (this.renderer) this.renderer.render(this.scene, this.camera);
     if (this._shadowDebug && this._shadowReportEl) {
       this._shadowFrame = (this._shadowFrame || 0) + 1;

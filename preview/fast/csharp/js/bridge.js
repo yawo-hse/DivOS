@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-64';
+import { UI } from '../js/ui.js?v=dev-fast-65';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-64';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-64';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-65';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-65';
 
 let ui = null;
 let audio = null;
@@ -317,7 +317,7 @@ export function init(containerId, dotnetRef) {
               <div class="dadmin-col">
                 <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
-                <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Пасс three вместо своего (A/B)</label>
+                <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
               </div>
             </section>
           </div>
@@ -482,8 +482,8 @@ export function init(containerId, dotnetRef) {
   }
   const shadowNativeCb = godPanelEl.querySelector('#tuneShadowNative');
   if (shadowNativeCb) {
-    shadowNativeCb.checked = !!ui.view?._useNativePass;
-    shadowNativeCb.addEventListener('change', () => ui.view?.setShadowNativePass?.(shadowNativeCb.checked));
+    shadowNativeCb.checked = !!ui.view?._shadowCustomPass;
+    shadowNativeCb.addEventListener('change', () => ui.view?.setShadowCustomPass?.(shadowNativeCb.checked));
   }
   // Слайдер анимаций показывает сохранённое значение (остальные — дефолты ядра).
   const animInput = godPanelEl.querySelector('#tuneAnim');
