@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-89';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-89';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-90';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-90';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-89';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-89';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-90';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-90';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-89';
+} from './hoverPick.js?v=dev-fast-90';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-89';
+} from './terrainSmooth.js?v=dev-fast-90';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -267,10 +267,14 @@ export class BoardView {
     // поверхностях (решение юзера, отладочная директива «всегда видимо»
     // отменена).
     this._hoverShell = new HoverShell(this);
-    this._hoverShellMode = false;
+    // ДЕФОЛТ — SHELL (вердикт юзера после живой сравки dev-green-86..88:
+    // «на порядки лучше... принципиально реалистичнее», веха в main).
+    // Марш #207–#223 живёт как legacy за тумблером админки (unchecked);
+    // удаление — отдельный PR после обкатки дефолта.
+    this._hoverShellMode = true;
     this.scene.add(this._hoverShell.mesh);
     try {
-      if (localStorage.getItem('divosHoverShell') === '1') this._hoverShellMode = true;
+      if (localStorage.getItem('divosHoverShell') === '0') this._hoverShellMode = false;
     } catch { /* storage может быть закрыт */ }
     this._hoverShell.setEnabled(this._hoverShellMode);
     this._hover.renderOrder = 6;

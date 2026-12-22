@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-89';
+import { UI } from '../js/ui.js?v=dev-fast-90';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-89';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-89';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-90';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-90';
 
 let ui = null;
 let audio = null;
@@ -319,7 +319,7 @@ export function init(containerId, dotnetRef) {
                 <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
                 <label class="god-check"><input id="tuneHoverDebug" type="checkbox" /> Отладка ховера (режим + грань)</label>
-                <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell-сэмплер (эксперимент #224)</label>
+                <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell (новый) / марш (legacy)</label>
                 <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
               </div>
             </section>
