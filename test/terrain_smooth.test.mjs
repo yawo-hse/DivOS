@@ -1181,8 +1181,9 @@ console.log('16c2) единый луч: грань стены/объекта н�
   check('луч в ящик сбоку: грань объекта найдена («водить по объектам»)', !!hitCrate);
   // Материалы unlit (анти-«чёрное кольцо»): все ховер-материалы MeshBasic.
   bv._makeTerrainHover();
-  check('hover-материалы unlit Basic (кольцо не может стать чёрным от освещения)',
-    bv._hoverTerrainRingMat.isMeshBasicMaterial && bv._hoverTerrainDiscMat.isMeshBasicMaterial);
+  check('hover-материалы SDF-шейдер, unlit через uniform (кольцо не может стать чёрным от освещения)',
+    bv._hoverTerrainRingMat.isShaderMaterial && bv._hoverTerrainDiscMat.isShaderMaterial
+    && bv._hoverTerrainRingMat.uniforms.uColor.value.isColor);
 }
 
 

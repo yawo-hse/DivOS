@@ -156,7 +156,7 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   frame({ x: 12, y: 4, fx: 12, fy: 4 });
   check('пол у ящика: горизонтальный драп виден',
     bv._hoverTerrain.visible === true);
-  check('пол у ящика: БЕЗ «языков» — ни одна вершина не выше 0.3 (крышка 0.83 недостижима)',
+  check('пол у ящика: полоса огибает фасад, но НЕ взлетает на крышку (maxY < 0.6 при крышке 0.83 — спека #222/#223)',
     (() => {
       let hi = -1e9;
       for (const m of [bv._hoverTerrainRing, bv._hoverTerrainDisc]) {
@@ -164,7 +164,7 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
         if (!g?.attributes?.position) continue;
         for (let v = 0; v < g.attributes.position.count; v++) hi = Math.max(hi, g.attributes.position.getY(v));
       }
-      return hi < 0.3;
+      return hi < 0.6;
     })(), `maxY=${(() => { let hi = -1e9; for (const m of [bv._hoverTerrainRing, bv._hoverTerrainDisc]) { const g = m.geometry; if (!g?.attributes?.position) continue; for (let v = 0; v < g.attributes.position.count; v++) hi = Math.max(hi, g.attributes.position.getY(v)); } return hi.toFixed(2); })()}`);
   check('пол у ящика: лента прижата к основанию — вершины не глубже фасада (z ≥ −1.15)',
     (() => {
@@ -234,8 +234,11 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
     && b2._hoverTerrainRingMat.side === THREE.DoubleSide);
 
   // ── 11. Материалы unlit (кольцо не может стать чёрным от освещения) ──
-  check('материалы ховера unlit Basic',
-    bv._hoverTerrainRingMat?.isMeshBasicMaterial && bv._hoverTerrainDiscMat?.isMeshBasicMaterial);
+  check('материалы ховера: SDF-шейдер (unlit через uniform), depthTest false',
+    bv._hoverTerrainRingMat?.isShaderMaterial && bv._hoverTerrainDiscMat?.isShaderMaterial
+    && bv._hoverTerrainRingMat.depthTest === false && bv._hoverTerrainDiscMat.depthTest === false
+    && bv._hoverTerrainRingMat.uniforms.uInner.value === 0.35
+    && bv._hoverTerrainRingMat.uniforms.uOuter.value === 0.43);
   // Геометрия декалей не отсекается фрустумом по устаревшей сфере (маркер
   // виден целиком всегда) — _setHoverGeometry ставит frustumCulled=false.
   check('маркер: frustumCulled=false после построения геометрии',
