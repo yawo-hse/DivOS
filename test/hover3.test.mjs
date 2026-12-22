@@ -80,25 +80,24 @@ console.log('18) ОБТЕКАЮЩЕЕ КОЛЬЦО #223: дуговой марш
     && normStats(info, (n) => n[1] > 0.9) === info.stations.length);
   check('пол: без растяжения (отклонение от направляющих ≤ halfW+5мм)',
     guideDev(info) <= 0.23, `dev=${guideDev(info).toFixed(3)}`);
-  check('пол: полное кольцо (144 трис) и полный диск (72 трис)',
-    bv._hoverTerrainRing.geometry.index.count / 3 === 144
+  check('пол: полный холст 5 колец (576 трис) и веер диска (72 трис)',
+    bv._hoverTerrainRing.geometry.index.count / 3 === 576
     && bv._hoverTerrainDisc.geometry.index.count / 3 === 72);
   const rp = bv._hoverTerrainRing.geometry.attributes.position;
   const rr = bv._hoverTerrainRing.geometry.attributes.aRadius;
-  // Холст: каждая пара вершин отстоит от СВОЕЙ станции на halfW=0.18
-  // (W-хиральность может флипать на фолдах — полоса симметрична вокруг
-  // линии станций, поэтому сравнивать attr с «радиусом от центра» нельзя).
-  let canvasOk = rr.count === rp.count;
-  for (let s = 0; s < info.stations.length && canvasOk; s++) {
-    const aR = rr.getX(s * 2), aO = rr.getX(s * 2 + 1);
-    if (!(aR < 0.22 && aO > 0.56)) canvasOk = false;
-    for (const v of [s * 2, s * 2 + 1]) {
-      const d = Math.hypot(rp.getX(v) - info.stations[s].p[0],
-        rp.getY(v) - info.stations[s].p[1], rp.getZ(v) - info.stations[s].p[2]);
-      if (Math.abs(d - 0.18) > 0.01) canvasOk = false;
-    }
+  // 2D-ХОЛСТ (#224): радиальная сетка — вершина(ρ,θ) лежит на поверхности
+  // на расстоянии ≈ ρ от центра (плоский пол: горизонтальная проекция).
+  const C = info.center;
+  let canvasOk = rr.count === rp.count && rp.count === 365;
+  const seenR = new Set();
+  for (let v = 0; v < rp.count && canvasOk; v++) {
+    const rho = rr.getX(v);
+    seenR.add(rho.toFixed(2));
+    const d = Math.hypot(rp.getX(v) - C[0], rp.getZ(v) - C[2]);
+    if (Math.abs(d - rho) > 0.03) canvasOk = false;
   }
-  check('пол: холст-лента вокруг станций (±0.18), радиусные атрибуты 0.21/0.57', canvasOk);
+  check('пол: холст — радиальная сетка 5 колец (0.21..0.57), вершины на своих радиусах (±3 см)',
+    canvasOk && seenR.size === 5, `rings=${[...seenR].join(',')}`);
   check('полоса рисуется шейдером: uniforms uInner=0.35, uOuter=0.43, mode кольца/диски различны',
     bv._hoverTerrainRingMat.uniforms.uInner.value === 0.35
     && bv._hoverTerrainRingMat.uniforms.uOuter.value === 0.43
@@ -141,6 +140,19 @@ console.log('18) ОБТЕКАЮЩЕЕ КОЛЬЦО #223: дуговой марш
   check('ящик у бокового ребра: станции НЕ висят в воздухе (Y ≤ крыша+5см, ≥ пол−1см)',
     info.stations.every((st) => st.p[1] <= 0.9 && st.p[1] >= 0.04),
     `Ymax=${Math.max(...info.stations.map((st) => st.p[1])).toFixed(2)}`);
+
+  // ── 5b. ПОЛ → СТЕНА: луч «вперёд» — кольцо загибается на фасад (#224) ──
+  info = run(bv, { point: V3(-2.7, 0.05, 0), normal: V3(0, 1, 0) }); // 0.3 от фасада
+  check('пол у стены (0.3): часть станций ЗАГИБАЕТСЯ на фасад (нормали (+1,0,0))',
+    normStats(info, (n) => n[0] > 0.9) > 15, `nFace=${normStats(info, (n) => n[0] > 0.9)}`);
+  check('пол у стены (0.3): загиб у основания — станции Y ≤ 0.35, без провалов',
+    info.stations.every((st) => st.p[1] >= -0.01 && st.p[1] <= 0.35),
+    `Ymax=${Math.max(...info.stations.map((st) => st.p[1])).toFixed(2)}`);
+  info = run(bv, { point: V3(-2.4, 0.05, 0), normal: V3(0, 1, 0) }); // 0.6 от фасада
+  check('пол у стены (0.6): кольцо плоское на полу (фасад за радиусом — не загибается)',
+    normStats(info, (n) => n[0] > 0.9) === 0
+    && info.stations.every((st) => Math.abs(st.p[1] - 0.08) < 0.02),
+    `nFace=${normStats(info, (n) => n[0] > 0.9)}`);
 
   // ── 6. Вогнутый угол: пол у стены — подъём по стенке ──
   info = run(bv, { point: V3(-2.8, 0.05, 0), normal: V3(0, 1, 0) });

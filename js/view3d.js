@@ -2615,28 +2615,37 @@ export class BoardView {
   }
 
   /**
-   * ЕДИНОЕ ОБТЕКАЮЩЕЕ КОЛЬЦО (гибрид #223: дуговой марш + SDF-полоса).
-   * Дисциплина старого драпа (#220): станция i живёт у НАПРАВЛЯЮЩЕЙ B_i —
-   * точки окружности r=0.39 в касательной плоскости центра (дуга не может
-   * «уехать» — лечение «растяжения/капли/зигзага» со скринов #223);
-   * поверхность под ней пробуется лучом: горизонтальный центр — ВЕРТИКАЛЬНО
-   * (иммунитет к кривизне склона), крутой — вдоль −N и конически к фокусу
-   * (бочки). Рёбра — фолд-поворот направляющей вокруг линии ребра на
-   * соседнюю грань (поворот сохраняет расстояние до ребра = длину дуги,
-   * обтекание #222 сохранено). Кламп расстояния добивает «хвост капли»,
-   * лаплас-сглаживание (фолды закреплены) — зигзаг. Форма полосы рисует
-   * фрагментный шейдер по радиусному атрибуту: растяжение холста на
-   * кривизне не растягивает сам круг.
+   * ЕДИНОЕ ОБТЕКАЮЩЕЕ КОЛЬЦО (#224: 2D-холст + луч «вперёд» + цвет по клетке).
+   *
+   * 2D-ХОЛСТ (индустриальное дочливание решения №3 — writeDecalGrid):
+   * вместо ленты±веера — РАДИАЛЬНАЯ СЕТКА из колец [0.21, 0.35, 0.39, 0.43,
+   * 0.57] × 72 направления; каждая вершина решается на поверхности под
+   * своей направляющей. Ошибка одной вершины размазывается на крошечный
+   * квад, а не на всю дугу; SDF-полоса (0.35..0.43) рисуется шейдером по
+   * радиусному атрибуту — широкие кольца холста прозрачны вне полосы и
+   * принимают локальные вмятины на себя. Кольцо 0.39 = СТАНЦИИ (источник
+   * правды для тестов/отладки, _hoverRingInfo.stations).
+   *
+   * ЛУЧ «ВПЕРЁД» (скрины 2/5 #224): кольцо на полу перед стеной/ящиком не
+   * имело щупальца, смотрящего на вертикаль впереди, — станции прижимались
+   * к линии основания («спрямление»). Теперь горизонтальный центр первым
+   * делом пускает наклонный луч вперёд: упёрся в крутую грань в пределах
+   * радиуса — фолд станции на фасад вокруг линии основания (резкий поворот
+   * за 2-3 станции, как на боковом ребре ящика).
+   *
+   * АНТИ-ШУМ/АНТИ-«УСЫ» (#224): диагональный луч ограничен 0.6 (локальные
+   * рёбра); ветка «вниз» разрешает ТОЛЬКО спуск (прыжок станции на крышку
+   * через луч вниз был источником белых клякс на скринах 1/3).
    */
   _updateHoverRing(hit) {
     const seg = 72;
     const rIn = 0.35, rOut = 0.43;
     const rMid = (rIn + rOut) / 2;
-    const canvasIn = 0.21, canvasOut = 0.57; // холст SDF-полосы (радиусные атрибуты)
-    const halfW = (canvasOut - canvasIn) / 2;
+    const canvasRings = [0.21, 0.35, 0.39, 0.43, 0.57];
     const lift = 0.03, epsN = 0.08, epsUp = 0.12;
-    const foldH = 0.12, foldCos = 0.91; // ребро: перепад > 0.12 или угол > ~24°
-    const maxDist = 1.6 * rMid; // анти-«хвост капли»: станция не дальше 0.62
+    const foldH = 0.12, foldCos = 0.91;
+    const maxDist = 1.6 * rMid; // анти-«хвост капли»
+    const diagFar = 0.9; // локальные рёбра (боковое огибание ~0.7); «усы» давит снап-проверка фолда (#224)
     const N = hit.normal.clone().normalize();
     const C = hit.point.clone();
     const key = `${C.x.toFixed(2)}|${C.y.toFixed(2)}|${C.z.toFixed(2)}`
@@ -2644,8 +2653,8 @@ export class BoardView {
     if (key === this._hoverRingKey) return;
     this._hoverRingKey = key;
     const up = new THREE.Vector3(0, 1, 0);
-    // НЕПРЕРЫВНЫЙ БАЗИС (#222): t1 переносится с прошлого кадра (проекция на
-    // новую касательную плоскость) — морф вершина-в-вершину при смене грани.
+    // НЕПРЕРЫВНЫЙ БАЗИС (#222): t1 переносится с прошлого кадра — морф
+    // вершина-в-вершину при смене ориентации грани.
     const t1 = this._hoverRingT1 ? this._hoverRingT1.clone() : new THREE.Vector3().crossVectors(up, N);
     t1.addScaledVector(N, -t1.dot(N));
     if (t1.lengthSq() < 1e-4) t1.crossVectors(up, N);
@@ -2655,10 +2664,9 @@ export class BoardView {
     const t2 = new THREE.Vector3().crossVectors(N, t1).normalize();
     const horiz = N.y >= 0.55;
     const F = C.clone().addScaledVector(N, lift); // фокус конической пробы
-    // Фолд направляющей B на соседнюю плоскость (нормаль n2, точка q2):
-    // поворот вокруг ЛИНИИ РЕБРА (пересечение плоскостей) — расстояние до
-    // ребра сохраняется, дуга продолжается по соседней грани развёрнутой.
-    const foldTo = (B, n2, q2) => {
+    // Фолд: параметры линии ребра (пересечение плоскостей P1(N,C) и P2(n2,q2))
+    // — считаются один раз на направление, применяются к ЛЮБОМУ радиусу.
+    const foldParams = (n2, q2) => {
       const ax = new THREE.Vector3().crossVectors(N, n2);
       if (ax.lengthSq() < 1e-6 || Math.abs(N.dot(n2)) > 0.999) return null;
       ax.normalize();
@@ -2666,32 +2674,45 @@ export class BoardView {
       if (Math.abs(v.dot(n2)) < 1e-6) return null;
       const E = C.clone().addScaledVector(v, q2.point.clone().sub(C).dot(n2) / v.dot(n2));
       const th = Math.acos(Math.min(1, Math.max(-1, N.dot(n2))));
-      const qF = new THREE.Quaternion().setFromAxisAngle(ax, th);
-      const rotated = B.clone().sub(E).applyQuaternion(qF).add(E);
-      // Снап: позиция обязана лежать на соседней грани; за её границей
-      // (угол объекта) — проба вниз: станция ложится на крышку/землю рядом.
-      const back = this._hoverSurfRay(rotated.clone().addScaledVector(n2, 0.06), n2.clone().negate(), 0.15);
-      if (back) return { p: back.point.clone().addScaledVector(n2, lift), n: n2.clone() };
-      const dn = this._hoverSurfRay(rotated.clone().addScaledVector(up, epsUp), up.clone().negate(), 1.2);
-      if (dn) return { p: dn.point.clone().addScaledVector(dn.normal, lift), n: dn.normal.clone() };
-      return { p: rotated.clone().addScaledVector(n2, lift), n: n2.clone() };
+      return { E, ax, th, n2: n2.clone() };
     };
-    // Уникальные станции 0..seg−1; замыкание — копия станции 0 (после
-    // сглаживания — точное совпадение шва).
-    const stations = [];
-    for (let i = 0; i < seg; i++) {
-      const a = (i / seg) * Math.PI * 2;
-      const B = C.clone()
-        .addScaledVector(t1, Math.cos(a) * rMid)
-        .addScaledVector(t2, Math.sin(a) * rMid);
+    const applyFold = (B, fp) => {
+      const q = new THREE.Quaternion().setFromAxisAngle(fp.ax, fp.th);
+      return B.clone().sub(fp.E).applyQuaternion(q).add(fp.E);
+    };
+    // Решатель направляющей: поверхность под точкой B (радиус rho от центра).
+    // Возвращает {p, n, folded, fp} — fp (параметры фолда) переиспользуются
+    // холстом этого направления без новых лучей.
+    const solve = (B, rho, withForward) => {
       const rhat = B.clone().sub(C).normalize();
-      let pos, n, fold = false;
-      // 1) проба поверхности под направляющей: горизонтальный центр —
-      //    вертикально, старт ПОЛ-МЕТРА ВЫШЕ (урок «пузыря»: на вогнутом
-      //    склоне касательная плоскость уходит под землю — луч должен
-      //    входить сверху); крутой центр — вдоль −N, при промахе конически
-      //    к фокусу (выпуклая кривизна бочек, станции за точкой касания).
-      const origin = horiz ? B.clone().addScaledVector(up, 0.5) : B.clone().addScaledVector(N, epsN);
+      // 1) ЛУЧ ВПЕРЁД (горизонтальный центр): крутая грань впереди в пределах
+      //    радиуса → фолд на фасад вокруг линии основания (#224). Условие
+      //    proj ≤ rho: станция обязана быть ЗА линией основания (иначе
+      //    поворот уводит точку под землю). Холст обходится без него —
+      //    кромки проходят через ветку «ребро» (экономия ~300 лучей/кадр).
+      if (horiz && withForward) {
+        const f = this._hoverSurfRay(
+          B.clone().addScaledVector(up, 0.02),
+          rhat.clone().addScaledVector(up, 0.45).normalize(), 0.5);
+        if (f && Math.abs(f.normal.y) < 0.55) {
+          const proj = f.point.clone().sub(C).dot(rhat);
+          if (proj <= rho + 0.05) {
+            const fp = foldParams(f.normal, f);
+            if (fp) {
+              const rotated = applyFold(B, fp).addScaledVector(fp.n2, lift);
+              // Снап: позиция обязана лежать на фасаде; за его границей
+              // (угол объекта) — проба вниз (спуск разрешён).
+              const back = this._hoverSurfRay(rotated.clone().addScaledVector(fp.n2, 0.06), fp.n2.clone().negate(), 0.15);
+              if (back) return { p: back.point.clone().addScaledVector(fp.n2, lift), n: fp.n2.clone(), folded: true, fp };
+              return { p: rotated, n: fp.n2.clone(), folded: true, fp };
+            }
+          }
+        }
+      }
+      // 2) проба поверхности под направляющей: горизонтальный центр —
+      //    вертикально со старта на 0.5 выше (урок «пузыря»); крутой —
+      //    вдоль −N, при промахе конически к фокусу (бочки).
+      const origin = horiz ? B.clone().addScaledVector(up, 1.2) : B.clone().addScaledVector(N, epsN);
       const dir1 = horiz ? up.clone().negate() : N.clone().negate();
       let p = this._hoverSurfRay(origin, dir1, horiz ? 2.0 : 1.0);
       if (!p && !horiz) {
@@ -2700,26 +2721,53 @@ export class BoardView {
       const edgeHit = !!p && ((horiz && Math.abs(p.point.y - C.y) > foldH)
         || (!horiz && p.normal.dot(N) < foldCos));
       if (p && !edgeHit) {
-        pos = p.point.clone().addScaledVector(p.normal, lift);
-        n = p.normal.clone();
-      } else {
-        // 2) ребро: диагональный луч (за ребро и внутрь соседней грани) —
-        //    фолд направляющей на соседнюю плоскость.
-        const diag = rhat.clone().negate().addScaledVector(N, -1).normalize();
-        const adj = this._hoverSurfRay(B.clone().addScaledVector(N, epsN), diag, 1.2);
-        let f = adj ? foldTo(B, adj.normal, adj) : null;
-        if (!f && p) f = foldTo(B, p.normal, p); // перепад без наклонной грани
-        if (f) { pos = f.p; n = f.n; fold = true; }
-        else {
-          // 3) промахи: перелив вниз (крышка/земля) или коллапс в плоскость.
-          const dn = this._hoverSurfRay(B.clone().addScaledVector(up, epsUp), up.clone().negate(), 1.2);
-          if (dn) { pos = dn.point.clone().addScaledVector(dn.normal, lift); n = dn.normal.clone(); }
-          else { pos = B.clone().addScaledVector(N, lift); n = N.clone(); }
+        return { p: p.point.clone().addScaledVector(p.normal, lift), n: p.normal.clone(), folded: false, fp: null };
+      }
+      // 3) ребро/промах: диагональный луч → фолд на соседнюю поверхность.
+      //    Запускается и при ЧИСТОМ промахе пробы (станция за боковым ребром
+      //    ящика: проба летит мимо всего, диагональ находит боковую грань —
+      //    #224, регресс «спрямления» на скринах 2/5).
+      if (!p || edgeHit) {
+        const diag = rhat.clone().negate().multiplyScalar(2).addScaledVector(N, -1).normalize();
+        const adj = this._hoverSurfRay(B.clone().addScaledVector(N, epsN), diag, diagFar);
+        const fp = adj ? foldParams(adj.normal, adj) : null;
+        if (fp) {
+          const rotated = applyFold(B, fp).addScaledVector(fp.n2, lift);
+          const back = this._hoverSurfRay(rotated.clone().addScaledVector(fp.n2, 0.06), fp.n2.clone().negate(), 0.15);
+          if (back) return { p: back.point.clone().addScaledVector(fp.n2, lift), n: fp.n2.clone(), folded: true, fp };
+          return { p: rotated, n: fp.n2.clone(), folded: true, fp };
+        }
+        if (p) {
+          const fp2 = foldParams(p.normal, p); // перепад без наклонной грани
+          if (fp2) {
+            return { p: applyFold(B, fp2).addScaledVector(fp2.n2, lift), n: fp2.n2.clone(), folded: true, fp: fp2 };
+          }
         }
       }
-      // 4) погружение (вогнутый угол: пол у стены) — подъём по стенке
-      //    горизонтальным лучом от центра (урок #222; lift=3 см не даёт
-      //    лучу зацепить крышу своей же стены).
+      // 4) перелив вниз — ТОЛЬКО СПУСК (#224): прыжок станции на крышку
+      //    через луч вниз давал белые кляксы на фасках (скрины 1/3).
+      const dn = this._hoverSurfRay(B.clone().addScaledVector(up, epsUp), up.clone().negate(), 1.2);
+      if (dn && dn.point.y <= Math.max(C.y, B.y) + 0.1) {
+        return { p: dn.point.clone().addScaledVector(dn.normal, lift), n: dn.normal.clone(), folded: false, fp: null };
+      }
+      // 5) коллапс в касательную плоскость (открытые края, плоскость за картой).
+      return { p: B.clone().addScaledVector(N, lift), n: N.clone(), folded: false, fp: null };
+    };
+    // Станции (кольцо 0.39): полный решатель + подъём в вогнутом углу +
+    // кламп. Дельта сглаживания потом переносится на холст направления.
+    const stations = [];
+    const rawByDir = []; // исход решения станции (для переиспользования фолда холстом)
+    const deltas = [];
+    const clamps = [];
+    for (let i = 0; i < seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const B = C.clone()
+        .addScaledVector(t1, Math.cos(a) * rMid)
+        .addScaledVector(t2, Math.sin(a) * rMid);
+      const raw = solve(B, rMid, true);
+      let pos = raw.p, n = raw.n, fold = raw.folded;
+      // 6) погружение (вогнутый угол: пол у стены) — подъём по стенке
+      //    горизонтальным лучом от центра; станция закрепляется (фолд).
       const above = this._hoverSurfRay(pos.clone().addScaledVector(up, 4), up.clone().negate(), 6);
       if (above && above.point.y > pos.y + 0.15) {
         const dir = B.clone().sub(C);
@@ -2731,17 +2779,27 @@ export class BoardView {
           if (climb && Math.abs(climb.normal.y) < 0.55) {
             pos = climb.point.clone().addScaledVector(climb.normal, lift);
             n = climb.normal.clone();
-            fold = true; // станция подъёма закреплена (сглаживание не топит её под пол)
+            fold = true;
+            // fp для холста: фолд вокруг линии основания найденной грани —
+            // ринг-кольца этого направления загибаются без новых лучей.
+            raw.fp = foldParams(climb.normal, climb);
           }
         }
       }
-      // 5) кламп: станция не дальше maxDist от центра (анти-«хвост капли»).
+      // 7) кламп: станция не дальше maxDist от центра.
+      let clampScale = 1;
       const dC = pos.distanceTo(C);
-      if (dC > maxDist) pos = C.clone().addScaledVector(pos.clone().sub(C), maxDist / dC);
+      if (dC > maxDist) {
+        clampScale = maxDist / dC;
+        pos = C.clone().addScaledVector(pos.clone().sub(C), clampScale);
+      }
       stations.push({ p: pos, n, fold });
+      deltas.push(pos.clone().sub(raw.p));
+      clamps.push(clampScale);
+      rawByDir.push(raw);
     }
-    // 6) сглаживание: позиции — 1 лап (λ=0.35), станции на фолдах закреплены
-    // (ребро остаётся ребром); нормали — 3 лапа (стабильная ширина ленты).
+    // 8) сглаживание: позиции — 1 лап (λ=0.35), фолды закреплены; нормали —
+    //    3 лапа (стабильная ширина полосы).
     {
       const src = stations.map((st) => st.p.clone());
       for (let i = 0; i < seg; i++) {
@@ -2758,42 +2816,80 @@ export class BoardView {
         stations[i].n.lerpVectors(src[i], A.clone().add(Bs).multiplyScalar(0.5), 0.35).normalize();
       }
     }
-    stations.push({ p: stations[0].p.clone(), n: stations[0].n.clone(), fold: stations[0].fold });
-    // Лента-холст: W = n × T; радиусные атрибуты canvasIn/canvasOut — полосу
-    // 0.35..0.43 рисует шейдер, форма не зависит от растяжения станций.
-    const pos = [], nrm = [], rad = [], idx = [];
-    const M = stations.length;
-    for (let s = 0; s < M; s++) {
-      const S = stations[s];
-      const T = stations[Math.min(M - 1, s + 1)].p.clone().sub(stations[Math.max(0, s - 1)].p);
-      let W = new THREE.Vector3().crossVectors(S.n, T);
-      if (W.lengthSq() < 1e-8) W = new THREE.Vector3().crossVectors(up, T);
-      if (W.lengthSq() < 1e-8) W.set(1, 0, 0);
-      W.normalize();
-      pos.push(S.p.x - W.x * halfW, S.p.y - W.y * halfW, S.p.z - W.z * halfW);
-      nrm.push(S.n.x, S.n.y, S.n.z);
-      rad.push(canvasIn);
-      pos.push(S.p.x + W.x * halfW, S.p.y + W.y * halfW, S.p.z + W.z * halfW);
-      nrm.push(S.n.x, S.n.y, S.n.z);
-      rad.push(canvasOut);
+    // 2D-ХОЛСТ: вершина(ρ,θ) = решатель на радиусе ρ этого направления,
+    // + дельта сглаживания станции (морф вершина-в-вершину по кольцу),
+    // × кламп направления. Фолд-направления переиспользуют параметры фолда
+    // станции (0 лучей) для станций ЗА линией ребра (ρ ≥ edgeDist).
+    const cols = []; // cols[k][i] = {p, n} кольца canvasRings[k], направления i
+    for (let i = 0; i < seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const dir = t1.clone().multiplyScalar(Math.cos(a)).addScaledVector(t2, Math.sin(a));
+      const raw = rawByDir[i];
+      // наследование fp: своя станция не сложилась, но соседняя сложилась
+      // вокруг той же линии ребра (фасад длинный вдоль тангенса) → ринг-кольца
+      // за ребром загибаются без лучей (#224, анти-клякса у кромок).
+      let colFp = raw.fp;
+      if (!colFp) {
+        for (const nb of [rawByDir[(i + 1) % seg], rawByDir[(i - 1 + seg) % seg]]) {
+          if (nb.fp && nb.fp.E.clone().sub(C).dot(dir) > 0.02) { colFp = nb.fp; break; }
+        }
+      }
+      const col = canvasRings.map((rho) => {
+        const B = C.clone().addScaledVector(dir, rho);
+        if (colFp) {
+          const edgeDist = colFp.E.clone().sub(C).dot(dir);
+          if (rho >= edgeDist - 0.02) {
+            // фолд без новых лучей: поворот направляющей вокруг линии ребра
+            let pos = applyFold(B, colFp).addScaledVector(colFp.n2, lift).add(deltas[i]);
+            if (clamps[i] !== 1) pos = C.clone().addScaledVector(pos.clone().sub(C), clamps[i]);
+            return { p: pos, n: colFp.n2.clone() };
+          }
+        }
+        // тот же решатель, но без луча «вперёд»: кромки холста загибаются
+        // через общую ветку «ребро» — полоса 0.35..0.43 корректно ложится
+        // на фасады у линии основания (#224).
+        const r = solve(B, rho, false);
+        let pos = r.p.add(deltas[i]);
+        if (clamps[i] !== 1) pos = C.clone().addScaledVector(pos.clone().sub(C), clamps[i]);
+        return { p: pos, n: r.n };
+      });
+      cols.push(col);
     }
-    for (let s = 0; s + 1 < M; s++) {
-      const b = s * 2;
-      idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
+    // Замыкание шва: колонка seg = копия колонки 0 (все кольца).
+    cols.push(cols[0].map((v) => ({ p: v.p.clone(), n: v.n.clone() })));
+    stations.push({ p: stations[0].p.clone(), n: stations[0].n.clone(), fold: stations[0].fold });
+    // Геометрия-холст: 5 колец × 73 колонки; квад между СОСЕДНИМИ кольцами
+    // (широкий холст — шейдер сам гасит всё вне полосы 0.35..0.43).
+    const M = seg + 1;
+    const K = canvasRings.length;
+    const pos = [], nrm = [], rad = [], idx = [];
+    for (let k = 0; k < K; k++) {
+      for (let i = 0; i < M; i++) {
+        const v = cols[i][k];
+        pos.push(v.p.x, v.p.y, v.p.z);
+        nrm.push(v.n.x, v.n.y, v.n.z);
+        rad.push(canvasRings[k]);
+      }
+    }
+    for (let k = 0; k + 1 < K; k++) {
+      for (let i = 0; i + 1 < M; i++) {
+        const a = k * M + i, b = a + 1, c = (k + 1) * M + i, d = c + 1;
+        idx.push(a, c, d, a, d, b);
+      }
     }
     this._setHoverGeometry(this._hoverTerrainRing, pos, nrm, idx, rad);
-    // Диск-заливка: веер от центра; клин срезается на крутых фолдах;
-    // радиусный атрибут ведёт альфа-затухание кромки (растяжение клина
-    // на фолде остаётся невидимым — заливка гаснет к радиусу 0.38).
+    // Диск-заливка: веер центр → станции (кольцо 0.39); клин срезается на
+    // крутых фолдах (dot < 0.4); радиусный атрибут ведёт затухание кромки.
     const dpos = [C.x + N.x * lift, C.y + N.y * lift, C.z + N.z * lift];
     const dnrm = [N.x, N.y, N.z];
     const drad = [0];
     const didx = [];
     const dst = [];
     for (let i = 0; i < M; i++) {
-      dst.push({ n: stations[i].n, d: stations[i].p.distanceTo(C) });
-      dpos.push(stations[i].p.x, stations[i].p.y, stations[i].p.z);
-      dnrm.push(stations[i].n.x, stations[i].n.y, stations[i].n.z);
+      const st = stations[i];
+      dst.push({ n: st.n, d: st.p.distanceTo(C) });
+      dpos.push(st.p.x, st.p.y, st.p.z);
+      dnrm.push(st.n.x, st.n.y, st.n.z);
       drad.push(rMid);
     }
     for (let i = 1; i < M; i++) {
@@ -2821,9 +2917,7 @@ export class BoardView {
     this._hoverRingInfo = {
       center: [C.x, C.y, C.z], n: N, t1, t2, yMin, yMax,
       // Станции (позиция на поверхности + нормаль + фолд) — источник правды
-      // для тестов и живой отладки: холст прозрачен вне полосы, видима
-      // только SDF-полоса, поэтому «кольцо лежит на поверхностях» проверяется
-      // именно по станциям.
+      // для тестов и живой отладки: холст прозрачен вне SDF-полосы.
       stations: stations.map((st) => ({ p: [st.p.x, st.p.y, st.p.z], n: [st.n.x, st.n.y, st.n.z], fold: st.fold })),
     };
   }
@@ -4143,8 +4237,11 @@ export class BoardView {
         yMin: this._hoverRingInfo?.yMin ?? null,
         yMax: this._hoverRingInfo?.yMax ?? null,
       } : { mode: actorHover ? 'актор' : 'нет' };
-      // Цвет: белый в зоне доходимости, СЕРЫЙ вне/на стенах/объектах.
-      const hcol = ((hit && hit.normal.y < 0.55) || this._hoverValid === false) ? 0x9aa0a8 : 0xffffff;
+      // Цвет ТОЛЬКО по клетке под указателем (#224, п.2): белый в зоне
+      // доходимости/прыжка, СЕРЫЙ вне. Запрет «вертикаль → всегда серый»
+      // снят: прыжок на ящик и будущий подъём по вертикалям (climb-зоны,
+      // «липкие перчатки») дают белый на гранях без правок цвета.
+      const hcol = this._hoverValid === false ? 0x9aa0a8 : 0xffffff;
       this._hoverTerrainRingMat.uniforms.uColor.value.setHex(hcol);
       this._hoverTerrainDiscMat.uniforms.uColor.value.setHex(hcol);
       if (this._hoverSurfInfo) this._hoverSurfInfo.gray = hcol !== 0xffffff;

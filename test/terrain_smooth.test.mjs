@@ -1128,16 +1128,16 @@ console.log('16c) обтекающее кольцо по НАСТОЯЩИМ ме
   // Середина крыши холма: плоский кружок на высоте холма.
   bv._updateHoverRing({ point: new THREE.Vector3(6.5, 1.5, 0), normal: new THREE.Vector3(0, 1, 0) });
   let st = stats();
-  check('крыша холма: плоский кружок на Y≈1.5, все нормали вверх',
-    st.hi - st.lo < 0.02 && st.lo > 1.45 && st.up === 146, `Y[${st.lo.toFixed(2)}..${st.hi.toFixed(2)}] up=${st.up}`);
+  check('крыша холма: плоский кружок на Y≈1.5, все нормали вверх (365 вершин холста)',
+    st.hi - st.lo < 0.02 && st.lo > 1.45 && st.up === 365, `Y[${st.lo.toFixed(2)}..${st.hi.toFixed(2)}] up=${st.up}`);
   // У края крыши холма: часть дуги заворачивает на боковую грань вниз.
   bv._hoverRingKey = null;
   bv._updateHoverRing({ point: new THREE.Vector3(3.2, 1.5, 0), normal: new THREE.Vector3(0, 1, 0) });
   st = stats();
   check('край крыши холма: дуга разворачивается на фасад (часть вершин ниже кромки)',
     st.lo < 1.35 && st.hi > 1.45, `Y[${st.lo.toFixed(2)}..${st.hi.toFixed(2)}]`);
-  check('край крыши холма: кольцо замкнуто без разрывов (144 трис)',
-    st.tris === 144, `tris=${st.tris}`);
+  check('край крыши холма: холст замкнут без разрывов (576 трис)',
+    st.tris === 576, `tris=${st.tris}`);
 }
 
 console.log('16c2) единый луч: грань стены/объекта находится, пол — горизонтальная поверхность (#221)');
@@ -1375,12 +1375,25 @@ console.log('16g) верх стены/ящика — обычный драп-к�
   bv._updateHoverRing({ point: new THREE.Vector3(-3.5, 2.8, 0), normal: new THREE.Vector3(0, 1, 0) });
   let st = stats();
   check('верх стены: плоский кружок на крыше (Y ≈ 2.8+lift, нормали вверх)',
-    st.up === 146 && st.lo > 2.7 && st.hi - st.lo < 0.02, `Y[${st.lo.toFixed(2)}..${st.hi.toFixed(2)}]`);
+    st.up === 365 && st.lo > 2.7 && st.hi - st.lo < 0.02, `Y[${st.lo.toFixed(2)}..${st.hi.toFixed(2)}]`);
   bv._hoverRingKey = null;
   bv._updateHoverRing({ point: new THREE.Vector3(-8.5, 0.85, -0.5), normal: new THREE.Vector3(0, 1, 0) });
   st = stats();
-  check('верх ящика: плоский кружок на крыше ящика (Y ≈ 0.85+lift)',
-    st.up === 146 && st.lo > 0.78 && st.hi - st.lo < 0.02, `Y[${st.lo.toFixed(2)}..${st.hi.toFixed(2)}]`);
+  // #224 п.4: кольцо у края крыши ЯЩИКА переливается вниз (крыша → фасад →
+  // пол), как у стены; проверяем аккуратность: ничего в воздухе и под полом.
+  check('верх ящика: внутренние кольца на крыше (Y ≈ 0.85+lift, ≥292 нормалей вверх), перелив без «усов»',
+    st.up >= 292 && st.hi <= 0.9 && st.lo >= 0.04
+    && (() => {
+      const gr = bv._hoverTerrainRing.geometry;
+      for (let v = 0; v < gr.attributes.position.count; v++) {
+        const y = gr.attributes.position.getY(v);
+        if (y > 0.1 && y < 0.78) { // «воздушная» полоса: только на фасаде ящика
+          const x = gr.attributes.position.getX(v), z = gr.attributes.position.getZ(v);
+          if (!(x > -8.95 && x < -8.05 && z > -0.95 && z < -0.05)) return false;
+        }
+      }
+      return true;
+    })(), `Y[${st.lo.toFixed(2)}..${st.hi.toFixed(2)}] up=${st.up}`);
 }
 
 console.log('16h) стены НЕ прозрачны для луча указателя: ближайшая поверхность (директива юзера)');
