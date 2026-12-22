@@ -267,10 +267,14 @@ export class BoardView {
     // поверхностях (решение юзера, отладочная директива «всегда видимо»
     // отменена).
     this._hoverShell = new HoverShell(this);
-    this._hoverShellMode = false;
+    // ДЕФОЛТ — SHELL (вердикт юзера после живой сравки dev-green-86..88:
+    // «на порядки лучше... принципиально реалистичнее», веха в main).
+    // Марш #207–#223 живёт как legacy за тумблером админки (unchecked);
+    // удаление — отдельный PR после обкатки дефолта.
+    this._hoverShellMode = true;
     this.scene.add(this._hoverShell.mesh);
     try {
-      if (localStorage.getItem('divosHoverShell') === '1') this._hoverShellMode = true;
+      if (localStorage.getItem('divosHoverShell') === '0') this._hoverShellMode = false;
     } catch { /* storage может быть закрыт */ }
     this._hoverShell.setEnabled(this._hoverShellMode);
     this._hover.renderOrder = 6;
