@@ -48,18 +48,19 @@ const meshTris = (mesh, color) => {
   }
   return tris;
 };
-// Сплэты shell → квады для растеризатора (полоса жёлтая, заливка темнее).
+// Mesh-сетка shell (#224, 88: непрерывная лента из точек) → треугольники
+// растеризатора (полоса жёлтая, заливка темнее — по aBand вершины).
 const shellTris = (shell) => {
   const geo = shell.mesh.geometry;
   const pos = geo.attributes.position, band = geo.attributes.aBand;
+  const idx = geo.index;
   const tris = [];
-  const n = geo.drawRange.count / 6;
-  for (let s = 0; s < n; s++) {
-    const ids = [0, 1, 2, 3].map((k) => s * 4 + k);
+  const n = geo.drawRange.count / 3;
+  for (let t = 0; t < n; t++) {
+    const ids = [0, 1, 2].map((k) => idx.getX(t * 3 + k));
     const vs = ids.map((id) => V3(pos.getX(id), pos.getY(id), pos.getZ(id)));
-    const isBand = band.getX(s * 4) > 0.004;
-    tris.push({ v: [vs[0], vs[1], vs[2]], n: null, color: isBand ? [255, 214, 92] : [214, 178, 74], kind: 'disc', rad: null });
-    tris.push({ v: [vs[0], vs[2], vs[3]], n: null, color: isBand ? [255, 214, 92] : [214, 178, 74], kind: 'disc', rad: null });
+    const isBand = band.getX(ids[0]) > 0.004;
+    tris.push({ v: vs, n: null, color: isBand ? [255, 214, 92] : [214, 178, 74], kind: 'disc', rad: null });
   }
   return tris;
 };
@@ -101,14 +102,15 @@ for (const c of [...CASES, ...CASES86]) {
   const cursor = V3(...c.cursor);
   const info = shell.update({ point: cursor, normal: V3(...c.normal) });
   const grid = shell.grid;
-  // Соседские метрики по гриду.
+  // Соседские метрики по гриду (после 88 точки без координат сетки gi/gj —
+  // gap меряем по mesh-индексам: max длина ребра треугольника).
   let gap = 0, stretch = 0;
-  const byKey = new Map(grid.map((s) => [s.gi + ',' + s.gj, s]));
-  for (const s of grid) {
-    for (const [di, dj] of [[1, 0], [0, 1]]) {
-      const nb = byKey.get((s.gi + di) + ',' + (s.gj + dj));
-      if (nb && s.gBand > 0.004 && nb.gBand > 0.004) gap = Math.max(gap, s.p.distanceTo(nb.p));
-    }
+  const geoIdx = shell.mesh.geometry.index;
+  const posAttr = shell.mesh.geometry.attributes.position;
+  const nIdx = shell.mesh.geometry.drawRange.count;
+  for (let t = 0; t < nIdx / 3; t++) {
+    const vs = [0, 1, 2].map((k) => V3(posAttr.getX(geoIdx.getX(t * 3 + k)), posAttr.getY(geoIdx.getX(t * 3 + k)), posAttr.getZ(geoIdx.getX(t * 3 + k))));
+    for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) gap = Math.max(gap, vs[a].distanceTo(vs[b]));
   }
   // Растяжение: размер сплэта против шага сетки на его глубине (мир/NDC·шаг).
   const cam = bv.camera;
@@ -119,17 +121,10 @@ for (const c of [...CASES, ...CASES86]) {
     void stepWorld;
     stretch = Math.max(stretch, s.size);
   }
-  // Честный stretch: пересчитать шаг через rNdc кейса нельзя постфактум —
-  // берём отношение к базовому шагу на глубине ЦЕНТРА (хранится не всюду) →
-  // используем максимально допустимый кламп: size ≤ 2.5 × шаг; фиксируем
-  // сам размер и долю «крупных» сплэтов.
-  const bigSplats = grid.filter((s) => s.size > 0.12).length;
   const bp = grid.filter((s) => s.gBand > 0.004);
   const whisker = bp.length ? Math.max(...bp.map((s) => s.p.y - cursor.y)) : 0;
-  // Вердикт: кейс ЗАКРЫТ, если полоса не пуста, нет гигантских соседских
-  // прыжков (gap ≤ 0.3 — плотный ковёр) и сплэты не раздуваются сверх клампа.
-  const closed = bp.length >= 3 && gap <= 0.3 && bigSplats === 0 && (c.ground ? true : true);
-  void c.ground;
+  // Вердикт: полоса не пуста, mesh-рёбра ≤ 0.3 (плотный ковёр, без дыр).
+  const closed = bp.length >= 3 && gap <= 0.3;
   // Кадр.
   const sceneTris = [];
   for (const [, mesh] of bv._objMeshes) sceneTris.push(...meshTris(mesh, [161, 120, 90]));
@@ -137,8 +132,8 @@ for (const c of [...CASES, ...CASES86]) {
   const img = render([...sceneTris, ...shellTris(shell)], V3(...c.cam), V3(...(Array.isArray(c.look) ? c.look : [c.look.x, c.look.y, c.look.z])), c.half);
   const file = path.join(OUTDIR, 'cases-shell', `${c.id}.png`);
   savePng(file, img);
-  rows.push({ c, info, bp: bp.length, gap, stretch, bigSplats, whisker, closed, file: path.relative(path.join(OUTDIR), file) });
-  console.log(`${c.id}: band=${bp.length} gap=${gap.toFixed(2)} bigSplats=${bigSplats} whisker=${whisker.toFixed(2)} → ${closed ? 'ЗАКРЫТ' : 'НЕ закрыт'}`);
+  rows.push({ c, info, bp: bp.length, gap, whisker, closed, file: path.relative(path.join(OUTDIR), file) });
+  console.log(`${c.id}: band=${bp.length} gap=${gap.toFixed(2)} whisker=${whisker.toFixed(2)} tris=${shell.mesh.geometry.drawRange.count / 3} → ${closed ? 'ЗАКРЫТ' : 'НЕ закрыт'}`);
 }
 
 // MANIFEST-shell.md
@@ -151,10 +146,10 @@ man.push('> «ус» невозможен (все точки в оболочке
 man.push('> по fp-шуму. Поэтому меряем РИСКИ ПАРАДИГМЫ: пустое кольцо (band=0), соседский');
 man.push('> разрыв (gap), раздутые сплэты (растяжение-грейз), и смотрим кадры глазами.');
 man.push('');
-man.push('| Кейс | Марш (#226) | Shell: band | gap | крупных сплэтов | whisker | Вердикт | Кадр |');
+man.push('| Кейс | Марш (#226) | Shell: band | gap | whisker | Вердикт | Кадр |');
 man.push('|---|---|---|---|---|---|---|---|');
 for (const r of rows) {
-  man.push(`| ${r.c.id} | ${MARCH[r.c.id] || '—'} | ${r.bp} | ${r.gap.toFixed(2)} | ${r.bigSplats} | ${r.whisker.toFixed(2)} | **${r.closed ? 'ЗАКРЫТ' : 'НЕ закрыт'}** | \`${r.file}\` |`);
+  man.push(`| ${r.c.id} | ${MARCH[r.c.id] || '—'} | ${r.bp} | ${r.gap.toFixed(2)} | ${r.whisker.toFixed(2)} | **${r.closed ? 'ЗАКРЫТ' : 'НЕ закрыт'}** | \`${r.file}\` |`);
 }
 man.push('');
 man.push('## Замечания');
