@@ -12,27 +12,33 @@ import {
   TILE_TOPS,
 } from './scale.js';
 import {
-  collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt, LIQUID_KINDS,
+  collectLiquidCells, liquidAlpha, liquidComponents, liquidField, liquidKindAt,
+  splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=m156';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m156';
+import { Ragdoll } from './ragdoll.js?v=m232';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m232';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m156';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m156';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m232';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m232';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=m156';
+} from './hoverPick.js?v=m232';
 import {
-  holeField, platformFillContour, platformLoop, platformSpec,
+  holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
+  lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
+import {
+  cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
+} from './terrainSmooth.js?v=m232';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
 } from './heroModel.js';
 import { pathLooksLikeJump } from './jumpReach.js';
+import { HoverShell } from './hoverShell.js';
 import { buildZoneOutline } from './zoneOutline.js';
 import { zoneDebugPush, zoneDebugDisplayLines } from './zoneDebug.js';
 
@@ -42,11 +48,20 @@ function tileHeight(t) {
   return meshTop(t);
 }
 
-/** Y стоп (м): логический z или верх пола/настила, чтобы ноги не уходили в слой. */
-function actorFootY(world, actor, pos) {
+/**
+ * Y стоп (м): логический z или верх пола/настила, чтобы ноги не уходили в слой.
+ * На рельефной карте пол сглажен визуально (билинейные углы) — grounded-актёр
+ * на полу встаёт на сглаженную поверхность (логический Z ядра не трогаем);
+ * на объектах/в прыжке логический Z точен.
+ */
+function actorFootY(world, actor, pos, grounded = true) {
   const z = pos.z || 0;
-  if (z > 0) return z;
   const t = world?.get(actor.x, actor.y);
+  if (grounded && world?._smoothGrid && t && !t.destroyed && !(t.tile?.solid)) {
+    const sy = renderedSurfaceY(world._smoothGrid, pos.x, pos.y); // как рендерится пол
+    if (sy != null) return sy;
+  }
+  if (z > 0) return z;
   if (!t || t.destroyed) return FLOOR_TOP_M;
   if (t.tile?.solid && t.tile.standM != null) return t.tile.standM;
   return FLOOR_TOP_M;
@@ -129,12 +144,67 @@ export class BoardView {
       sphere: new THREE.SphereGeometry(0.18, 10, 8),
     };
 
-    const hemi = new THREE.HemisphereLight(0xe8eeff, 0x3a342c, 0.95);
-    const sun = new THREE.DirectionalLight(0xfff6ea, 1.25);
+    // Контраст теней (отзыв юзера: «тени еле видно»): линейный перепад
+    // 46% после sRGB-конверсии выглядит на ~25% — washout от амбиента.
+    // Новые значения держат общую освещённость той же (~2.1, см.
+    // _scaleColorLit), но режут тени до ~0.375 шкалы (визуально −36%).
+    const hemi = new THREE.HemisphereLight(0xe8eeff, 0x3a342c, 0.62);
+    const sun = new THREE.DirectionalLight(0xfff6ea, 1.6);
     sun.position.set(8, 14, 6);
-    const fill = new THREE.DirectionalLight(0x9db4ff, 0.35);
+    // Тени от солнца (запрос юзера): карта теней на направленном свете;
+    // границы фрустума — под размер доски (_fitSunToBoard в setWorld).
+    this.sunShadows = true;
+    // Персист тумблера админки — сильнее дефолта настроек: если юзер
+    // выключил тени галкой админки, настройки их не включат обратно.
+    try {
+      const v = localStorage.getItem('divosSunShadows');
+      if (v === '0') this.sunShadows = false;
+      else if (v === '1') this.sunShadows = true;
+    } catch { /* storage может быть закрыт */ }
+    sun.castShadow = this.sunShadows;
+    // Подсветка зоны доходимости: персист админки, дефолт ВКЛ.
+    this.zoneHighlight = true;
+    try {
+      if (localStorage.getItem('divosZoneHighlight') === '0') this.zoneHighlight = false;
+    } catch { /* storage может быть закрыт */ }
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
+    this.sun = sun;
+    this._initSunShadowDefaults();
+    // Видимое «условное солнце» (запрос юзера «источник света ты поставил?»):
+    // яркий unlit-диск в положении источника — виден глазами и служит
+    // проверкой свежести сборки; raycast выключен, теней не делает.
+    const sunDisc = new THREE.Mesh(
+      new THREE.SphereGeometry(0.55, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfff3c4 }),
+    );
+    sunDisc.position.copy(sun.position);
+    sunDisc.raycast = () => {};
+    this._sunDisc = sunDisc;
+    this.scene.add(sunDisc);
+    // Helper фрустума тени — в debug-режиме (setDebug).
+    this._sunShadowHelper = new THREE.CameraHelper(sun.shadow.camera);
+    this._sunShadowHelper.visible = false;
+    this.scene.add(this._sunShadowHelper);
+    // Собственный depth-проход (bypass): родной пасс three (r170) на этом
+    // рантайме даёт ПУСТУЮ карту (пробы 255,255,255,255 — белая = «далеко»)
+    // при здоровой конфигурации. Рисуем силуэты сами тем же материалом
+    // (MeshDepthMaterial RGBADepthPacking) в ту же карту; сэмплинг — родной.
+    this._shadowDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    this._shadowMapRT = null;
+    this._shadowDepthDone = false;
+    // Дефолт — РОДНОЙ пасс three: пустая карта была следствием вырожденной
+    // проекции (top===bottom, #204), а не пасса. Свой depth-проход —
+    // запасной режим (галка админки, setShadowCustomPass).
+    this._shadowCustomPass = false;
+    const fill = new THREE.DirectionalLight(0x9db4ff, 0.16);
     fill.position.set(-6, 8, -4);
     this.scene.add(hemi, sun, fill);
+    // Цель направленного света обязана быть в графе сцены (каноничное
+    // требование three для DirectionalLight): у не-добавленной цели
+    // matrixWorld не обновляется автоматически. Дефолт (0,0,0) — центр поля.
+    this.scene.add(sun.target);
 
     this.env = new THREE.Group();
     this.scene.add(this.env);
@@ -164,14 +234,19 @@ export class BoardView {
 
     // Курсор наведения — мягкий круг (диск + кольцо), а не квадрат клетки:
     // квадрат выдаёт сетку даже там, где её не должно быть видно.
+    // UNLIT Basic (урок #211): Lambert на обмотке «фронт вниз» давал ЧЁРНОЕ
+    // кольцо (шейдер DoubleSide переворачивает нормаль → тёмная полусфера);
+    // ховер = UI-маркер, цвет должен быть стабильным как у зоны (эталон).
     this._hover = new THREE.Group();
     const hoverDisc = new THREE.Mesh(
       new THREE.CylinderGeometry(0.4, 0.4, 0.03, 24),
-      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false }),
     );
     const hoverRing = new THREE.Mesh(
       new THREE.RingGeometry(0.36, 0.44, 32),
-      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false }),
+      // Курсор всегда виден: за гребнем холма/ящиком дуга кольца не тонет
+      // (перекрытие «дальней» стороны — главный residual на склонах).
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, depthTest: false }),
     );
     hoverRing.rotation.x = -Math.PI / 2;
     hoverDisc.renderOrder = 6;
@@ -179,9 +254,34 @@ export class BoardView {
     hoverDisc.raycast = () => {};
     hoverRing.raycast = () => {};
     this._hover.add(hoverDisc, hoverRing);
+    // renderOrder 8: выше квадов зоны (7), ленты контура (6) и заливки (5) —
+    // иначе полупрозрачные оверлеи зоны рисуются поверх кольца наведения.
+    hoverDisc.renderOrder = 8;
+    hoverRing.renderOrder = 8;
+    this._hoverFlatParts = [hoverDisc, hoverRing]; // плоский вариант (карты без рельефа)
+    this._hoverTerrain = this._makeTerrainHover(); // ЕДИНЫЙ ховер-кружок: живёт В СЦЕНЕ (мировые координаты)
+    this.scene.add(this._hoverTerrain);
+    // SHELL-ХОВЕР (#224, эксперимент): экранная сферическая оболочка.
+    // Тумблер админки (традиция #198/#207/#210); марш остаётся дефолтом
+    // до живой сравки юзером. Видимость честная: сплэты только на видимых
+    // поверхностях (решение юзера, отладочная директива «всегда видимо»
+    // отменена).
+    this._hoverShell = new HoverShell(this);
+    // ДЕФОЛТ — SHELL (вердикт юзера после живой сравки dev-green-86..88:
+    // «на порядки лучше... принципиально реалистичнее», веха в main).
+    // Марш #207–#223 живёт как legacy за тумблером админки (unchecked);
+    // удаление — отдельный PR после обкатки дефолта.
+    this._hoverShellMode = true;
+    this.scene.add(this._hoverShell.mesh);
+    try {
+      if (localStorage.getItem('divosHoverShell') === '0') this._hoverShellMode = false;
+    } catch { /* storage может быть закрыт */ }
+    this._hoverShell.setEnabled(this._hoverShellMode);
     this._hover.renderOrder = 6;
     this._hover.visible = false;
     this.scene.add(this._hover);
+    // Вертикальный ховер как отдельный маркер упразднён (#222, вариант A):
+    // один обтекающий маркер _hoverTerrain обслуживает ЛЮБУЮ ориентацию.
 
     this._heroGltf = null;
     this._heroModelId = HERO_DEFAULT_MODEL;
@@ -233,7 +333,9 @@ export class BoardView {
     const el = this._debugBadge;
     if (!el) return;
     const build = Ragdoll.build || 'ragdoll.js из кэша';
+    const core = (typeof window !== 'undefined' && window.__divos?.coreBuild) || null;
     const lines = [`сборка ${build}`];
+    if (core) lines.push(`ядро: ${core}`); // расхождение с «сборка» = устаревший .NET-кэш
     const lastPose = this.poseLog?.[this.poseLog.length - 1];
     if (lastPose && this._debug) lines.push(lastPose.text);
     if (this._debug) {
@@ -319,6 +421,14 @@ export class BoardView {
       this.renderer.setPixelRatio(this.dpr);
       this.renderer.setSize(this.w, this.h, false);
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      // Shadow map включена ДО первого рендера (после — требовала бы
+      // needsUpdate на всех материалах). Тени режутся флагом sun.castShadow.
+      // Дефолт — РОДНОЙ пасс three (autoUpdate=true): вырожденная матрица
+      // была единственной причиной пустой карты (#204), кастомный пасс —
+      // запасной режим (галка админки).
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this._shadowCustomPass = false;
     } catch {
       this.renderer = null;
     }
@@ -348,8 +458,20 @@ export class BoardView {
     this.target.set(0, 0, 0);
     this._slabKey = '';
     this._rebuildSlabs();
+    this._fitSunToBoard(world); // фрустум тени — под размер доски
+    this._applyShadowFlags();
+    // Страховка: shadowMap обязана быть включена до первого рендера —
+    // после потребовался бы needsUpdate всех материалов.
+    if (this.renderer && !this._shadowCustomPass) {
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.autoUpdate = true; // native-дефолт
+    }
+    if (this._sunShadowHelper) this._sunShadowHelper.visible = false;
+    // Маркеры полей (огонь/лужи/туман) стоят на ОТРИСОВАННОЙ поверхности:
+    // tileHeight без elevM топил маркер под плиту холма.
+    const groundAt = this._makeGroundSampler();
     for (let y = 0; y < world.h; y++) {
-      for (let x = 0; x < world.w; x++) this._syncField(x, y, world.get(x, y), tileHeight(world.get(x, y)));
+      for (let x = 0; x < world.w; x++) this._syncField(x, y, world.get(x, y), groundAt(x, y));
     }
     this.syncCamera();
   }
@@ -1148,9 +1270,57 @@ export class BoardView {
     this.raycaster.setFromCamera(this._ndc, this.camera);
   }
 
+  /**
+   * Ближайшая поверхность под курсором (плиты: земля, холмы, стены).
+   * ДИРЕКТИВА ЮЗЕРА (давно висело): стены НЕ прозрачны для луча указателя.
+   * Прежний приоритет «верхних граней» пропускал луч СКВОЗЬ фасад стены:
+   * фасад складывался в `any`, а луч летел дальше и возвращал пол ЗА стеной
+   * (его верхняя грань) — hover вставал «там, где был бы без стены».
+   * Теперь возвращается ПЕРВОЕ (ближайшее) попадание любой ориентации:
+   * навёл на холм — верх холма (ближний), на фасад стены — фасад, в пол — пол.
+   * Плоскость-фоллбек в hitGround осталась только для истинного промаха
+   * (луч в небо за краем карты).
+   */
+  _terrainSlabHit() {
+    // Цели: плиты + декор стен (мерлоны/башни — не прозрачны, отзыв юзера):
+    // луч в зубец останавливается и резолвится в клетку стены, а не в пол за ней.
+    const targets = [
+      ...(this._slabs || []),
+      ...(this._wallDecor ? this._wallDecor.children : []),
+    ];
+    if (!targets.length) return null;
+    const hits = this.raycaster.intersectObjects(targets, false);
+    for (const hit of hits) {
+      if (!hit.face?.normal) continue;
+      const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      if (n.y >= 0.55) return hit; // верх/скат — то, куда целимся
+      // Крутая грань: СТЕНА останавливает луч (ДИРЕКТИВА ЮЗЕРА: стены не
+      // прозрачны для указателя — «hover ровно там, где был бы без стены»),
+      // юбка холма/плиты — ПРОЗРАЧНА (прежняя семантика: луч достреливает
+      // до видимого верха за юбкой — на ней держится round-trip кликов по
+      // углам карты, тест «поворот N°»). Стена vs юбка — по тайлу клетки
+      // грани (точка на границе → сдвиг ВНУТРЬ по −нормали на 1 см).
+      const cell = this.worldToCell(
+        hit.point.x - n.x * 0.01,
+        hit.point.z - n.z * 0.01,
+      );
+      const tile = this._tileAtCell(cell.x, cell.y);
+      if (tile?.solid && !tile.destructible) {
+        hit.point.addScaledVector(n, -0.01); // внутрь стены → её клетка
+        return hit;
+      }
+      // несолидная юбка — пропустить (прозрачная для указателя, как было)
+    }
+    return null;
+  }
+
   hitGround(sx, sy) {
     this.syncCamera();
     this._setRay(sx, sy);
+    // Рельеф: клик/наведение по фактической поверхности (иначе луч уходит
+    // «за» холм и клетка resolve'ится позади видимой точки).
+    const th = this._terrainSlabHit();
+    if (th) return th.point.clone();
     const hit = this.raycaster.ray.intersectPlane(this._ground, this._hit);
     return hit ? hit.clone() : null;
   }
@@ -1171,8 +1341,11 @@ export class BoardView {
     this.syncCamera();
     this.board.updateMatrixWorld(true);
     this._setRay(sx, sy);
-    // В тактике приоритет у плоскости земли — иначе боковины/верхи высоких стен ломают углы карты.
+    // В тактике приоритет у плоскости земли — иначе боковины/верхи высоких стен
+    // ломают углы карты. На рельефе наоборот: сначала фактическая поверхность.
     if (this.mode === 'tactical') {
+      const th = this._terrainSlabHit();
+      if (th) return this.worldToCell(th.point.x, th.point.z);
       const groundHit = this.raycaster.ray.intersectPlane(this._ground, this._hit);
       if (groundHit) return this.worldToCell(groundHit.x, groundHit.z);
     }
@@ -1271,15 +1444,40 @@ export class BoardView {
     return { x: cell.x, y: cell.y, fx, fy, kind: 'ground', pickDirect: false };
   }
 
+  /**
+   * Сдвиг камеры по ГОРИЗОНТАЛЬНОЙ плоскости на высоте поверхности под
+   * центром экрана (чистая функция — покрыта тестом). Направление панели
+   * всегда совпадает с экранным: склоны его не искажают (раньше лучи били
+   * в наклонную поверхность — на крутом холме A/D уводили камеру по
+   * диагонали), а у стены/края луч всегда пересекает плоскость (раньше
+   * промах мимо плиты давал фоллбек на y=0 ЗА стеной — камеру slam'ало
+   * в край и W/S «умирали»).
+   */
+  _panPlaneShift(dx, dy, h0) {
+    this.syncCamera();
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -h0);
+    this._setRay(this.w / 2, this.h / 2);
+    const a = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    this._setRay(this.w / 2 + dx, this.h / 2 + dy);
+    const b = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!a || !b) return null;
+    return [a.x - b.x, a.z - b.z]; // чисто горизонтальный сдвиг
+  }
+
   panBy(dx, dy) {
     if (this.mode !== 'tactical') {
       this.orbitBy(dx, dy);
       return;
     }
-    const a = this.hitGround(this.w / 2, this.h / 2);
-    const b = this.hitGround(this.w / 2 + dx, this.h / 2 + dy);
-    if (!a || !b) return;
-    this.target.add(a.sub(b));
+    // Высота опорной плоскости = поверхность под центром экрана (плита или
+    // рампа); промах (небо за краем) — уровень пола.
+    const centerHit = this._terrainSlabHit?.() ?? null;
+    let h0 = centerHit ? centerHit.point.y : FLOOR_TOP_M;
+    if (!Number.isFinite(h0)) h0 = FLOOR_TOP_M;
+    const shift = this._panPlaneShift(dx, dy, h0);
+    if (!shift) return; // луч параллелен плоскости (не бывает у iso-камеры)
+    this.target.x += shift[0];
+    this.target.z += shift[1];
     this.clampTarget();
     this.syncCamera();
   }
@@ -1359,12 +1557,133 @@ export class BoardView {
     const t = this.world.get(x, y);
     // Объектные клетки (куст, ящик, бочка, кристалл, вода, нефть) рисуются
     // как ровное основание — сам объект выставляется отдельной сеткой.
+    const elev = t?.elevM || 0;
     if (t && (isSceneObject(t) || t.id === TILES.WATER.id || t.id === TILES.OIL.id)) {
-      return { h: FLOOR_TOP_M, color: TILES.FLOOR.color, key: `${FLOOR_TOP_M}|${TILES.FLOOR.color}` };
+      // Объекты/жидкости стоят НА рельефе: основание = пол + ElevM.
+      return { h: FLOOR_TOP_M + elev, color: TILES.FLOOR.color, key: `${FLOOR_TOP_M + elev}|${TILES.FLOOR.color}` };
     }
-    const h = tileHeight(t);
+    const h = tileHeight(t) + elev;
     const color = t?.destroyed ? TILES.FLOOR.color : (t?.tile?.color || '#5d6b47');
     return { h, color, key: `${h}|${color}` };
+  }
+
+  /**
+   * Клетка рендерится СГЛАЖЕННОЙ (единый источник истины для слэбов и
+   * сэмплера земли): несолидный floor-цвет, в 3×3-окрестности есть рельеф.
+   * ЖИДКОСТИ ТОЖЕ СГЛАЖИВАЮТСЯ («сначала всё — земля, потом наливаем»):
+   * исключение — наследие плоских зеркал; с драпирующими зеркалами (m178+)
+   * несглаженная плита жидкости выглядела «кубом» под лужей/нефтью, пока
+   * соседи — рампой. Декали/зеркала/маркеры кладутся ПОВЕРХ сглаженной земли.
+   */
+  _cellSmoothed(x, y) {
+    const w = this.world?.w, h = this.world?.h;
+    if (!this.world || x < 0 || y < 0 || x >= w || y >= h) return false;
+    const t = this.world.get(x, y);
+    if (!t || t.tile?.solid) return false;
+    if (this._cellSig(x, y).color !== TILES.FLOOR.color) return false;
+    const elevAt = (gx, gy) => {
+      if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
+      return this.world.get(gx, gy)?.elevM || 0;
+    };
+    return nearTerrain(x, y, w, h, elevAt);
+  }
+
+  /**
+   * Сэмплер ОТРИСОВАННОЙ поверхности земли (per-cell мемо) — ЕДИНЫЙ источник
+   * для заливки зоны, ленты, hover-кольца, зеркал жидкостей и маркеров полей.
+   * Рендер земли рисует: сглаженную клетку — рампой по smoothGrid;
+   * несглаженную (лужи/объекты/камень) — плоской плитой на sig.h. Сэмплер
+   * возвращает ТУ ЖЕ «выбранную» поверхность: рампа если клетка сглажена,
+   * иначе плита. Чистая renderedSurfaceY проваливалась под плиту лужи на
+   * холме (тёмная клетка без заливки), max(рампа, плита) — висел над плитой
+   * в flank-клетке склона (плита 0.05, рампа 0.35).
+   *
+   * zoneSet (клетки зоны ходьбы): точки ВНЕ зоны → всегда плавная рампа.
+   * Гладкий блоб зоны выходит за клетки на ±0.4 м: край попадаешь в клетку
+   * СТЕНЫ → сэмплер возвращал её плиту (верх стены) → лента/заливка влезали
+   * на стену; за гребнем холма → ныряли под склон (подсветка «уходит под
+   * землю»). Вне зоны рисовать нечего — рампа соседей честнее плиты.
+   *
+   * clampRange {min, max}: высоты зажаты в [min−0.2, max+0.2] самой зоны
+   * (центры её клеток). Край блоба за гребнем/обрывом следует рампе ВВЕРХ —
+   * лента взбиралась на склон за зоной и пряталась за гребнем. Зажатая
+   * лента упирается в препятствие на уровне зоны и честно им заслоняется.
+   */
+  /**
+   * Высота ГРУНТА клетки (семантика «все клетки — земля»): у сплошных
+   * не-объектных клеток (каменная стена) — база под столбом (пол + ElevM),
+   * у объектов/сущностей — их ровное основание (пол + ElevM), у обычной
+   * земли — высота плиты. Сэмплер земли и hover всегда видят ГРУНТ клетки,
+   * а не верх стоящего на ней объекта.
+   */
+  _cellGroundH(x, y) {
+    const t = this.world?.get(x, y);
+    if (!t) return FLOOR_TOP_M;
+    if (t.tile?.solid && !isSceneObject(t)) return FLOOR_TOP_M + (t.elevM || 0);
+    return this._cellSig(x, y).h;
+  }
+
+  /**
+   * Верх СТОЯЩЕГО на земле клетки (полный сэмплер, opts.full): сплошные
+   * клетки → верх меша (стена 2.8, ящик 0.8, бочка 1.05), остальное —
+   * высота плиты. Нужен пробникам hover по грани: диапазон «пол..верх»
+   * должен видеть ВЕРХ стены, а не грунт под ней (#215).
+   */
+  _cellStandingTop(x, y) {
+    const t = this.world?.get(x, y);
+    if (t?.tile?.solid) return meshTop(t) + (t.elevM || 0);
+    return this._cellSig(x, y).h;
+  }
+
+  _makeGroundSampler(zoneSet = null, clampRange = null, opts = {}) {
+    const grid = this.world?._smoothGrid;
+    const w = this.world?.w, h = this.world?.h;
+    const memo = new Map();
+    const cellInfo = (cx, cy) => {
+      const key = `${cx},${cy}`;
+      let info = memo.get(key);
+      if (!info) {
+        info = {
+          smoothed: this._cellSmoothed(cx, cy),
+          // ПОЛНАЯ поверхность (opts.full — пробники hover по грани): верх
+          // стоящего на земле; по умолчанию — ГРУНТ («все клетки — земля»,
+          // #214): драп/заливка видят землю под стеной/объектом.
+          flat: opts.full ? this._cellStandingTop(cx, cy) : this._cellGroundH(cx, cy),
+        };
+        memo.set(key, info);
+      }
+      return info;
+    };
+    const ramp = (px, py) => {
+      const sy = renderedSurfaceY(grid, px, py);
+      return sy != null ? sy : FLOOR_TOP_M;
+    };
+    return (px, py) => {
+      const cx = Math.floor(px + 0.5), cy = Math.floor(py + 0.5);
+      const inZone = !zoneSet || zoneSet.has(`${cx},${cy}`);
+      // Внутри зоны — честная поверхность (рампа/плита): заливка ДРАПИРУЕТСЯ,
+      // никак не «парит». Кламп m184 здесь поднимал заливку за гребнем на
+      // высоту вершины → щели-«осколки» между ней и дальним склоном (скрин).
+      if (inZone) {
+        // info считается ДО раннего выхода (урок #215: при !grid — плоские
+        // карты — прежний `return ramp` игнорировал flat, и пробник hover
+        // в клетке стены возвращал грунт вместо верха столба).
+        const info = cellInfo(cx, cy);
+        if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) {
+          return info.smoothed ? ramp(px, py)
+            : (Number.isFinite(info.flat) ? info.flat : ramp(px, py));
+        }
+        return info.smoothed ? ramp(px, py)
+          : (Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M);
+      }
+      // Вне зоны: честная рампа, зажатая в диапазон зоны — подсветка не
+      // взбирается на стену/обрыв и не ныряет за гребень.
+      let hgt = ramp(px, py);
+      if (clampRange) {
+        hgt = Math.min(Math.max(hgt, clampRange.min - 0.2), clampRange.max + 0.2);
+      }
+      return hgt;
+    };
   }
 
   // Соседние клетки одного цвета — одна сетка: общие рёбра, без внутренних стенок и щелей.
@@ -1372,6 +1691,13 @@ export class BoardView {
     if (!this.world) return;
     const w = this.world.w;
     const h = this.world.h;
+    // Рельеф есть? Пикинг лучом идёт по плитам пола, а не по плоской плоскости.
+    this._hasTerrain = false;
+    for (let y = 0; y < h && !this._hasTerrain; y++) {
+      for (let x = 0; x < w; x++) {
+        if ((this.world.get(x, y)?.elevM || 0) > 0) { this._hasTerrain = true; break; }
+      }
+    }
     const parts = [];
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -1388,6 +1714,7 @@ export class BoardView {
       return;
     }
     this._slabKey = key;
+    this.world._smoothGrid = null; // пересчёт: сетка появится ниже (если рельеф)
 
     for (const mesh of this._slabs) {
       this.board.remove(mesh);
@@ -1401,6 +1728,31 @@ export class BoardView {
     const heightAt = (x, y) => {
       if (x < 0 || y < 0 || x >= w || y >= h) return 0;
       return this._cellSig(x, y).h;
+    };
+    // --- Рельеф: визуальное сглаживание (билинейные углы, шаг сетки = 1 м) ---
+    // Логика остаётся ступенчатой (ElevM на центре клетки точен); геометрия
+    // между центрами интерполируется (js/terrainSmooth.js). Клетка рендерится
+    // сглаженной, если в её 3×3-окрестности есть рельеф (заразность до плит).
+    const elevAt = (x, y) => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return 0;
+      return this.world.get(x, y)?.elevM || 0;
+    };
+    const chGrid = cornerHeights(w, h, elevAt);
+    // Сетка живёт на world — actorFootY сажает стопы на сглаженную поверхность.
+    this.world._smoothGrid = this._hasTerrain ? { g: chGrid, w, h } : null;
+    const CH = (cx, cy) => cornerHeightAt(chGrid, w, h, cx, cy);
+    const CN = (cx, cy) => {
+      const n = cornerNormalAt(chGrid, w, h, cx, cy);
+      return new THREE.Vector3(n.x, n.y, n.z);
+    };
+    const smoothCell = (x, y) => this._cellSmoothed(x, y); // единый источник истины с сэмплером земли
+    const pushQuad4 = (g, vs, ns, uvs, reverse = false) => {
+      const base = g.pos.length / 3;
+      for (const v of vs) g.pos.push(v[0], v[1], v[2]);
+      for (const n of ns) g.nrm.push(n.x, n.y, n.z);
+      for (const uv of uvs) g.uv.push(uv[0], uv[1]);
+      if (reverse) g.idx.push(base, base + 3, base + 2, base, base + 2, base + 1);
+      else g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     };
     const terrainTex = this._makeTerrainTexture();
     const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, uScale = 1, vScale = 1, reverse = false, uvRect = null) => {
@@ -1433,6 +1785,61 @@ export class BoardView {
         const uvRect = ground
           ? { u0: x0 * uvScale, v0: z1 * uvScale, u1: x1 * uvScale, v1: z0 * uvScale }
           : null;
+        // ЗЕМЛЯ ВЕЗДЕ (семантика юзера: «все клетки карты — земля; стены —
+        // объект НА земле»): под сплошными клетками (каменная стена),
+        // которые рисуются столбом от соседей до верха, добавляем грунт
+        // (пол + ElevM, цвет/текстура земли) — лучи вниз, подсветка и
+        // драп-кольцо видят землю ПОД стеной, как под ящиком/бочкой.
+        const cellT = this.world.get(x, y);
+        if (cellT?.tile?.solid && !isSceneObject(cellT)) {
+          let gF = groups.get(TILES.FLOOR.color);
+          if (!gF) {
+            gF = { pos: [], nrm: [], uv: [], idx: [] };
+            groups.set(TILES.FLOOR.color, gF);
+          }
+          const bh = FLOOR_TOP_M + (cellT.elevM || 0);
+          const gUv = terrainTex
+            ? [[x0 * uvScale, z1 * uvScale], [x1 * uvScale, z1 * uvScale], [x1 * uvScale, z0 * uvScale], [x0 * uvScale, z0 * uvScale]]
+            : [[0, 0], [1, 0], [1, 1], [0, 1]];
+          pushQuad4(gF,
+            [[x0, bh, z1], [x1, bh, z1], [x1, bh, z0], [x0, bh, z0]],
+            [{ x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }],
+            gUv);
+        }
+        if (smoothCell(x, y)) {
+          // Сглаженный верх: 4 угла = среднее рельефа 4 смежных клеток,
+          // нормали по градиенту сетки; центры клеток дают точный ElevM.
+          const hA = CH(x, y), hB = CH(x + 1, y), hC = CH(x + 1, y + 1), hD = CH(x, y + 1);
+          pushQuad4(g,
+            [[x0, hD, z1], [x1, hC, z1], [x1, hB, z0], [x0, hA, z0]],
+            [CN(x, y + 1), CN(x + 1, y + 1), CN(x + 1, y), CN(x, y)],
+            uvRect
+              ? [[uvRect.u0, uvRect.v0], [uvRect.u1, uvRect.v0], [uvRect.u1, uvRect.v1], [uvRect.u0, uvRect.v1]]
+              : [[0, 0], [1, 0], [1, 1], [0, 1]]);
+          // Юбки только к несглаженным соседям (камень/край карты/плита):
+          // сглаженные стыкуются на общих углах без швов.
+          const edges = [
+            [1, 0, x1, z0, x1, z1, 1, 0, hB, hC],
+            [-1, 0, x0, z1, x0, z0, -1, 0, hD, hA],
+            [0, 1, x1, z1, x0, z1, 0, 1, hC, hD],
+            [0, -1, x0, z0, x1, z0, 0, -1, hA, hB],
+          ];
+          const sideN = new THREE.Vector3();
+          for (const [dx, dy, ax, az, bx, bz, nx, nz, ha, hb] of edges) {
+            const gx = x + dx, gy = y + dy;
+            const nIn = gx >= 0 && gy >= 0 && gx < w && gy < h;
+            if (nIn && smoothCell(gx, gy)) continue;
+            const nh = nIn ? this._cellSig(gx, gy).h : 0;
+            if (nh >= Math.min(ha, hb) - 0.001) continue;
+            const vS = Math.max(0.3, Math.max(ha, hb) - nh);
+            sideN.set(nx, 0, nz);
+            pushQuad4(g,
+              [[ax, nh, az], [bx, nh, bz], [bx, hb, bz], [ax, ha, az]],
+              [sideN, sideN, sideN, sideN],
+              [[0, 0], [1, 0], [1, vS], [0, vS]], true);
+          }
+          continue;
+        }
         push(g, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0, 1, 1, false, uvRect);
         const sides = [
           [1, 0, x1, z0, x1, z1, 1, 0],
@@ -1509,74 +1916,101 @@ export class BoardView {
     this._disposeLiquidMeshes();
     const waterTex = this._makeWaterTexture();
     const oilTex = this._makeOilTexture();
-  for (const kind of LIQUID_KINDS) {
+    const grid = this.world._smoothGrid;
+    const groundAt = this._makeGroundSampler();
+    for (const kind of LIQUID_KINDS) {
       const cells = collectLiquidCells(this.world, kind);
       if (!cells.length) continue;
       for (const comp of liquidComponents(cells)) {
-        const centers = comp.map(({ x, y }) => this.cellPos(x, y, 0));
-        const pad = 0.95;
-        let minX = Infinity;
-        let maxX = -Infinity;
-        let minZ = Infinity;
-        let maxZ = -Infinity;
-        for (const c of centers) {
-          minX = Math.min(minX, c.x);
-          maxX = Math.max(maxX, c.x);
-          minZ = Math.min(minZ, c.z);
-          maxZ = Math.max(maxZ, c.z);
+        // Кластеры по высоте: соседние жидкие клетки на разных уровнях рельефа
+        // (плита холма vs рампа соседа) в одном зеркале давали вертикальные
+        // «шторы» (скрин m179) — вода не висит на уступе, это разные бассейны.
+        const cellH = comp.map(({ x, y }) => (grid ? groundAt(x, y) : 0));
+        const pools = grid ? splitLiquidClusters(comp, cellH, 0.3) : [comp];
+        for (const pool of pools) {
+          const centers = pool.map(({ x, y }) => this.cellPos(x, y, 0));
+          const pad = 0.95;
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          for (const c of centers) {
+            minX = Math.min(minX, c.x);
+            maxX = Math.max(maxX, c.x);
+            minZ = Math.min(minZ, c.z);
+            maxZ = Math.max(maxZ, c.z);
+          }
+          minX -= pad;
+          maxX += pad;
+          minZ -= pad;
+          maxZ += pad;
+          const width = Math.max(0.4, maxX - minX);
+          const depth = Math.max(0.4, maxZ - minZ);
+          const step = 0.12;
+          const geo = new THREE.PlaneGeometry(
+            width, depth,
+            Math.max(6, Math.ceil(width / step)),
+            Math.max(6, Math.ceil(depth / step)),
+          );
+          geo.rotateX(-Math.PI / 2);
+          const liquidLift = kind === 'water' ? 0.022 : 0.018;
+          if (grid) {
+            // Плоскость строилась вокруг ОРИГИНА — переносим к бассейну ДО
+            // сэмплов и alpha (иначе зеркало рисовалось в центре доски).
+            geo.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
+            const lp = geo.attributes.position;
+            // Земля ПОД жидкостью сглажена вместе со всеми (_cellSmoothed без
+            // исключения жидкостей) — зеркало просто ДРАПИРУЕТСЯ по земле:
+            // ни «кубов» плит, ни взвешенных полей/клампов (м180 больше не
+            // нужны — перепадов высот внутри бассейна нет).
+            for (let i = 0; i < lp.count; i++) {
+              const fx = lp.getX(i) / CELL_M + (this.world.w - 1) / 2;
+              const fz = lp.getZ(i) / CELL_M + (this.world.h - 1) / 2;
+              lp.setY(i, groundAt(fx, fz) + liquidLift);
+            }
+            geo.computeVertexNormals();
+          } else {
+            geo.translate((minX + maxX) / 2, kind === 'water' ? 0.08 : 0.072, (minZ + maxZ) / 2);
+          }
+          const pos = geo.attributes.position;
+          const cols = new Float32Array(pos.count * 4);
+          for (let i = 0; i < pos.count; i++) {
+            const a = liquidAlpha(liquidField(pos.getX(i), pos.getZ(i), centers));
+            cols[i * 4] = 1;
+            cols[i * 4 + 1] = 1;
+            cols[i * 4 + 2] = 1;
+            cols[i * 4 + 3] = a;
+          }
+          geo.setAttribute('color', new THREE.BufferAttribute(cols, 4));
+          const mat = kind === 'water'
+            ? new THREE.MeshLambertMaterial({
+              color: 0x8ec8ee,
+              map: waterTex,
+              vertexColors: true,
+              transparent: true,
+              depthWrite: true,
+              alphaTest: 0.4,
+              emissive: 0x184a6a,
+              emissiveIntensity: 0.18,
+            })
+            : new THREE.MeshLambertMaterial({
+              color: 0x2a2a32,
+              map: oilTex || undefined,
+              vertexColors: true,
+              transparent: true,
+              depthWrite: true,
+              alphaTest: 0.4,
+              emissive: 0x0a0a12,
+              emissiveIntensity: 0.2,
+            });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.userData.liquid = kind;
+          mesh.userData.basePos = geo.attributes.position.array.slice(0);
+          mesh.renderOrder = 1;
+          this._liquids.add(mesh);
+          this._liquidMeshes.push(mesh);
+          if (kind === 'water') this._waterMeshes.push(mesh);
         }
-        minX -= pad;
-        maxX += pad;
-        minZ -= pad;
-        maxZ += pad;
-        const width = Math.max(0.4, maxX - minX);
-        const depth = Math.max(0.4, maxZ - minZ);
-        const step = 0.12;
-        const geo = new THREE.PlaneGeometry(
-          width, depth,
-          Math.max(6, Math.ceil(width / step)),
-          Math.max(6, Math.ceil(depth / step)),
-        );
-        geo.rotateX(-Math.PI / 2);
-        geo.translate((minX + maxX) / 2, kind === 'water' ? 0.08 : 0.072, (minZ + maxZ) / 2);
-        const pos = geo.attributes.position;
-        const cols = new Float32Array(pos.count * 4);
-        for (let i = 0; i < pos.count; i++) {
-          const a = liquidAlpha(liquidField(pos.getX(i), pos.getZ(i), centers));
-          cols[i * 4] = 1;
-          cols[i * 4 + 1] = 1;
-          cols[i * 4 + 2] = 1;
-          cols[i * 4 + 3] = a;
-        }
-        geo.setAttribute('color', new THREE.BufferAttribute(cols, 4));
-        const mat = kind === 'water'
-          ? new THREE.MeshLambertMaterial({
-            color: 0x8ec8ee,
-            map: waterTex,
-            vertexColors: true,
-            transparent: true,
-            depthWrite: true,
-            alphaTest: 0.4,
-            emissive: 0x184a6a,
-            emissiveIntensity: 0.18,
-          })
-          : new THREE.MeshLambertMaterial({
-            color: 0x2a2a32,
-            map: oilTex || undefined,
-            vertexColors: true,
-            transparent: true,
-            depthWrite: true,
-            alphaTest: 0.4,
-            emissive: 0x0a0a12,
-            emissiveIntensity: 0.2,
-          });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.userData.liquid = kind;
-        mesh.userData.basePos = geo.attributes.position.array.slice(0);
-        mesh.renderOrder = 1;
-        this._liquids.add(mesh);
-        this._liquidMeshes.push(mesh);
-        if (kind === 'water') this._waterMeshes.push(mesh);
       }
     }
   }
@@ -1610,7 +2044,7 @@ export class BoardView {
     const base = this.cellPos(x, y, 0);
     mesh.position.x = base.x;
     mesh.position.z = base.z;
-    mesh.position.y = mesh.userData.baseY ?? 0.05;
+    mesh.position.y = (mesh.userData.baseY ?? 0.05) + (this.world.get(x, y)?.elevM || 0); // НА рельефе
     mesh.rotation.set(0, 0, 0);
   }
 
@@ -1631,7 +2065,7 @@ export class BoardView {
       const base = this.cellPos(r.x, r.y, 0);
       mesh.position.x = base.x;
       mesh.position.z = base.z;
-      mesh.position.y = (mesh.userData.baseY ?? 0.05) + (r.hop || 0);
+      mesh.position.y = (mesh.userData.baseY ?? 0.05) + (r.hop || 0) + (this.world.get(r.x, r.y)?.elevM || 0);
       if (mesh.userData.obj === 'barrel' && r.rollAxis) {
         const { dx, dy } = r.rollAxis;
         if (dx !== 0) mesh.rotation.z = (r.spin || 0) * (dx > 0 ? 1 : -1);
@@ -1930,7 +2364,7 @@ export class BoardView {
   _ensureTile(x, y, rebuildSlabs = true) {
     if (rebuildSlabs) this._rebuildSlabs();
     const t = this.world.get(x, y);
-    this._syncField(x, y, t, tileHeight(t));
+    this._syncField(x, y, t, this._makeGroundSampler()(x, y));
   }
 
   _syncField(x, y, t, top) {
@@ -1940,7 +2374,11 @@ export class BoardView {
     if (!el || !ELEMENTS[el]) {
       this._fieldColors.delete(key);
       const old = this._markers.get(key);
-      if (old) { this.board.remove(old); this._markers.delete(key); }
+      if (old) {
+        this.board.remove(old);
+        old.userData?.puddleGeo?.dispose?.();
+        this._markers.delete(key);
+      }
       return;
     }
     const spec = ELEMENTS[el];
@@ -1950,8 +2388,8 @@ export class BoardView {
     this._fieldColors.set(key, spec.color);
     let marker = this._markers.get(key);
     if (!marker || marker.userData.kind !== kind) {
-      if (marker) this.board.remove(marker);
-      marker = this._fieldMarker(el, spec, f);
+      if (marker) { this.board.remove(marker); marker.userData?.puddleGeo?.dispose?.(); }
+      marker = this._fieldMarker(el, spec, f, x, y);
       marker.userData.el = el;
       marker.userData.kind = kind;
       marker.userData.cell = { x, y };
@@ -1962,7 +2400,7 @@ export class BoardView {
     marker.position.copy(p);
   }
 
-  _fieldMarker(el, spec, f = null) {
+  _fieldMarker(el, spec, f = null, cx = null, cy = null) {
     const group = new THREE.Group();
 
     // Пар и туман — столбом над клеткой. Синяя лужа под паром делала его неотличимым от воды.
@@ -2008,14 +2446,36 @@ export class BoardView {
     }
 
     const isLava = !!(f?.lava || el === 'lava');
+    // Напольная декаль (лёд/лава/грязь/лужа стихии) ДРАПИРУЕТСЯ по отрисованной
+    // поверхности: плоский бокс на склоне тонул краями в землю / висел над ней.
+    // Вершины плоскости = drape(local) относительно центра клетки; группа стоит
+    // на top+0.06 (как раньше), поверхность декали ≈ земля + 0.045.
+    const puddleGeo = new THREE.PlaneGeometry(0.86, 0.86, 6, 6);
+    puddleGeo.rotateX(-Math.PI / 2);
+    {
+      const grid = this.world?._smoothGrid;
+      const h0 = (cx != null && cy != null && grid) ? this._makeGroundSampler()(cx, cy) : null;
+      const pp = puddleGeo.attributes.position;
+      for (let i = 0; i < pp.count; i++) {
+        let vy = 0.035; // плоская карта: как у прежнего бокса (верх +0.035)
+        if (h0 != null) {
+          const fx = cx + pp.getX(i) / CELL_M, fz = cy + pp.getZ(i) / CELL_M;
+          vy = (this._makeGroundSampler()(fx, fz) - h0) - 0.015;
+        }
+        pp.setY(i, vy);
+      }
+      puddleGeo.computeVertexNormals();
+      group.userData.puddleGeo = puddleGeo;
+    }
     const puddle = new THREE.Mesh(
-      this._geos.field,
+      puddleGeo,
       new THREE.MeshLambertMaterial({
         color: hexColor(isLava ? '#ff4518' : (f?.slow && el === 'earth' ? '#6b4c28' : spec.color)),
         emissive: isLava ? hexColor('#ff3300') : 0x000000,
         emissiveIntensity: isLava ? 0.5 : 0,
         transparent: true,
         opacity: el === 'oil' || isLava ? 0.92 : 0.78,
+        depthWrite: false,
       }),
     );
     group.add(puddle);
@@ -2082,6 +2542,507 @@ export class BoardView {
     return this._tileOf.get(`${x},${y}`) || null;
   }
 
+
+  /**
+   * ЕДИНЫЙ ОБТЕКАЮЩИЙ МАРКЕР: кольцо+диск на станциях, проецируемых на
+   * фактические поверхности (любая ориентация). Полоса кольца — НЕ геометрия,
+   * а SDF-аннулус во фрагментном шейдере по радиусному атрибуту (решение №3
+   * из обсуждения #223: растяжение «холста» на кривизне не растягивает сам
+   * круг; ширина полосы постоянна в радиусном пространстве). Деферред-декаль
+   * через depth-буфер — задокументированный вариант «на потом» (docs/ideas.md).
+   * depthTest false: маркер виден целиком всегда (директива юзера #221);
+   * цвет через uniform — unlit, стабилен на земле/стенах/объектах (#211).
+   */
+  _makeTerrainHover() {
+    const group = new THREE.Group();
+    const shader = {
+      vertex: `
+        attribute float aRadius;
+        varying float vR;
+        void main() {
+          vR = aRadius;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragment: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        uniform float uInner;
+        uniform float uOuter;
+        uniform float uAA;
+        uniform float uMode;
+        uniform float uFade0;
+        uniform float uFade1;
+        varying float vR;
+        void main() {
+          float a;
+          if (uMode < 0.5) {
+            float band = smoothstep(uInner - uAA, uInner + uAA, vR)
+              * (1.0 - smoothstep(uOuter - uAA, uOuter + uAA, vR));
+            a = uOpacity * band;
+          } else {
+            a = uOpacity * (1.0 - smoothstep(uFade0, uFade1, vR));
+          }
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(uColor, a);
+        }`,
+    };
+    const mkMat = (u) => new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0xffffff) },
+        uOpacity: { value: u.opacity },
+        uInner: { value: 0.35 },
+        uOuter: { value: 0.43 },
+        uAA: { value: 0.012 },
+        uMode: { value: u.mode },
+        uFade0: { value: 0.26 },
+        uFade1: { value: 0.38 },
+      },
+      vertexShader: shader.vertex,
+      fragmentShader: shader.fragment,
+      transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+    });
+    this._hoverTerrainRingMat = mkMat({ opacity: 0.55, mode: 0 });
+    this._hoverTerrainDiscMat = mkMat({ opacity: 0.2, mode: 1 });
+    this._hoverTerrainRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat);
+    this._hoverTerrainDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainDiscMat);
+    for (const m of [this._hoverTerrainRing, this._hoverTerrainDisc]) {
+      m.renderOrder = 8; // выше оверлеев зоны (см. hoverDisc.renderOrder)
+      m.raycast = () => {};
+    }
+    group.add(this._hoverTerrainRing, this._hoverTerrainDisc);
+    group.visible = false;
+    return group;
+  }
+
+  /** Луч-проба по мешам рельефа/объектов: {point, normal} первого попадания или null. */
+  _hoverSurfRay(origin, dir, maxFar) {
+    const targets = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
+    if (!targets.length) return null;
+    if (!this._hoverRay) this._hoverRay = new THREE.Raycaster();
+    const ray = this._hoverRay;
+    ray.set(origin, dir);
+    ray.near = 0;
+    ray.far = maxFar;
+    const hits = ray.intersectObjects(targets, true);
+    if (!hits.length || !hits[0].face) return null;
+    return {
+      point: hits[0].point,
+      normal: hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld),
+    };
+  }
+
+  /**
+   * ЕДИНОЕ ОБТЕКАЮЩЕЕ КОЛЬЦО (#224: 2D-холст + луч «вперёд» + цвет по клетке).
+   *
+   * 2D-ХОЛСТ (индустриальное дочливание решения №3 — writeDecalGrid):
+   * вместо ленты±веера — РАДИАЛЬНАЯ СЕТКА из колец [0.21, 0.35, 0.39, 0.43,
+   * 0.57] × 72 направления; каждая вершина решается на поверхности под
+   * своей направляющей. Ошибка одной вершины размазывается на крошечный
+   * квад, а не на всю дугу; SDF-полоса (0.35..0.43) рисуется шейдером по
+   * радиусному атрибуту — широкие кольца холста прозрачны вне полосы и
+   * принимают локальные вмятины на себя. Кольцо 0.39 = СТАНЦИИ (источник
+   * правды для тестов/отладки, _hoverRingInfo.stations).
+   *
+   * ЛУЧ «ВПЕРЁД» (скрины 2/5 #224): кольцо на полу перед стеной/ящиком не
+   * имело щупальца, смотрящего на вертикаль впереди, — станции прижимались
+   * к линии основания («спрямление»). Теперь горизонтальный центр первым
+   * делом пускает наклонный луч вперёд: упёрся в крутую грань в пределах
+   * радиуса — фолд станции на фасад вокруг линии основания (резкий поворот
+   * за 2-3 станции, как на боковом ребре ящика).
+   *
+   * АНТИ-ШУМ/АНТИ-«УСЫ» (#224): диагональный луч ограничен 0.6 (локальные
+   * рёбра); ветка «вниз» разрешает ТОЛЬКО спуск (прыжок станции на крышку
+   * через луч вниз был источником белых клякс на скринах 1/3).
+   */
+  _updateHoverRing(hit) {
+    const seg = 72;
+    const rIn = 0.35, rOut = 0.43;
+    const rMid = (rIn + rOut) / 2;
+    const canvasRings = [0.21, 0.35, 0.39, 0.43, 0.57];
+    const lift = 0.03, epsN = 0.08, epsUp = 0.12;
+    const foldH = 0.12, foldCos = 0.91;
+    const maxDist = 1.6 * rMid; // анти-«хвост капли»
+    const diagFar = 0.9; // локальные рёбра (боковое огибание ~0.7); «усы» давит снап-проверка фолда (#224)
+    const N = hit.normal.clone().normalize();
+    const C = hit.point.clone();
+    const key = `${C.x.toFixed(2)}|${C.y.toFixed(2)}|${C.z.toFixed(2)}`
+      + `|${N.x.toFixed(2)}|${N.y.toFixed(2)}|${N.z.toFixed(2)}`;
+    if (key === this._hoverRingKey) return;
+    this._hoverRingKey = key;
+    const up = new THREE.Vector3(0, 1, 0);
+    // НЕПРЕРЫВНЫЙ БАЗИС (#222): t1 переносится с прошлого кадра — морф
+    // вершина-в-вершину при смене ориентации грани.
+    const t1 = this._hoverRingT1 ? this._hoverRingT1.clone() : new THREE.Vector3().crossVectors(up, N);
+    t1.addScaledVector(N, -t1.dot(N));
+    if (t1.lengthSq() < 1e-4) t1.crossVectors(up, N);
+    if (t1.lengthSq() < 1e-4) t1.set(1, 0, 0);
+    t1.normalize();
+    this._hoverRingT1 = t1.clone();
+    const t2 = new THREE.Vector3().crossVectors(N, t1).normalize();
+    const horiz = N.y >= 0.55;
+    const F = C.clone().addScaledVector(N, lift); // фокус конической пробы
+    // Фолд: параметры линии ребра (пересечение плоскостей P1(N,C) и P2(n2,q2))
+    // — считаются один раз на направление, применяются к ЛЮБОМУ радиусу.
+    const foldParams = (n2, q2) => {
+      const ax = new THREE.Vector3().crossVectors(N, n2);
+      if (ax.lengthSq() < 1e-6 || Math.abs(N.dot(n2)) > 0.999) return null;
+      ax.normalize();
+      const v = new THREE.Vector3().crossVectors(ax, N).normalize();
+      if (Math.abs(v.dot(n2)) < 1e-6) return null;
+      const E = C.clone().addScaledVector(v, q2.point.clone().sub(C).dot(n2) / v.dot(n2));
+      const th = Math.acos(Math.min(1, Math.max(-1, N.dot(n2))));
+      return { E, ax, th, n2: n2.clone() };
+    };
+    const applyFold = (B, fp) => {
+      const q = new THREE.Quaternion().setFromAxisAngle(fp.ax, fp.th);
+      return B.clone().sub(fp.E).applyQuaternion(q).add(fp.E);
+    };
+    // Решатель направляющей: поверхность под точкой B (радиус rho от центра).
+    // Возвращает {p, n, folded, fp} — fp (параметры фолда) переиспользуются
+    // холстом этого направления без новых лучей.
+    const solve = (B, rho, withForward) => {
+      const rhat = B.clone().sub(C).normalize();
+      // 1) ЛУЧ ВПЕРЁД (горизонтальный центр): крутая грань впереди → фолд на
+      //    фасад вокруг линии основания (#224). Окно proj ≤ rho+0.20
+      //    (п.4.1): покрывает центр на 0.39..0.59 от грани — когда внешние
+      //    кольца холста (0.57) ещё пересекают линию основания, а станция
+      //    ещё ДО неё. Точки до линии уводит под пол, но back-снап сажает
+      //    их на низ фасада; если снап не попал и rotated под полом —
+      //    обычный путь (проба/спуск). Холст обходится без луча «вперёд» —
+      //    кромки проходят через наследование fp (экономия ~300 лучей/кадр).
+      if (horiz && withForward) {
+        const f = this._hoverSurfRay(
+          B.clone().addScaledVector(up, 0.02),
+          rhat.clone().addScaledVector(up, 0.45).normalize(), 0.5);
+        if (f && Math.abs(f.normal.y) < 0.55) {
+          const proj = f.point.clone().sub(C).dot(rhat);
+          if (proj <= rho + 0.20) {
+            const fp = foldParams(f.normal, f);
+            if (fp) {
+              const rotated = applyFold(B, fp).addScaledVector(fp.n2, lift);
+              // Снап: позиция обязана лежать на фасаде; за его границей
+              // (угол объекта) — проба вниз (спуск разрешён).
+              const back = this._hoverSurfRay(rotated.clone().addScaledVector(fp.n2, 0.06), fp.n2.clone().negate(), 0.15);
+              if (back) return { p: back.point.clone().addScaledVector(fp.n2, lift), n: fp.n2.clone(), folded: true, fp };
+              if (rotated.y >= C.y - 0.02) return { p: rotated, n: fp.n2.clone(), folded: true, fp };
+              // Точка ДО линии основания (окно предвосхищения): складка —
+              // посадка на саму линию E (низ фасада). Back-луч под основанием
+              // объекта не ловится (грань начинается от пола), rotated ушёл
+              // под пол — прижимаем к стыку.
+              return { p: fp.E.clone().addScaledVector(fp.n2, lift), n: fp.n2.clone(), folded: true, fp };
+            }
+          }
+        }
+      }
+      // 2) проба поверхности под направляющей: горизонтальный центр —
+      //    вертикально со старта на 0.5 выше (урок «пузыря»); крутой —
+      //    вдоль −N, при промахе конически к фокусу (бочки).
+      const origin = horiz ? B.clone().addScaledVector(up, 1.2) : B.clone().addScaledVector(N, epsN);
+      const dir1 = horiz ? up.clone().negate() : N.clone().negate();
+      let p = this._hoverSurfRay(origin, dir1, horiz ? 2.0 : 1.0);
+      if (!p && !horiz) {
+        p = this._hoverSurfRay(B.clone().addScaledVector(N, epsN), F.clone().sub(B).normalize(), 0.5);
+      }
+      const edgeHit = !!p && ((horiz && Math.abs(p.point.y - C.y) > foldH)
+        || (!horiz && p.normal.dot(N) < foldCos));
+      if (p && !edgeHit) {
+        return { p: p.point.clone().addScaledVector(p.normal, lift), n: p.normal.clone(), folded: false, fp: null };
+      }
+      // 3) ребро/промах: диагональный луч → фолд на соседнюю поверхность.
+      //    Запускается и при ЧИСТОМ промахе пробы (станция за боковым ребром
+      //    ящика: проба летит мимо всего, диагональ находит боковую грань —
+      //    #224, регресс «спрямления» на скринах 2/5).
+      if (!p || edgeHit) {
+        const diag = rhat.clone().negate().multiplyScalar(2).addScaledVector(N, -1).normalize();
+        const adj = this._hoverSurfRay(B.clone().addScaledVector(N, epsN), diag, diagFar);
+        const fp = adj ? foldParams(adj.normal, adj) : null;
+        if (fp) {
+          const rotated = applyFold(B, fp).addScaledVector(fp.n2, lift);
+          const back = this._hoverSurfRay(rotated.clone().addScaledVector(fp.n2, 0.06), fp.n2.clone().negate(), 0.15);
+          if (back) return { p: back.point.clone().addScaledVector(fp.n2, lift), n: fp.n2.clone(), folded: true, fp };
+          return { p: rotated, n: fp.n2.clone(), folded: true, fp };
+        }
+        if (p) {
+          const fp2 = foldParams(p.normal, p); // перепад без наклонной грани
+          if (fp2) {
+            return { p: applyFold(B, fp2).addScaledVector(fp2.n2, lift), n: fp2.n2.clone(), folded: true, fp: fp2 };
+          }
+        }
+      }
+      // 4) перелив вниз — ТОЛЬКО СПУСК (#224): прыжок станции на крышку
+      //    через луч вниз давал белые кляксы на фасках (скрины 1/3).
+      const dn = this._hoverSurfRay(B.clone().addScaledVector(up, epsUp), up.clone().negate(), 1.2);
+      if (dn && dn.point.y <= Math.max(C.y, B.y) + 0.1) {
+        return { p: dn.point.clone().addScaledVector(dn.normal, lift), n: dn.normal.clone(), folded: false, fp: null };
+      }
+      // 5) коллапс в касательную плоскость (открытые края, плоскость за картой).
+      return { p: B.clone().addScaledVector(N, lift), n: N.clone(), folded: false, fp: null };
+    };
+    // Станции (кольцо 0.39): полный решатель + подъём в вогнутом углу +
+    // кламп. Дельта сглаживания потом переносится на холст направления.
+    const stations = [];
+    const rawByDir = []; // исход решения станции (для переиспользования фолда холстом)
+    const deltas = [];
+    const clamps = [];
+    for (let i = 0; i < seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const B = C.clone()
+        .addScaledVector(t1, Math.cos(a) * rMid)
+        .addScaledVector(t2, Math.sin(a) * rMid);
+      const raw = solve(B, rMid, true);
+      let pos = raw.p, n = raw.n, fold = raw.folded;
+      // 6) погружение (вогнутый угол: пол у стены) — подъём по стенке
+      //    горизонтальным лучом от центра; станция закрепляется (фолд).
+      const above = this._hoverSurfRay(pos.clone().addScaledVector(up, 4), up.clone().negate(), 6);
+      if (above && above.point.y > pos.y + 0.15) {
+        const dir = B.clone().sub(C);
+        dir.y = 0;
+        if (dir.lengthSq() > 1e-6) {
+          dir.normalize();
+          const climb = this._hoverSurfRay(
+            C.clone().addScaledVector(up, 0.06).addScaledVector(N, lift), dir, rMid + 0.35);
+          if (climb && Math.abs(climb.normal.y) < 0.55) {
+            pos = climb.point.clone().addScaledVector(climb.normal, lift);
+            n = climb.normal.clone();
+            fold = true;
+            // fp для холста: фолд вокруг линии основания найденной грани —
+            // ринг-кольца этого направления загибаются без новых лучей.
+            raw.fp = foldParams(climb.normal, climb);
+          }
+        }
+      }
+      // 7) кламп: станция не дальше maxDist от центра.
+      let clampScale = 1;
+      const dC = pos.distanceTo(C);
+      if (dC > maxDist) {
+        clampScale = maxDist / dC;
+        pos = C.clone().addScaledVector(pos.clone().sub(C), clampScale);
+      }
+      stations.push({ p: pos, n, fold });
+      deltas.push(pos.clone().sub(raw.p));
+      clamps.push(clampScale);
+      rawByDir.push(raw);
+    }
+    // 8) сглаживание: позиции — 1 лап (λ=0.35), фолды закреплены; нормали —
+    //    3 лапа (стабильная ширина полосы).
+    {
+      const src = stations.map((st) => st.p.clone());
+      for (let i = 0; i < seg; i++) {
+        if (stations[i].fold) continue;
+        const A = src[(i + seg - 1) % seg], Bs = src[(i + 1) % seg];
+        const mid = A.clone().add(Bs).multiplyScalar(0.5);
+        stations[i].p.lerpVectors(src[i], mid, 0.35);
+      }
+    }
+    for (let lap = 0; lap < 3; lap++) {
+      const src = stations.map((st) => st.n.clone());
+      for (let i = 0; i < seg; i++) {
+        const A = src[(i + seg - 1) % seg], Bs = src[(i + 1) % seg];
+        stations[i].n.lerpVectors(src[i], A.clone().add(Bs).multiplyScalar(0.5), 0.35).normalize();
+      }
+    }
+    // 2D-ХОЛСТ: вершина(ρ,θ) = решатель на радиусе ρ этого направления,
+    // + дельта сглаживания станции (морф вершина-в-вершину по кольцу),
+    // × кламп направления. Фолд-направления переиспользуют параметры фолда
+    // станции (0 лучей) для станций ЗА линией ребра (ρ ≥ edgeDist).
+    const cols = []; // cols[k][i] = {p, n} кольца canvasRings[k], направления i
+    for (let i = 0; i < seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const dir = t1.clone().multiplyScalar(Math.cos(a)).addScaledVector(t2, Math.sin(a));
+      const raw = rawByDir[i];
+      // наследование fp: своя станция не сложилась, но соседняя сложилась
+      // вокруг той же линии ребра (фасад длинный вдоль тангенса) → ринг-кольца
+      // за ребром загибаются без лучей (#224, анти-клякса у кромок).
+      let colFp = raw.fp;
+      if (!colFp) {
+        for (const nb of [rawByDir[(i + 1) % seg], rawByDir[(i - 1 + seg) % seg]]) {
+          if (nb.fp && nb.fp.E.clone().sub(C).dot(dir) > 0.02) { colFp = nb.fp; break; }
+        }
+      }
+      const col = canvasRings.map((rho) => {
+        const B = C.clone().addScaledVector(dir, rho);
+        if (colFp) {
+          const edgeDist = colFp.E.clone().sub(C).dot(dir);
+          if (rho >= edgeDist - 0.02) {
+            // фолд без новых лучей: поворот направляющей вокруг линии ребра.
+            // Back-снап (#224 п.4.1): фолд строится по касательной плоскости
+            // грани — на изогнутых телах (бочка) он висит НАД поверхностью;
+            // проба вдоль −n2 сажает вершину на реальную поверхность («юбка»).
+            const rotated = applyFold(B, colFp);
+            const back = this._hoverSurfRay(rotated.clone().addScaledVector(colFp.n2, 0.06), colFp.n2.clone().negate(), 0.15);
+            // Near-base: back-луч под основанием тела не ловится, rotated под
+            // полом. Кандидат: СВОЙ fp (та же направляющая) — складка на
+            // линию E (низ фасада); НАСЛЕДОВАННЫЙ (чужая направляющая, у
+            // изогнутых тел его E в стороне) — прижим к СВОЕЙ линии
+            // основания. Кандидат валидируется лучом вдоль −n2: попали в
+            // поверхность — вершина на ней; промах (позиция над открытым
+            // полом / в стороне от тела) — ЧИСТО ПЛОСКАЯ вершина с нормалью
+            // пола (анти-артефакт «стенной нормали над полом», #224 п.4.1).
+            // Дельта станции — поправка КЛЕТКИ (climb у вогнутых углов,
+            // сглаживание): на сложенные вершины переносится ТОЛЬКО там, где
+            // позиция не валидирована лучом, и только вертикальная компонента
+            // (горизонтальная часть delta = уход с поверхности → «парус»
+            // у изогнутых тел, #224 п.4.1).
+            let pos, nrm2, validated;
+            if (back && back.point.y >= C.y - 0.02) {
+              pos = back.point; nrm2 = colFp.n2; validated = true;
+            } else if (rotated.y >= C.y - 0.02) {
+              pos = rotated; nrm2 = colFp.n2; validated = false;
+            } else {
+              const cand = (colFp === raw.fp) ? colFp.E
+                : C.clone().addScaledVector(dir, Math.max(0.05, edgeDist - 0.03));
+              const chk = this._hoverSurfRay(cand.clone().addScaledVector(colFp.n2, 0.06), colFp.n2.clone().negate(), 0.15);
+              if (chk && chk.point.y >= C.y - 0.02) { pos = chk.point; nrm2 = colFp.n2; validated = true; }
+              else { pos = cand; nrm2 = N; validated = false; }
+            }
+            const pos2 = pos.clone().addScaledVector(nrm2, lift);
+            if (!validated) pos2.addScaledVector(N, deltas[i].dot(N));
+            let pos3 = pos2;
+            if (clamps[i] !== 1) pos3 = C.clone().addScaledVector(pos2.clone().sub(C), clamps[i]);
+            return { p: pos3, n: nrm2.clone() };
+          }
+        }
+        // тот же решатель, но без луча «вперёд»: кромки холста загибаются
+        // через общую ветку «ребро» — полоса 0.35..0.43 корректно ложится
+        // на фасады у линии основания (#224).
+        const r = solve(B, rho, false);
+        let pos = r.p.add(deltas[i]);
+        if (clamps[i] !== 1) pos = C.clone().addScaledVector(pos.clone().sub(C), clamps[i]);
+        return { p: pos, n: r.n };
+      });
+      cols.push(col);
+    }
+    // Замыкание шва: колонка seg = копия колонки 0 (все кольца).
+    cols.push(cols[0].map((v) => ({ p: v.p.clone(), n: v.n.clone() })));
+    stations.push({ p: stations[0].p.clone(), n: stations[0].n.clone(), fold: stations[0].fold });
+    // Геометрия-холст: 5 колец × 73 колонки; квад между СОСЕДНИМИ кольцами
+    // (широкий холст — шейдер сам гасит всё вне полосы 0.35..0.43).
+    const M = seg + 1;
+    const K = canvasRings.length;
+    const pos = [], nrm = [], rad = [], idx = [];
+    for (let k = 0; k < K; k++) {
+      for (let i = 0; i < M; i++) {
+        const v = cols[i][k];
+        pos.push(v.p.x, v.p.y, v.p.z);
+        nrm.push(v.n.x, v.n.y, v.n.z);
+        rad.push(canvasRings[k]);
+      }
+    }
+    for (let k = 0; k + 1 < K; k++) {
+      for (let i = 0; i + 1 < M; i++) {
+        const a = k * M + i, b = a + 1, c = (k + 1) * M + i, d = c + 1;
+        idx.push(a, c, d, a, d, b);
+      }
+    }
+    this._setHoverGeometry(this._hoverTerrainRing, pos, nrm, idx, rad);
+    // Диск-заливка: веер центр → станции (кольцо 0.39); клин срезается на
+    // крутых фолдах (dot < 0.4); радиусный атрибут ведёт затухание кромки.
+    const dpos = [C.x + N.x * lift, C.y + N.y * lift, C.z + N.z * lift];
+    const dnrm = [N.x, N.y, N.z];
+    const drad = [0];
+    const didx = [];
+    const dst = [];
+    for (let i = 0; i < M; i++) {
+      const st = stations[i];
+      dst.push({ n: st.n, d: st.p.distanceTo(C) });
+      dpos.push(st.p.x, st.p.y, st.p.z);
+      dnrm.push(st.n.x, st.n.y, st.n.z);
+      drad.push(rMid);
+    }
+    for (let i = 1; i < M; i++) {
+      const A = dst[i - 1], Bs = dst[i];
+      if (A.n.dot(N) < 0.4 || Bs.n.dot(N) < 0.4) continue;
+      if (A.d > maxDist || Bs.d > maxDist) continue;
+      didx.push(0, i, i + 1);
+    }
+    this._setHoverGeometry(this._hoverTerrainDisc, dpos, dnrm, didx, drad);
+    // Перепад грани под вертикальным центром — для живого отчёта (#215).
+    let yMin = null, yMax = null;
+    if (this.world && Math.abs(N.y) < 0.55) {
+      const smp = this._makeGroundSampler(null, null, { full: true });
+      const bw = this.world?.w || 1, bh = this.world?.h || 1;
+      const toF = (wx, wz) => [wx / TILE + (bw - 1) / 2, wz / TILE + (bh - 1) / 2];
+      const hl = Math.hypot(N.x, N.z);
+      if (hl > 1e-4) {
+        const [lx, lz] = toF(C.x + (N.x / hl) * 0.15, C.z + (N.z / hl) * 0.15);
+        const [hx, hz] = toF(C.x - (N.x / hl) * 0.15, C.z - (N.z / hl) * 0.15);
+        yMin = smp(lx, lz);
+        yMax = smp(hx, hz);
+        if (yMin > yMax) [yMin, yMax] = [yMax, yMin];
+      }
+    }
+    this._hoverRingInfo = {
+      center: [C.x, C.y, C.z], n: N, t1, t2, yMin, yMax,
+      // Станции (позиция на поверхности + нормаль + фолд) — источник правды
+      // для тестов и живой отладки: холст прозрачен вне SDF-полосы.
+      stations: stations.map((st) => ({ p: [st.p.x, st.p.y, st.p.z], n: [st.n.x, st.n.y, st.n.z], fold: st.fold })),
+    };
+  }
+
+  _hoverSurfaceAt(fx, fy) {
+    return this._makeGroundSampler()(fx, fy);
+  }
+
+  _setHoverGeometry(mesh, pos, nrm, idx, radius) {
+    // NaN в позиции ломает boundingSphere и WebGL-поток: без guard'а такое
+    // «иногда падает» (мышь ушла за сетку). Неконечные вершины отбрасываем.
+    if (!pos.length || pos.some((v) => !Number.isFinite(v)) || nrm.some((v) => !Number.isFinite(v))) return;
+    mesh.geometry?.dispose?.();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    if (radius && radius.length === pos.length / 3) {
+      // Радиусный атрибут: форму полосы рисует фрагментный шейдер (SDF),
+      // геометрия — только «холст» (решение №3, #223).
+      geo.setAttribute('aRadius', new THREE.Float32BufferAttribute(radius, 1));
+    }
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+    mesh.geometry = geo;
+    mesh.frustumCulled = false; // маркер виден целиком всегда (директива юзера)
+  }
+
+
+  /**
+   * ЕДИНЫЙ ЛУЧ УКАЗАТЕЛЯ (переписано с нуля, #220): ближайшая поверхность
+   * под курсором среди плит, объектов (рекурсивно — кусты-группы тоже
+   * цели) и декора стен; промах → плоскость земли (плато за краем карты,
+   * небо). Любая ориентация грани годна: горизонтальная → драп-кружок,
+   * вертикальная → кружок в плоскости грани. Стены/декор НЕ прозрачны
+   * (#218/#219), актёров в целях нет (кольцо на них скрывается).
+   */
+  _hoverRayHit() {
+    const targets = [
+      ...(this._slabs || []),
+      ...(this._objMeshes ? [...this._objMeshes.values()] : []),
+      ...(this._wallDecor ? this._wallDecor.children : []),
+    ];
+    this.raycaster.setFromCamera(this._ndc, this.camera);
+    if (targets.length) {
+      const hits = this.raycaster.intersectObjects(targets, true);
+      const hit = hits.find((h) => h.face?.normal);
+      if (hit) {
+        const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+        // Класс цели: плита рельефа или ОБЪЕКТ (луч бьёт и в детей групп).
+        // Нужно драпу: с земли крышка объекта — не поверхность (грань вертикальна).
+        const slabSet = new Set(this._slabs || []);
+        const objSet = new Set(this._objMeshes ? [...this._objMeshes.values()] : []);
+        let root = hit.object, kind = null;
+        while (root) {
+          if (slabSet.has(root)) { kind = 'slab'; break; }
+          if (objSet.has(root)) { kind = 'obj'; break; }
+          root = root.parent;
+        }
+        return { point: hit.point.clone(), normal: n, mesh: root, kind };
+      }
+    }
+    const p = this.raycaster.ray.intersectPlane(this._ground, this._hit);
+    return p ? { point: p.clone(), normal: new THREE.Vector3(0, 1, 0), plane: true } : null;
+  }
+
+
+
+
   _clearMoveHighlight() {
     if (!this._moveHl) return;
     for (const mesh of this._moveHl.children) mesh.geometry?.dispose?.();
@@ -2105,8 +3066,15 @@ export class BoardView {
 
   _clearJumpHighlights() {
     if (!this._moveJumpHl) return;
-    for (const mesh of this._moveJumpHl.children) mesh.geometry?.dispose?.();
+    for (const mesh of this._moveJumpHl.children) {
+      mesh.geometry?.dispose?.();
+      if (mesh === this._terrainRibbonMesh) mesh.material?.dispose?.(); // отдельный материал ленты
+    }
     this._moveJumpHl.clear();
+    this._terrainRibbonMesh = null;
+    this._terrainFillMat?.dispose?.(); // отдельный материал заливки (кэш)
+    this._terrainFillMat = null;
+    this._terrainFillMatJump = null;
   }
 
   /** Контур зоны: из снапшота или buildZoneOutline (Core-диски+дырки, без +0.5). */
@@ -2123,6 +3091,17 @@ export class BoardView {
     if (opts.externalZone && zone && zone.type === 'cells' && !zone.ruleCore) {
       return;
     }
+    // Галка админки «Подсветка зоны хода» (отзыв юзера: включать/выключать
+    // подсветку): off — подсветка снята и не строится; ключ кэша сброшен,
+    // чтобы включение перестроило зону сразу.
+    if (this.zoneHighlight === false) {
+      if (this._moveHlKey !== '' || this._moveHl.children.length || this._moveJumpHl.children.length) {
+        this._clearMoveHighlight();
+        this._moveJumpHl.clear();
+        this._moveHlKey = '';
+      }
+      return;
+    }
     const loops = this._resolveZoneLoops(zone);
     const zonePart = !zone ? '' : (loops.length
       ? `p:${loops.length}:${loops[0].length}:${(loops[0][0] || []).join(',')}`
@@ -2131,16 +3110,20 @@ export class BoardView {
         : `k:${[...(zone.res?.dist?.keys() || [])].sort().join(';')}`);
     const jumpPart = (jumpKeys || []).slice().sort().join('|');
     const climbPart = (climbKeys || []).slice().sort().join('|');
+    const walkPart = (zone?.walkKeys || []).slice().sort().join('|');
     // Цены поверхностей (вариант A): входят в ключ кеша (слайдер АП меняет градиент).
     const pc = zone?.platformCosts;
     const pcPart = pc && pc.size
       ? [...pc.entries()].map(([k, v]) => `${k}:${v.ap.toFixed(2)}:${v.mode?.[0] || 'w'}`).sort().join(';')
       : '';
-    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}`;
+    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}#t:${zone?.terrain ? 1 : 0}#w:${walkPart}`;
     this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
     this._moveJumpKeys = jumpKeys || [];
     this._moveClimbKeys = climbKeys || [];
     this._movePlatformCosts = pc || null;
+    // Рельефная карта: квад-зона по всем reachable-поверхностям (включая пол).
+    this._terrainZone = !!zone?.terrain;
+    this._zoneWalkKeys = zone?.walkKeys || null;
     if (key === this._moveHlKey) return;
     try {
       this._rebuildMoveHighlight(zone, key, jumpKeys, climbKeys);
@@ -2168,6 +3151,11 @@ export class BoardView {
       });
       this._moveWalkFillMats = [0, 1, 2].map((t) => {
         const d = [1, 0.55, 0.32][t];
+        // ВОЗВРАТ к эталону (отзыв юзера: «вернём белую подсветку… она
+        // весьма капризна»): unlit MeshBasicMaterial — стабильный белый
+        // независимо от света/теней (эксперимент #196 с Lambert отозван:
+        // после ребаланса света #202 заливка темнела пятнами под тенями
+        // и теряла «белую» идентичность). Честная окклюзия сохранена.
         return new THREE.MeshBasicMaterial({ color: fill, transparent: true, opacity: fillOp * d, depthWrite: false, depthTest: true, side: THREE.DoubleSide });
       });
       this._moveHlMat = this._moveHlMats[0];
@@ -2218,7 +3206,7 @@ export class BoardView {
       this._moveHl.add(mesh);
     }
     // Площадки прыжка — всегда (не зависят от успеха ленты ходьбы).
-    this._rebuildPlatformHighlights(jumpKeys, climbKeys);
+    this._rebuildPlatformHighlights(jumpKeys, climbKeys, zone?.walkKeys);
 
     let renderPath = 'none';
     let loopsFrom = 'none';
@@ -2293,6 +3281,7 @@ export class BoardView {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals(); // заливка освещаемая (Lambert, m195)
     const mesh = new THREE.Mesh(geo, this._moveWalkFillMat);
     mesh.renderOrder = 5;
     mesh.raycast = () => {};
@@ -2362,12 +3351,28 @@ export class BoardView {
     }
   }
 
-  /** Контур и заливка на jumpable/climb-клетках (тот же стиль, что зона ходьбы). */
-  _rebuildPlatformHighlights(jumpKeys, climbKeys) {
+  /**
+   * Контур и заливка на jumpable/climb-клетках (тот же стиль, что зона ходьбы).
+   * На рельефной карте (walkKeys + _terrainZone): белая лента по КОНТУРУ
+   * объединения walk-клеток (как зона хода на земле, а не «ковёр» квадов);
+   * квадá — только на поднятых поверхностях (рельеф/крыши), градиент АП.
+   */
+  _rebuildPlatformHighlights(jumpKeys, climbKeys, walkKeys = null) {
     this._clearJumpHighlights();
-    const keys = [...(jumpKeys || []), ...(climbKeys || [])];
+    const keys = [...(walkKeys || []), ...(climbKeys || []), ...(jumpKeys || [])];
     if (!keys.length) return;
-    const fillLift = 0.012;
+    // 0.03: запас над отрисованной поверхностью — стыки диагоналей слэбов
+    // и драпировка дают расхождение ~1-2 см, 0.012 местами под землёй.
+    const fillLift = 0.03;
+    if (this._terrainZone && walkKeys?.length) {
+      this._addTerrainWalkOutline(walkKeys, fillLift);
+      this._addTerrainWalkFill(walkKeys, fillLift);
+    }
+    // Квадá в режиме ходьбы на рельефе ВЫКЛЮЧЕНЫ (геймдизайн-решение): пол
+    // показан контуром + мягкой заливкой. Код квадов ниже сохранён —
+    // включается флагом.
+    const walkQuadsEnabled = false;
+    if (this._terrainZone && !this._moveHighlightJump && !walkQuadsEnabled) return;
     const seen = new Set();
     for (const key of keys) {
       if (seen.has(key)) continue;
@@ -2377,18 +3382,710 @@ export class BoardView {
       const y = Number(sy);
       const tile = this._tileAtCell(x, y);
       if (!tile) continue;
-      if (!shouldHighlightPlatform(key, tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
-      // Клетки пола/воды/масла в прыжке не рисуем квадами — их достижимость
-      // показывает окружность-конверт (как зона хода на земле). Квады —
-      // только на крышах объектов (градиент АП).
-      if (platformSurfaceM(tile) <= FLOOR_TOP_M + 0.02) continue;
+      if (!walkKeys?.includes(key)
+        && !shouldHighlightPlatform(key, tile, this._moveJumpKeys, this._moveClimbKeys)) continue;
+      // Квад только на поднятой поверхности (рельеф/крыша): плоский пол
+      // показан контуром/конвертом — квад-«ковёр» на нём не нужен.
+      const cellElev = this.world.get(x, y)?.elevM || 0;
+      if (cellElev <= 0 && platformSurfaceM(tile) <= FLOOR_TOP_M + 0.02) continue;
+      const cost = this._movePlatformCosts?.get(key); // {ap, mode} | undefined
+      const tier = cost ? this._platformTier(cost.ap) : 0;
+      const cell = this.world.get(x, y);
+      // Рельефный пол: квад ВРОВЕНЬ со сглаженной поверхностью (те же углы и та
+      // же диагональ треугольников, что у рендера земли — копланарно) — для
+      // ЛЮБЫХ целей на рельефном мире (ходьба/лазание/прыжок). Жидкости —
+      // без квада: зеркала воды/нефти на своей высоте, квад под ними тонет
+      // (достижимость показывают контур зоны / конверт прыжка).
+      if (cell && liquidKindAt(cell)) continue;
+      if (cell && !cell.tile?.solid && this.world._smoothGrid) {
+        const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
+        this._addTerrainFlushQuad(x, y, fillLift, tierMats.fill);
+        continue;
+      }
       const spec = platformSpec(tile);
-      const surfaceY = platformSurfaceM(tile);
+      const surfaceY = platformSurfaceM(tile) + cellElev; // крыша НА рельефе
       const liftY = surfaceY + fillLift;
       const loop = platformLoop(x, y, spec);
-      const cost = this._movePlatformCosts?.get(key); // {ap, mode} | undefined
-      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, cost ? this._platformTier(cost.ap) : 0);
+      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, tier);
     }
+  }
+
+  /**
+   * Мягкая заливка walk-области = триангуляция СГЛАЖЕННОГО контура (та же
+   * граница, что у ленты — заливка и линия совпадают бит-в-бит, без ступеней
+   * и «квадратов»). Дырки: нес Walk-области внутри (вода/объекты/занято).
+   * Высоты вершин — по отрисованной поверхности (заливка стелется по рельефу).
+   */
+  _addTerrainWalkFill(walkKeys, fillLift = 0.03) {
+    const loops = this._terrainWalkLoops(walkKeys);
+    if (!loops.length) return;
+    const groundAt = this._makeGroundSampler(new Set(walkKeys), this._zoneHeightRange(walkKeys));
+    const liftAt = (px, py) => groundAt(px, py) + fillLift;
+    // Внешние петли не лежат внутри других; петли внутри — их дырки.
+    // Тест по ВЕРШИНЕ петли (центроид кольцеобразного контура попадает
+    // в его же дырку и ложно назначает внешний петле внутреннюю).
+    const hostOf = (loop) => {
+      const pt = loop[0];
+      for (const o of loops) {
+        if (o !== loop && this._pointInLoops(pt[0], pt[1], [o])) return o;
+      }
+      return null;
+    };
+    const outers = [];
+    const holesOf = new Map();
+    for (const l of loops) {
+      const host = hostOf(l);
+      if (host) {
+        if (!holesOf.has(host)) holesOf.set(host, []);
+        holesOf.get(host).push(l);
+      } else outers.push(l);
+    }
+    for (const outer of outers) {
+      const holes = holesOf.get(outer) || [];
+      const contour = outer.map((p) => new THREE.Vector2(p[0], p[1]));
+      let signed = 0;
+      for (let i = 0; i < contour.length; i++) {
+        const a = contour[i], b = contour[(i + 1) % contour.length];
+        signed += a.x * b.y - b.x * a.y;
+      }
+      if (signed < 0) contour.reverse();
+      const hvecs = holes.map((h) => h.map((p) => new THREE.Vector2(p[0], p[1])));
+      let tris = [];
+      try {
+        // Вырожденные/самопересечённые петли (редкий артефакт сглаживания)
+        // бросают исключение — рендер зоны не должен ронять игру.
+        tris = THREE.ShapeUtils.triangulateShape(contour, hvecs);
+      } catch (err) {
+        console.warn('zone fill triangulation skipped:', err?.message || err);
+        tris = [];
+      }
+      if (!tris.length) continue;
+      const verts = [...contour, ...hvecs.flat()];
+      const pos = [];
+      for (const t of tris) {
+        // Драпировка: длинные хорды грани срезают горб рельефа → заливка
+        // проваливается под землю (тёмные пятна). Разбиение до 0.55 м,
+        // каждая вершина поднимается на отрисованные поверхность + lift.
+        const pts = drapeTriangle(
+          [verts[t[0]].x, verts[t[0]].y],
+          [verts[t[1]].x, verts[t[1]].y],
+          [verts[t[2]].x, verts[t[2]].y],
+          liftAt,
+        );
+        for (let i = 0; i < pts.length; i += 9) {
+          // Запрос юзера: почти вертикальные куски заливки (в допуске 3° от
+          // вертикали) не отображаются — это грани стен: лежат на плоскости
+          // стены, polygonOffset выталкивает их наружу (белые лоскуты).
+          // Пологие скаты рисуются как раньше.
+          if (this._triNearVertical(pts, i)) continue;
+          for (let k = 0; k < 9; k += 3) {
+            const cc = this.cellPos(pts[i + k], pts[i + k + 1], pts[i + k + 2]);
+            pos.push(cc.x, cc.y, cc.z);
+          }
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      // Нормали для Lambert (заливка освещаемая, m195): свет и тени
+      // считаются по драпированной поверхности.
+      geo.computeVertexNormals();
+      // «Поверх своей земли, но ПОД стенами/объектами»: depthTest true +
+      // polygonOffset (сдвиг глубины к камере) — заливка выигрывает глубину
+      // у драпированной земли (lift 0.03 + offset), но честно заслоняется
+      // стенами и объектами (запрос юзера: объекты перекрывают подсветку;
+      // depthTest:false m185 рисовал tint ПОВЕРХ стены перед зоной).
+      // Осколков за гребнем больше нет: кламп внутри зоны убран (m185) —
+      // заливка драпирует дальний склон, а не парит над ним.
+      const jumpStyle = !!this._moveHighlightJump;
+      if (!this._terrainFillMat || this._terrainFillMatJump !== jumpStyle) {
+        this._terrainFillMat?.dispose?.();
+        // ВОЗВРАТ к эталону m185 (отзыв юзера: «вернём белую подсветку»):
+        // unlit — стабильный белый вне зависимости от света и теней.
+        // Честная окклюзия (m187) и вертикальное правило (m192) сохранены.
+        this._terrainFillMat = new THREE.MeshBasicMaterial({
+          color: jumpStyle ? 0x889098 : 0xffffff,
+          transparent: true,
+          opacity: jumpStyle ? 0.11 : 0.17,
+          depthWrite: false,
+          depthTest: true,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -4,
+        });
+        this._terrainFillMatJump = jumpStyle;
+      }
+      const mesh = new THREE.Mesh(geo, this._terrainFillMat);
+      mesh.renderOrder = 5; // ниже ленты (6), выше земли; hover — 8
+      mesh.raycast = () => {};
+      this._moveJumpHl.add(mesh);
+    }
+  }
+
+  /**
+   * Дефолты фрустума тени ДО setWorld (конструктор): скромная карта ±16 м —
+   * тени в центре поля есть даже если setWorld ещё не звался; setWorld
+   * перезаписывает точным фитом (_fitSunToBoard).
+   */
+  _initSunShadowDefaults() {
+    if (!this.sun?.shadow?.camera) return;
+    const cam = this.sun.shadow.camera;
+    cam.left = -16;
+    cam.right = 16;
+    cam.top = 16;
+    cam.bottom = -16;
+    cam.near = 2;
+    cam.far = 60;
+    cam.updateProjectionMatrix();
+  }
+
+  /**
+   * Фрустум карты теней солнца — под размер доски (запрос юзера: тени от
+   * солнца). Ортокамера света смотрит на (0,0,0); полуширина — половина
+   * диагонали доски + запас на драпированные края и кластеры жидкостей.
+   */
+  _fitSunToBoard(world) {
+    if (!this.sun?.shadow?.camera || !world) return;
+    const half = (Math.hypot(world.w, world.h) * TILE) / 2 + 3;
+    const cam = this.sun.shadow.camera;
+    cam.left = -half;
+    cam.right = half;
+    cam.top = half;
+    cam.bottom = -half; // РЕГРЕССИЯ #204: было `= half` (top===bottom →
+    // проекция вырождена: p5=Infinity, фрустум NaN, карта пуста, теней нет)
+    cam.near = 2;
+    cam.far = 60;
+    cam.updateProjectionMatrix();
+  }
+
+  /**
+   * Флаги теней на мешах СЦЕНЫ (не только board: трава/скала/река в env
+   * тоже принимают тени). Unlit (MeshBasicMaterial — небо, подсветка зоны,
+   * лента) не трогаем: свет они не получают, а castShadow от небесного
+   * купола затенил бы всё. Прозрачные (жидкости, маркеры, декали) не
+   * КИДАЮТ (искусственные пятна), но чужие получают. Вызовы: setWorld,
+   * sync состояния, setSunShadows — не каждый кадр.
+   */
+  _applyShadowFlags() {
+    if (!this.scene?.traverse) return;
+    const on = this.sunShadows !== false;
+    this.scene.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const unlit = mats.some((m) => m.isMeshBasicMaterial);
+      if (unlit) return;
+      const transparent = mats.every((m) => m.transparent === true);
+      o.castShadow = on && !transparent;
+      o.receiveShadow = on;
+      // Свой depth-проход: кастеры не режутся фрустумом ни в глубине,
+      // ни в основном проходе — устраняет целый класс culling-сбоев.
+      if (o.castShadow) o.frustumCulled = false;
+    });
+    // Актёры кастуют ВСЕГДА, даже с alpha-материалами (отзыв юзера: герой
+    // на ящиках не отбрасывает тень — GLTF-модели с плащами/волосами
+    // часто прозрачные и по общему правилу выпадали из depth-прохода).
+    // Unlit-части (полоски HP) не кастуют — плоские «блики» над тенью.
+    for (const group of this._actors?.values() || []) {
+      group.traverse((o) => {
+        if (!o.isMesh || o.material?.isMeshBasicMaterial) return;
+        o.castShadow = on;
+        o.receiveShadow = on;
+        if (on) o.frustumCulled = false;
+      });
+    }
+    // env — декорации ВОКРУГ доски (травяной диск r=80, скала-цоколь,
+    // река, горы): кастовать НЕ должны. Гигантский травяной диск (Lambert,
+    // непрозрачный) заполнял ВСЮ карту теней своей глубиной ≈ дистанции до
+    // центра доски — силуэтов не видно, а плиты на той же высоте давали
+    // глубину карты → теней нет (пробы 0.272 во всех точках, мин=ср).
+    // receiveShadow остаётся: тени стен падают на траву вокруг поля.
+    if (this.env?.traverse) {
+      this.env.traverse((o) => {
+        if (o.isMesh) o.castShadow = false;
+      });
+    }
+  }
+
+  /**
+   * Карта теней — СВОЯ: создаётся один раз и отдаётся в sun.shadow.map.
+   * Родной пасс three отключается (shadowMap.autoUpdate=false), СЭМПЛИНГ
+   * остаётся родным (shadowMap.enabled=true — юниформы света биндятся).
+   */
+  _ensureShadowMap() {
+    if (this._shadowMapRT || !this.renderer || !this.sun) return;
+    const rt = new THREE.WebGLRenderTarget(2048, 2048, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      format: THREE.RGBAFormat,
+    });
+    rt.texture.name = 'divos.shadowMap';
+    this.sun.shadow.map = rt;
+    this._shadowMapRT = rt;
+    this._shadowMapOwn = true;
+    this.renderer.shadowMap.autoUpdate = false; // пасс three off, сэмплинг on
+  }
+
+  /**
+   * Свой depth-проход: силуэты кастеров в карту теней (MeshDepthMaterial
+   * RGBADepthPacking — тот же, что у three). Не-кастеры (unlit/небо/hover/
+   * fx/диск солнца) на время прохода скрываются. До рендера: updateMatrices
+   * (матрица сэмплинга shadow.matrix + камера света).
+   */
+  _renderShadowDepth() {
+    const r = this.renderer;
+    const s = this.sun;
+    if (!r || !s?.castShadow || !this.scene) return;
+    this._ensureShadowMap();
+    const rt = this._shadowMapRT;
+    if (!rt) return;
+    s.updateMatrixWorld(true);
+    s.shadow.camera.updateProjectionMatrix(); // страховка от устаревшей проекции
+    s.shadow.updateMatrices(s); // shadow.matrix (сэмплинг) + камера + фрустум
+    const hide = [];
+    this.scene.traverse((o) => {
+      if (!o.isMesh && !o.isSprite && !o.isPoints && !o.isLine) return;
+      if (o.visible === false) return;
+      if (o.castShadow === true) return; // кастер — остаётся
+      o.visible = false;
+      hide.push(o);
+    });
+    const prevOverride = this.scene.overrideMaterial;
+    this.scene.overrideMaterial = this._shadowDepthMat;
+    const prevRT = r.getRenderTarget();
+    const prevClearColor = new THREE.Color();
+    r.getClearColor(prevClearColor);
+    const prevClearAlpha = r.getClearAlpha();
+    const prevAutoReset = r.info?.autoReset;
+    if (r.info) r.info.autoReset = false; // счётчики пасса не сбросятся до чтения
+    const callsB = r.info?.render?.calls ?? 0, trisB = r.info?.render?.triangles ?? 0;
+    r.setClearColor(0xffffff, 1); // «далеко» = белый (конвенция packed depth)
+    r.setRenderTarget(rt);
+    r.clear();
+    r.render(this.scene, s.shadow.camera);
+    if (r.info) {
+      this._shadowPassInfo = {
+        calls: r.info.render.calls - callsB,
+        tris: r.info.render.triangles - trisB,
+      };
+      r.info.autoReset = prevAutoReset;
+    } else this._shadowPassInfo = null;
+    this.scene.overrideMaterial = prevOverride;
+    r.setRenderTarget(prevRT);
+    r.setClearColor(prevClearColor, prevClearAlpha);
+    for (const o of hide) o.visible = true;
+    this._shadowDepthDone = true;
+  }
+
+  /**
+   * Ожидаемая глубина позиции героя в карте тени (viewZToOrthographicDepth
+   * three): (viewZ + near) / (near - far). null — нет данных для расчёта.
+   */
+  _heroProbeExpect() {
+    if (!this._heroProbePos || !this.sun?.shadow?.camera?.matrixWorldInverse) return null;
+    const cam = this.sun.shadow.camera;
+    const v = this._heroProbePos.clone().applyMatrix4(cam.matrixWorldInverse);
+    return (v.z + cam.near) / (cam.near - cam.far);
+  }
+
+  /**
+   * Запасной depth-пасс (диагностика/фолбэк): true → свой проход (RT создаётся,
+   * autoUpdate=false), false → родной пасс three (autoUpdate=true; три
+   * рисует в существующую карту, non-null map не пересоздаёт).
+   */
+  setShadowCustomPass(on) {
+    this._shadowCustomPass = !!on;
+    if (this.renderer) this.renderer.shadowMap.autoUpdate = !on;
+  }
+
+  /**
+   * Цвет заливки для ОСВЕЩАЕМОГО материала: суммарный свет сцены на
+   * горизонтальной поверхности (солнце ~1.0 + hemi ~0.9 + fill ~0.26)
+   * ≈ 2.1 от шкалы — множитель 0.47 даёт под полным солнцем прежний
+   * белый; в тени солнца заливка темнеет вместе с землёй.
+   */
+  /** Тумблер админки: ховер марш (эталон) vs shell-сэмплер (#224, эксперимент). */
+  setHoverShell(on = false) {
+    this._hoverShellMode = !!on;
+    this._hoverShell.setEnabled(this._hoverShellMode);
+    if (!on) this._hoverRingKey = null; // марш перестраивается при возврате
+  }
+
+  /** Тумблер админки: тени от солнца вкл/выкл (без пересборки сцены). */
+  setSunShadows(on = true) {
+    this.sunShadows = !!on;
+    if (this.sun) this.sun.castShadow = !!on;
+    this._applyShadowFlags();
+    try { localStorage.setItem('divosSunShadows', this.sunShadows ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+  }
+
+  /**
+   * Тумблер админки: подсветка зоны доходимости (лента + заливка + площадки
+   * прыжка). off — текущая подсветка снимается и новые зоны не строятся;
+   * on — ключ кэша сбрасывается, следующая синхронизация перестроит.
+   * Прицеливание заклинаниями не затрагивается (отдельный визуал).
+   */
+  setZoneHighlight(on = true) {
+    this.zoneHighlight = !!on;
+    try { localStorage.setItem('divosZoneHighlight', this.zoneHighlight ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    if (!on) {
+      this._clearMoveHighlight();
+      this._moveJumpHl.clear();
+    }
+    this._moveHlKey = ''; // принудительная перестройка при включении
+  }
+
+  /**
+   * Отладка теней (админка): helper фрустума + ЖИВОЙ отчёт теневого
+   * конвейера (shadowMap/sun/фрустум/карта/счётчики мешей) — по нему
+   * видно, где рвётся цепочка.
+   */
+  setShadowDebug(on) {
+    this._shadowDebug = !!on;
+    if (this._sunShadowHelper) this._sunShadowHelper.visible = this._shadowDebug;
+    this._ensureShadowReport();
+    if (this._shadowReportEl) this._shadowReportEl.hidden = !this._shadowDebug;
+    if (this._shadowDebug) this._shadowReportEl.textContent = this._shadowReportText();
+  }
+
+  _ensureShadowReport() {
+    if (this._shadowReportEl || typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.id = 'divos-shadow-report';
+    el.style.cssText = 'position:fixed;left:8px;bottom:96px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#ffe9b8;background:rgba(34,22,4,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
+    document.body.appendChild(el);
+    this._shadowReportEl = el;
+  }
+
+  /**
+   * Отладка ховера (админка): живой отчёт указателя — режим (плоский/
+   * рельеф-драпировка/ГРАНЬ), точка и нормаль попадания в грань,
+   * диапазон зажима, базис, клетка hover. Правило AGENTS.md: сложная
+   * фича → окно отладки в админке.
+   */
+  setHoverDebug(on) {
+    this._hoverDebug = !!on;
+    this._ensureHoverReport();
+    if (this._hoverReportEl) this._hoverReportEl.hidden = !this._hoverDebug;
+    if (this._hoverDebug && this._hoverReportEl) this._hoverReportEl.textContent = this._hoverReportText();
+  }
+
+  _ensureHoverReport() {
+    if (this._hoverReportEl || typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.id = 'divos-hover-report';
+    el.style.cssText = 'position:fixed;left:8px;bottom:150px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#c8ffd4;background:rgba(6,30,14,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
+    document.body.appendChild(el);
+    this._hoverReportEl = el;
+  }
+
+  _hoverReportText() {
+    const i = this._hoverSurfInfo || {};
+    const f = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
+    const vec = (v) => (v ? `(${f(v.x)}, ${f(v.y)}, ${f(v.z)})` : '—');
+    const lines = [`ХОВЕР: режим=${i.mode || 'нет'}`];
+    if (i.point) lines.push(`точка ${vec(i.point)}  нормаль ${vec(i.normal)} (n.y=${f(i.normal?.y)})`);
+    if (i.mode === 'грань') {
+      lines.push(
+        `перепад y: ${i.yMin != null ? f(i.yMin) : '—'}..${i.yMax != null ? f(i.yMax) : '—'} → центр y=${f(i.center?.[1])}`,
+      );
+    }
+    const tri = (m) => (m?.geometry?.index ? m.geometry.index.count / 3 : 0);
+    lines.push(`кольцо: ${tri(this._hoverTerrainRing)} трис, диск: ${tri(this._hoverTerrainDisc)} трис`);
+    if (i.cell) lines.push(`клетка hover: (${i.cell.x},${i.cell.y})  targeting=${i.targeting ? 'да' : 'нет'}`);
+    if (i.tile) lines.push(`тайл клетки: ${i.tile}  на земле: ${i.ground || '—'}`);
+    if (i.gray !== undefined) lines.push(`серый (вне зоны/стена): ${i.gray ? 'да' : 'нет'}`);
+    if (i.mode === 'ошибка') lines.push(`ОШИБКА КАДРА: ${i.error || '—'}`);
+    if (this._hoverLastError && i.mode !== 'ошибка') lines.push(`последняя ошибка: ${this._hoverLastError}`);
+    return lines.join('\n');
+  }
+
+  /**
+   * unpackRGBAToDepth — точная JS-копия канона three r170 (packing.glsl):
+   * dot(bytes/255, (255/256)/vec4(1, 256, 65536, 16777216)). Белый фон
+   * (255,255,255,255) → 1.0; упакованная глубина близкой поверхности —
+   * заметно меньше.
+   */
+  _unpackDepthRGBA(r8, g8, b8, a8) {
+    const s = 255 / 256;
+    return (r8 / 255) * s
+      + (g8 / 255) * (s / 256)
+      + (b8 / 255) * (s / 65536)
+      + (a8 / 255) * (1 / 16777216);
+  }
+
+  _shadowReportText() {
+    const r = this.renderer;
+    const s = this.sun;
+    if (!r) return 'renderer НЕТ — webgl недоступен';
+    let cast = 0, recv = 0, lambert = 0, basic = 0;
+    this.scene?.traverse?.((o) => {
+      if (!o.isMesh) return;
+      if (o.castShadow === true) cast++;
+      if (o.receiveShadow === true) recv++;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      if (mats.some((m) => m?.isMeshLambertMaterial)) lambert++;
+      if (mats.some((m) => m?.isMeshBasicMaterial)) basic++;
+    });
+    const cam = s?.shadow?.camera;
+    const map = s?.shadow?.map;
+    const sm = r.shadowMap;
+    const lines = [
+      'shadowMap: enabled=' + !!sm?.enabled + ' autoUpdate=' + !!sm?.autoUpdate + ' (наш пасс: autoUpdate=false — норма)',
+      'тип=' + (sm?.type === THREE.PCFSoftShadowMap ? 'PCFSoft' : String(sm?.type)),
+      'sun: castShadow=' + !!s?.castShadow + ' visible=' + !!s?.visible + ' в сцене=' + (s?.parent === this.scene),
+      'target в сцене=' + (s ? s.target?.parent === this.scene : '?'),
+      'интенсивность=' + (s?.intensity ?? '?'),
+      'фрустум: x=' + (cam ? (cam.left + '..' + cam.right) : '?') + ' y=' + (cam ? (cam.bottom + '..' + cam.top) : '?') + ' near/far=' + (cam ? (cam.near + '/' + cam.far) : '?') + (cam && cam.bottom >= cam.top ? ' — ВЫРОЖДЕН (bottom≥top)!' : ''),
+      'карта=' + (map ? (map.width + 'x' + map.height) : 'НЕТ') + ' · проход: ' + (this._shadowCustomPass ? 'СВОЙ (запасной)' : 'three (native)') + (this._shadowDepthDone ? ' · свой рендерился' : ''),
+    ];
+    // Счётчики СВОЕГО пасса: сколько вызовов/треугольников реально ушло в карту.
+    if (this._shadowPassInfo) lines.push('пасс: ' + this._shadowPassInfo.calls + ' вызовов / ' + this._shadowPassInfo.tris + ' трис' + (this._shadowPassInfo.tris === 0 ? ' — НИЧЕГО НЕ НАРИСОВАНО!' : ''));
+    // Матрицы/фрустум: дегенеративные значения = источник однородной карты.
+    if (cam) {
+      const p = cam.projectionMatrix?.elements || [];
+      const planes = s?.shadow?._frustum?.planes || [];
+      const pOk = p.length && p.every((v) => Number.isFinite(v));
+      lines.push('проекция: p0=' + (p[0]?.toFixed(4) ?? '?') + ' p5=' + (p[5]?.toFixed(4) ?? '?') + ' p10=' + (p[10]?.toFixed(4) ?? '?') + (pOk ? '' : ' — ДЕГЕНЕРАЦИЯ!'));
+      lines.push('фрустум-плоскости: ' + (planes.length ? planes.map((pl) => pl.constant.toFixed(1)).join(',') : '?') + (planes.some((pl) => !Number.isFinite(pl.constant)) ? ' — NaN: вырожденный фрустум!' : ''));
+      const fmt3 = (v) => (Number.isFinite(v) ? v.toFixed(2) : '?');
+      lines.push('камера тени: ' + (cam.position ? [cam.position.x, cam.position.y, cam.position.z].map(fmt3).join(',') : '?')
+        + ' | свет: ' + (s?.position ? [s.position.x, s.position.y, s.position.z].map(fmt3).join(',') : '?'));
+    }
+    // Угол карты (10,10) — вне геометрии: должен быть белым (=далеко).
+    if (map && typeof r.readRenderTargetPixels === 'function') {
+      try {
+        const b = new Uint8Array(4);
+        r.readRenderTargetPixels(map, 10, 10, 1, 1, b);
+        lines.push('угол карты (10,10): ' + b.join(',') + ' → ' + this._unpackDepthRGBA(b[0], b[1], b[2], b[3]).toFixed(3));
+      } catch (e) { /* недоступно — не критично */ }
+    }
+    // Статистика карты после СВОЕГО прохода: центр 128², распаковка по
+    // канону three (см. _unpackDepthRGBA): силуэт = глубина < 0.995.
+    if (map && this._shadowDepthDone && typeof r.readRenderTargetPixels === 'function') {
+      try {
+        const S = 128;
+        const buf = new Uint8Array(S * S * 4);
+        r.readRenderTargetPixels(map, (map.width - S) >> 1, (map.height - S) >> 1, S, S, buf);
+        let sil = 0, minD = 1, maxD = 0, sum = 0;
+        for (let i = 0; i < buf.length; i += 4) {
+          const d = this._unpackDepthRGBA(buf[i], buf[i + 1], buf[i + 2], buf[i + 3]);
+          if (d < 0.995) { sil++; sum += d; if (d < minD) minD = d; if (d > maxD) maxD = d; }
+        }
+        let stat = 'центр 128²: силуэтов ' + sil + '/' + (S * S);
+        if (sil) {
+          stat += ' (ближняя ' + minD.toFixed(3) + ', ср ' + (sum / sil).toFixed(3) + ')';
+          // Разброс < 0.005 → в карте одна поверхность (кастеры одной
+          // высоты заполнили её целиком) — теней не будет: силуэтов нет.
+          if (maxD - minD < 0.005) stat += ' · ОДНОРОДНА — в карте одна поверхность, теней не будет!';
+        } else stat += ' — ПУСТО!';
+        lines.push(stat);
+      } catch (e) { lines.push('статистика недоступна: ' + (e?.message || e)); }
+    }
+    // Пиксельные пробы карты: фон карты — белый (255,255,255); силуэты
+    // кастеров дают значения меньше 255. Все 255 → в карте НЕТ силуэтов.
+    if (map && typeof r.readRenderTargetPixels === 'function') {
+      try {
+        const pts = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]];
+        const vals = [];
+        for (const [fx, fy] of pts) {
+          const b = new Uint8Array(4);
+          r.readRenderTargetPixels(map, Math.min(map.width - 1, Math.floor(fx * map.width)), Math.min(map.height - 1, Math.floor(fy * map.height)), 1, 1, b);
+          vals.push(b.join(','));
+        }
+        lines.push('пробы RGBA (центр/±25%): ' + vals.join(' | ') + (vals.every((v) => v === '255,255,255,255') ? ' — ВСЕ БЕЛЫЕ: силуэтов нет!' : ' — силуэты есть'));
+      } catch (e) { lines.push('пробы недоступны: ' + (e?.message || e)); }
+    } else if (!map) lines.push('пробы: карты ещё нет');
+    // Проба героя: ожидаемая глубина (математика камеры тени) vs факт в карте.
+    const heroExpect = this._heroProbeExpect();
+    if (map && heroExpect != null && cam?.projectionMatrix && typeof r.readRenderTargetPixels === 'function') {
+      try {
+        const view = this._heroProbePos.clone().applyMatrix4(cam.matrixWorldInverse);
+        const clip = view.clone().applyMatrix4(cam.projectionMatrix);
+        const u = Math.floor((clip.x / clip.w * 0.5 + 0.5) * map.width);
+        const vv = Math.floor((clip.y / clip.w * 0.5 + 0.5) * map.height);
+        if (u >= 0 && vv >= 0 && u < map.width && vv < map.height) {
+          const b = new Uint8Array(4);
+          r.readRenderTargetPixels(map, u, vv, 1, 1, b);
+          const fact = this._unpackDepthRGBA(b[0], b[1], b[2], b[3]);
+          lines.push('герой: uv=(' + u + ',' + vv + ') ожид d=' + heroExpect.toFixed(3) + ', в карте d=' + fact.toFixed(3)
+            + (Math.abs(fact - heroExpect) < 0.02 ? ' — СОВПАДАЕТ (герой в карте!)' : ' — РАСХОЖДЕНИЕ'));
+        } else lines.push('герой: uv=(' + u + ',' + vv + ') вне карты');
+      } catch (e) { lines.push('проба героя недоступна: ' + (e?.message || e)); }
+    }
+    // Хвост консоли (ошибки three/шейдеров пишутся в console.error —
+    // crash-модуль держит кольцевой буфер и отдаёт через window).
+    const cTail = (typeof window !== 'undefined' && window.__divosConsoleTail) || [];
+    const errs = cTail.filter((l) => l.includes('[error]') && !l.includes('последний сбой')).slice(-2);
+    if (errs.length) lines.push('консоль: ' + errs.join(' || ').slice(0, 380));
+    lines.push('просмотр карты (правый нижний угол): чёрный фон=пусто, светлые пятна=силуэты', 'WebGL2=' + !!r.capabilities?.isWebGL2 + ' dpr=' + (this.dpr ?? '?'));
+    lines.push('меши: cast=' + cast + ' receive=' + recv + ' Lambert=' + lambert + ' Basic(unlit)=' + basic);
+    return lines.join('\n');
+  }
+
+  /**
+   * Просмотр карты теней (отладка): маленький квадрат в правом нижнем углу
+   * canvas — прямая картинка depth-текстуры света (RGBA-packed depth →
+   * серые силуэты на чёрном). Scissor+viewport после основного рендера.
+   */
+  _drawShadowViewer() {
+    const r = this.renderer;
+    if (!r) return;
+    const map = this.sun?.shadow?.map;
+    if (!map) return;
+    if (!this._shadowViewer || this._shadowViewerTex !== map.texture) {
+      this._disposeShadowViewer();
+      const quad = new THREE.Mesh(
+        new THREE.PlaneGeometry(2, 2),
+        new THREE.ShaderMaterial({
+          uniforms: { tDepth: { value: map.texture } },
+          vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+          // unpackRGBAToDepth — ТОЧНЫЕ константы three r170 (packing.glsl):
+          // UnpackFactors4 = (255/256) / vec4(1, 256, 65536, 16777216).
+          // Фон (белый) → d≈1 → чёрный; силуэты (близко) → светлые пятна.
+          fragmentShader: [
+            'varying vec2 vUv;',
+            'uniform sampler2D tDepth;',
+            'const vec4 UF = (255.0 / 256.0) / vec4(1.0, 256.0, 256.0 * 256.0, 256.0 * 256.0 * 256.0);',
+            'void main(){ float d = dot(texture2D(tDepth, vUv).rgba, UF); gl_FragColor = vec4(vec3(clamp(1.0 - d, 0.0, 1.0)), 1.0); }',
+          ].join('\n'),
+          depthTest: false,
+          depthWrite: false,
+        }),
+      );
+      const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      const scene = new THREE.Scene();
+      scene.add(quad);
+      this._shadowViewer = { scene, cam };
+      this._shadowViewerTex = map.texture;
+    }
+    const size = Math.max(120, Math.min(220, Math.round(this.h * 0.22)));
+    const x = Math.max(0, Math.round(this.w) - size - 12);
+    const y = 12;
+    r.autoClear = false;
+    r.setScissorTest(true);
+    r.setViewport(x, y, size, size);
+    r.setScissor(x, y, size, size);
+    r.render(this._shadowViewer.scene, this._shadowViewer.cam);
+    r.setScissorTest(false);
+    r.setViewport(0, 0, this.w, this.h);
+    r.autoClear = true;
+  }
+
+  _disposeShadowViewer() {
+    if (!this._shadowViewer) return;
+    this._shadowViewer.scene.traverse((o) => {
+      o.geometry?.dispose?.();
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      mats.forEach((m) => m?.dispose?.());
+    });
+    this._shadowViewer = null;
+    this._shadowViewerTex = null;
+  }
+
+  /**
+   * Почти вертикальный подтреугольник заливки (грань стены) — запрос юзера:
+   * такие куски не отображать (допуск tiltDeg). Нормаль в pts-пространстве
+   * (x, y — план, z — высота): у вертикального куска нормаль горизонтальна,
+   * т.е. |n·up| / |n| ≤ sin(tiltDeg). Вырожденные (нулевая площадь) — тоже.
+   */
+  _triNearVertical(pts, i, tiltDeg = 3) {
+    const ux = pts[i + 3] - pts[i], uy = pts[i + 4] - pts[i + 1], uh = pts[i + 5] - pts[i + 2];
+    const vx = pts[i + 6] - pts[i], vy = pts[i + 7] - pts[i + 1], vh = pts[i + 8] - pts[i + 2];
+    const nx = uy * vh - uh * vy;
+    const ny = uh * vx - ux * vh;
+    const nh = ux * vy - uy * vx; // |nh| — проекция нормали на вертикаль
+    const len = Math.hypot(nx, ny, nh);
+    if (len < 1e-9) return true;
+    return Math.abs(nh) / len <= Math.sin((tiltDeg * Math.PI) / 180);
+  }
+
+  /**
+   * Петли границы walk-области → ПЛАВНАЯ дуга (визуально как круг классики):
+   * marching squares по гауссову полю (σ 0.4) → ровно 256 точек по дуге →
+   * спектральный low-pass (первые 6 гармоник). «Лепестки» клеточных ступеней
+   * (гармоника ~8) отфильтрованы полностью; крупные заливы/мысы (период
+   * ≥ периметр/6) сохраняются; проверено: сохранность «укуса», дырок,
+   * раздельность диагональных касаний, уход от raw-границы ≤ 0.46.
+   */
+  _terrainWalkLoops(walkKeys) {
+    const cells = [];
+    for (const key of walkKeys) {
+      const [sx, sy] = key.split(',');
+      cells.push({ x: Number(sx), y: Number(sy) });
+    }
+    const raw = regionLoops(cells);
+    if (!raw.length) return [];
+    return raw
+      .map((l) => lowPassClosedLoop(resampleClosedLoopN(l, 256), 6))
+      .filter((l) => this._ringArea(l) > 0.05);
+  }
+
+  /**
+   * Белая лента по СГЛАЖЕННОМУ контуру walk-области (плавная дуга, как
+   * кольцо зоны на «Поляне»); высоты — по отрисованной поверхности.
+   */
+  /** Диапазон высот зоны по центрам её клеток (для клампа края блоба). */
+  _zoneHeightRange(walkKeys) {
+    const groundAt = this._makeGroundSampler();
+    let min = Infinity, max = -Infinity;
+    for (const key of walkKeys) {
+      const [sx, sy] = key.split(',');
+      const hgt = groundAt(Number(sx), Number(sy));
+      if (!Number.isFinite(hgt)) continue;
+      min = Math.min(min, hgt);
+      max = Math.max(max, hgt);
+    }
+    return Number.isFinite(min) ? { min, max } : null;
+  }
+
+  _addTerrainWalkOutline(walkKeys, fillLift = 0.012) {
+    const loops = this._terrainWalkLoops(walkKeys);
+    if (!loops.length) return;
+    const groundAt = this._makeGroundSampler(new Set(walkKeys), this._zoneHeightRange(walkKeys));
+    const liftAt = (px, py) => {
+      const h = groundAt(px, py) + fillLift + 0.108;
+      return Number.isFinite(h) ? h : FLOOR_TOP_M + 0.108;
+    };
+    const geo = this._ribbonGeometry(loops, 0.05, liftAt);
+    // ЧЕСТНАЯ окклюзия (depthTest true): depthTest:false (m183) заставлял
+    // ленту ЗА гребнем/стеной просвечивать сквозь рельеф (артефакты на
+    // вершине и на стене). Вместо этого край блоба зажат диапазоном высот
+    // зоны — лента не взбирается на стену/обрыв и честно заслоняется ими.
+    const lineMat = new THREE.MeshBasicMaterial({
+      color: this._moveHighlightJump ? 0x9aa3ad : 0xffffff,
+      transparent: true,
+      opacity: this._moveHighlightJump ? 0.72 : 0.9,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, lineMat);
+    mesh.renderOrder = 6;
+    mesh.raycast = () => {};
+    this._moveJumpHl.add(mesh);
+    this._terrainRibbonMesh = mesh; // для dispose в _clearJumpHighlights
+  }
+
+  /** Квад пола вровень со сглаженной поверхностью рельефа (склоны — наклонные). */
+  _addTerrainFlushQuad(x, y, lift, material, renderOrder = 7) {
+    const grid = this.world._smoothGrid;
+    if (!grid || !material) return;
+    const c = this.cellPos(x, y, 0);
+    const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
+    const CH = (cx, cy) => cornerHeightAt(grid.g, grid.w, grid.h, cx, cy);
+    const pos = [
+      x0, CH(x, y + 1) + lift, z1,
+      x1, CH(x + 1, y + 1) + lift, z1,
+      x1, CH(x + 1, y) + lift, z0,
+      x0, CH(x, y) + lift, z0,
+    ];
+    if (pos.some((v) => !Number.isFinite(v))) return; // guard: NaN-геометрия роняет WebGL
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.renderOrder = renderOrder;
+    mesh.raycast = () => {};
+    this._moveJumpHl.add(mesh);
   }
 
 
@@ -2465,11 +4162,14 @@ export class BoardView {
     for (let y = 0; y < this.world.h; y++) {
       for (let x = 0; x < this.world.w; x++) this._ensureTile(x, y, false);
     }
-    for (const marker of this._markers.values()) {
-      if (marker.userData.floating && marker.userData.cell) {
-        const { x, y } = marker.userData.cell;
-        const top = tileHeight(this.world.get(x, y));
-        marker.position.y = top + 0.06 + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
+    if ([...this._markers.values()].some((m) => m.userData.floating)) {
+      const groundAt = this._makeGroundSampler();
+      for (const marker of this._markers.values()) {
+        if (marker.userData.floating && marker.userData.cell) {
+          const { x, y } = marker.userData.cell;
+          const top = groundAt(x, y); // рельеф: tileHeight топил облако под холм
+          marker.position.y = top + 0.06 + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
+        }
       }
     }
     if (this._textures.water) {
@@ -2516,67 +4216,160 @@ export class BoardView {
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aimColor || '#ffb347');
 
     const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
-    // Круг посадки — маркер «сюда можно шагнуть»: правило посадки из Core
-    // (CanLand-паритет, шаг 2 плана nav-refactor-plan.md) — точка в поле
-    // зоны (диски минус дырки, zone.contains от bridge) и клетка свободна.
-    // Fallback замороженного JS-режима — старая проверка по полигону/якорям.
-    let showHover = !!hover;
-    if (showHover && !state.targeting) {
-      const z = state.moveZone;
-      const hx0 = Number.isFinite(hover.fx) ? hover.fx : hover.x;
-      const hy0 = Number.isFinite(hover.fy) ? hover.fy : hover.y;
-      const heroA = (state.actors || []).find((a) => a.isPlayer);
-      const ownCell = !!heroA && heroA.x === hover.x && heroA.y === hover.y;
-      const occupied = (state.actors || []).some((a) =>
-        (!heroA || a !== heroA) && a.x === hover.x && a.y === hover.y);
-      const directJump = jumpHoverFromDirectPick({
-        pickDirect: !!hover.pickDirect,
-        x: hover.x,
-        y: hover.y,
-        jumpKeys: this._moveJumpKeys || [],
-        climbKeys: this._moveClimbKeys || [],
-        occupied,
-        ownCell,
-      });
-      if (directJump === true) {
-        showHover = true;
-      } else if (directJump === false) {
-        showHover = false;
-      } else if (z && z.ruleCore) {
-        showHover = ownCell || (!occupied && typeof z.contains === 'function' && z.contains(hx0, hy0));
-      } else if (this._moveHlSet && this._moveHlSet.size > 0
-          && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
-        const zl = z && z.loops;
-        showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
-      }
-      // Занятая клетка (кроме своей) — посадки нет: шаг 0 плана
-      // nav-refactor-plan.md (в правиле это проверяет CanLand).
-      if (occupied && !ownCell) showHover = false;
-    }
-    this._hover.visible = showHover;
     let hoverPlacement = null;
     let hoverRingY = null;
-    if (hover && showHover) {
-      const ht = this.world.get(hover.x, hover.y);
-      const tile = this._tileAtCell(hover.x, hover.y) ?? ht?.tile;
-      hoverPlacement = hoverBoardPosition({
-        hover,
-        tile,
-        jumpKeys: this._moveJumpKeys,
-        climbKeys: this._moveClimbKeys,
-      });
-      hoverRingY = hoverRingHeightM(ht, tile, hoverPlacement.onPlatform);
-      const hero = (state.actors || []).find((a) => a.isPlayer);
-      const p = this.cellPos(hoverPlacement.hx, hoverPlacement.hy, hoverRingY);
-      if (hero && hoverPlacement.applyActorOffset) p.add(this._actorVisualOffset(hero));
-      this._hover.position.copy(p);
+    // СТРАХОВКА КАДРА (урок #210–#212: скрытый TypeError в ховере дважды
+    // «убивал» кольцо). Ховер не имеет права ломать кадр: ошибка ловится
+    // и попадает в отчёт отладки (режим «ошибка»).
+    try {
+      // Валидность (ЦВЕТ кольца): прежние правила посадки (CanLand-паритет).
+      let showHover = !!hover;
+      if (showHover && !state.targeting) {
+        const z = state.moveZone;
+        const hx0 = Number.isFinite(hover.fx) ? hover.fx : hover.x;
+        const hy0 = Number.isFinite(hover.fy) ? hover.fy : hover.y;
+        const heroA = (state.actors || []).find((a) => a.isPlayer);
+        const ownCell = !!heroA && heroA.x === hover.x && heroA.y === hover.y;
+        const occupied = (state.actors || []).some((a) =>
+          (!heroA || a !== heroA) && a.x === hover.x && a.y === hover.y);
+        const directJump = jumpHoverFromDirectPick({
+          pickDirect: !!hover.pickDirect,
+          x: hover.x,
+          y: hover.y,
+          jumpKeys: this._moveJumpKeys || [],
+          climbKeys: this._moveClimbKeys || [],
+          occupied,
+          ownCell,
+        });
+        if (directJump === true) {
+          showHover = true;
+        } else if (directJump === false) {
+          showHover = false;
+        } else if (z && z.ruleCore) {
+          showHover = ownCell || (!occupied && typeof z.contains === 'function' && z.contains(hx0, hy0));
+        } else if (this._moveHlSet && this._moveHlSet.size > 0
+            && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
+          const zl = z && z.loops;
+          showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
+        }
+        if (occupied && !ownCell) showHover = false;
+      }
+      this._hoverValid = showHover;
+      // Данные для подписи (клеточные, без визуальных эффектов).
+      if (hover) {
+        const ht = this.world.get(hover.x, hover.y);
+        const tile = this._tileAtCell(hover.x, hover.y) ?? ht?.tile;
+        hoverPlacement = hoverBoardPosition({
+          hover,
+          tile,
+          jumpKeys: this._moveJumpKeys,
+          climbKeys: this._moveClimbKeys,
+        });
+        hoverRingY = hoverRingHeightM(ht, tile, hoverPlacement.onPlatform);
+      }
+      // ═══ ЕДИНЫЙ ХОВЕР ОТ ЛУЧА (переписано с нуля, #220, спека юзера) ═══
+      // Кольцо ВСЕГДА у указателя, на БЛИЖАЙШЕЙ поверхности под курсором:
+      // - горизонтальная (пол, холм, крыша объекта/плато, верх стены) →
+      //   горизонтальный драп-кружок (мировые координаты); у стены прижат
+      //   к основанию, БЕЗ заползания на стену;
+      // - вертикальная грань (стена, борт ящика/бочки) → ровный кружок в
+      //   плоскости грани, зажат в перепад пол..верх;
+      // - переход пол↔стена непрерывен («перелазит»): луч переезжает с
+      //   поверхности на поверхность, кружок следует за ним.
+      // Скрытие: ТОЛЬКО на актёрах и когда курсор покинул канвас. За краем
+      // карты луч ловит плоскость земли — кружок есть всегда.
+      const actorHover = !!(hover?.pickDirect && hover.kind === 'actor');
+      const onCanvas = this._pointerOnCanvas !== false;
+      const hit = (!actorHover && onCanvas) ? this._hoverRayHit() : null;
+      // ЕДИНЫЙ ОБТЕКАЮЩИЙ МАРКЕР (вариант A, #222): одна геометрия на все
+      // ориентации — станции кольца проецируются на фактические поверхности
+      // и перетекают через рёбра (пол↔стена↔крышка) без перескоков.
+      this._hoverTerrain.visible = false;
+      this._hover.visible = false; // плоский курсор-заглушка заменён лучом
+      this._hoverShell?.hide();
+      if (hit) {
+        if (this._hoverShellMode && this._hoverShell) {
+          // SHELL-режим: сплэт-ковёр видимой поверхности в оболочке r1..r2.
+          this._hoverShell.update(hit);
+        } else {
+          this._hoverTerrain.visible = true;
+          this._updateHoverRing(hit);
+        }
+      }
+      const hcell = hit ? this.worldToCell(hit.point.x, hit.point.z) : null;
+      this._hoverSurfInfo = hit ? {
+        mode: hit.normal.y >= 0.55 ? 'поверхность' : 'грань',
+        point: hit.point, normal: hit.normal,
+        cell: hcell,
+        tile: hcell ? (this._tileAtCell(hcell.x, hcell.y)?.name || '—') : '—',
+        plane: !!hit.plane,
+        center: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.center : this._hoverRingInfo?.center) ?? null,
+        yMin: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMin : this._hoverRingInfo?.yMin) ?? null,
+        yMax: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMax : this._hoverRingInfo?.yMax) ?? null,
+      } : { mode: actorHover ? 'актор' : 'нет' };
+      // Цвет ТОЛЬКО по клетке под указателем (#224, п.2): белый в зоне
+      // доходимости/прыжка, СЕРЫЙ вне. Запрет «вертикаль → всегда серый»
+      // снят: прыжок на ящик и будущий подъём по вертикалям (climb-зоны,
+      // «липкие перчатки») дают белый на гранях без правок цвета.
+      // Цвет БЕЛЫЙ/СЕРЫЙ. SHELL (#224, дев-фидбек 87): маркер рисуется
+      // ВСЕГДА (и вне зоны доходимости — серым); валидность — по клетке
+      // земли ПОД ТОЧКОЙ ПОВЕРХНОСТИ (hcell): вертикальная грань наследует
+      // клетку, на которой стоит её объект/стена, а не клетку луча.
+      let hcol = this._hoverValid === false ? 0x9aa0a8 : 0xffffff;
+      if (this._hoverShellMode && hit && hcell) {
+        const zk2 = state.moveZone;
+        const heroA2 = (state.actors || []).find((a) => a.isPlayer);
+        const own2 = !!heroA2 && heroA2.x === hcell.x && heroA2.y === hcell.y;
+        const occ2 = (state.actors || []).some((a) =>
+          (!heroA2 || a !== heroA2) && a.x === hcell.x && a.y === hcell.y);
+        const key2 = `${hcell.x},${hcell.y}`;
+        let sv = own2
+          || (!occ2 && !!zk2 && typeof zk2.contains === 'function' && zk2.contains(hcell.x, hcell.y))
+          || (this._moveJumpKeys || []).includes(key2)
+          || (this._moveClimbKeys || []).includes(key2);
+        if (occ2 && !own2) sv = false;
+        if (state.targeting) sv = true;
+        hcol = sv ? 0xffffff : 0x9aa0a8;
+      }
+      this._hoverTerrainRingMat.uniforms.uColor.value.setHex(hcol);
+      this._hoverTerrainDiscMat.uniforms.uColor.value.setHex(hcol);
+      if (this._hoverShell) this._hoverShell.setColor(hcol);
+      if (this._hoverSurfInfo) this._hoverSurfInfo.gray = hcol !== 0xffffff;
+    } catch (e) {
+      this._hoverLastError = String(e?.message || e);
+      this._hoverSurfInfo = { mode: 'ошибка', error: this._hoverLastError };
     }
+    // Подпись клетки — независимо от исхода ховера (метки не зависят от кружка);
+    // вызов _syncLabel ниже (после _syncFx) сохранён: placement/ringY = null
+    // (старое «кольцо посадки» заменено единым декалем от луча).
 
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
+    const heroProbe = (state.actors || []).find((a) => a.isPlayer);
+    this._heroProbePos = heroProbe ? this.cellPos(heroProbe.x, heroProbe.y, 0.3) : null;
     this._syncPropMeshes();
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
+    this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
+    if (this._shadowCustomPass && this.sunShadows !== false && this.sun?.castShadow) this._renderShadowDepth(); // запасной depth-проход
     if (this.renderer) this.renderer.render(this.scene, this.camera);
+    if (this._shadowDebug && this._shadowReportEl) {
+      this._shadowFrame = (this._shadowFrame || 0) + 1;
+      if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
+      this._drawShadowViewer();
+    }
+    // Живой отчёт отладки ховера — здесь, в sync (урок #215: живой цикл
+    // ui.render зовёт только sync; renderFrame не участвует — отчёт,
+    // обновляемый только в renderFrame, замирал на одном кадре).
+    if (this._hoverDebug && this._hoverReportEl) {
+      this._hoverFrame = (this._hoverFrame || 0) + 1;
+      if (this._hoverFrame % 20 === 0) this._hoverReportEl.textContent = this._hoverReportText();
+    }
+    // Бейдж: строка «ядро: …» приходит с первым state — проверяем раз в ~30 кадров.
+    this._shadowFrame = (this._shadowFrame || 0) + 1;
+    if (this._shadowFrame % 30 === 0) {
+      const core = (typeof window !== 'undefined' && window.__divos?.coreBuild) || null;
+      if (core !== this._badgeCore) { this._badgeCore = core; this._refreshBuildBadge([]); }
+    }
   }
 
   /** Позиция покоя актёра в мире: его логическая клетка (куда пришёл
@@ -2622,7 +4415,7 @@ export class BoardView {
     // rest = from, кламп пускал их на ±0.25 м и весь перелёт ломался.
     const pl = a.anim?.ragdoll;
     const rp = (pl && pl.to) ? pl.to : (a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 });
-    const lift = actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 });
+    const lift = actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 }, true);
     return this.cellPos(rp.x, rp.y, lift).add(this._actorVisualOffset(a));
   }
 
@@ -2682,7 +4475,7 @@ export class BoardView {
       const act = a.anim?.act || 0;
       const hurtAmt = a.anim?.hurt || 0;
       const bob = Math.sin(time * (walking ? 6.5 : jumping ? 3.2 : 2) + phase) * (walking ? 0.04 : jumping ? 0.008 : 0.012);
-      const footY = actorFootY(this.world, a, pos);
+      const footY = actorFootY(this.world, a, pos, !jumping);
       const p = this.cellPos(pos.x, pos.y, footY);
 
       // Ragdoll (гибрид «hit-react»): физика ведёт позу на время слэма,
@@ -2925,6 +4718,16 @@ export class BoardView {
     if (!tpl) return this._makeHumanoidActor(a); // шаблон ещё не готов — процедурный fallback
     const cfg = tpl.config;
     const model = cloneHeroScene(tpl);
+    if (a.isPlayer) {
+      // Клон делит материалы с шаблоном: вспышка урона героя (emissive) красила
+      // бы и врагов на том же шаблоне (oga-knight = рыцарь + зелёный гоблин).
+      // Клонируем материалы инстанса героя — изоляция эффектов.
+      model.traverse((o) => {
+        if (o.isMesh && o.material) {
+          o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone();
+        }
+      });
+    }
     model.traverse((o) => {
       if (o.isCamera || o.isLight) o.visible = false;
       // Скрыть запечённые ноды из спека (лишние щиты/мечи у врага).
@@ -3548,5 +5351,15 @@ export class BoardView {
 
   renderFrame() {
     if (this.renderer) this.renderer.render(this.scene, this.camera);
+    // Живой отчёт отладки теней — обновление раз в ~20 кадров.
+    if (this._shadowDebug && this._shadowReportEl) {
+      this._shadowFrame = (this._shadowFrame || 0) + 1;
+      if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
+    }
+    // Живой отчёт отладки ховера (админка) — тот же ритм.
+    if (this._hoverDebug && this._hoverReportEl) {
+      this._hoverFrame = (this._hoverFrame || 0) + 1;
+      if (this._hoverFrame % 20 === 0) this._hoverReportEl.textContent = this._hoverReportText();
+    }
   }
 }

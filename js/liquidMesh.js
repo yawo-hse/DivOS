@@ -77,3 +77,34 @@ export function liquidAlpha(field) {
   const s = t * t * (3 - 2 * t);
   return s > 0.92 ? 1 : s;
 }
+/**
+ * Кластеры жидких клеток ПО ВЫСОТЕ: соседние клетки на разных уровнях
+ * рельефа (плита холма vs рампа) в одном зеркале давали вертикальные
+ * «шторы» — вода не висит на уступе, это разные бассейны. Соседи объединяются,
+ * пока |Δh| ≤ tol (транзитивно); итог — непересекающиеся 4-связные группы.
+ */
+export function splitLiquidClusters(cells, heights, tol = 0.3) {
+  const n = cells.length;
+  const idx = new Map(cells.map((c, i) => [`${c.x},${c.y}`, i]));
+  const seen = new Array(n).fill(false);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    if (seen[i]) continue;
+    const cluster = [];
+    const stack = [i];
+    seen[i] = true;
+    while (stack.length) {
+      const k = stack.pop();
+      cluster.push(cells[k]);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const j = idx.get(`${cells[k].x + dx},${cells[k].y + dy}`);
+        if (j == null || seen[j]) continue;
+        if (Math.abs(heights[j] - heights[k]) > tol) continue;
+        seen[j] = true;
+        stack.push(j);
+      }
+    }
+    out.push(cluster);
+  }
+  return out;
+}
