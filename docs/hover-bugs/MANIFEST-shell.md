@@ -8,7 +8,7 @@
 
 | Кейс | Марш (#226) | Shell: band | gap | крупных сплэтов | whisker | Вердикт | Кадр |
 |---|---|---|---|---|---|---|---|
-| G1-us-wall-tight | ус +0.52 | 113 | 0.08 | 0 | 0.34 | **ЗАКРЫТ** | `cases-shell/G1-us-wall-tight.png` |
+| G1-us-wall-tight | ус +0.52 | 140 | 0.04 | 0 | 0.00 | **ЗАКРЫТ** | `cases-shell/G1-us-wall-tight.png` |
 | G2-us-corner-crate-facade | ус +0.52 | 165 | 0.09 | 0 | 0.40 | **ЗАКРЫТ** | `cases-shell/G2-us-corner-crate-facade.png` |
 | G3-corner-crate-face-cascade | под полом 142 + разрыв 0.78 + парус 0.78 | 152 | 0.15 | 0 | 0.37 | **ЗАКРЫТ** | `cases-shell/G3-corner-crate-face-cascade.png` |
 | G4-corner-crate-side-edge | под полом 205 + разрыв 0.75 + парус 0.75 | 104 | 0.04 | 0 | 0.32 | **ЗАКРЫТ** | `cases-shell/G4-corner-crate-side-edge.png` |

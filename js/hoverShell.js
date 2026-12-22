@@ -38,7 +38,7 @@ const FILL_FADE0 = 0.26;         // затухание заливки (= uFade0 
 const FILL_FADE1 = 0.38;         // (= uFade1 марша)
 const REBUILD_SHIFT = 0.05;      // сдвиг центра → ребилд, м
 const CAM_SHIFT = 0.05;          // сдвиг камеры → ребилд, м
-const GRAZE = 0.35;              // |n·view| ниже → поверхностный проход
+const GRAZE = 0.45;              // |n·view| ниже → поверхностный проход
 const MAX_RAYS = 700;            // приёмочный лимит лучей на ребилд
 
 const smoothstep = (a, b, x) => {
@@ -58,6 +58,15 @@ export class HoverShell {
     this._band = new Float32Array(this._maxSplats * 4);
     this._fill = new Float32Array(this._maxSplats * 4);
     this._alpha = new Float32Array(this._maxSplats * 4);
+    // UV квада (−1..1): радиальный спад в шейдере — круглые мягкие сплэты
+    // вместо квадратных (де-пикселизация, дев-фидбек 87).
+    this._uv = new Float32Array(this._maxSplats * 4 * 2);
+    for (let s = 0; s < this._maxSplats; s++) {
+      const uvs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      for (let k = 0; k < 4; k++) {
+        this._uv.set(uvs[k], (s * 4 + k) * 2);
+      }
+    }
     this._idx = new Uint16Array(this._maxSplats * 6);
     for (let s = 0; s < this._maxSplats; s++) {
       const v = s * 4;
@@ -68,6 +77,7 @@ export class HoverShell {
     geo.setAttribute('aBand', new THREE.BufferAttribute(this._band, 1));
     geo.setAttribute('aFill', new THREE.BufferAttribute(this._fill, 1));
     geo.setAttribute('aAlpha', new THREE.BufferAttribute(this._alpha, 1));
+    geo.setAttribute('aUv', new THREE.BufferAttribute(this._uv, 2));
     geo.setIndex(new THREE.BufferAttribute(this._idx, 1));
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4); // отсечение выключено
     // max-blending: premultiplied-цвет, MAX-уравнение — «конверт» без
@@ -81,11 +91,13 @@ export class HoverShell {
         attribute float aBand;
         attribute float aFill;
         attribute float aAlpha;
+        attribute vec2 aUv;
         varying float vB;
         varying float vF;
         varying float vA;
+        varying vec2 vUv;
         void main() {
-          vB = aBand; vF = aFill; vA = aAlpha;
+          vB = aBand; vF = aFill; vA = aAlpha; vUv = aUv;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }`,
       fragmentShader: `
@@ -94,8 +106,12 @@ export class HoverShell {
         varying float vB;
         varying float vF;
         varying float vA;
+        varying vec2 vUv;
         void main() {
-          float a = uOpacity * vA * max(vB, vF * 0.6);
+          // Круглый мягкий сплэт: радиальный спад от 0.62 до 1.0 радиуса —
+          // швы сетки закрашиваются перекрытием, край без ступеньки.
+          float soft = 1.0 - smoothstep(0.62, 1.0, length(vUv));
+          float a = uOpacity * vA * soft * max(vB, vF * 0.6);
           if (a < 0.004) discard;
           gl_FragColor = vec4(uColor * a, a);
         }`,
@@ -164,8 +180,11 @@ export class HoverShell {
           const nb = hits[nj * kk + ni];
           if (nb) maxNb = Math.max(maxNb, nb.p.distanceTo(h.p));
         }
+        // Радиус 0.72·maxNb: сосед на maxNb, полрасстояния 0.5·maxNb —
+        // перекрытие ~44% закрашивает швы сетки (де-пикселизация,
+        // дев-фидбек 87); кламп 3.0·шага против гигантов на грейзе.
         const size = maxNb > 0
-          ? Math.min(Math.max(0.5 * maxNb, 0.6 * stepWorld), 2.5 * stepWorld)
+          ? Math.min(Math.max(0.72 * maxNb, 0.6 * stepWorld), 3.0 * stepWorld)
           : stepWorld;
         splats.push({ p: h.p, n: h.n, gBand: h.gBand, gFill: h.gFill, fade: h.fade, size, gi: i, gj: j });
       }
@@ -174,24 +193,29 @@ export class HoverShell {
   }
 
   /** ЭКРАННЫЙ СЛЕД: сетка K×K лучей по проекции оболочки (+фолбэк плоскости). */
-  _screenGrid(cam, c) {
+  _screenGrid(cam, c, nS) {
     const bv = this.bv;
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0).normalize();
     const proj = (p) => p.clone().project(cam);
     const cNdc = proj(c);
     const edgeNdc = proj(c.clone().addScaledVector(right, R_OUT));
     let rNdc = Math.hypot(edgeNdc.x - cNdc.x, edgeNdc.y - cNdc.y);
-    // След оболочки на плоскости поверхности — ЭЛЛИПС, вытянутый вдоль
-    // взгляда (×1/sin(наклон)): квадратная сетка вокруг «круглой» проекции
-    // срезала дальнюю дугу кольца (пустые сектора в матрице за краем).
-    // Расширяем охват по горизонтальной составляющей взгляда (кламп ×3 —
-    // совсем уж касательные ловит поверхностный проход).
+    // След оболочки на ПЛОСКОСТИ поверхности — эллипс, вытянутый вдоль
+    // проекции взгляда НА ЭТУ плоскость (×1/sin угла). Квадратная сетка
+    // вокруг «круглой» проекции срезала дальнюю дугу кольца (пустые
+    // сектора, «()» у края/на склонах/средних ракурсах). Расширяем охват
+    // по проекции взгляда на КАСАТЕЛЬНУЮ плоскость поверхности (нормаль
+    // известна) — точная ось растяжения для земли, склонов и крыш.
+    // Кламп ×3 — совсем уж касательные (|n·view| < GRAZE) ловит
+    // поверхностный проход.
     const fwd = new THREE.Vector3();
     cam.getWorldDirection(fwd);
-    const fwdH = new THREE.Vector3(fwd.x, 0, fwd.z);
-    if (fwdH.lengthSq() > 1e-4) {
-      const e2 = proj(c.clone().addScaledVector(fwdH.normalize(), R_OUT));
-      rNdc = Math.min(rNdc * 3, Math.max(rNdc, Math.hypot(e2.x - cNdc.x, e2.y - cNdc.y)));
+    if (nS) {
+      const fwdPlane = fwd.clone().addScaledVector(nS, -fwd.dot(nS));
+      if (fwdPlane.lengthSq() > 1e-6) {
+        const eFwd = proj(c.clone().addScaledVector(fwdPlane.normalize(), R_OUT));
+        rNdc = Math.min(rNdc * 3, Math.max(rNdc, Math.hypot(eFwd.x - cNdc.x, eFwd.y - cNdc.y)));
+      }
     }
     const camDist = cam.position.distanceTo(c);
     const far = camDist + R_OUT + 0.5;
@@ -285,9 +309,10 @@ export class HoverShell {
     // экранная проекция оболочки вырождается в линию → поверхностный проход.
     const viewC = cam.position.clone().sub(c).normalize();
     const surfacePass = Math.abs(hit.normal.dot(viewC)) < GRAZE;
+    const nS = hit.normal.clone().normalize();
     const res = surfacePass
-      ? this._surfaceGrid(cam, c, hit.normal.clone().normalize())
-      : this._screenGrid(cam, c);
+      ? this._surfaceGrid(cam, c, nS)
+      : this._screenGrid(cam, c, nS);
     const splats = res.splats;
 
     // Буферы (биллборд-квады).
