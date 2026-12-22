@@ -70,12 +70,13 @@ public sealed class UiInterop : IUi
             HeroClass = game.HeroClass, HeroId = game.Hero?.Id ?? 0,
             ControlledId = game.ControlledActor?.Id ?? 0,
             SelectedSpell = game.Combat.SelectedSpell, JumpMode = game.Combat.JumpMode, DmStatus = game.Dm?.Status ?? "scripted",
+            CoreBuild = WebBuild.Label,
         };
 
         for (int y = 0; y < world.H; y++) for (int x = 0; x < world.W; x++)
         {
             var cell = world.Get(x, y); if (cell == null) continue;
-            state.Cells.Add(new CellDto { X = cell.X, Y = cell.Y, Id = cell.Id, Hp = cell.Hp, Destroyed = cell.Destroyed, Oid = cell.Oid,
+            state.Cells.Add(new CellDto { X = cell.X, Y = cell.Y, Id = cell.Id, Hp = cell.Hp, Destroyed = cell.Destroyed, Oid = cell.Oid, ElevM = cell.ElevM,
                 Field = cell.Field == null ? null : new FieldDto { El = cell.Field.El, Turns = cell.Field.Turns, Power = cell.Field.Power, Obscure = cell.Field.Obscure, FireBoost = cell.Field.FireBoost, Slow = cell.Field.Slow, Dot = cell.Field.Dot, Lava = cell.Field.Lava } });
         }
 
@@ -95,9 +96,14 @@ public sealed class UiInterop : IUi
             // земляные диски подавлены, ходьба по верхам + спрыгивание/лазание
             // считаются от его Z (PlatformZone). На полу — как раньше.
             var originCell = world.Get(pactor.X, pactor.Y);
-            bool onObject = pactor.Z > World.FootLift(originCell) + 0.05;
+            // Рельефная карта: всегда платформенная зона (микро-граф плоский, врёт бы).
+            bool onObject = pactor.Z > World.FootLift(originCell) + 0.05 || world.HasTerrain;
             state.ZoneOnObject = onObject;
-            foreach (var pc in PlatformZone.Costs(world, pactor, Math.Max(1, GameLoop.PlayerAp)))
+            state.Terrain = world.HasTerrain;
+            // Зона = ОДНО действие (паритет классики: MoveZoneMicro(budget =
+            // MovePerAp) — кольцо одного АП). Бюджет в 3+ АП рисовал клетки,
+            // куда клик не пускает (валидация клика — то же одно действие).
+            foreach (var pc in PlatformZone.Costs(world, pactor, 1))
                 state.PlatformCells.Add(new PlatformCellDto { X = pc.X, Y = pc.Y, Ap = pc.Ap, Mode = pc.Mode });
             // withLoops: false — растр контура в Core больше не считается:
             // клиент строит контур из тех же дисков+дырок (js/zoneOutline.js).
@@ -122,9 +128,9 @@ public sealed class UiInterop : IUi
                 // уровня, лазание вверх и прыжки (в т.ч. спрыгивание) — всё
                 // с ценами PlatformCells (вариант A).
                 state.MoveZoneDebug.Add($"origin=object top z={pactor.Z:F2} (floor zone suppressed)");
-                foreach (var pc in state.PlatformCells.Where(p => p.Mode == "climb"))
+                foreach (var pc in state.PlatformCells.Where(p => (p.Mode == "walk" && world.HasTerrain) || p.Mode == "climb"))
                 {
-                    state.MoveClimbCells.Add(new TileRefDto { X = pc.X, Y = pc.Y });
+                    if (pc.Mode == "climb") state.MoveClimbCells.Add(new TileRefDto { X = pc.X, Y = pc.Y });
                     if (seen.Add(new Point(pc.X, pc.Y))) state.MoveTiles.Add(new TileRefDto { X = pc.X, Y = pc.Y });
                 }
             }

@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt, JUMP_REACH } from './world.js?v=dev';
-import { hoverLabelText } from './hoverPick.js?v=dev';
-import { BoardView } from './view3d.js?v=dev';
+import { boardCellAt, JUMP_REACH } from './world.js?v=m193';
+import { hoverLabelText } from './hoverPick.js?v=m193';
+import { BoardView } from './view3d.js?v=m193';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -310,6 +310,7 @@ export class UI {
     this.canvas.addEventListener('mousemove', (e) => {
       const { x: sx, y: sy } = rectOf(e);
       this.lastMouse = { x: sx, y: sy };
+      if (this.view) this.view._pointerOnCanvas = true;
       if (this.dragging && this._panStart) {
         const dx = sx - this._panStart.x; const dy = sy - this._panStart.y;
         if (this.dragMode === 'pan') this.panBy(dx, dy); else this.orbitBy(dx, dy);
@@ -319,7 +320,7 @@ export class UI {
       this.hover = this.world?.get(g.x, g.y) ? g : null;
       this.updateAim();
     });
-    this.canvas.addEventListener('mouseleave', () => { this.hover = null; });
+    this.canvas.addEventListener('mouseleave', () => { this.hover = null; if (this.view) this.view._pointerOnCanvas = false; });
     this.canvas.addEventListener('mousedown', (e) => {
       if (e.button !== 2 && e.button !== 1) return;
       const { x: sx, y: sy } = rectOf(e);
@@ -361,6 +362,13 @@ export class UI {
     document.getElementById('btnRotR')?.addEventListener('click', () => this.rotateBy(1));
     document.getElementById('btnCamMode')?.addEventListener('click', () => this.cycleCamMode());
     window.addEventListener('keyup', (e) => { this._keys.delete(e.code); });
+    // Залипшие клавиши: Cmd+Tab/переключение окна на macOS теряет keyup —
+    // нажатая W оставалась в _keys навсегда (W/S взаимно гасились → «W/S
+    // не работает», A/D шли по диагонали с постоянной вертикалью).
+    window.addEventListener('blur', () => this._keys.clear());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this._keys.clear();
+    });
     window.addEventListener('resize', () => { this.resize(); });
   }
 

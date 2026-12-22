@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev';
+import { UI } from '../js/ui.js?v=m193';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m193';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m193';
 
 let ui = null;
 let audio = null;
@@ -313,6 +313,15 @@ export function init(containerId, dotnetRef) {
                   <span id="tuneAnimVal">1.00×</span>
                 </label>
               </div>
+              <h4>Вид — тени от солнца</h4>
+              <div class="dadmin-col">
+                <label class="god-check"><input id="tuneZoneHighlight" type="checkbox" /> Подсветка зоны хода (белая)</label>
+                <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
+                <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
+                <label class="god-check"><input id="tuneHoverDebug" type="checkbox" /> Отладка ховера (режим + грань)</label>
+                <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell (новый) / марш (legacy)</label>
+                <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
+              </div>
             </section>
           </div>
         </div>
@@ -462,6 +471,45 @@ export function init(containerId, dotnetRef) {
   bindTune('tuneMove', (v) => dotnet.invokeMethodAsync('TuneMove', Math.round(v)));
   bindTune('tuneAp', (v) => dotnet.invokeMethodAsync('TuneAp', Math.round(v)));
   bindTune('tuneAnim', (v) => applyAnimSpeed(v), (x) => `${parseFloat(x).toFixed(2)}×`);
+  // Подсветка зоны хода (админка): персист view; при смене — мгновенная
+  // перестройка (ui.refresh перерисует или снимет зону).
+  const zoneHlCb = godPanelEl.querySelector('#tuneZoneHighlight');
+  if (zoneHlCb) {
+    zoneHlCb.checked = ui.view?.zoneHighlight !== false;
+    zoneHlCb.addEventListener('change', () => {
+      ui.view?.setZoneHighlight?.(zoneHlCb.checked);
+      ui.refresh();
+    });
+  }
+  // Тени от солнца (админка): чекбокс — персист view (localStorage), галка
+  // «Отладка теней» — helper фрустума + живой отчёт конвейера.
+  const sunCb = godPanelEl.querySelector('#tuneSunShadows');
+  if (sunCb) {
+    sunCb.checked = ui.view?.sunShadows !== false;
+    sunCb.addEventListener('change', () => ui.view?.setSunShadows?.(sunCb.checked));
+  }
+  const shadowDbgCb = godPanelEl.querySelector('#tuneShadowDebug');
+  if (shadowDbgCb) {
+    shadowDbgCb.checked = !!ui.view?._shadowDebug;
+    shadowDbgCb.addEventListener('change', () => ui.view?.setShadowDebug?.(shadowDbgCb.checked));
+  }
+  // Shell-ховер (#224, эксперимент): чекбокс — персист view (localStorage).
+  const shellCb = godPanelEl.querySelector('#tuneHoverShell');
+  if (shellCb) {
+    shellCb.checked = !!ui.view?._hoverShellMode;
+    shellCb.addEventListener('change', () => ui.view?.setHoverShell?.(shellCb.checked));
+  }
+
+  const hoverDbgCb = godPanelEl.querySelector('#tuneHoverDebug');
+  if (hoverDbgCb) {
+    hoverDbgCb.checked = !!ui.view?._hoverDebug;
+    hoverDbgCb.addEventListener('change', () => ui.view?.setHoverDebug?.(hoverDbgCb.checked));
+  }
+  const shadowNativeCb = godPanelEl.querySelector('#tuneShadowNative');
+  if (shadowNativeCb) {
+    shadowNativeCb.checked = !!ui.view?._shadowCustomPass;
+    shadowNativeCb.addEventListener('change', () => ui.view?.setShadowCustomPass?.(shadowNativeCb.checked));
+  }
   // Слайдер анимаций показывает сохранённое значение (остальные — дефолты ядра).
   const animInput = godPanelEl.querySelector('#tuneAnim');
   if (animInput && Number.isFinite(Number(savedSettings?.animSpeed)) && savedSettings.animSpeed !== 1) {
@@ -484,6 +532,7 @@ export function init(containerId, dotnetRef) {
     get shadows() { return shadows; },
     get world() { return shadowWorld; },
     get zoneDebug() { return window.__divosZoneDebug; },
+    get coreBuild() { return mirror.coreBuild || null; }, // сборка РАБОТАЮЩЕГО .NET-ядра
   };
 
   // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
@@ -565,6 +614,7 @@ function applyCell(c) {
     shadowWorld.tiles[c.y][c.x] = cell;
   }
   cell.id = c.id;
+  cell.elevM = c.elevM || 0;
   cell.tile = tileMeta;
   cell.hp = c.hp;
   cell.destroyed = c.destroyed;
@@ -676,6 +726,7 @@ function applyStateInner(s) {
   mirror.canMove = !!s.canMove;
   mirror.selectedSpell = s.selectedSpell;
   mirror.jumpMode = !!s.jumpMode;
+  mirror.coreBuild = s.coreBuild || null; // сборка работающего ядра (бейдж сверяет с build.json)
   gameHost?.querySelector('#btnJump')?.classList.toggle('active', !!s.jumpMode);
   mirror.shapePreview = s.shapePreview || {};
   mirror.turn = s.turn;
@@ -761,11 +812,24 @@ function applyStateInner(s) {
   } else if (s.zoneOnObject && s.canMove && !s.selectedSpell) {
     // Актёр стоит НА объекте (origin — поверхность под ногами, земляная зона
     // подавлена в ядре): зона = верхние поверхности + лазание + спрыгивание.
+    // На рельефной карте (terrain) reachable — ВСЕ поверхности, включая пол:
+    // квад-зона рисуется и по walk-клеткам (градиент АП), иначе зоны не видно.
     ui._externalZone = true;
     const jumpKeys = (s.moveJumpCells || []).map((t) => `${t.x},${t.y}`);
     const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
-    ui.moveZone = { type: 'platform', platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
-    ui.moveHoverKeys = (s.moveTiles || []).map((t) => `${t.x},${t.y}`);
+    // Клетка героя входит в reachable (CanLand разрешает свою клетку) — иначе
+    // контур объединения рисует замкнутый квадрат-«дырку» вокруг героя.
+    const heroKey = (Number.isFinite(heroShadow?.x) && Number.isFinite(heroShadow?.y))
+      ? [`${heroShadow.x},${heroShadow.y}`] : [];
+    const walkKeys = [...new Set([...(s.moveTiles || []).map((t) => `${t.x},${t.y}`), ...heroKey])];
+    const zone = { type: 'platform', terrain: !!s.terrain, walkKeys, platformCosts: platformCostsMap(s), jumpKeys, climbKeys, landingPads: [], ruleCore: true };
+    // CanLand-паритет для hover-гейта view3d: точка ∈ reachable-клетке
+    // (клетка из дробной точки поля — как boardCellAt). Без contains кольцо
+    // посадки в ходьбе не показывается вовсе (гейт ruleCore требует contains).
+    const hoverSet = new Set(walkKeys);
+    zone.contains = (px, py) => hoverSet.has(`${Math.floor(px + 0.5)},${Math.floor(py + 0.5)}`);
+    ui.moveZone = zone;
+    ui.moveHoverKeys = walkKeys;
     ui.moveJumpKeys = jumpKeys;
     ui.moveClimbKeys = climbKeys;
     ui.view?._syncMoveHighlight?.(ui.moveZone, ui.moveHoverKeys, jumpKeys, climbKeys, { externalZone: true });
@@ -1078,6 +1142,12 @@ export function applyViewSettings(s) {
   if (ui?.view) ui.view.poseGuardEnabled = !!on;
   const labelCenter = savedSettings?.hoverLabelAtTileCenter ?? savedSettings?.HoverLabelAtTileCenter ?? false;
   if (ui?.view) ui.view.labelAtTileCenter = !!labelCenter;
+  // Тени от солнца: явный персист админки (localStorage) сильнее настроек;
+  // без него — дефолт настроек (ВКЛ).
+  const sunShadows = savedSettings?.sunShadows ?? savedSettings?.SunShadows ?? true;
+  let storedSun = null;
+  try { storedSun = localStorage.getItem('divosSunShadows'); } catch { /* storage может быть закрыт */ }
+  if (storedSun === null) ui?.view?.setSunShadows?.(sunShadows !== false);
   const as = Number(savedSettings?.animSpeed);
   if (Number.isFinite(as) && ui) ui.animSpeed = Math.min(4, Math.max(0.25, as));
 }

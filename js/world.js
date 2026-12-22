@@ -20,16 +20,43 @@ export function meshTop(t) {
   return FLOOR_TOP_M;
 }
 
+/**
+ * СЕМАНТИКА МИРА (запрос юзера, вертикальность шаг 2): ВСЕ клетки карты —
+ * земля; тайл клетки — это объект (ящик, бочка, куст, кристалл, невысокая
+ * стена, каменная стена) или сущность (лужа воды, лужа нефти, ледяная
+ * корка, мост), СТОЯЩИЙ на этой земле. Плавающих клеток нет и пока не
+ * планируется: жидкости — лужи НА земле (мост — настил на земле).
+ * groundLevel — высота ГРУНТА клетки: то, что под объектом/сущностью
+ * (пол + ElevM клетки). От неё считается всё, что «стоит».
+ */
+export function groundLevel(t) {
+  return FLOOR_TOP_M + (t?.elevM || 0);
+}
+
+/**
+ * Тайл клетки как «то, что стоит на земле»: null/destroyed — пустая земля;
+ * solid — объект-преграда; иначе — сущность/настил. Для hover/подсветки:
+ * «клетка земли с объектом» vs «просто земля».
+ */
+export function groundOccupant(t) {
+  if (!t || t.destroyed) return { kind: 'ground' };
+  const tile = t.tile;
+  if (!tile || tile === TILES.FLOOR) return { kind: 'ground' };
+  if (tile.solid) return { kind: 'object', tile };
+  return { kind: 'entity', tile };
+}
+
 /** Высота белой ленты контура зоны хода: пол у дна предметов/куста/врага; настил моста; «уступ» у стены. */
 export function walkRibbonHeight(t) {
-  if (!t || t.destroyed) return FLOOR_TOP_M;
+  const elev = t?.elevM || 0;
+  if (!t || t.destroyed) return FLOOR_TOP_M + elev;
   const tile = t.tile;
-  if (!tile) return FLOOR_TOP_M;
-  if (tile === TILES.BRIDGE) return tile.topM ?? TILE_TOPS.BRIDGE;
+  if (!tile) return FLOOR_TOP_M + elev;
+  if (tile === TILES.BRIDGE) return elev + (tile.topM ?? TILE_TOPS.BRIDGE);
   if (tile === TILES.STONE && tile.solid) {
-    return tile.standM != null ? tile.standM : FLOOR_TOP_M + 0.12;
+    return elev + (tile.standM != null ? tile.standM : FLOOR_TOP_M + 0.12);
   }
-  return FLOOR_TOP_M;
+  return FLOOR_TOP_M + elev;
 }
 
 /**
@@ -68,7 +95,8 @@ export function boardCellAt(fx, fy) {
 
 /** Высота кольца hover (м): platformSurfaceM для площадок, иначе лента хода у пола. */
 export function hoverRingHeightM(cell, tile, onPlatform) {
-  if (onPlatform && tile) return platformSurfaceM(tile) + HOVER_RING_ABOVE_PLATFORM_M;
+  const elev = cell?.elevM || 0;
+  if (onPlatform && tile) return elev + platformSurfaceM(tile) + HOVER_RING_ABOVE_PLATFORM_M;
   return walkRibbonHeight(cell) + HOVER_RING_ABOVE_GROUND_M;
 }
 
@@ -76,10 +104,11 @@ export const JUMP_REACH = 2;
 
 export function footLift(t) {
   if (!t || t.destroyed) return 0;
+  const elev = t.elevM || 0;
   const tile = t.tile;
-  if (!tile?.solid) return 0;
-  if (tile.standM != null) return tile.standM;
-  return meshTop(t);
+  if (!tile?.solid) return elev;
+  if (tile.standM != null) return elev + tile.standM;
+  return elev + meshTop(t);
 }
 
 export class World {
@@ -109,7 +138,7 @@ export class World {
         else if (tile !== TILES.WATER && tile !== TILES.OIL && tile !== TILES.ICE && tile !== TILES.BRIDGE) {
           elevation = (y <= 4 || x <= 2 || x >= this.w - 3) ? 1 : 0;
         }
-        const cell = { x, y, id, tile, field: null, hp: tile?.hp ?? 0, destroyed: false, flash: 0, elevation };
+        const cell = { x, y, id, tile, field: null, hp: tile?.hp ?? 0, destroyed: false, flash: 0, elevation, elevM: 0 };
         ensurePropId(this, cell);
         row.push(cell);
       }
@@ -621,7 +650,7 @@ export class World {
         continue;
       }
       if (f.el === 'ice') {
-        const hotNear = this.orthogonalNeighbors(t.x, t.y).some((n) => n.field?.el === 'fire' || n.field?.el === 'lava' || n.field.lava);
+        const hotNear = this.orthogonalNeighbors(t.x, t.y).some((n) => n.field?.el === 'fire' || n.field?.el === 'lava' || n.field?.lava);
         if (hotNear) { this.setField(t, makeField('water', 2, 1)); spawned.add(keyOf(t)); }
         continue;
       }

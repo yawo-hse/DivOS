@@ -10,7 +10,7 @@ public class TileMetaDto { public int Id { get; set; } public string Name { get;
 
 public class FieldDto { public string El { get; set; } public int Turns { get; set; } public double Power { get; set; } public bool Obscure { get; set; } public bool FireBoost { get; set; } public bool Slow { get; set; } public string Dot { get; set; } public bool Lava { get; set; } }
 
-public class CellDto { public int X { get; set; } public int Y { get; set; } public int Id { get; set; } public int Hp { get; set; } public bool Destroyed { get; set; } public int Oid { get; set; } public FieldDto Field { get; set; } }
+public class CellDto { public int X { get; set; } public int Y { get; set; } public int Id { get; set; } public int Hp { get; set; } public bool Destroyed { get; set; } public int Oid { get; set; } public double ElevM { get; set; } public FieldDto Field { get; set; } }
 
 public class RagdollDto { public int DirX { get; set; } public int DirY { get; set; } public int Remaining { get; set; } public double FromX { get; set; } public double FromY { get; set; } public double ToX { get; set; } public double ToY { get; set; } public int? ObstacleX { get; set; } public int? ObstacleY { get; set; } public bool Flight { get; set; } }
 
@@ -67,6 +67,11 @@ public class GameStateDto
     public int ControlledId { get; set; }
     /// <summary>Актёр стоит на объекте (Z над полом): зона считается от поверхности, земляная зона подавлена.</summary>
     public bool ZoneOnObject { get; set; }
+    /// <summary>На карте есть рельеф (зона рисуется квадами по всем reachable-поверхностям).</summary>
+    public bool Terrain { get; set; }
+    /// <summary>Номер сборки РАБОТАЮЩЕГО ядра (InformationalVersion): бейдж
+    /// сверяет с build.json страницы — расхождение = устаревший .NET-кэш.</summary>
+    public string CoreBuild { get; set; }
     /// <summary>Цены достижения поверхностей (градиент подсветки, вариант A).</summary>
     public List<PlatformCellDto> PlatformCells { get; set; } = new();
     public List<CellDto> Cells { get; set; } = new();

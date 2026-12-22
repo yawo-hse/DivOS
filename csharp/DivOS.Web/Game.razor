@@ -17,6 +17,10 @@
                         Ядро логики — <code>DivOS.Core</code> (C#, WASM); рендер и звук
                         переиспользуются из JS-версии.
                     </div>
+                    <div class="ds-start-map">
+                        <button class="ds-btn @(string.IsNullOrEmpty(_selectedMapId) ? "primary" : null)" @onclick='() => SelectMap(null)'>Поляна</button>
+                        <button class="ds-btn @(_selectedMapId == "hills" ? "primary" : null)" @onclick='() => SelectMap("hills")' title="Мирная карта: без врагов. Холмы, кратер, обрыв — ступени по 0.3 м">⛰ Холмы (мирная)</button>
+                    </div>
                     <div class="ds-start-actions">
                         <button class="ds-btn primary" @onclick="GoToClassSelect">Новая игра</button>
                         <button class="ds-btn" @onclick="OpenEditor">🗺 Редактор карты</button>
@@ -266,6 +270,7 @@
     private Screen _screen = Screen.Start;
     private bool _showSettings;
     private string? _pendingClass;
+    private string? _selectedMapId; // null = «Поляна» (стартовая)
     private string? _outcome;
     private string? _error;
     private int _turn;
@@ -512,6 +517,12 @@
 
     // ---- Выбор класса и запуск ----
 
+    void SelectMap(string? mapId)
+    {
+        _selectedMapId = mapId;
+        StateHasChanged();
+    }
+
     void ChooseClass(string cls)
     {
         _outcome = null;
@@ -556,7 +567,7 @@
         }
         else
         {
-            _game.StartGame(cls, _settings.ToOptions());
+            _game.StartGame(cls, _settings.ToOptions(), _selectedMapId);
         }
     }
 

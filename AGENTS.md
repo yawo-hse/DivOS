@@ -48,3 +48,16 @@ Workflows живут в **`main`**: превью срабатывают на п�
 - `preview-dev-fast.yml` / `preview-dev-green.yml` — пуш **`dev`**: сборка WASM, `pages-site`, **сразу deploy** на Pages (green — с тестами до сборки). Ветки `dev` и `main` разрешены в окружении `github-pages`.
 - `pages-publish.yml` — только **`workflow_dispatch`**: ручная выкладка всего `pages-site`.
 - Общая сборка WASM/static: `tools/ci/pages-assemble.sh`; подмешивание превью на проде: `tools/ci/merge-preview-trees.sh`.
+## Отладка фич в админке (правило для всех агентов)
+
+**Любая сложная новая фича** (визуальный конвейер, расчёт геометрии, режимы
+рендера, что угодно с нетривиальным рантаймом) **добавляется вместе с окном
+отладки в админке** — чекбокс `#tune<Feature>Debug` в секции «Вид»:
+
+- view: метод `set<Feature>Debug(on)` + живой отчёт `_featureReportText()`
+  в фиксированном div (обновление раз в ~20 кадров в `renderFrame`) — по
+  образцу «Отладки теней» (`setShadowDebug` / `_shadowReportText`);
+- bridge.js: чекбокс в god-панели + проводка `ui.view?.set<Feature>Debug`.
+
+Зачем: живой отчёт рантайма позволяет находить проблемы без пересборки и
+гаданий — так были найдены причины пустых теней (вырожденный фрустум).

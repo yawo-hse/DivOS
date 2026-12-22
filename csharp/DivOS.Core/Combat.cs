@@ -76,6 +76,9 @@ public class Combat
         int hop = Dist(actor, x, y);
         if (hop == 1 && World.CanClimb(x, y, HasStickyGloves(actor))) { DoClimb(actor, x, y, fx, fy); return; }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
+        // Карта с рельефом: ходьба/лазание/прыжок маршрутизирует PlatformZone
+        // (честные цены в АП по поверхностям; шаг на холм 0.3 м — это walk).
+        if (World.HasTerrain) { ClickMoveTerrain(actor, x, y, fx, fy); return; }
         // Зона хода (3.0): правило = то, что нарисовано. Единственный валидатор
         // посадки — CanLand (шаг 1 плана nav-refactor-plan.md): поле зоны
         // (диски минус дырки / круг) + занятость клетки. Проверки длины
@@ -88,6 +91,21 @@ public class Combat
         var zone = World.MoveZoneMicro(sbx, sby, actor.MovePerAp, actor, withLoops: false);
         if (zone.CanLand(pfx, pfy, World, actor)) DoMove(actor, x, y, fx, fy);
         else Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Слишком далеко");
+    }
+
+    /// <summary>Клик на карте с рельефом: PlatformZone решает действие —
+    /// walk (шаг по холму/ям, ≤0.55 м перепада) / climb (уступ ≤1.85 м,
+    /// с перчатками ≤2.85) / jump (дальше или через разрыв — нужен режим J).</summary>
+    void ClickMoveTerrain(Actor actor, int x, int y, double fx, double fy)
+    {
+        if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; } // микро-сдвиг
+        // Бюджет = одно действие (паритет визуалу UiInterop: Costs(maxAp 1)).
+        var costs = PlatformZone.Costs(World, actor, 1);
+        var cell = costs.Find(c => c.X == x && c.Y == y);
+        if (cell == null) { Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Сюда не добраться"); return; }
+        if (cell.Mode == "climb") { DoClimb(actor, x, y, fx, fy); return; }
+        if (cell.Mode == "jump") { ClickJump(actor, x, y, fx, fy); return; } // валидация внутри (SegmentClear + CanJumpTo)
+        DoMove(actor, x, y, fx, fy);
     }
 
     public void ClickJump(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
