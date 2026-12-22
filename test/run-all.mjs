@@ -33,6 +33,7 @@ const tests = [
   'test/hover_pick.test.mjs',
   'test/hover2.test.mjs',
   'test/hover3.test.mjs',
+  'test/hover4.test.mjs',
 ];
 
 let failed = 0;
