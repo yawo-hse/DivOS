@@ -5,28 +5,32 @@
 // попадания луча указателя c. Кольцо/диск/обтекание — свойства предиката, а
 // не геометрии: никакого дугового марша, станций, фолдов и SDF-холста.
 //
-// Сэмплирование: экранный след — сетка K×K лучей по проекции сферы r2 на
-// экран; каждый луч ловит ВИДИМУЮ поверхность (честная видимость: за гребнем
-// холма/ящиком разрыв — по решению юзера, директива #164 «всегда видимо»
-// отменена как отладочная). Точки между сферами собираются сами: фасад,
-// крыша, кривизна — частные случаи предиката.
+// ДВА РЕЖИМА СЭМПЛИРОВАНИЯ (дев-фидбек dev-green-86):
+// 1) ЭКРАННЫЙ СЛЕД (основной): сетка K×K лучей по проекции оболочки на экран;
+//    каждый луч ловит видимую поверхность (честная видимость: за гребнем
+//    разрыв — решение юзера). Фолбэк плоскости земли при промахе — ПАРИТЕТ
+//    с pick (_hoverRayHit): за краем доски маркер обязан быть (март рисовал
+//    плоский круг-догадку; без фолбэка кольцо рвалось в «()» у края).
+// 2) ПОВЕРХНОСТНЫЙ ПРОХОД при скользящем ракурсе (|n·view| < 0.35): экранная
+//    проекция оболочки на грани, почти содержащей луч взгляда, вырождается
+//    в линию — сетка 20×20 в КАСАТЕЛЬНОЙ плоскости грани, лучи вдоль −n.
+//    Кольцо живёт в плоскости грани (качество марша, скрины dev-green-86).
 //
-// Сплэты: биллборд-квады в точках попадания; размер — по фактическим
-// соседям по сетке (0.5·макс.расстояние), кламп к шагу лучей на этой
-// глубине — плотность сама подстраивается под ракурс (компенсация
-// растяжения на скользящих поверхностях, главный риск парадигмы — мерится
-// в hover5 и галерее). Лёгкое затухание при почти касательном луче.
+// Сплэты: биллборд-квады; размер — по фактическим соседям по сетке
+// (0.5·макс.расстояние, кламп ≤2.5·шага) — плотность сама подстраивается
+// под ракурс (компенсация растяжения). Лёгкое затухание при почти
+// касательном ЛУЧЕ.
 //
 // Рендер: один динамический BufferGeometry, max-blending (MAX-уравнение,
 // premultiplied) — перекрытия не «клацают» двойным смешением (урок #224).
-// Цвет — uniform по клетке под курсором (п.2 #224), как у марша.
 //
 // Приёмка: test/hover5.test.mjs + tools/hover-bug-gallery-shell.mjs —
-// shell обязан закрыть галерею #226 (G1–G9) теми же порогами, иначе марш
-// остаётся. Удаление марша — отдельный PR после живой сравки юзером.
+// галерея #226 закрыта 9/9. Удаление марша — отдельный PR после живой
+// сравки юзером (решение юзера №3).
 import * as THREE from './vendor/three.module.js';
 
 const K = 24;                    // лучей по стороне ограничивающего квадрата
+const K2 = 20;                   // сетка поверхностного прохода (скользящий ракурс)
 const R_IN = 0.35;               // внутренний радиус полосы (= марш #223)
 const R_OUT = 0.43;              // внешний радиус полосы (= марш #223)
 const AA = 0.012;                // сглаживание полосы (= uAA марша)
@@ -34,6 +38,7 @@ const FILL_FADE0 = 0.26;         // затухание заливки (= uFade0 
 const FILL_FADE1 = 0.38;         // (= uFade1 марша)
 const REBUILD_SHIFT = 0.05;      // сдвиг центра → ребилд, м
 const CAM_SHIFT = 0.05;          // сдвиг камеры → ребилд, м
+const GRAZE = 0.35;              // |n·view| ниже → поверхностный проход
 const MAX_RAYS = 700;            // приёмочный лимит лучей на ребилд
 
 const smoothstep = (a, b, x) => {
@@ -42,14 +47,12 @@ const smoothstep = (a, b, x) => {
 };
 
 export class HoverShell {
-  /** @param bv BoardView — нужны camera, _hoverSurfRay, scene. */
+  /** @param bv BoardView — нужны camera, _hoverSurfRay, _ground, scene. */
   constructor(bv) {
     this.bv = bv;
     this.enabled = false;
     this._lastC = null;
     this._lastCamPos = null;
-    this._rays = 0;
-    // Предвыделенные буферы: максимум K² сплэтов × 4 вершины × 2 триса.
     this._maxSplats = K * K;
     this._pos = new Float32Array(this._maxSplats * 4 * 3);
     this._band = new Float32Array(this._maxSplats * 4);
@@ -110,7 +113,7 @@ export class HoverShell {
     this.mesh.raycast = () => {};
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
-    // Грид попаданий последнего ребилда (для тестов/галереи: соседские метрики).
+    // Сплэты последнего ребилда (для тестов/галереи: соседские метрики).
     this.grid = [];
     this.info = null;
   }
@@ -131,10 +134,132 @@ export class HoverShell {
     try { localStorage.setItem('divosHoverShell', on ? '1' : '0'); } catch { /* storage может быть закрыт */ }
   }
 
-  /** Камера сдвинулась/повернулась достаточно для ребилда? */
+  /** Камера сдвинулась достаточно для ребилда? */
   _cameraMoved(camPos) {
     if (!this._lastCamPos) return true;
     return camPos.distanceTo(this._lastCamPos) > CAM_SHIFT;
+  }
+
+  /** Поля полосы/заливки точки hit на дистанции d от центра. */
+  _fields(d, normal, viewDir) {
+    const gBand = smoothstep(R_IN - AA, R_IN + AA, d) * (1 - smoothstep(R_OUT - AA, R_OUT + AA, d));
+    const gFill = 1 - smoothstep(FILL_FADE0, FILL_FADE1, d);
+    // Затухание почти касательного луча (бахрома на острых ракурсах).
+    const grazing = Math.abs(normal.dot(viewDir));
+    const fade = 0.5 + 0.5 * Math.min(1, grazing / 0.2);
+    return { gBand, gFill, fade };
+  }
+
+  /** Размер сплэтов по фактическим соседям сетки (компенсация грейза). */
+  _neighborSizes(hits, kk, stepWorld) {
+    const splats = [];
+    for (let j = 0; j < kk; j++) {
+      for (let i = 0; i < kk; i++) {
+        const h = hits[j * kk + i];
+        if (!h) continue;
+        let maxNb = 0;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const ni = i + di, nj = j + dj;
+          if (ni < 0 || ni >= kk || nj < 0 || nj >= kk) continue;
+          const nb = hits[nj * kk + ni];
+          if (nb) maxNb = Math.max(maxNb, nb.p.distanceTo(h.p));
+        }
+        const size = maxNb > 0
+          ? Math.min(Math.max(0.5 * maxNb, 0.6 * stepWorld), 2.5 * stepWorld)
+          : stepWorld;
+        splats.push({ p: h.p, n: h.n, gBand: h.gBand, gFill: h.gFill, fade: h.fade, size, gi: i, gj: j });
+      }
+    }
+    return splats;
+  }
+
+  /** ЭКРАННЫЙ СЛЕД: сетка K×K лучей по проекции оболочки (+фолбэк плоскости). */
+  _screenGrid(cam, c) {
+    const bv = this.bv;
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0).normalize();
+    const proj = (p) => p.clone().project(cam);
+    const cNdc = proj(c);
+    const edgeNdc = proj(c.clone().addScaledVector(right, R_OUT));
+    let rNdc = Math.hypot(edgeNdc.x - cNdc.x, edgeNdc.y - cNdc.y);
+    // След оболочки на плоскости поверхности — ЭЛЛИПС, вытянутый вдоль
+    // взгляда (×1/sin(наклон)): квадратная сетка вокруг «круглой» проекции
+    // срезала дальнюю дугу кольца (пустые сектора в матрице за краем).
+    // Расширяем охват по горизонтальной составляющей взгляда (кламп ×3 —
+    // совсем уж касательные ловит поверхностный проход).
+    const fwd = new THREE.Vector3();
+    cam.getWorldDirection(fwd);
+    const fwdH = new THREE.Vector3(fwd.x, 0, fwd.z);
+    if (fwdH.lengthSq() > 1e-4) {
+      const e2 = proj(c.clone().addScaledVector(fwdH.normalize(), R_OUT));
+      rNdc = Math.min(rNdc * 3, Math.max(rNdc, Math.hypot(e2.x - cNdc.x, e2.y - cNdc.y)));
+    }
+    const camDist = cam.position.distanceTo(c);
+    const far = camDist + R_OUT + 0.5;
+    const stepNdc = (2 * rNdc) / K;
+    const fovRad = (cam.fov * Math.PI) / 180;
+    const worldPerNdc = 2 * Math.tan(fovRad / 2) * camDist;
+    const stepWorld = Math.max(0.02, stepNdc * worldPerNdc);
+
+    const hits = new Array(K * K).fill(null);
+    const v = new THREE.Vector3();
+    const UP = new THREE.Vector3(0, 1, 0);
+    let rays = 0;
+    for (let j = 0; j < K; j++) {
+      for (let i = 0; i < K; i++) {
+        const nx = cNdc.x + (i - (K - 1) / 2) * stepNdc;
+        const ny = cNdc.y + (j - (K - 1) / 2) * stepNdc;
+        v.set(nx, ny, 0.5).unproject(cam);
+        const dir = v.sub(cam.position).normalize();
+        let h = bv._hoverSurfRay(cam.position, dir, far);
+        rays++;
+        if (!h && bv._ground) {
+          // Паритет с pick (_hoverRayHit): за краем доски луч ловит плоскость
+          // земли. Без фолбэка кольцо рвалось в «()» у края/угла карты
+          // (дев-фидбек dev-green-86, скрины 2/3).
+          const pt = new THREE.Vector3();
+          if (new THREE.Ray(cam.position, dir).intersectPlane(bv._ground, pt)) {
+            h = { point: pt, normal: UP.clone(), plane: true };
+          }
+        }
+        if (!h) continue;
+        const d = h.point.distanceTo(c);
+        if (d > R_OUT + AA || d < 0.02) continue; // вне оболочки
+        const viewDir = h.point.clone().sub(cam.position).normalize();
+        const { gBand, gFill, fade } = this._fields(d, h.normal, viewDir);
+        if (gBand < 0.004 && gFill < 0.004) continue;
+        hits[j * K + i] = { p: h.point.clone(), n: h.normal.clone(), gBand, gFill, fade, d };
+      }
+    }
+    return { splats: this._neighborSizes(hits, K, stepWorld), rays, stepWorld };
+  }
+
+  /** ПОВЕРХНОСТНЫЙ ПРОХОД: сетка K2×K2 в касательной плоскости грани. */
+  _surfaceGrid(cam, c, nS) {
+    const bv = this.bv;
+    const t1 = new THREE.Vector3(0, 1, 0).cross(nS);
+    if (t1.lengthSq() < 1e-4) t1.set(1, 0, 0).cross(nS);
+    t1.normalize();
+    const t2 = new THREE.Vector3().crossVectors(nS, t1).normalize();
+    const step = (2 * R_OUT) / K2; // мировой шаг в плоскости грани
+    const hits = new Array(K2 * K2).fill(null);
+    let rays = 0;
+    for (let j = 0; j < K2; j++) {
+      for (let i = 0; i < K2; i++) {
+        const B = c.clone()
+          .addScaledVector(t1, (i - (K2 - 1) / 2) * step)
+          .addScaledVector(t2, (j - (K2 - 1) / 2) * step);
+        const h = bv._hoverSurfRay(B.clone().addScaledVector(nS, 0.5), nS.clone().negate(), 1.2);
+        rays++;
+        if (!h) continue;
+        const d = h.point.distanceTo(c);
+        if (d > R_OUT + AA || d < 0.02) continue;
+        const viewDir = h.point.clone().sub(cam.position).normalize();
+        const { gBand, gFill, fade } = this._fields(d, h.normal, viewDir);
+        if (gBand < 0.004 && gFill < 0.004) continue;
+        hits[j * K2 + i] = { p: h.point.clone(), n: h.normal.clone(), gBand, gFill, fade, d };
+      }
+    }
+    return { splats: this._neighborSizes(hits, K2, step), rays, stepWorld: step };
   }
 
   /**
@@ -145,87 +270,29 @@ export class HoverShell {
     if (!this.enabled) return null;
     const bv = this.bv;
     const cam = bv.camera;
-        const c = hit.point;
-    const shifted = !this._lastC || c.distanceTo(this._lastC) > REBUILD_SHIFT;
-    const camMoved = this._cameraMoved(cam.position);
-    const needRebuild = shifted || camMoved
-      || false; // (страховка от дрейфа состояний не нужна: предикат чистый)
+    const c = hit.point;
+    const needRebuild = !this._lastC
+      || c.distanceTo(this._lastC) > REBUILD_SHIFT
+      || this._cameraMoved(cam.position);
     if (!needRebuild && this.mesh.visible) {
       this.info.rays = 0; // кэш: ни одного нового луча
       return this.info;
     }
-    // Троттла нет: ~600 аналитических лучей — тот же класс затрат, что у
-    // марша, ребилдящего кадр при каждом движении указателя. Оптимизация
-    // «полусеткой» при чисто-камерном обновлении — на потом (док §Оптимизации).
     this._lastC = c.clone();
     this._lastCamPos = cam.position.clone();
 
-    // База камеры: right/up из мировой матрицы (биллборды).
+    // Скользящий ракурс: плоскость грани почти содержит луч взгляда →
+    // экранная проекция оболочки вырождается в линию → поверхностный проход.
+    const viewC = cam.position.clone().sub(c).normalize();
+    const surfacePass = Math.abs(hit.normal.dot(viewC)) < GRAZE;
+    const res = surfacePass
+      ? this._surfaceGrid(cam, c, hit.normal.clone().normalize())
+      : this._screenGrid(cam, c);
+    const splats = res.splats;
+
+    // Буферы (биллборд-квады).
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0).normalize();
     const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1).normalize();
-    // Радиус оболочки в NDC: проекция center ± right·R_OUT.
-    const proj = (p) => p.clone().project(cam);
-    const cNdc = proj(c);
-    const edgeNdc = proj(c.clone().addScaledVector(right, R_OUT));
-    const rNdc = Math.hypot(edgeNdc.x - cNdc.x, edgeNdc.y - cNdc.y);
-    const camDist = cam.position.distanceTo(c);
-    const far = camDist + R_OUT + 0.5;
-    const stepNdc = (2 * rNdc) / K;
-    // Мировой шаг сетки на глубине центра (для клампа размеров).
-    const fovRad = (cam.fov * Math.PI) / 180;
-    const worldPerNdc = 2 * Math.tan(fovRad / 2) * camDist;
-    const stepWorld = Math.max(0.02, stepNdc * worldPerNdc);
-
-    // Проход 1: лучи по сетке K×K (квадрат вокруг диска).
-    const hits = new Array(K * K).fill(null);
-    const v = new THREE.Vector3();
-    let rays = 0;
-    for (let j = 0; j < K; j++) {
-      for (let i = 0; i < K; i++) {
-        const nx = cNdc.x + (i - (K - 1) / 2) * stepNdc;
-        const ny = cNdc.y + (j - (K - 1) / 2) * stepNdc;
-        v.set(nx, ny, 0.5).unproject(cam);
-        const dir = v.sub(cam.position).normalize();
-        const h = bv._hoverSurfRay(cam.position, dir, far);
-        rays++;
-        if (!h) continue;
-        const d = h.point.distanceTo(c);
-        if (d > R_OUT + AA || d < 0.02) continue; // вне оболочки (внутри 2 см — шум центра)
-        const gBand = smoothstep(R_IN - AA, R_IN + AA, d) * (1 - smoothstep(R_OUT - AA, R_OUT + AA, d));
-        const gFill = 1 - smoothstep(FILL_FADE0, FILL_FADE1, d);
-        if (gBand < 0.004 && gFill < 0.004) continue;
-        // Затухание почти касательного луча (бахрома на острых ракурсах).
-        const viewDir = h.point.clone().sub(cam.position).normalize();
-        const grazing = Math.abs(h.normal.dot(viewDir));
-        const fade = 0.5 + 0.5 * Math.min(1, grazing / 0.2);
-        hits[j * K + i] = { p: h.point.clone(), n: h.normal.clone(), gBand, gFill, fade, d };
-      }
-    }
-    this._rays = rays;
-
-    // Проход 2: размер сплэта — по фактическим соседям (компенсация
-    // растяжения на скользящих поверхностях: там лучи разрежены,
-    // расстояния между соседями больше — сплэты растягиваются сами).
-    const splats = [];
-    for (let j = 0; j < K; j++) {
-      for (let i = 0; i < K; i++) {
-        const h = hits[j * K + i];
-        if (!h) continue;
-        let maxNb = 0;
-        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const ni = i + di, nj = j + dj;
-          if (ni < 0 || ni >= K || nj < 0 || nj >= K) continue;
-          const nb = hits[nj * K + ni];
-          if (nb) maxNb = Math.max(maxNb, nb.p.distanceTo(h.p));
-        }
-        const size = maxNb > 0
-          ? Math.min(Math.max(0.5 * maxNb, 0.6 * stepWorld), 2.5 * stepWorld)
-          : stepWorld;
-        splats.push({ p: h.p, n: h.n, gBand: h.gBand, gFill: h.gFill, fade: h.fade, size, gi: i, gj: j });
-      }
-    }
-
-    // Проход 3: буферы (биллборд-квады).
     let yMin = 1e9, yMax = -1e9;
     let bandSplats = 0, fillSplats = 0;
     let n = 0;
@@ -266,13 +333,14 @@ export class HoverShell {
     this.grid = splats;
     this.info = {
       mode: 'shell',
+      surfacePass,
       center: [c.x, c.y, c.z],
       yMin: n ? Math.max(0, yMin) : null,
       yMax: n ? yMax : null,
       splats: n,
       bandSplats,
       fillSplats,
-      rays,
+      rays: res.rays,
       rayLimit: MAX_RAYS,
     };
     return this.info;
@@ -280,5 +348,5 @@ export class HoverShell {
 }
 
 export const HOVER_SHELL_PARAMS = {
-  K, R_IN, R_OUT, AA, FILL_FADE0, FILL_FADE1, REBUILD_SHIFT, MAX_RAYS,
+  K, K2, R_IN, R_OUT, AA, FILL_FADE0, FILL_FADE1, REBUILD_SHIFT, GRAZE, MAX_RAYS,
 };
