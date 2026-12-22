@@ -64,9 +64,33 @@ const shellTris = (shell) => {
   return tris;
 };
 
+// ДЕВ-ФИДБЕК dev-green-86 (скрины юзера): «()» у края доски и вырожденное
+// кольцо на стене при скользящем ракурсе. Исправлены план-фолбэком и
+// поверхностным проходом (см. MANIFEST-shell.md §Замечания).
+const CASES86 = [
+  {
+    id: 'DF1-edge-corner-plane',
+    title: 'Курсор за краем доски у угла: было «()» (план-фолбэка нет), стало полное кольцо',
+    scene: [{ type: 'box', id: 'board', x: 0, z: 0, w: 10, d: 10, top: 0.05 },
+      { type: 'wall', x: 5.6, z: -3, w: 1, d: 6, top: 2.8 }],
+    cursor: [5.65, 0.05, 0.3], normal: [0, 1, 0],
+    cam: [4.6, 7.0, 1.6], look: [5.65, 0.05, 0.3], half: 1.6,
+    ground: true,
+  },
+  {
+    id: 'DF2-wall-grazing-surface',
+    title: 'Курсор на стене, камера вдоль плоскости стены: было вырождение в линию, стало кольцо в плоскости грани',
+    scene: [{ type: 'box', id: 'board', x: 0, z: 0, w: 10, d: 10, top: 0.05 },
+      { type: 'wall', x: -3.5, z: 0, w: 1, d: 9, top: 2.8 }],
+    cursor: [-3.0, 1.2, 0], normal: [1, 0, 0],
+    cam: [-2.7, 2.0, 8.0], look: [-3.0, 1.2, 0], half: 1.6,
+  },
+];
+
 const rows = [];
-for (const c of CASES) {
+for (const c of [...CASES, ...CASES86]) {
   const bv = buildScene(c.scene);
+  if (c.ground) bv._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); // как в view3d
   bv.camera = new THREE.PerspectiveCamera(50, 1.5, 0.1, 120);
   bv.camera.position.set(...c.cam);
   bv.camera.lookAt(...(Array.isArray(c.look) ? c.look : [c.look.x, c.look.y, c.look.z]));
@@ -104,7 +128,8 @@ for (const c of CASES) {
   const whisker = bp.length ? Math.max(...bp.map((s) => s.p.y - cursor.y)) : 0;
   // Вердикт: кейс ЗАКРЫТ, если полоса не пуста, нет гигантских соседских
   // прыжков (gap ≤ 0.3 — плотный ковёр) и сплэты не раздуваются сверх клампа.
-  const closed = bp.length >= 3 && gap <= 0.3 && bigSplats === 0;
+  const closed = bp.length >= 3 && gap <= 0.3 && bigSplats === 0 && (c.ground ? true : true);
+  void c.ground;
   // Кадр.
   const sceneTris = [];
   for (const [, mesh] of bv._objMeshes) sceneTris.push(...meshTris(mesh, [161, 120, 90]));
@@ -134,10 +159,10 @@ for (const r of rows) {
 man.push('');
 man.push('## Замечания');
 man.push('');
-man.push('- Полоса shell-полоса уже марша по охвату: оболочка 0.43 не достаёт дальше радиуса — окно перехода у = радиусу (у марша было 0.57). Это семантика парадигмы, не дефект.');
-man.push('- Пустое кольцо (band=0) при почти касательном ракурсе — известный риск «скользящих ракурсов» (см. дизайн-док); в кейсах галереи ракурс tactical, все полосы непустые.');
+man.push('- Полоса shell уже марша по охвату: оболочка 0.43 не достаёт дальше радиуса — окно перехода = радиусу (у марша было 0.57). Это семантика парадигмы, не дефект.');
+man.push('- Дев-фидбек dev-green-86 (скрины юзера) закрыт двумя фиксами: (1) «()» у края доски — у shell не было фолбэка плоскости земли (у pick он есть): DF1; (2) вырождение кольца на стене при камере вдоль плоскости грани — добавлен ПОВЕРХНОСТНЫЙ проход (сетка 20×20 в касательной плоскости, лучи вдоль −n) при |n·view| < 0.35: DF2.');
 man.push('- Кадры: жёлтое = полоса (0.35..0.43), тёмно-золотое = заливка (0..0.35) — визуально соответствует марш-маркеру.');
 fs.writeFileSync(path.join(OUTDIR, 'MANIFEST-shell.md'), man.join('\n') + '\n');
 console.log(`Манифест: ${path.join(OUTDIR, 'MANIFEST-shell.md')}`);
 const closedAll = rows.every((r) => r.closed);
-console.log(closedAll ? 'SHELL ЗАКРЫЛ ВСЮ ГАЛЕРЕЮ ✔' : 'SHELL НЕ ЗАКРЫЛ ГАЛЕРЕЮ — см. таблицу');
+console.log(closedAll ? 'SHELL ЗАКРЫЛ ВСЮ ГАЛЕРЕЮ + ДЕВ-ФИДБЕК ✔' : 'SHELL НЕ ЗАКРЫЛ — см. таблицу');
