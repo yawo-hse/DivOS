@@ -30,7 +30,9 @@ export const render = (tris, cam, look, halfW) => {
   for (const tr of tris) {
     const [p0, p1, p2] = tr.v.map(proj);
     const area = (p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y);
-    if (area >= 0) continue; // backface (экранные координаты, y вниз)
+    // Backface-кулл только для сцены: маркер-ленты двусторонние (шейдер
+    // DoubleSide), ориентация их проекции меняется от точки к точке.
+    if (area >= 0 && tr.kind === 'scene') continue;
     let r = tr.color[0], g = tr.color[1], bl = tr.color[2];
     if (tr.kind === 'scene') {
       const sh = 0.42 + 0.58 * Math.max(0, tr.n.dot(L));

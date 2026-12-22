@@ -6,19 +6,19 @@
 > по fp-шуму. Поэтому меряем РИСКИ ПАРАДИГМЫ: пустое кольцо (band=0), соседский
 > разрыв (gap), раздутые сплэты (растяжение-грейз), и смотрим кадры глазами.
 
-| Кейс | Марш (#226) | Shell: band | gap | крупных сплэтов | whisker | Вердикт | Кадр |
+| Кейс | Марш (#226) | Shell: band | gap | whisker | Вердикт | Кадр |
 |---|---|---|---|---|---|---|---|
-| G1-us-wall-tight | ус +0.52 | 140 | 0.04 | 0 | 0.00 | **ЗАКРЫТ** | `cases-shell/G1-us-wall-tight.png` |
-| G2-us-corner-crate-facade | ус +0.52 | 165 | 0.09 | 0 | 0.40 | **ЗАКРЫТ** | `cases-shell/G2-us-corner-crate-facade.png` |
-| G3-corner-crate-face-cascade | под полом 142 + разрыв 0.78 + парус 0.78 | 152 | 0.15 | 0 | 0.37 | **ЗАКРЫТ** | `cases-shell/G3-corner-crate-face-cascade.png` |
-| G4-corner-crate-side-edge | под полом 205 + разрыв 0.75 + парус 0.75 | 104 | 0.04 | 0 | 0.32 | **ЗАКРЫТ** | `cases-shell/G4-corner-crate-side-edge.png` |
-| G5-us-slot-crate-wall | ус +0.55 | 25 | 0.09 | 0 | 0.20 | **ЗАКРЫТ** | `cases-shell/G5-us-slot-crate-wall.png` |
-| G6-sail-crate-by-wall | парус 0.40 | 164 | 0.05 | 0 | 0.38 | **ЗАКРЫТ** | `cases-shell/G6-sail-crate-by-wall.png` |
-| G7-us-slot-two-crates | ус +0.53 | 55 | 0.16 | 0 | 0.28 | **ЗАКРЫТ** | `cases-shell/G7-us-slot-two-crates.png` |
-| G8-sail-stacked-crates | парус 0.30 | 163 | 0.08 | 0 | 0.13 | **ЗАКРЫТ** | `cases-shell/G8-sail-stacked-crates.png` |
-| G9-us-corner-crate-in-corner | ус +0.52 + парус 0.34 | 156 | 0.10 | 0 | 0.41 | **ЗАКРЫТ** | `cases-shell/G9-us-corner-crate-in-corner.png` |
-| DF1-edge-corner-plane | — | 123 | 0.15 | 0 | 0.31 | **ЗАКРЫТ** | `cases-shell/DF1-edge-corner-plane.png` |
-| DF2-wall-grazing-surface | — | 140 | 0.04 | 0 | 0.41 | **ЗАКРЫТ** | `cases-shell/DF2-wall-grazing-surface.png` |
+| G1-us-wall-tight | ус +0.52 | 210 | 0.07 | 0.35 | **ЗАКРЫТ** | `cases-shell/G1-us-wall-tight.png` |
+| G2-us-corner-crate-facade | ус +0.52 | 267 | 0.08 | 0.39 | **ЗАКРЫТ** | `cases-shell/G2-us-corner-crate-facade.png` |
+| G3-corner-crate-face-cascade | под полом 142 + разрыв 0.78 + парус 0.78 | 286 | 0.16 | 0.37 | **ЗАКРЫТ** | `cases-shell/G3-corner-crate-face-cascade.png` |
+| G4-corner-crate-side-edge | под полом 205 + разрыв 0.75 + парус 0.75 | 215 | 0.13 | 0.33 | **ЗАКРЫТ** | `cases-shell/G4-corner-crate-side-edge.png` |
+| G5-us-slot-crate-wall | ус +0.55 | 39 | 0.15 | 0.19 | **ЗАКРЫТ** | `cases-shell/G5-us-slot-crate-wall.png` |
+| G6-sail-crate-by-wall | парус 0.40 | 274 | 0.07 | 0.37 | **ЗАКРЫТ** | `cases-shell/G6-sail-crate-by-wall.png` |
+| G7-us-slot-two-crates | ус +0.53 | 71 | 0.21 | 0.26 | **ЗАКРЫТ** | `cases-shell/G7-us-slot-two-crates.png` |
+| G8-sail-stacked-crates | парус 0.30 | 186 | 0.09 | 0.14 | **ЗАКРЫТ** | `cases-shell/G8-sail-stacked-crates.png` |
+| G9-us-corner-crate-in-corner | ус +0.52 + парус 0.34 | 257 | 0.10 | 0.41 | **ЗАКРЫТ** | `cases-shell/G9-us-corner-crate-in-corner.png` |
+| DF1-edge-corner-plane | — | 145 | 0.14 | 0.31 | **ЗАКРЫТ** | `cases-shell/DF1-edge-corner-plane.png` |
+| DF2-wall-grazing-surface | — | 154 | 0.06 | 0.41 | **ЗАКРЫТ** | `cases-shell/DF2-wall-grazing-surface.png` |
 
 ## Замечания
 

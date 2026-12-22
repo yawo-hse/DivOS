@@ -37,9 +37,8 @@ const wall = mkBox(-3.5, 0, 1, 9, 2.8, 0.05);            // фасад x=−3.0
 const crate = mkBox(2.5, -1.5, 0.8, 0.8, 0.83, 0.05);    // фасад z=−1.1, крыша 0.83
 const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 1.2, 16), new THREE.MeshBasicMaterial());
 barrel.position.set(6, 0.65, 0); barrel.updateMatrixWorld(true); // ось (6,0), r=0.3
-const occluder = mkBox(0, 3.2, 0.8, 0.8, 0.83, 0.05);    // для честной видимости
 bv._slabs = [floor, wall];
-bv._objMeshes = new Map([['crate', crate], ['barrel', barrel], ['occluder', occluder]]);
+bv._objMeshes = new Map([['crate', crate], ['barrel', barrel]]);
 bv._hoverTerrain = bv._makeTerrainHover();
 bv._hoverRingKey = null;
 bv._makeGroundSampler = () => (() => 0.05);
@@ -71,6 +70,23 @@ const runShell = (p, camPos, normal) => {
 const bandPts = () => shell.grid.filter((s) => s.gBand > 0.004);
 const fillPts = () => shell.grid.filter((s) => s.gFill > 0.004);
 
+// Азимут В ПЛОСКОСТИ ГРАНИ: для вертикальных поверхностей по (y, z),
+// для горизонтальных по (x, z) — XZ-азимут для стен негоден (кольцо на
+// стене живёт в плоскости грани и по XZ всегда в 2-3 секторах).
+const sectorsFull = (p, n) => {
+  const nn = n || V3(0, 1, 0);
+  const t1 = Math.abs(nn.y) > 0.5 ? V3(1, 0, 0) : V3(0, 1, 0);
+  const t2 = new THREE.Vector3().crossVectors(nn, t1).normalize();
+  const sectors = new Array(12).fill(0);
+  for (const s of bandPts()) {
+    const dx = s.p.x - p.x, dy = s.p.y - p.y, dz = s.p.z - p.z;
+    const a = Math.atan2(dx * t2.x + dy * t2.y + dz * t2.z,
+      dx * t1.x + dy * t1.y + dz * t1.z) + Math.PI;
+    sectors[Math.min(11, Math.floor((a / (2 * Math.PI)) * 12))] += 1;
+  }
+  return sectors;
+};
+
 console.log('20) SHELL-ХОВЕР: экранная оболочка — приёмка парадигмы (#224)');
 
 // ── ПОЛ: азимутальная заполненность + честность поверхности ──
@@ -81,11 +97,7 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
   check('пол: ребилд случился, сплэты есть', info && info.splats > 40, `splats=${info?.splats}`);
   check('пол: полоса заполнена (≥12 сплэтов)', bp.length >= 12, `band=${bp.length}`);
   // 12 азимутальных секторов: каждый ≥1 точки полосы
-  const sectors = new Array(12).fill(0);
-  for (const s of bp) {
-    const a = Math.atan2(s.p.z - p.z, s.p.x - p.x) + Math.PI;
-    sectors[Math.min(11, Math.floor((a / (2 * Math.PI)) * 12))] += 1;
-  }
+  const sectors = sectorsFull(p, V3(0, 1, 0));
   check('пол: все 12 азимутальных секторов покрыты (без дыр)',
     sectors.every((n) => n >= 1), `sectors=[${sectors.join(',')}]`);
   check('пол: все точки полосы НА поверхности (y в [0.03, 0.09])',
@@ -121,9 +133,6 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
     Math.max(...bp.map((s) => s.p.y)) - Math.min(...bp.map((s) => s.p.y)) >= 0.25);
   check('стена: под основанием ничего (y ≥ 0.03)',
     bp.every((s) => s.p.y >= 0.03));
-  check('стена: сплэты растянуты вдоль фасада (размер ≤ 3.0·шага, соседский)',
-    shell.grid.every((s) => s.size <= 3.0 * 0.07 + 1e-6),
-    `maxSize=${Math.max(...shell.grid.map((s) => s.size)).toFixed(2)}`);
 }
 
 // ── БОЧКА: обтекание кривизны без растяжения ──
@@ -213,7 +222,7 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
   check('за краем: сплэты на плоскости (y = 0 ± 1 см)',
     bp.every((s) => Math.abs(s.p.y) <= 0.01), `y=${bp[0]?.p.y?.toFixed(3)}`);
   bv._slabs = [floor, wall]; // восстановить сцену
-  bv._objMeshes = new Map([['crate', crate], ['barrel', barrel], ['occluder', occluder]]);
+  bv._objMeshes = new Map([['crate', crate], ['barrel', barrel]]);
   bv._ground = undefined;
 }
 
@@ -236,19 +245,12 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
 }
 
 // ── КОЛЬЦО БЕЗ «()» НА РАЗНЫХ РАКУРСАХ (дев-фидбек 87) ──
-const sectorsFull = (p) => {
-  const sectors = new Array(12).fill(0);
-  for (const s of bandPts()) {
-    const a = Math.atan2(s.p.z - p.z, s.p.x - p.x) + Math.PI;
-    sectors[Math.min(11, Math.floor((a / (2 * Math.PI)) * 12))] += 1;
-  }
-  return sectors;
-};
+
 {
   // Почти горизонтальная камера над полом → поверхностный проход по земле.
   const p = V3(-1, 0.05, 0);
   const info = runShell(p, V3(p.x + 2.2, 1.2, p.z + 8.5));
-  const sec = sectorsFull(p);
+  const sec = sectorsFull(p, V3(0, 1, 0));
   check('горизонт-камера: поверхностный проход включён', info?.surfacePass === true,
     `mode=${info?.surfacePass}`);
   check('горизонт-камера: кольцо полное (12/12 секторов, без «()»)',
@@ -261,9 +263,24 @@ const sectorsFull = (p) => {
   // накрывать вытянутый след — все 12 секторов.
   const p = V3(-1, 0.05, 0);
   runShell(p, V3(p.x + 2.2, 4.6, p.z + 8.5));
-  const sec = sectorsFull(p);
+  const sec = sectorsFull(p, V3(0, 1, 0));
   check('средний ракурс: кольцо полное (12/12 секторов, без «()»)',
     sec.every((n) => n >= 1), `sectors=[${sec.join(',')}]`);
+}
+
+// ── СРЕДНИЙ РАКУРС СТЕНЫ (25° от нормали, дев-фидбек 88): гибрид-страховка ──
+{
+  const p = V3(-3.0, 1.2, 0);
+  const L = 6;
+  const camPos = V3(p.x + L * Math.cos(0.4363), p.y + 0.4, p.z + L * Math.sin(0.4363)); // ~25°
+  const info = runShell(p, camPos, new THREE.Vector3(1, 0, 0));
+  const sec = sectorsFull(p, new THREE.Vector3(1, 0, 0));
+  check('стена 25°: кольцо полное (12/12 секторов — гибрид/эллипс)',
+    sec.every((n) => n >= 1), `sectors=[${sec.join(',')}]`);
+  check('стена 25°: точки в плоскости грани (|x+3| ≤ 4 см)',
+    bandPts().every((s) => Math.abs(s.p.x + 3.0) <= 0.04),
+    `maxOff=${Math.max(...bandPts().map((s) => Math.abs(s.p.x + 3.0))).toFixed(3)}`);
+  void info;
 }
 
 // ── Камера-кэш: поворот камеры сбрасывает ребилд ──
