@@ -120,7 +120,8 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   check('стена (фасад): центр кружка на высоте попадания (не у основания)',
     Math.abs(bv._hoverSurfInfo?.center?.[1] - 1.4) < 0.5,
     `cy=${bv._hoverSurfInfo?.center?.[1]?.toFixed(2)}`);
-  check('стена (фасад): СЕРЫЙ (стена не прыгаема)', bv._hoverSurfInfo?.gray === true);
+  check('стена (фасад): БЕЛЫЙ — цвет по клетке, ориентация грани не влияет (#224 п.2)',
+    bv._hoverSurfInfo?.gray === false);
 
   // ── 3. Верх стены: горизонтальный драп на крыше ──
   aim(-9, 2.8, -0.5);
@@ -142,7 +143,15 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   check('ящик (бок): вертикальное кольцо на грани, тайл Ящик',
     bv._hoverTerrain.visible === true && bv._hoverSurfInfo?.mode === 'грань'
     && bv._hoverSurfInfo?.tile === 'Ящик');
-  check('ящик (бок): СЕРЫЙ (не прыгаемая грань)', bv._hoverSurfInfo?.gray === true);
+  check('ящик (бок): БЕЛЫЙ — вертикальная грань прыгаемой клетки в зоне (#224 п.2)',
+    bv._hoverSurfInfo?.gray === false);
+  // занятая прыжковая клетка (враг стоит) → СЕРЫЙ (цвет по клетке, #224 п.2)
+  aim(2.5, 0.45, -1.0);
+  state.actors = [{ x: 12, y: 5, name: 'враг' }];
+  frame({ x: 12, y: 5, fx: 12, fy: 5, pickDirect: true });
+  state.actors = [];
+  check('ящик (бок, jump-клетка занята): СЕРЫЙ',
+    bv._hoverSurfInfo?.gray === true);
   aim(2.5, 0.8, -1.5);
   frame({ x: 12, y: 5, fx: 12, fy: 5 });
   check('ящик (верх): горизонтальный драп на крыше ящика',
@@ -156,16 +165,34 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   frame({ x: 12, y: 4, fx: 12, fy: 4 });
   check('пол у ящика: горизонтальный драп виден',
     bv._hoverTerrain.visible === true);
-  check('пол у ящика: полоса огибает фасад, но НЕ взлетает на крышку (maxY < 0.6 при крышке 0.83 — спека #222/#223)',
+  // #224: обтекание соседних объектов (бочка — наклонные нормали на 0.6+)
+  // легально; запрет остаётся на КРЫШКУ ЯЩИКА — ни одной вершины на ней.
+  check('пол у ящика: огибает фасад/соседей, но НЕ взлетает на крышку ящика (нет вершин на крышке 0.83)',
     (() => {
-      let hi = -1e9;
       for (const m of [bv._hoverTerrainRing, bv._hoverTerrainDisc]) {
         const g = m.geometry;
         if (!g?.attributes?.position) continue;
-        for (let v = 0; v < g.attributes.position.count; v++) hi = Math.max(hi, g.attributes.position.getY(v));
+        for (let v = 0; v < g.attributes.position.count; v++) {
+          const p = g.attributes.position, n = g.attributes.normal;
+          if (p.getY(v) > 0.8 && n.getY(v) > 0.5
+            && p.getX(v) > 2.05 && p.getX(v) < 2.95
+            && p.getZ(v) > -2.05 && p.getZ(v) < -0.95) return false;
+        }
       }
-      return hi < 0.6;
-    })(), `maxY=${(() => { let hi = -1e9; for (const m of [bv._hoverTerrainRing, bv._hoverTerrainDisc]) { const g = m.geometry; if (!g?.attributes?.position) continue; for (let v = 0; v < g.attributes.position.count; v++) hi = Math.max(hi, g.attributes.position.getY(v)); } return hi.toFixed(2); })()}`);
+      return true;
+    })(), `maxY=${(() => {
+      let hi = -1e9, hm = '', hv = -1;
+      for (const m of [bv._hoverTerrainRing, bv._hoverTerrainDisc]) {
+        const g = m.geometry; if (!g?.attributes?.position) continue;
+        for (let v = 0; v < g.attributes.position.count; v++) {
+          const y = g.attributes.position.getY(v);
+          if (y > hi) { hi = y; hm = m === bv._hoverTerrainRing ? 'ring' : 'disc'; hv = v; }
+        }
+      }
+      const g = (hm === 'ring' ? bv._hoverTerrainRing : bv._hoverTerrainDisc).geometry;
+      const d = hm ? ` @${hm}v${hv} r=${g.attributes.aRadius?.getX(hv)?.toFixed(2) ?? '-'} p=[${['x','y','z'].map((a, k) => g.attributes.position.getComponent(hv, k).toFixed(2))}] n=[${['x','y','z'].map((a, k) => g.attributes.normal.getComponent(hv, k).toFixed(2))}]` : '';
+      return hi.toFixed(2) + d;
+    })()}`);
   check('пол у ящика: лента прижата к основанию — вершины не глубже фасада (z ≥ −1.15)',
     (() => {
       let lo = 1e9;
