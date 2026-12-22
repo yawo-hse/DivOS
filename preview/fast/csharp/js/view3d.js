@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-79';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-79';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-80';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-80';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-79';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-79';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-80';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-80';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-79';
+} from './hoverPick.js?v=dev-fast-80';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-79';
+} from './terrainSmooth.js?v=dev-fast-80';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -263,25 +263,14 @@ export class BoardView {
     this._hover.renderOrder = 6;
     this._hover.visible = false;
     this.scene.add(this._hover);
-    // ВЕРТИКАЛЬНЫЙ ХОВЕР (запрос юзера): кольцо на крутой грани (стена/
-    // обрыв), когда луч указателя сначала протыкает вертикальную поверхность.
-    // Стоит в тангентной плоскости грани, честная окклюзия (depthTest).
-    this._hoverSurf = new THREE.Group();
-    // UNLIT Basic: единый белый с остальными ховерами (урок #211 — Lambert);
-    // ссылки на материалы сохранены — update() перекрашивает белый/серый.
-    const surfDiscMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false });
-    const surfRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
-    this._hoverSurfDiscMat = surfDiscMat;
-    this._hoverSurfRingMat = surfRingMat;
-    this._hoverSurfDisc = new THREE.Mesh(new THREE.BufferGeometry(), surfDiscMat);
-    this._hoverSurfRing = new THREE.Mesh(new THREE.BufferGeometry(), surfRingMat);
-    for (const m of [this._hoverSurfDisc, this._hoverSurfRing]) {
-      m.renderOrder = 8;
-      m.raycast = () => {};
-      m.visible = false;
-    }
-    this._hoverSurf.add(this._hoverSurfDisc, this._hoverSurfRing);
-    this._hoverSurf.visible = false;
+    // ВЕРТИКАЛЬНЫЙ ХОВЕР: ровное кольцо на крутой грани (стена/ящик/бочка),
+    // в плоскости грани. ВИДИМ ВСЕГДА (глубина не скрывает, даже «в толще» —
+    // прямая просьба юзера #221): depthTest false, как у драп-кольца.
+    // РЕГРЕСС #220: здесь стояло m.visible=false на ДЕТЯХ — группа
+    // включалась, а дети оставались скрытыми навсегда, декаль не рисовался
+    // нигде («вертикальные поверхности плюют на ховер»). Видимостью
+    // управляет ТОЛЬКО группа _hoverSurf.visible из update().
+    this._hoverSurf = this._makeSurfaceHover();
     this.scene.add(this._hoverSurf);
 
     this._heroGltf = null;
@@ -2543,6 +2532,26 @@ export class BoardView {
     return this._tileOf.get(`${x},${y}`) || null;
   }
 
+  /** Вертикальный ховер: кольцо/диск в плоскости крутой грани (стена, ящик).
+   * Дети ВСЕГДА visible — включение/выключение только группой (_hoverSurf). */
+  _makeSurfaceHover() {
+    const group = new THREE.Group();
+    // UNLIT Basic (урок #211), depthTest FALSE — маркер виден всегда, даже
+    // если плоскость попала «в толщу» объекта (просьба юзера #221);
+    // DoubleSide — плоскость грани корректна с любой стороны.
+    this._hoverSurfDiscMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+    this._hoverSurfRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+    this._hoverSurfDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverSurfDiscMat);
+    this._hoverSurfRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverSurfRingMat);
+    for (const m of [this._hoverSurfDisc, this._hoverSurfRing]) {
+      m.renderOrder = 8; // как у драп-кольца (hoverDisc.renderOrder)
+      m.raycast = () => {};
+    }
+    group.add(this._hoverSurfDisc, this._hoverSurfRing);
+    group.visible = false;
+    return group;
+  }
+
   /** Кольцо/диск наведения, повторяющие сглаженный рельеф. */
   _makeTerrainHover() {
     const group = new THREE.Group();
@@ -2581,6 +2590,7 @@ export class BoardView {
     geo.setIndex(idx);
     geo.computeBoundingSphere();
     mesh.geometry = geo;
+    mesh.frustumCulled = false; // маркер виден целиком всегда (директива юзера)
   }
 
 
@@ -2604,7 +2614,17 @@ export class BoardView {
       const hit = hits.find((h) => h.face?.normal);
       if (hit) {
         const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-        return { point: hit.point.clone(), normal: n };
+        // Класс цели: плита рельефа или ОБЪЕКТ (луч бьёт и в детей групп).
+        // Нужно драпу: с земли крышка объекта — не поверхность (грань вертикальна).
+        const slabSet = new Set(this._slabs || []);
+        const objSet = new Set(this._objMeshes ? [...this._objMeshes.values()] : []);
+        let root = hit.object, kind = null;
+        while (root) {
+          if (slabSet.has(root)) { kind = 'slab'; break; }
+          if (objSet.has(root)) { kind = 'obj'; break; }
+          root = root.parent;
+        }
+        return { point: hit.point.clone(), normal: n, mesh: root, kind };
       }
     }
     const p = this.raycaster.ray.intersectPlane(this._ground, this._hit);
@@ -2612,11 +2632,13 @@ export class BoardView {
   }
 
   /**
-   * ЕДИНЫЙ ГОРИЗОНТАЛЬНЫЙ КРУЖОК (мировые координаты, #220): драп по земле
-   * и холмам; высокая ступень (стена/обрыв, |Δh| > cap) — кольцо ПРИЖИМАЕТСЯ
-   * К ОСНОВАНИЮ (бисекция границы, без заползания на стену — по спеке юзера
-   * «на полу — горизонтальный кружок»; на стену курсор даёт вертикальный
-   * кружок из _updateSurfaceHover). hit = {point, normal(≈up)} луча.
+   * ЕДИНЫЙ ГОРИЗОНТАЛЬНЫЙ КРУЖОК (мировые координаты, #221): драп по земле
+   * и холмам; крутая ступень — кольцо ПРИЖИМАЕТСЯ К ОСНОВАНИЮ (бисекция
+   * границы, без заползания). СПЕКА ЮЗЕРА #221: с земли крышка ОБЪЕКТА —
+   * тоже «стена» для драпа (у ящика грань вертикальна): раньше лента
+   * взлетала на крышку «двумя языками» с двумя полукругами. С КРЫШКИ
+   * объекта (центр на объекте) драп по крышке сохранён. hit = {point,
+   * normal(≈up), kind} луча.
    */
   _updateHoverDrape(hit) {
     const seg = 80;
@@ -2633,25 +2655,47 @@ export class BoardView {
     if (!this._hoverRay) this._hoverRay = new THREE.Raycaster();
     const hRay = this._hoverRay;
     const hMeshes = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
+    const slabSet = new Set(this._slabs || []);
+    const objSet = new Set(this._objMeshes ? [...this._objMeshes.values()] : []);
     const hOrig = new THREE.Vector3(), hDown = new THREE.Vector3(0, -1, 0);
-    // Честная высота поверхности (field px,pz): луч вниз по мешам (холмы,
-    // плиты, верх объектов); промах — грунтовый сэмплер (плоскость земли).
-    const surfY = (px, pz) => {
+    // Проба (field px,pz): высота первого попадания луча вниз + ОБЪЕКТ ли это
+    // (дети групп поднимаются к корню). Промах — грунтовый сэмплер.
+    const centerObj = hit.kind === 'obj';
+    const probe = (px, pz) => {
       const [wx, wz] = toWorld(px, pz);
       hOrig.set(wx, center + 8, wz);
       hRay.set(hOrig, hDown);
       hRay.far = 16;
       const hits = hRay.intersectObjects(hMeshes, true);
-      return hits.length ? hits[0].point.y : this._makeGroundSampler()(px, pz);
+      if (!hits.length) return { h: this._makeGroundSampler()(px, pz), obj: false };
+      let o = hits[0].object, isObj = false;
+      while (o) {
+        if (slabSet.has(o)) break;
+        if (objSet.has(o)) { isObj = true; break; }
+        o = o.parent;
+      }
+      return { h: hits[0].point.y, obj: isObj };
+    };
+    // Образец = СТЕНА, если это крышка объекта (а центр — не на объекте)
+    // или перепад высоты > cap. Клин диска/станция ленты на стене вырезается.
+    const isWall = (px, pz) => {
+      const p = probe(px, pz);
+      return (p.obj && !centerObj) || Math.abs(p.h - center) > cap;
     };
     const nAt = (px, pz) => {
       const e = 0.1;
-      const v = new THREE.Vector3(surfY(px - e, pz) - surfY(px + e, pz), 2 * e, surfY(px, pz - e) - surfY(px, pz + e)).normalize();
+      // Нормали считаются по «безопасной» высоте: стены/крышки объектов
+      // подставляют высоту центра, чтобы кромка не заваливалась на вертикаль.
+      const hs = (a, b) => {
+        const p = probe(a, b);
+        return (p.obj && !centerObj) || Math.abs(p.h - center) > cap ? center : p.h;
+      };
+      const v = new THREE.Vector3(hs(px - e, pz) - hs(px + e, pz), 2 * e, hs(px, pz - e) - hs(px, pz + e)).normalize();
       return [v.x, v.y, v.z];
     };
-    // Бисекция: последний t, где высота ещё в допуске cap от центра.
+    // Бисекция: последний t, где образец ещё НЕ стена.
     const boundaryT = (ca, sa) => {
-      const ok = (t) => Math.abs(surfY(fx + ca * t * rMid, fy + sa * t * rMid) - center) <= cap;
+      const ok = (t) => !isWall(fx + ca * t * rMid, fy + sa * t * rMid);
       if (ok(1)) return 1;
       let lo = 0, hi = 1;
       for (let k = 0; k < 12; k++) {
@@ -2660,27 +2704,27 @@ export class BoardView {
       }
       return lo;
     };
-    // Ось ленты (мировые станции): ступени ВЫШЕ cap — одна станция на
-    // границе (кольцо прижато к основанию/краю, без вертикальных квадов).
+    // Ось ленты (мировые станции): ступени/крышки — одна станция на границе
+    // (кольцо прижато к основанию/краю, без вертикальных квадов).
     const stations = [];
     let prevWall = false;
     for (let i = 0; i <= seg; i++) {
       const a = (i / seg) * Math.PI * 2;
       const ca = Math.cos(a), sa = Math.sin(a);
       const px = fx + ca * rMid, pz = fy + sa * rMid;
-      const h = surfY(px, pz);
+      const p = probe(px, pz);
       const [wx, wz] = toWorld(px, pz);
-      if (Math.abs(h - center) <= cap) {
-        stations.push({ x: wx, z: wz, y: h + ringLift, n: nAt(px, pz) });
-        prevWall = false;
+      if ((p.obj && !centerObj) || Math.abs(p.h - center) > cap) {
+        const t = boundaryT(ca, sa);
+        const bx = fx + ca * t * rMid, bz = fy + sa * t * rMid;
+        const hBase = probe(bx, bz).h;
+        const [bwx, bwz] = toWorld(bx, bz);
+        if (!prevWall) stations.push({ x: bwx, z: bwz, y: hBase + ringLift, n: nAt(bx, bz) });
+        prevWall = true;
         continue;
       }
-      const t = boundaryT(ca, sa);
-      const bx = fx + ca * t * rMid, bz = fy + sa * t * rMid;
-      const hBase = surfY(bx, bz);
-      const [bwx, bwz] = toWorld(bx, bz);
-      if (!prevWall) stations.push({ x: bwx, z: bwz, y: hBase + ringLift, n: nAt(bx, bz) });
-      prevWall = true;
+      stations.push({ x: wx, z: wz, y: p.h + ringLift, n: nAt(px, pz) });
+      prevWall = false;
     }
     // Кромки: W = normalize(n × T) — перпендикуляр пути в плоскости поверхности.
     const pos = [], nrm = [], idx = [];
@@ -2710,25 +2754,31 @@ export class BoardView {
       idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
     }
     this._setHoverGeometry(this._hoverTerrainRing, pos, nrm, idx);
-    // Диск-подложка: веер от центра попадания (мировые); у грани срезается
-    // (m192: почти вертикальные треугольники веера не индексируются).
+    // Диск-подложка: веер от центра попадания (мировые); клин СРЕЗАЕТСЯ,
+    // если его внешний образец — крышка объекта/крутая ступень (#221, без
+    // «языков» на вертикали) или хорда почти вертикальна (m192).
     const slopeLimit = 1 / Math.tan((3 * Math.PI) / 180);
     const dpos = [hit.point.x, hit.point.y + discLift, hit.point.z];
     const dnrm = [...nAt(fx, fy)];
     const didx = [];
     const dh = [];
+    const dwall = [];
     for (let i = 0; i <= seg; i++) {
       const a = (i / seg) * Math.PI * 2;
       const px = fx + Math.cos(a) * discR, pz = fy + Math.sin(a) * discR;
-      const h = surfY(px, pz);
+      const p = probe(px, pz);
+      const wall = (p.obj && !centerObj) || Math.abs(p.h - center) > cap;
       const [wx, wz] = toWorld(px, pz);
-      dh.push(h);
-      dpos.push(wx, h + discLift, wz);
+      dh.push(p.h);
+      dwall.push(wall);
+      dpos.push(wx, (wall ? center : p.h) + discLift, wz);
       dnrm.push(...nAt(px, pz));
     }
     const chordDisc = 2 * discR * Math.sin(Math.PI / seg);
     for (let i = 1; i <= seg; i++) {
-      if (Math.abs(dh[i % seg] - dh[i - 1]) > chordDisc * slopeLimit) continue;
+      const sA = i - 1, sB = i % seg;
+      if (dwall[sA] || dwall[sB]) continue;
+      if (Math.abs(dh[sB] - dh[sA]) > chordDisc * slopeLimit) continue;
       didx.push(0, i, i + 1);
     }
     this._setHoverGeometry(this._hoverTerrainDisc, dpos, dnrm, didx);
