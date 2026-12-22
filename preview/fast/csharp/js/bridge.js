@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-86';
+import { UI } from '../js/ui.js?v=dev-fast-87';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-86';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-86';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-87';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-87';
 
 let ui = null;
 let audio = null;
