@@ -61,11 +61,11 @@ let rays = 0;
 const origRay = bv._hoverSurfRay.bind(bv);
 bv._hoverSurfRay = (o, d, f) => { rays++; return origRay(o, d, f); };
 
-const runShell = (p, camPos) => {
+const runShell = (p, camPos, normal) => {
   aim(p.x, p.y, p.z, camPos);
   bv._hoverRingKey = null;
   rays = 0;
-  return shell.update({ point: p, normal: V3(0, 1, 0) });
+  return shell.update({ point: p, normal: normal || V3(0, 1, 0) });
 };
 
 const bandPts = () => shell.grid.filter((s) => s.gBand > 0.004);
@@ -191,6 +191,48 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
       check(`${body.name} @0.50: за окном чисто (0 на фасаде)`, face === 0, `face=${face}`);
     }
   }
+}
+
+// ── ЗА КРАЕМ ДОСКИ: паритет с pick — плоскость земли (дев-фидбек 86, «()») ──
+{
+  // Доска-плита 10×10 (края ±5), курсор ЗА краем на 1.5 — весь диск в «пустоте».
+  bv._slabs = [mkBox(0, 0, 10, 10, 0.05), wall];
+  bv._objMeshes = new Map(); // пустой край: без объектов (бочка затеняла бы плоскость — честная видимость)
+  bv._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); // как в view3d
+  const p = V3(6.5, 0.05, 0);
+  const info = runShell(p, V3(6.0, 5.5, 2.5));
+  const bp = bandPts();
+  check('за краем: полоса ЕСТЬ (фолбэк плоскости, ≥10 сплэтов)', bp.length >= 10, `band=${bp.length}`);
+  const sectors = new Array(12).fill(0);
+  for (const s of bp) {
+    const a = Math.atan2(s.p.z - p.z, s.p.x - p.x) + Math.PI;
+    sectors[Math.min(11, Math.floor((a / (2 * Math.PI)) * 12))] += 1;
+  }
+  check('за краем: кольцо ПОЛНОЕ (все 12 секторов — без «()»)',
+    sectors.every((n) => n >= 1), `sectors=[${sectors.join(',')}]`);
+  check('за краем: сплэты на плоскости (y = 0 ± 1 см)',
+    bp.every((s) => Math.abs(s.p.y) <= 0.01), `y=${bp[0]?.p.y?.toFixed(3)}`);
+  bv._slabs = [floor, wall]; // восстановить сцену
+  bv._objMeshes = new Map([['crate', crate], ['barrel', barrel], ['occluder', occluder]]);
+  bv._ground = undefined;
+}
+
+// ── СКОЛЬЗЯЩИЙ РАКУРС: поверхностный проход — кольцо в плоскости грани ──
+{
+  // Камера почти ВДОЛЬ стены (плоскость грани содержит луч взгляда):
+  // экранный след вырождается в линию — нужен поверхностный проход.
+  const p = V3(-3.0, 1.2, 0);
+  const info = runShell(p, V3(-2.7, 2.0, 8.0), new THREE.Vector3(1, 0, 0));
+  const bp = bandPts();
+  check('скользящий ракурс: поверхностный проход включён', info?.surfacePass === true);
+  check('скользящий ракурс: полоса есть (≥12 сплэтов)', bp.length >= 12, `band=${bp.length}`);
+  check('скользящий ракурс: точки в плоскости грани (|x+3| ≤ 4 см)',
+    bp.every((s) => Math.abs(s.p.x + 3.0) <= 0.04),
+    `maxOff=${Math.max(...bp.map((s) => Math.abs(s.p.x + 3.0))).toFixed(3)}`);
+  const zSpread = Math.max(...bp.map((s) => s.p.z)) - Math.min(...bp.map((s) => s.p.z));
+  const ySpread = Math.max(...bp.map((s) => s.p.y)) - Math.min(...bp.map((s) => s.p.y));
+  check('скользящий ракурс: кольцо РАЗВЕРНУТО в плоскости грани (z- и y-размах ≥ 0.4)',
+    zSpread >= 0.4 && ySpread >= 0.4, `z=${zSpread.toFixed(2)} y=${ySpread.toFixed(2)}`);
 }
 
 // ── Камера-кэш: поворот камеры сбрасывает ребилд ──
