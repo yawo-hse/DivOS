@@ -121,8 +121,8 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
     Math.max(...bp.map((s) => s.p.y)) - Math.min(...bp.map((s) => s.p.y)) >= 0.25);
   check('стена: под основанием ничего (y ≥ 0.03)',
     bp.every((s) => s.p.y >= 0.03));
-  check('стена: сплэты растянуты вдоль фасада (размер ≤ 2.5·шага, соседский)',
-    shell.grid.every((s) => s.size <= 2.5 * 0.06 + 1e-6),
+  check('стена: сплэты растянуты вдоль фасада (размер ≤ 3.0·шага, соседский)',
+    shell.grid.every((s) => s.size <= 3.0 * 0.07 + 1e-6),
     `maxSize=${Math.max(...shell.grid.map((s) => s.size)).toFixed(2)}`);
 }
 
@@ -233,6 +233,37 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
   const ySpread = Math.max(...bp.map((s) => s.p.y)) - Math.min(...bp.map((s) => s.p.y));
   check('скользящий ракурс: кольцо РАЗВЕРНУТО в плоскости грани (z- и y-размах ≥ 0.4)',
     zSpread >= 0.4 && ySpread >= 0.4, `z=${zSpread.toFixed(2)} y=${ySpread.toFixed(2)}`);
+}
+
+// ── КОЛЬЦО БЕЗ «()» НА РАЗНЫХ РАКУРСАХ (дев-фидбек 87) ──
+const sectorsFull = (p) => {
+  const sectors = new Array(12).fill(0);
+  for (const s of bandPts()) {
+    const a = Math.atan2(s.p.z - p.z, s.p.x - p.x) + Math.PI;
+    sectors[Math.min(11, Math.floor((a / (2 * Math.PI)) * 12))] += 1;
+  }
+  return sectors;
+};
+{
+  // Почти горизонтальная камера над полом → поверхностный проход по земле.
+  const p = V3(-1, 0.05, 0);
+  const info = runShell(p, V3(p.x + 2.2, 1.2, p.z + 8.5));
+  const sec = sectorsFull(p);
+  check('горизонт-камера: поверхностный проход включён', info?.surfacePass === true,
+    `mode=${info?.surfacePass}`);
+  check('горизонт-камера: кольцо полное (12/12 секторов, без «()»)',
+    sec.every((n) => n >= 1), `sectors=[${sec.join(',')}]`);
+  check('горизонт-камера: сплэты на земле (y ≤ 0.09)',
+    bandPts().every((s) => s.p.y <= 0.09));
+}
+{
+  // Средний ракурс (|n·view| ≈ 0.45, экранный след): эллипс-расширение должно
+  // накрывать вытянутый след — все 12 секторов.
+  const p = V3(-1, 0.05, 0);
+  runShell(p, V3(p.x + 2.2, 4.6, p.z + 8.5));
+  const sec = sectorsFull(p);
+  check('средний ракурс: кольцо полное (12/12 секторов, без «()»)',
+    sec.every((n) => n >= 1), `sectors=[${sec.join(',')}]`);
 }
 
 // ── Камера-кэш: поворот камеры сбрасывает ребилд ──

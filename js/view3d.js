@@ -4307,7 +4307,26 @@ export class BoardView {
       // доходимости/прыжка, СЕРЫЙ вне. Запрет «вертикаль → всегда серый»
       // снят: прыжок на ящик и будущий подъём по вертикалям (climb-зоны,
       // «липкие перчатки») дают белый на гранях без правок цвета.
-      const hcol = this._hoverValid === false ? 0x9aa0a8 : 0xffffff;
+      // Цвет БЕЛЫЙ/СЕРЫЙ. SHELL (#224, дев-фидбек 87): маркер рисуется
+      // ВСЕГДА (и вне зоны доходимости — серым); валидность — по клетке
+      // земли ПОД ТОЧКОЙ ПОВЕРХНОСТИ (hcell): вертикальная грань наследует
+      // клетку, на которой стоит её объект/стена, а не клетку луча.
+      let hcol = this._hoverValid === false ? 0x9aa0a8 : 0xffffff;
+      if (this._hoverShellMode && hit && hcell) {
+        const zk2 = state.moveZone;
+        const heroA2 = (state.actors || []).find((a) => a.isPlayer);
+        const own2 = !!heroA2 && heroA2.x === hcell.x && heroA2.y === hcell.y;
+        const occ2 = (state.actors || []).some((a) =>
+          (!heroA2 || a !== heroA2) && a.x === hcell.x && a.y === hcell.y);
+        const key2 = `${hcell.x},${hcell.y}`;
+        let sv = own2
+          || (!occ2 && !!zk2 && typeof zk2.contains === 'function' && zk2.contains(hcell.x, hcell.y))
+          || (this._moveJumpKeys || []).includes(key2)
+          || (this._moveClimbKeys || []).includes(key2);
+        if (occ2 && !own2) sv = false;
+        if (state.targeting) sv = true;
+        hcol = sv ? 0xffffff : 0x9aa0a8;
+      }
       this._hoverTerrainRingMat.uniforms.uColor.value.setHex(hcol);
       this._hoverTerrainDiscMat.uniforms.uColor.value.setHex(hcol);
       if (this._hoverShell) this._hoverShell.setColor(hcol);
