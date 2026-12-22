@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-83';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-83';
+import { Ragdoll } from './ragdoll.js?v=dev-green-84';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-84';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-83';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-83';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-84';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-84';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-83';
+} from './hoverPick.js?v=dev-green-84';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-83';
+} from './terrainSmooth.js?v=dev-green-84';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2685,18 +2685,21 @@ export class BoardView {
     // холстом этого направления без новых лучей.
     const solve = (B, rho, withForward) => {
       const rhat = B.clone().sub(C).normalize();
-      // 1) ЛУЧ ВПЕРЁД (горизонтальный центр): крутая грань впереди в пределах
-      //    радиуса → фолд на фасад вокруг линии основания (#224). Условие
-      //    proj ≤ rho: станция обязана быть ЗА линией основания (иначе
-      //    поворот уводит точку под землю). Холст обходится без него —
-      //    кромки проходят через ветку «ребро» (экономия ~300 лучей/кадр).
+      // 1) ЛУЧ ВПЕРЁД (горизонтальный центр): крутая грань впереди → фолд на
+      //    фасад вокруг линии основания (#224). Окно proj ≤ rho+0.20
+      //    (п.4.1): покрывает центр на 0.39..0.59 от грани — когда внешние
+      //    кольца холста (0.57) ещё пересекают линию основания, а станция
+      //    ещё ДО неё. Точки до линии уводит под пол, но back-снап сажает
+      //    их на низ фасада; если снап не попал и rotated под полом —
+      //    обычный путь (проба/спуск). Холст обходится без луча «вперёд» —
+      //    кромки проходят через наследование fp (экономия ~300 лучей/кадр).
       if (horiz && withForward) {
         const f = this._hoverSurfRay(
           B.clone().addScaledVector(up, 0.02),
           rhat.clone().addScaledVector(up, 0.45).normalize(), 0.5);
         if (f && Math.abs(f.normal.y) < 0.55) {
           const proj = f.point.clone().sub(C).dot(rhat);
-          if (proj <= rho + 0.05) {
+          if (proj <= rho + 0.20) {
             const fp = foldParams(f.normal, f);
             if (fp) {
               const rotated = applyFold(B, fp).addScaledVector(fp.n2, lift);
@@ -2704,7 +2707,12 @@ export class BoardView {
               // (угол объекта) — проба вниз (спуск разрешён).
               const back = this._hoverSurfRay(rotated.clone().addScaledVector(fp.n2, 0.06), fp.n2.clone().negate(), 0.15);
               if (back) return { p: back.point.clone().addScaledVector(fp.n2, lift), n: fp.n2.clone(), folded: true, fp };
-              return { p: rotated, n: fp.n2.clone(), folded: true, fp };
+              if (rotated.y >= C.y - 0.02) return { p: rotated, n: fp.n2.clone(), folded: true, fp };
+              // Точка ДО линии основания (окно предвосхищения): складка —
+              // посадка на саму линию E (низ фасада). Back-луч под основанием
+              // объекта не ловится (грань начинается от пола), rotated ушёл
+              // под пол — прижимаем к стыку.
+              return { p: fp.E.clone().addScaledVector(fp.n2, lift), n: fp.n2.clone(), folded: true, fp };
             }
           }
         }
@@ -2839,10 +2847,42 @@ export class BoardView {
         if (colFp) {
           const edgeDist = colFp.E.clone().sub(C).dot(dir);
           if (rho >= edgeDist - 0.02) {
-            // фолд без новых лучей: поворот направляющей вокруг линии ребра
-            let pos = applyFold(B, colFp).addScaledVector(colFp.n2, lift).add(deltas[i]);
-            if (clamps[i] !== 1) pos = C.clone().addScaledVector(pos.clone().sub(C), clamps[i]);
-            return { p: pos, n: colFp.n2.clone() };
+            // фолд без новых лучей: поворот направляющей вокруг линии ребра.
+            // Back-снап (#224 п.4.1): фолд строится по касательной плоскости
+            // грани — на изогнутых телах (бочка) он висит НАД поверхностью;
+            // проба вдоль −n2 сажает вершину на реальную поверхность («юбка»).
+            const rotated = applyFold(B, colFp);
+            const back = this._hoverSurfRay(rotated.clone().addScaledVector(colFp.n2, 0.06), colFp.n2.clone().negate(), 0.15);
+            // Near-base: back-луч под основанием тела не ловится, rotated под
+            // полом. Кандидат: СВОЙ fp (та же направляющая) — складка на
+            // линию E (низ фасада); НАСЛЕДОВАННЫЙ (чужая направляющая, у
+            // изогнутых тел его E в стороне) — прижим к СВОЕЙ линии
+            // основания. Кандидат валидируется лучом вдоль −n2: попали в
+            // поверхность — вершина на ней; промах (позиция над открытым
+            // полом / в стороне от тела) — ЧИСТО ПЛОСКАЯ вершина с нормалью
+            // пола (анти-артефакт «стенной нормали над полом», #224 п.4.1).
+            // Дельта станции — поправка КЛЕТКИ (climb у вогнутых углов,
+            // сглаживание): на сложенные вершины переносится ТОЛЬКО там, где
+            // позиция не валидирована лучом, и только вертикальная компонента
+            // (горизонтальная часть delta = уход с поверхности → «парус»
+            // у изогнутых тел, #224 п.4.1).
+            let pos, nrm2, validated;
+            if (back && back.point.y >= C.y - 0.02) {
+              pos = back.point; nrm2 = colFp.n2; validated = true;
+            } else if (rotated.y >= C.y - 0.02) {
+              pos = rotated; nrm2 = colFp.n2; validated = false;
+            } else {
+              const cand = (colFp === raw.fp) ? colFp.E
+                : C.clone().addScaledVector(dir, Math.max(0.05, edgeDist - 0.03));
+              const chk = this._hoverSurfRay(cand.clone().addScaledVector(colFp.n2, 0.06), colFp.n2.clone().negate(), 0.15);
+              if (chk && chk.point.y >= C.y - 0.02) { pos = chk.point; nrm2 = colFp.n2; validated = true; }
+              else { pos = cand; nrm2 = N; validated = false; }
+            }
+            const pos2 = pos.clone().addScaledVector(nrm2, lift);
+            if (!validated) pos2.addScaledVector(N, deltas[i].dot(N));
+            let pos3 = pos2;
+            if (clamps[i] !== 1) pos3 = C.clone().addScaledVector(pos2.clone().sub(C), clamps[i]);
+            return { p: pos3, n: nrm2.clone() };
           }
         }
         // тот же решатель, но без луча «вперёд»: кромки холста загибаются
