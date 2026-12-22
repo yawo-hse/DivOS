@@ -59,14 +59,7 @@ bv._wallDecor.updateMatrixWorld(true);
 bv._hover = new THREE.Group();
 bv._hoverTerrain = bv._makeTerrainHover();
 bv.scene.add(bv._hoverTerrain);
-bv._hoverSurfRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide });
-bv._hoverSurfDiscMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide });
-bv._hoverSurfRing = new THREE.Mesh(new THREE.BufferGeometry(), bv._hoverSurfRingMat);
-bv._hoverSurfDisc = new THREE.Mesh(new THREE.BufferGeometry(), bv._hoverSurfDiscMat);
-bv._hoverSurfRing.raycast = () => {}; bv._hoverSurfDisc.raycast = () => {};
-bv._hoverSurf = new THREE.Group();
-bv._hoverSurf.add(bv._hoverSurfDisc, bv._hoverSurfRing);
-bv._hoverSurf.visible = false;
+bv._hoverSurf = bv._makeSurfaceHover();
 bv.scene.add(bv._hoverSurf);
 bv._hoverSurfKey = null; bv._hoverSurfParts = null; bv._hoverSurfRange = null;
 
@@ -150,6 +143,37 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
     bv._hoverTerrain.visible === true && bv._hoverSurfInfo?.mode === 'поверхность'
     && bv._hoverSurfInfo?.tile === 'Ящик');
 
+  // ── 5b. ПОЛ ВПЛОТНУЮ К ЯЩИКУ (#221, «два языка и два полукруга»): ──
+  // кольцо прижато к основанию ящика — БЕЗ взлёта на крышку (языков нет),
+  // вершины не заходят в след ящика глубже кромки.
+  aim(2.5, 0.05, -0.7); // 0.3 от фасада ящика (z=−1.0), след ящика z −2.0..−1.0
+  frame({ x: 12, y: 4, fx: 12, fy: 4 });
+  check('пол у ящика: горизонтальный драп виден',
+    bv._hoverTerrain.visible === true);
+  check('пол у ящика: БЕЗ «языков» — ни одна вершина не выше 0.3 (крышка 0.83 недостижима)',
+    (() => {
+      let hi = -1e9;
+      for (const m of [bv._hoverTerrainRing, bv._hoverTerrainDisc]) {
+        const g = m.geometry;
+        if (!g?.attributes?.position) continue;
+        for (let v = 0; v < g.attributes.position.count; v++) hi = Math.max(hi, g.attributes.position.getY(v));
+      }
+      return hi < 0.3;
+    })(), `maxY=${(() => { let hi = -1e9; for (const m of [bv._hoverTerrainRing, bv._hoverTerrainDisc]) { const g = m.geometry; if (!g?.attributes?.position) continue; for (let v = 0; v < g.attributes.position.count; v++) hi = Math.max(hi, g.attributes.position.getY(v)); } return hi.toFixed(2); })()}`);
+  check('пол у ящика: лента прижата к основанию — вершины не глубже фасада (z ≥ −1.15)',
+    (() => {
+      let lo = 1e9;
+      for (let v = 0; v < bv._hoverTerrainRing.geometry.attributes.position.count; v++) {
+        lo = Math.min(lo, bv._hoverTerrainRing.geometry.attributes.position.getZ(v));
+      }
+      return lo >= -1.15;
+    })());
+  check('пол у ящика: диск срезан у грани — клин на крышку не индексирован',
+    (() => {
+      const idx = bv._hoverTerrainDisc.geometry.index;
+      return idx && idx.count < 240 && idx.count > 0;
+    })(), `n=${bv._hoverTerrainDisc.geometry.index?.count ?? 'null'}`);
+
   // ── 6. За краем карты: луч ловит плоскость земли — ховер есть ВСЕГДА ──
   aim(-20, 3, -14);
   frame(null);
@@ -193,17 +217,26 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   // ── 10. Устойчивость: маркеры скрыты по умолчанию (до первого кадра) ──
   const b2 = Object.create(BoardView.prototype);
   b2._hoverTerrain = b2._makeTerrainHover();
-  b2._hoverSurf = new THREE.Group();
-  b2._hoverSurf.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()));
-  b2._hoverSurf.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()));
-  b2._hoverSurf.visible = false;
+  b2._hoverSurf = b2._makeSurfaceHover();
   check('билдеры: маркеры скрыты по умолчанию',
     b2._hoverTerrain.visible === false && b2._hoverSurf.visible === false);
+  // РЕГРЕСС #221 («вертикальные поверхности плюют на ховер»): в #220 дети
+  // _hoverSurf создавались с visible=false НАВСЕГДА — группа включалась,
+  // а дети оставались скрытыми. Теперь видимость управляется ТОЛЬКО группой.
+  check('вертикальный декаль: ДЕТИ видимы (скрытие только группой — регресс #220)',
+    b2._hoverSurfRing.visible === true && b2._hoverSurfDisc.visible === true);
+  check('вертикальный декаль: depthTest false — виден даже «в толще» (просьба юзера)',
+    b2._hoverSurfRingMat.depthTest === false && b2._hoverSurfDiscMat.depthTest === false
+    && b2._hoverSurfRingMat.side === THREE.DoubleSide);
 
   // ── 11. Материалы unlit (кольцо не может стать чёрным от освещения) ──
   check('материалы ховера unlit Basic',
     bv._hoverTerrainRingMat?.isMeshBasicMaterial && bv._hoverTerrainDiscMat?.isMeshBasicMaterial
     && bv._hoverSurfRingMat?.isMeshBasicMaterial && bv._hoverSurfDiscMat?.isMeshBasicMaterial);
+  // Геометрия декалей не отсекается фрустумом по устаревшей сфере (маркер
+  // виден целиком всегда) — _setHoverGeometry ставит frustumCulled=false.
+  check('маркеры: frustumCulled=false после построения геометрии',
+    bv._hoverTerrainRing.frustumCulled === false && bv._hoverSurfRing.frustumCulled === false);
 }
 
 console.log(failed ? `\n✖ ЕДИНЫЙ ХОВЕР: ПРОВАЛЕНО ${failed}` : '\nТЕСТ 17 ЕДИНЫЙ ХОВЕР ПРОЙДЕН ✔');
