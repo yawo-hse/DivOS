@@ -263,15 +263,8 @@ export class BoardView {
     this._hover.renderOrder = 6;
     this._hover.visible = false;
     this.scene.add(this._hover);
-    // ВЕРТИКАЛЬНЫЙ ХОВЕР: ровное кольцо на крутой грани (стена/ящик/бочка),
-    // в плоскости грани. ВИДИМ ВСЕГДА (глубина не скрывает, даже «в толще» —
-    // прямая просьба юзера #221): depthTest false, как у драп-кольца.
-    // РЕГРЕСС #220: здесь стояло m.visible=false на ДЕТЯХ — группа
-    // включалась, а дети оставались скрытыми навсегда, декаль не рисовался
-    // нигде («вертикальные поверхности плюют на ховер»). Видимостью
-    // управляет ТОЛЬКО группа _hoverSurf.visible из update().
-    this._hoverSurf = this._makeSurfaceHover();
-    this.scene.add(this._hoverSurf);
+    // Вертикальный ховер как отдельный маркер упразднён (#222, вариант A):
+    // один обтекающий маркер _hoverTerrain обслуживает ЛЮБУЮ ориентацию.
 
     this._heroGltf = null;
     this._heroModelId = HERO_DEFAULT_MODEL;
@@ -2532,37 +2525,19 @@ export class BoardView {
     return this._tileOf.get(`${x},${y}`) || null;
   }
 
-  /** Вертикальный ховер: кольцо/диск в плоскости крутой грани (стена, ящик).
-   * Дети ВСЕГДА visible — включение/выключение только группой (_hoverSurf). */
-  _makeSurfaceHover() {
-    const group = new THREE.Group();
-    // UNLIT Basic (урок #211), depthTest FALSE — маркер виден всегда, даже
-    // если плоскость попала «в толщу» объекта (просьба юзера #221);
-    // DoubleSide — плоскость грани корректна с любой стороны.
-    this._hoverSurfDiscMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
-    this._hoverSurfRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
-    this._hoverSurfDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverSurfDiscMat);
-    this._hoverSurfRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverSurfRingMat);
-    for (const m of [this._hoverSurfDisc, this._hoverSurfRing]) {
-      m.renderOrder = 8; // как у драп-кольца (hoverDisc.renderOrder)
-      m.raycast = () => {};
-    }
-    group.add(this._hoverSurfDisc, this._hoverSurfRing);
-    group.visible = false;
-    return group;
-  }
 
-  /** Кольцо/диск наведения, повторяющие сглаженный рельеф. */
+  /** ЕДИНЫЙ ОБТЕКАЮЩИЙ МАРКЕР (#222, вариант A): кольцо+диск из станций,
+   * проецируемых на фактические поверхности — любая ориентация грани. */
   _makeTerrainHover() {
     const group = new THREE.Group();
-    // Кольцо поверх всей геометрии (depthTest false): дальняя дуга за гребнем
-    // холма не исчезает; диск — с глубиной (естественно тонет за рельефом).
+    // Кольцо и диск поверх всей геометрии (depthTest false): маркер виден
+    // целиком всегда, даже «в толще» объекта (директива юзера #221).
     // UNLIT Basic (урок #211): чёрное кольцо на земле было шейдингом Lambert
     // на перевёрнутой обмотке; hover-маркер = unlit белый (эталон зоны) —
     // цвет стабилен и одинаков на земле, стенах и объектах (вопрос юзера
     // «почему на земле чёрный, а на предметах серо-белый»).
     this._hoverTerrainRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
-    this._hoverTerrainDiscMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
+    this._hoverTerrainDiscMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
     this._hoverTerrainRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat);
     this._hoverTerrainDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainDiscMat);
     for (const m of [this._hoverTerrainRing, this._hoverTerrainDisc]) {
@@ -2571,8 +2546,203 @@ export class BoardView {
     }
     group.add(this._hoverTerrainRing, this._hoverTerrainDisc);
     group.visible = false;
-    this._hoverTerrainKey = '';
     return group;
+  }
+
+  /** Луч-проба по мешам рельефа/объектов: {point, normal} первого попадания или null. */
+  _hoverSurfRay(origin, dir, maxFar) {
+    const targets = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
+    if (!targets.length) return null;
+    if (!this._hoverRay) this._hoverRay = new THREE.Raycaster();
+    const ray = this._hoverRay;
+    ray.set(origin, dir);
+    ray.near = 0;
+    ray.far = maxFar;
+    const hits = ray.intersectObjects(targets, true);
+    if (!hits.length || !hits[0].face) return null;
+    return {
+      point: hits[0].point,
+      normal: hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld),
+    };
+  }
+
+  /**
+   * ЕДИНОЕ ОБТЕКАЮЩЕЕ КОЛЬЦО (вариант A, #222): станции по окружности в
+   * касательной плоскости попадания, каждая ПРОЕЦИРУЕТСЯ на фактическую
+   * поверхность: (1) луч вдоль −нормали — своя грань или поверхность за
+   * ребром; (2) луч вниз — перелив через верхнее/боковое ребро на крышку
+   * или землю; (3) коллапс в плоскость центра; для каждой станции —
+   * проверка погружения (сплошная геометрия выше): подъём горизонтальным
+   * лучом от центра на стенку угла. Плоские случаи вырождаются точно:
+   * пол → плоский драп-кружок, плоская стена → вертикальное кольцо в
+   * плоскости грани.
+   * У рёбер станции перетекают на соседнюю поверхность — обтекание без
+   * перескоков, один набор мешей на все ориентации. Перестройка только
+   * при смене точки/нормали (кеш: стоящий указатель бесплатен).
+   */
+  _updateHoverRing(hit) {
+    const seg = 72;
+    const rIn = 0.35, rOut = 0.43, halfW = 0.04;
+    const rMid = (rIn + rOut) / 2;
+    const lift = 0.03, epsN = 0.08, epsUp = 0.12, far = 1.5;
+    const N = hit.normal.clone().normalize();
+    const C = hit.point.clone();
+    const key = `${C.x.toFixed(2)}|${C.y.toFixed(2)}|${C.z.toFixed(2)}`
+      + `|${N.x.toFixed(2)}|${N.y.toFixed(2)}|${N.z.toFixed(2)}`;
+    if (key === this._hoverRingKey) return;
+    this._hoverRingKey = key;
+    const up = new THREE.Vector3(0, 1, 0);
+    // НЕПРЕРЫВНЫЙ БАЗИС (#222): t1 переносится с прошлого кадра (проекция на
+    // новую касательную плоскость) — кольцо не «перетасовывает» вершины при
+    // смене ориентации грани (фасад↔крыша), морф идёт вершину в вершину.
+    const t1 = this._hoverRingT1 ? this._hoverRingT1.clone() : new THREE.Vector3().crossVectors(up, N);
+    t1.addScaledVector(N, -t1.dot(N));
+    if (t1.lengthSq() < 1e-4) t1.crossVectors(up, N);
+    if (t1.lengthSq() < 1e-4) t1.set(1, 0, 0);
+    t1.normalize();
+    this._hoverRingT1 = t1.clone();
+    const t2 = new THREE.Vector3().crossVectors(N, t1).normalize();
+    const stations = [];
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const B = C.clone()
+        .addScaledVector(t1, Math.cos(a) * rMid)
+        .addScaledVector(t2, Math.sin(a) * rMid);
+      // 1) вдоль −N: своя грань или поверхность непосредственно за ребром
+      let p = this._hoverSurfRay(B.clone().addScaledVector(N, epsN), N.clone().negate(), far);
+      // 2) РАЗВОРОТ ЧЕРЕЗ РЕБРО (#222): станция живёт в касательной плоскости
+      // центра; если своя грань кончилась — находим соседнюю поверхность
+      // диагональным лучом (−r̂−N: за ребро и внутрь соседней грани), затем
+      // fold-поворот B вокруг ЛИНИИ РЕБРА (пересечение плоскостей) на угол
+      // двугранного — станция ложится на соседнюю поверхность развёрнутой
+      // дугой (не сплющивается на линию ребра).
+      let adj = null;
+      if (!p) {
+        const rd = B.clone().sub(C);
+        if (rd.lengthSq() > 1e-8) {
+          const diag = rd.normalize().negate().addScaledVector(N, -1);
+          if (diag.lengthSq() > 1e-8) {
+            adj = this._hoverSurfRay(B.clone().addScaledVector(N, epsN), diag.normalize(), 1.2);
+          }
+        }
+      }
+      // 3) вниз: перелив на землю/крышу под станцией (основание, крона)
+      if (!p && !adj) adj = this._hoverSurfRay(B.clone().addScaledVector(up, epsUp), up.clone().negate(), far);
+      let pos, n;
+      if (p) {
+        pos = p.point.clone().addScaledVector(p.normal, lift);
+        n = p.normal.clone();
+      } else if (adj) {
+        const n2 = adj.normal;
+        const ax = new THREE.Vector3().crossVectors(N, n2);
+        if (ax.lengthSq() > 1e-6 && Math.abs(N.dot(n2)) < 0.999) {
+          ax.normalize();
+          const v = new THREE.Vector3().crossVectors(ax, N).normalize();
+          const denom = v.dot(n2);
+          if (Math.abs(denom) > 1e-6) {
+            // линия ребра: E ∈ P1∩P2 (ближайшая к C точка вдоль v)
+            const E = C.clone().addScaledVector(v, adj.point.clone().sub(C).dot(n2) / denom);
+            const th = Math.acos(Math.min(1, Math.max(-1, N.dot(n2))));
+            const qF = new THREE.Quaternion().setFromAxisAngle(ax, th);
+            pos = B.clone().sub(E).applyQuaternion(qF).add(E).addScaledVector(n2, lift);
+            n = n2.clone();
+            // Снап: развёрнутая позиция обязана лежать НА соседней грани;
+            // за её границей (угол объекта) — проба вниз (станция ложится
+            // на крышку/землю рядом с углом).
+            const back = this._hoverSurfRay(pos.clone().addScaledVector(n2, 0.06), n2.clone().negate(), 0.15);
+            if (!back) {
+              const dn = this._hoverSurfRay(pos.clone().addScaledVector(up, epsUp), up.clone().negate(), 1.2);
+              if (dn) {
+                pos = dn.point.clone().addScaledVector(dn.normal, lift);
+                n = dn.normal.clone();
+              }
+            }
+          } else {
+            pos = adj.point.clone().addScaledVector(n2, lift);
+            n = n2.clone();
+          }
+        } else {
+          pos = adj.point.clone().addScaledVector(n2, lift);
+          n = n2.clone();
+        }
+      } else {
+        pos = B.clone().addScaledVector(N, lift);
+        n = N.clone();
+      }
+      // 4) погружение: луч вниз «просветил» задние грани и лёг на пол ПОД
+      // стеной/ящиком/кроной (сплошная геометрия выше станции) → подъём по
+      // стенке горизонтальным лучом от центра к станции (обтекание угла).
+      const above = this._hoverSurfRay(pos.clone().addScaledVector(up, 4), up.clone().negate(), 6);
+      if (above && above.point.y > pos.y + 0.15) {
+        const dir = B.clone().sub(C);
+        dir.y = 0;
+        if (dir.lengthSq() > 1e-6) {
+          dir.normalize();
+          const climb = this._hoverSurfRay(
+            C.clone().addScaledVector(up, 0.06).addScaledVector(N, lift), dir, rMid + 0.35);
+          if (climb && Math.abs(climb.normal.y) < 0.55) {
+            pos = climb.point.clone().addScaledVector(climb.normal, lift);
+            n = climb.normal;
+          }
+        }
+      }
+      stations.push({ p: pos, n });
+    }
+    // Лента: W = n × T — перпендикуляр пути в плоскости станции (урок #211).
+    const pos = [], nrm = [], idx = [];
+    const M = stations.length;
+    for (let s = 0; s < M; s++) {
+      const S = stations[s];
+      const T = stations[Math.min(M - 1, s + 1)].p.clone().sub(stations[Math.max(0, s - 1)].p);
+      let W = new THREE.Vector3().crossVectors(S.n, T);
+      if (W.lengthSq() < 1e-8) W = new THREE.Vector3().crossVectors(up, T);
+      if (W.lengthSq() < 1e-8) W.set(1, 0, 0);
+      W.normalize();
+      pos.push(S.p.x - W.x * halfW, S.p.y - W.y * halfW, S.p.z - W.z * halfW);
+      nrm.push(S.n.x, S.n.y, S.n.z);
+      pos.push(S.p.x + W.x * halfW, S.p.y + W.y * halfW, S.p.z + W.z * halfW);
+      nrm.push(S.n.x, S.n.y, S.n.z);
+    }
+    for (let s = 0; s + 1 < M; s++) {
+      const b = s * 2;
+      idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
+    }
+    this._setHoverGeometry(this._hoverTerrainRing, pos, nrm, idx);
+    // Диск-заливка: веер от центра; клин срезается, если поверхность станции
+    // сильно развёрнута от поверхности центра (крутой фолд) или станция
+    // далеко (растянутый веер).
+    const dpos = [C.x + N.x * lift, C.y + N.y * lift, C.z + N.z * lift];
+    const dnrm = [N.x, N.y, N.z];
+    const didx = [];
+    const dst = [];
+    for (let i = 0; i <= seg; i++) {
+      dst.push({ n: stations[i].n, d: stations[i].p.distanceTo(C) });
+      dpos.push(stations[i].p.x, stations[i].p.y, stations[i].p.z);
+      dnrm.push(stations[i].n.x, stations[i].n.y, stations[i].n.z);
+    }
+    for (let i = 1; i <= seg; i++) {
+      const A = dst[i - 1], Bs = dst[i % seg];
+      if (A.n.dot(N) < 0.4 || Bs.n.dot(N) < 0.4) continue;
+      if (A.d > rMid * 1.8 || Bs.d > rMid * 1.8) continue;
+      didx.push(0, i, i + 1);
+    }
+    this._setHoverGeometry(this._hoverTerrainDisc, dpos, dnrm, didx);
+    // Перепад грани под вертикальным центром — для живого отчёта (семантика #215).
+    let yMin = null, yMax = null;
+    if (this.world && Math.abs(N.y) < 0.55) {
+      const smp = this._makeGroundSampler(null, null, { full: true });
+      const bw = this.world?.w || 1, bh = this.world?.h || 1;
+      const toF = (wx, wz) => [wx / TILE + (bw - 1) / 2, wz / TILE + (bh - 1) / 2];
+      const hl = Math.hypot(N.x, N.z);
+      if (hl > 1e-4) {
+        const [lx, lz] = toF(C.x + (N.x / hl) * 0.15, C.z + (N.z / hl) * 0.15);
+        const [hx, hz] = toF(C.x - (N.x / hl) * 0.15, C.z - (N.z / hl) * 0.15);
+        yMin = smp(lx, lz);
+        yMax = smp(hx, hz);
+        if (yMin > yMax) [yMin, yMax] = [yMax, yMin];
+      }
+    }
+    this._hoverRingInfo = { center: [C.x, C.y, C.z], n: N, yMin, yMax };
   }
 
   _hoverSurfaceAt(fx, fy) {
@@ -2631,275 +2801,8 @@ export class BoardView {
     return p ? { point: p.clone(), normal: new THREE.Vector3(0, 1, 0), plane: true } : null;
   }
 
-  /**
-   * ЕДИНЫЙ ГОРИЗОНТАЛЬНЫЙ КРУЖОК (мировые координаты, #221): драп по земле
-   * и холмам; крутая ступень — кольцо ПРИЖИМАЕТСЯ К ОСНОВАНИЮ (бисекция
-   * границы, без заползания). СПЕКА ЮЗЕРА #221: с земли крышка ОБЪЕКТА —
-   * тоже «стена» для драпа (у ящика грань вертикальна): раньше лента
-   * взлетала на крышку «двумя языками» с двумя полукругами. С КРЫШКИ
-   * объекта (центр на объекте) драп по крышке сохранён. hit = {point,
-   * normal(≈up), kind} луча.
-   */
-  _updateHoverDrape(hit) {
-    const seg = 80;
-    const rIn = 0.35, rOut = 0.43, discR = 0.4;
-    const ringLift = 0.04, discLift = 0.022;
-    const bw = this.world?.w || 1, bh = this.world?.h || 1;
-    const toWorld = (px, pz) => [(px - (bw - 1) / 2) * TILE, (pz - (bh - 1) / 2) * TILE];
-    const fx = hit.point.x / TILE + (bw - 1) / 2;
-    const fy = hit.point.z / TILE + (bh - 1) / 2;
-    const center = hit.point.y;
-    const cap = 0.75;
-    const halfW = (rOut - rIn) / 2;
-    const rMid = (rIn + rOut) / 2;
-    if (!this._hoverRay) this._hoverRay = new THREE.Raycaster();
-    const hRay = this._hoverRay;
-    const hMeshes = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
-    const slabSet = new Set(this._slabs || []);
-    const objSet = new Set(this._objMeshes ? [...this._objMeshes.values()] : []);
-    const hOrig = new THREE.Vector3(), hDown = new THREE.Vector3(0, -1, 0);
-    // Проба (field px,pz): высота первого попадания луча вниз + ОБЪЕКТ ли это
-    // (дети групп поднимаются к корню). Промах — грунтовый сэмплер.
-    const centerObj = hit.kind === 'obj';
-    const probe = (px, pz) => {
-      const [wx, wz] = toWorld(px, pz);
-      hOrig.set(wx, center + 8, wz);
-      hRay.set(hOrig, hDown);
-      hRay.far = 16;
-      const hits = hRay.intersectObjects(hMeshes, true);
-      if (!hits.length) return { h: this._makeGroundSampler()(px, pz), obj: false };
-      let o = hits[0].object, isObj = false;
-      while (o) {
-        if (slabSet.has(o)) break;
-        if (objSet.has(o)) { isObj = true; break; }
-        o = o.parent;
-      }
-      return { h: hits[0].point.y, obj: isObj };
-    };
-    // Образец = СТЕНА, если это крышка объекта (а центр — не на объекте)
-    // или перепад высоты > cap. Клин диска/станция ленты на стене вырезается.
-    const isWall = (px, pz) => {
-      const p = probe(px, pz);
-      return (p.obj && !centerObj) || Math.abs(p.h - center) > cap;
-    };
-    const nAt = (px, pz) => {
-      const e = 0.1;
-      // Нормали считаются по «безопасной» высоте: стены/крышки объектов
-      // подставляют высоту центра, чтобы кромка не заваливалась на вертикаль.
-      const hs = (a, b) => {
-        const p = probe(a, b);
-        return (p.obj && !centerObj) || Math.abs(p.h - center) > cap ? center : p.h;
-      };
-      const v = new THREE.Vector3(hs(px - e, pz) - hs(px + e, pz), 2 * e, hs(px, pz - e) - hs(px, pz + e)).normalize();
-      return [v.x, v.y, v.z];
-    };
-    // Бисекция: последний t, где образец ещё НЕ стена.
-    const boundaryT = (ca, sa) => {
-      const ok = (t) => !isWall(fx + ca * t * rMid, fy + sa * t * rMid);
-      if (ok(1)) return 1;
-      let lo = 0, hi = 1;
-      for (let k = 0; k < 12; k++) {
-        const m = (lo + hi) / 2;
-        if (ok(m)) lo = m; else hi = m;
-      }
-      return lo;
-    };
-    // Ось ленты (мировые станции): ступени/крышки — одна станция на границе
-    // (кольцо прижато к основанию/краю, без вертикальных квадов).
-    const stations = [];
-    let prevWall = false;
-    for (let i = 0; i <= seg; i++) {
-      const a = (i / seg) * Math.PI * 2;
-      const ca = Math.cos(a), sa = Math.sin(a);
-      const px = fx + ca * rMid, pz = fy + sa * rMid;
-      const p = probe(px, pz);
-      const [wx, wz] = toWorld(px, pz);
-      if ((p.obj && !centerObj) || Math.abs(p.h - center) > cap) {
-        const t = boundaryT(ca, sa);
-        const bx = fx + ca * t * rMid, bz = fy + sa * t * rMid;
-        const hBase = probe(bx, bz).h;
-        const [bwx, bwz] = toWorld(bx, bz);
-        if (!prevWall) stations.push({ x: bwx, z: bwz, y: hBase + ringLift, n: nAt(bx, bz) });
-        prevWall = true;
-        continue;
-      }
-      stations.push({ x: wx, z: wz, y: p.h + ringLift, n: nAt(px, pz) });
-      prevWall = false;
-    }
-    // Кромки: W = normalize(n × T) — перпендикуляр пути в плоскости поверхности.
-    const pos = [], nrm = [], idx = [];
-    const N = stations.length;
-    let prevW = null;
-    for (let s = 0; s < N; s++) {
-      const S = stations[s];
-      const P0 = stations[Math.max(0, s - 1)], P1 = stations[Math.min(N - 1, s + 1)];
-      const tx = P1.x - P0.x, ty = P1.y - P0.y, tz = P1.z - P0.z;
-      const [nx, ny, nz] = S.n;
-      let wx = ny * tz - nz * ty, wy = nz * tx - nx * tz, wz = nx * ty - ny * tx;
-      const wl = Math.hypot(wx, wy, wz);
-      if (wl < 1e-7 || !Number.isFinite(wl)) {
-        if (prevW) [wx, wy, wz] = prevW;
-        else { wx = 1; wy = 0; wz = 0; }
-      } else {
-        wx /= wl; wy /= wl; wz /= wl;
-      }
-      prevW = [wx, wy, wz];
-      pos.push(S.x - wx * halfW, S.y, S.z - wz * halfW);
-      nrm.push(nx, ny, nz);
-      pos.push(S.x + wx * halfW, S.y, S.z + wz * halfW);
-      nrm.push(nx, ny, nz);
-    }
-    for (let s = 0; s + 1 < N; s++) {
-      const b = s * 2;
-      idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
-    }
-    this._setHoverGeometry(this._hoverTerrainRing, pos, nrm, idx);
-    // Диск-подложка: веер от центра попадания (мировые); клин СРЕЗАЕТСЯ,
-    // если его внешний образец — крышка объекта/крутая ступень (#221, без
-    // «языков» на вертикали) или хорда почти вертикальна (m192).
-    const slopeLimit = 1 / Math.tan((3 * Math.PI) / 180);
-    const dpos = [hit.point.x, hit.point.y + discLift, hit.point.z];
-    const dnrm = [...nAt(fx, fy)];
-    const didx = [];
-    const dh = [];
-    const dwall = [];
-    for (let i = 0; i <= seg; i++) {
-      const a = (i / seg) * Math.PI * 2;
-      const px = fx + Math.cos(a) * discR, pz = fy + Math.sin(a) * discR;
-      const p = probe(px, pz);
-      const wall = (p.obj && !centerObj) || Math.abs(p.h - center) > cap;
-      const [wx, wz] = toWorld(px, pz);
-      dh.push(p.h);
-      dwall.push(wall);
-      dpos.push(wx, (wall ? center : p.h) + discLift, wz);
-      dnrm.push(...nAt(px, pz));
-    }
-    const chordDisc = 2 * discR * Math.sin(Math.PI / seg);
-    for (let i = 1; i <= seg; i++) {
-      const sA = i - 1, sB = i % seg;
-      if (dwall[sA] || dwall[sB]) continue;
-      if (Math.abs(dh[sB] - dh[sA]) > chordDisc * slopeLimit) continue;
-      didx.push(0, i, i + 1);
-    }
-    this._setHoverGeometry(this._hoverTerrainDisc, dpos, dnrm, didx);
-  }
 
-  /**
-   * Чистый построитель кольца+диска в тангентной плоскости грани.
-   * n — нормаль грани [x,y,z], center — точка на грани; yMin/yMax —
-   * вертикальный диапазон перепада (пол рядом → крыша): центр кольца
-   * зажимается так, чтобы окружность оставалась на грани. Базис:
-   * t1 = up×n (горизонталь вдоль стены), t2 = n×t1 («вверх по грани»);
-   * вершины = center + t1·r·cos(a) + t2·r·sin(a) + n·lift. Возвращает
-   * {ring, disc} с pos/nrm/idx и фактический center — тесты 16d.
-   */
-  _surfaceHoverParts(n, center, yMin, yMax) {
-    const seg = 80, rIn = 0.35, rOut = 0.43, discR = 0.4, lift = 0.035;
-    const norm = (v) => {
-      const l = Math.hypot(v[0], v[1], v[2]) || 1;
-      return [v[0] / l, v[1] / l, v[2] / l];
-    };
-    const cross = (a, b) => [
-      a[1] * b[2] - a[2] * b[1],
-      a[2] * b[0] - a[0] * b[2],
-      a[0] * b[1] - a[1] * b[0],
-    ];
-    // Зажим по вертикали: окружность (r=rOut) не должна вылезать за
-    // перепад; слишком низкая стена — центр посередине.
-    const pad = rOut + 0.05;
-    let cy = center[1];
-    if (Number.isFinite(yMin) && Number.isFinite(yMax) && yMax > yMin) {
-      const lo = yMin + pad, hi = yMax - pad;
-      cy = hi >= lo ? Math.min(Math.max(cy, lo), hi) : (yMin + yMax) / 2;
-    }
-    const C = [center[0], cy, center[2]];
-    const N = norm(n);
-    let t1 = cross([0, 1, 0], N);
-    if (Math.hypot(t1[0], t1[1], t1[2]) < 1e-6) t1 = [1, 0, 0]; // n вертикальна
-    t1 = norm(t1);
-    const t2 = norm(cross(N, t1));
-    const at = (r, a) => [
-      C[0] + t1[0] * r * Math.cos(a) + t2[0] * r * Math.sin(a) + N[0] * lift,
-      C[1] + t1[1] * r * Math.cos(a) + t2[1] * r * Math.sin(a) + N[1] * lift,
-      C[2] + t1[2] * r * Math.cos(a) + t2[2] * r * Math.sin(a) + N[2] * lift,
-    ];
-    const rpos = [], rnrm = [], ridx = [];
-    for (let i = 0; i <= seg; i++) {
-      const a = (i / seg) * Math.PI * 2;
-      for (const r of [rIn, rOut]) {
-        const v = at(r, a);
-        rpos.push(...v);
-        rnrm.push(...N);
-      }
-    }
-    for (let i = 0; i < seg; i++) {
-      const b = i * 2;
-      ridx.push(b, b + 1, b + 3, b, b + 3, b + 2);
-    }
-    const dpos = [...C].map((v, i) => v + N[i] * lift), dnrm = [], didx = [];
-    dpos[1] = C[1] + N[1] * lift;
-    for (let i = 0; i <= seg; i++) {
-      const v = at(discR, (i / seg) * Math.PI * 2);
-      dpos.push(...v);
-      dnrm.push(...N);
-    }
-    for (let i = 1; i <= seg; i++) didx.push(0, i, i + 1);
-    return { center: C, n: N, t1, t2, ring: { pos: rpos, nrm: rnrm, idx: ridx }, disc: { pos: dpos, nrm: dnrm, idx: didx } };
-  }
 
-  /**
-   * Ставит кольцо на грань: диапазон перепада берётся сэмплером (низ —
-   * пол рядом по нормали, верх — поверхность за точкой), геометрия —
-   * _surfaceHoverParts. Перестройка только при смене точки/нормали.
-   */
-  _updateSurfaceHover(hit) {
-    const key = `${hit.point.x.toFixed(2)}|${hit.point.y.toFixed(2)}|${hit.point.z.toFixed(2)}`
-      + `|${hit.normal.x.toFixed(2)}|${hit.normal.y.toFixed(2)}|${hit.normal.z.toFixed(2)}`;
-    if (key !== this._hoverSurfKey) {
-      this._hoverSurfKey = key;
-      let yMin = null, yMax = null;
-      if (this.world) {
-        // Урок #211: _makeGroundSampler() ВОЗВРАЩАЕТ сэмплер — двойной вызов
-        // ()() делал из s число и ронял кадр TypeError'ом (стена без кольца).
-        // Урок #215: пробникам нужен ПОЛНЫЙ сэмплер {full:true} — грунтовый
-        // сэмплер (#214) внутри клетки стены возвращает ГРУНТ (0.05), а не
-        // верх столба → перепад вырождался (0.05..0.14), зажим схлопывал
-        // кольцо к основанию стены («центр y=0.11» на скрине юзера).
-        const s = this._makeGroundSampler(null, null, { full: true });
-        const nx = hit.normal.x, nz = hit.normal.z;
-        const hl = Math.hypot(nx, nz);
-        if (hl > 1e-4) {
-          // нормаль смотрит на НИЗКУЮ сторону: пол рядом — по нормали,
-          // крыша — за точкой против нормали. hit.point — МИРОВЫЕ координаты:
-          // в сэмплер идёт поле (мир/TILE + (w−1)/2, паритет pickPoint) —
-          // урок #215: мировые координаты попадали в чужие клетки сэмплера
-          // и перепад вырождался.
-          const bw2 = this.world?.w || 1, bh2 = this.world?.h || 1;
-          const toField = (wx, wz) => [wx / TILE + (bw2 - 1) / 2, wz / TILE + (bh2 - 1) / 2];
-          const [lx0, lz0] = toField(hit.point.x + (nx / hl) * 0.15, hit.point.z + (nx === 0 && nz === 0 ? 0 : (nz / hl) * 0.15));
-          const [hx0, hz0] = toField(hit.point.x - (nx / hl) * 0.15, hit.point.z - (nz / hl) * 0.15);
-          yMin = s(lx0, lz0);
-          yMax = s(hx0, hz0);
-          if (yMin > yMax) [yMin, yMax] = [yMax, yMin];
-        }
-      }
-      this._hoverSurfRange = { yMin, yMax };
-      const parts = this._surfaceHoverParts(
-        [hit.normal.x, hit.normal.y, hit.normal.z],
-        [hit.point.x, hit.point.y, hit.point.z], yMin, yMax);
-      this._setHoverGeometry(this._hoverSurfRing, parts.ring.pos, parts.ring.nrm, parts.ring.idx);
-      this._setHoverGeometry(this._hoverSurfDisc, parts.disc.pos, parts.disc.nrm, parts.disc.idx);
-      this._hoverSurfParts = parts;
-    }
-    this._hoverSurfInfo = {
-      mode: 'грань',
-      point: hit.point.clone(),
-      normal: hit.normal.clone(),
-      yMin: this._hoverSurfRange?.yMin ?? null,
-      yMax: this._hoverSurfRange?.yMax ?? null,
-      center: this._hoverSurfParts?.center ?? null,
-    };
-  }
 
   _clearMoveHighlight() {
     if (!this._moveHl) return;
@@ -3638,9 +3541,10 @@ export class BoardView {
     if (i.mode === 'грань') {
       lines.push(
         `перепад y: ${i.yMin != null ? f(i.yMin) : '—'}..${i.yMax != null ? f(i.yMax) : '—'} → центр y=${f(i.center?.[1])}`,
-        `кольцо: ${this._hoverSurfParts?.ring?.idx?.length / 3 ?? 0} трис, диск: ${this._hoverSurfParts?.disc?.idx?.length / 3 ?? 0} трис`,
       );
     }
+    const tri = (m) => (m?.geometry?.index ? m.geometry.index.count / 3 : 0);
+    lines.push(`кольцо: ${tri(this._hoverTerrainRing)} трис, диск: ${tri(this._hoverTerrainDisc)} трис`);
     if (i.cell) lines.push(`клетка hover: (${i.cell.x},${i.cell.y})  targeting=${i.targeting ? 'да' : 'нет'}`);
     if (i.tile) lines.push(`тайл клетки: ${i.tile}  на земле: ${i.ground || '—'}`);
     if (i.gray !== undefined) lines.push(`серый (вне зоны/стена): ${i.gray ? 'да' : 'нет'}`);
@@ -4131,17 +4035,14 @@ export class BoardView {
       const actorHover = !!(hover?.pickDirect && hover.kind === 'actor');
       const onCanvas = this._pointerOnCanvas !== false;
       const hit = (!actorHover && onCanvas) ? this._hoverRayHit() : null;
-      this._hoverSurf.visible = false;
+      // ЕДИНЫЙ ОБТЕКАЮЩИЙ МАРКЕР (вариант A, #222): одна геометрия на все
+      // ориентации — станции кольца проецируются на фактические поверхности
+      // и перетекают через рёбра (пол↔стена↔крышка) без перескоков.
       this._hoverTerrain.visible = false;
       this._hover.visible = false; // плоский курсор-заглушка заменён лучом
       if (hit) {
-        if (hit.normal.y >= 0.55) {
-          this._hoverTerrain.visible = true;
-          this._updateHoverDrape(hit);
-        } else {
-          this._hoverSurf.visible = true;
-          this._updateSurfaceHover(hit);
-        }
+        this._hoverTerrain.visible = true;
+        this._updateHoverRing(hit);
       }
       const hcell = hit ? this.worldToCell(hit.point.x, hit.point.z) : null;
       this._hoverSurfInfo = hit ? {
@@ -4150,13 +4051,14 @@ export class BoardView {
         cell: hcell,
         tile: hcell ? (this._tileAtCell(hcell.x, hcell.y)?.name || '—') : '—',
         plane: !!hit.plane,
+        center: this._hoverRingInfo?.center ?? null,
+        yMin: this._hoverRingInfo?.yMin ?? null,
+        yMax: this._hoverRingInfo?.yMax ?? null,
       } : { mode: actorHover ? 'актор' : 'нет' };
       // Цвет: белый в зоне доходимости, СЕРЫЙ вне/на стенах/объектах.
       const hcol = ((hit && hit.normal.y < 0.55) || this._hoverValid === false) ? 0x9aa0a8 : 0xffffff;
       this._hoverTerrainRingMat.color.setHex(hcol);
       this._hoverTerrainDiscMat.color.setHex(hcol);
-      this._hoverSurfRingMat.color.setHex(hcol);
-      this._hoverSurfDiscMat.color.setHex(hcol);
       if (this._hoverSurfInfo) this._hoverSurfInfo.gray = hcol !== 0xffffff;
     } catch (e) {
       this._hoverLastError = String(e?.message || e);

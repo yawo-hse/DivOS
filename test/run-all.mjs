@@ -32,6 +32,7 @@ const tests = [
   'test/zone_visual_contract.test.mjs',
   'test/hover_pick.test.mjs',
   'test/hover2.test.mjs',
+  'test/hover3.test.mjs',
 ];
 
 let failed = 0;
