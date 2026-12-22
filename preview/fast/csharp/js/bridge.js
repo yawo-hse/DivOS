@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-85';
+import { UI } from '../js/ui.js?v=dev-fast-86';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-85';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-85';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-86';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-86';
 
 let ui = null;
 let audio = null;
@@ -319,6 +319,7 @@ export function init(containerId, dotnetRef) {
                 <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
                 <label class="god-check"><input id="tuneHoverDebug" type="checkbox" /> Отладка ховера (режим + грань)</label>
+                <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell-сэмплер (эксперимент #224)</label>
                 <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
               </div>
             </section>
@@ -492,6 +493,13 @@ export function init(containerId, dotnetRef) {
     shadowDbgCb.checked = !!ui.view?._shadowDebug;
     shadowDbgCb.addEventListener('change', () => ui.view?.setShadowDebug?.(shadowDbgCb.checked));
   }
+  // Shell-ховер (#224, эксперимент): чекбокс — персист view (localStorage).
+  const shellCb = godPanelEl.querySelector('#tuneHoverShell');
+  if (shellCb) {
+    shellCb.checked = !!ui.view?._hoverShellMode;
+    shellCb.addEventListener('change', () => ui.view?.setHoverShell?.(shellCb.checked));
+  }
+
   const hoverDbgCb = godPanelEl.querySelector('#tuneHoverDebug');
   if (hoverDbgCb) {
     hoverDbgCb.checked = !!ui.view?._hoverDebug;

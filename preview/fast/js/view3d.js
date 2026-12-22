@@ -16,28 +16,29 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-85';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-85';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-86';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-86';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-85';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-85';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-86';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-86';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-85';
+} from './hoverPick.js?v=dev-fast-86';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-85';
+} from './terrainSmooth.js?v=dev-fast-86';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
 } from './heroModel.js';
 import { pathLooksLikeJump } from './jumpReach.js';
+import { HoverShell } from './hoverShell.js';
 import { buildZoneOutline } from './zoneOutline.js';
 import { zoneDebugPush, zoneDebugDisplayLines } from './zoneDebug.js';
 
@@ -260,6 +261,18 @@ export class BoardView {
     this._hoverFlatParts = [hoverDisc, hoverRing]; // плоский вариант (карты без рельефа)
     this._hoverTerrain = this._makeTerrainHover(); // ЕДИНЫЙ ховер-кружок: живёт В СЦЕНЕ (мировые координаты)
     this.scene.add(this._hoverTerrain);
+    // SHELL-ХОВЕР (#224, эксперимент): экранная сферическая оболочка.
+    // Тумблер админки (традиция #198/#207/#210); марш остаётся дефолтом
+    // до живой сравки юзером. Видимость честная: сплэты только на видимых
+    // поверхностях (решение юзера, отладочная директива «всегда видимо»
+    // отменена).
+    this._hoverShell = new HoverShell(this);
+    this._hoverShellMode = false;
+    this.scene.add(this._hoverShell.mesh);
+    try {
+      if (localStorage.getItem('divosHoverShell') === '1') this._hoverShellMode = true;
+    } catch { /* storage может быть закрыт */ }
+    this._hoverShell.setEnabled(this._hoverShellMode);
     this._hover.renderOrder = 6;
     this._hover.visible = false;
     this.scene.add(this._hover);
@@ -3686,6 +3699,13 @@ export class BoardView {
    * ≈ 2.1 от шкалы — множитель 0.47 даёт под полным солнцем прежний
    * белый; в тени солнца заливка темнеет вместе с землёй.
    */
+  /** Тумблер админки: ховер марш (эталон) vs shell-сэмплер (#224, эксперимент). */
+  setHoverShell(on = false) {
+    this._hoverShellMode = !!on;
+    this._hoverShell.setEnabled(this._hoverShellMode);
+    if (!on) this._hoverRingKey = null; // марш перестраивается при возврате
+  }
+
   /** Тумблер админки: тени от солнца вкл/выкл (без пересборки сцены). */
   setSunShadows(on = true) {
     this.sunShadows = !!on;
@@ -4262,9 +4282,15 @@ export class BoardView {
       // и перетекают через рёбра (пол↔стена↔крышка) без перескоков.
       this._hoverTerrain.visible = false;
       this._hover.visible = false; // плоский курсор-заглушка заменён лучом
+      this._hoverShell?.hide();
       if (hit) {
-        this._hoverTerrain.visible = true;
-        this._updateHoverRing(hit);
+        if (this._hoverShellMode && this._hoverShell) {
+          // SHELL-режим: сплэт-ковёр видимой поверхности в оболочке r1..r2.
+          this._hoverShell.update(hit);
+        } else {
+          this._hoverTerrain.visible = true;
+          this._updateHoverRing(hit);
+        }
       }
       const hcell = hit ? this.worldToCell(hit.point.x, hit.point.z) : null;
       this._hoverSurfInfo = hit ? {
@@ -4273,9 +4299,9 @@ export class BoardView {
         cell: hcell,
         tile: hcell ? (this._tileAtCell(hcell.x, hcell.y)?.name || '—') : '—',
         plane: !!hit.plane,
-        center: this._hoverRingInfo?.center ?? null,
-        yMin: this._hoverRingInfo?.yMin ?? null,
-        yMax: this._hoverRingInfo?.yMax ?? null,
+        center: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.center : this._hoverRingInfo?.center) ?? null,
+        yMin: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMin : this._hoverRingInfo?.yMin) ?? null,
+        yMax: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMax : this._hoverRingInfo?.yMax) ?? null,
       } : { mode: actorHover ? 'актор' : 'нет' };
       // Цвет ТОЛЬКО по клетке под указателем (#224, п.2): белый в зоне
       // доходимости/прыжка, СЕРЫЙ вне. Запрет «вертикаль → всегда серый»
@@ -4284,6 +4310,7 @@ export class BoardView {
       const hcol = this._hoverValid === false ? 0x9aa0a8 : 0xffffff;
       this._hoverTerrainRingMat.uniforms.uColor.value.setHex(hcol);
       this._hoverTerrainDiscMat.uniforms.uColor.value.setHex(hcol);
+      if (this._hoverShell) this._hoverShell.setColor(hcol);
       if (this._hoverSurfInfo) this._hoverSurfInfo.gray = hcol !== 0xffffff;
     } catch (e) {
       this._hoverLastError = String(e?.message || e);
