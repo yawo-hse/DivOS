@@ -55,13 +55,11 @@ bv._syncLabel = () => {}; bv._applyShadowFlags = () => {};
 bv._objMeshes.forEach((m) => m.updateMatrixWorld?.(true));
 bv._slabs.forEach((m) => m.updateMatrixWorld?.(true));
 bv._wallDecor.updateMatrixWorld(true);
-// маркеры ховера — реальными билдерами (в конструкторе их создаёт this.*)
+// маркер ховера — реальным билдером (в конструкторе его создаёт this.*)
 bv._hover = new THREE.Group();
 bv._hoverTerrain = bv._makeTerrainHover();
 bv.scene.add(bv._hoverTerrain);
-bv._hoverSurf = bv._makeSurfaceHover();
-bv.scene.add(bv._hoverSurf);
-bv._hoverSurfKey = null; bv._hoverSurfParts = null; bv._hoverSurfRange = null;
+bv._hoverRingKey = null;
 
 // Кадр целиком — как игра: state → sync().
 const state = {
@@ -83,8 +81,8 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   // ── 1. Ровный пол: горизонтальный драп-кружок, белый ──
   aim(-0.5, 0.05, -0.5); // клетка (9,6), мир (−0.5,−0.5)
   frame({ x: 9, y: 6, fx: 9, fy: 6 });
-  check('пол: горизонтальный драп-кружок виден, вертикальный скрыт',
-    bv._hoverTerrain.visible === true && bv._hoverSurf.visible === false);
+  check('пол: горизонтальный драп-кружок виден (единый маркер)',
+    bv._hoverTerrain.visible === true);
   check('пол: кружок ПЛОСКИЙ (разброс Y < 1 см)', (() => {
     const g = bv._hoverTerrainRing.geometry;
     let lo = 1e9, hi = -1e9;
@@ -100,41 +98,49 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   // ── 2. Фасад стены: вертикальный кружок в плоскости грани, серый ──
   aim(-8.5, 1.4, -0.5);
   frame({ x: 0, y: 6, fx: 0, fy: 6 });
-  check('стена (фасад): вертикальный кружок виден, драп скрыт',
-    bv._hoverSurf.visible === true && bv._hoverTerrain.visible === false);
+  check('стена (фасад): вертикальное кольцо в плоскости грани (единый маркер)',
+    bv._hoverTerrain.visible === true
+    && (() => {
+      const n = bv._hoverTerrainRing.geometry.attributes.normal;
+      let side = 0;
+      for (let v = 0; v < n.count; v++) if (Math.abs(n.getY(v)) < 0.5) side++;
+      return side === n.count;
+    })());
   check('стена (фасад): нормаль грани горизонтальная (n.y < 0.55)',
     Math.abs(bv._hoverSurfInfo?.normal?.y ?? 1) < 0.55,
     `n=(${bv._hoverSurfInfo?.normal?.x?.toFixed(2)},${bv._hoverSurfInfo?.normal?.y?.toFixed(2)})`);
   check('стена (фасад): кружок в плоскости грани — все вершины на x грани ±2 см',
     (() => {
-      const g = bv._hoverSurfRing.geometry;
+      const g = bv._hoverTerrainRing.geometry;
       const xs = [];
       for (let v = 0; v < g.attributes.position.count; v++) xs.push(g.attributes.position.getX(v));
       const x0 = xs[0];
       return xs.every((x) => Math.abs(x - x0) < 0.02);
     })());
   check('стена (фасад): центр кружка на высоте попадания (не у основания)',
-    Math.abs(bv._hoverSurfParts?.center?.[1] - 1.4) < 0.5,
-    `cy=${bv._hoverSurfParts?.center?.[1]?.toFixed(2)}`);
+    Math.abs(bv._hoverSurfInfo?.center?.[1] - 1.4) < 0.5,
+    `cy=${bv._hoverSurfInfo?.center?.[1]?.toFixed(2)}`);
   check('стена (фасад): СЕРЫЙ (стена не прыгаема)', bv._hoverSurfInfo?.gray === true);
 
   // ── 3. Верх стены: горизонтальный драп на крыше ──
   aim(-9, 2.8, -0.5);
   frame({ x: 0, y: 6, fx: 0, fy: 6 });
-  check('верх стены: драп-кружок на крыше (Y ≈ 2.8+lift), не у основания',
+  check('верх стены: кружок на крыше (большинство вершин на Y ≈ 2.8; дуга у края может заворачивать на фасад — вариант A)',
     bv._hoverTerrain.visible === true
     && (() => {
       const g = bv._hoverTerrainRing.geometry;
-      let lo = 1e9;
-      for (let v = 0; v < g.attributes.position.count; v++) lo = Math.min(lo, g.attributes.position.getY(v));
-      return lo > 2.7;
+      let on = 0;
+      for (let v = 0; v < g.attributes.position.count; v++) {
+        if (g.attributes.position.getY(v) > 2.7) on++;
+      }
+      return on >= g.attributes.position.count / 2;
     })());
 
   // ── 4/5. Ящик: бок = вертикальный кружок, верх = горизонтальный ──
   aim(2.5, 0.45, -1.0); // настоящий объект клетки (12,5): грань z=−1.0
   frame({ x: 12, y: 5, fx: 12, fy: 5 });
-  check('ящик (бок): вертикальный кружок на грани, тайл Ящик',
-    bv._hoverSurf.visible === true && bv._hoverSurfInfo?.mode === 'грань'
+  check('ящик (бок): вертикальное кольцо на грани, тайл Ящик',
+    bv._hoverTerrain.visible === true && bv._hoverSurfInfo?.mode === 'грань'
     && bv._hoverSurfInfo?.tile === 'Ящик');
   check('ящик (бок): СЕРЫЙ (не прыгаемая грань)', bv._hoverSurfInfo?.gray === true);
   aim(2.5, 0.8, -1.5);
@@ -177,22 +183,22 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   // ── 6. За краем карты: луч ловит плоскость земли — ховер есть ВСЕГДА ──
   aim(-20, 3, -14);
   frame(null);
-  check('за краем карты: драп-кружок виден (ховер у указателя всегда)',
-    bv._hoverTerrain.visible === true || bv._hoverSurf.visible === true);
+  check('за краем карты: кружок виден (ховер у указателя всегда)',
+    bv._hoverTerrain.visible === true);
   check('за краем карты: точка далеко от карты (плоскость), серый',
     (bv._hoverSurfInfo?.point?.x ?? 0) < -12 && bv._hoverSurfInfo?.gray === true);
 
   // ── 7. Актёр: ховер СКРЫВАЕТСЯ (единственное скрытие) ──
   aim(-0.5, 0.05, -0.5);
   frame({ x: 9, y: 6, fx: 9, fy: 6, pickDirect: true, kind: 'actor' });
-  check('актёр: оба маркера скрыты', bv._hoverTerrain.visible === false && bv._hoverSurf.visible === false);
+  check('актёр: маркер скрыт', bv._hoverTerrain.visible === false);
   check('актёр: режим «актор»', bv._hoverSurfInfo?.mode === 'актор');
 
   // ── 8. Курсор вне канваса: скрыт ──
   bv._pointerOnCanvas = false;
   aim(-0.5, 0.05, -0.5);
   frame({ x: 9, y: 6, fx: 9, fy: 6 });
-  check('вне канваса: маркеры скрыты', bv._hoverTerrain.visible === false && bv._hoverSurf.visible === false);
+  check('вне канваса: маркер скрыт', bv._hoverTerrain.visible === false);
   bv._pointerOnCanvas = true;
 
   // ── 9. Перелаз стена↔пол: непрерывность, ни NaN, маркер всегда есть ──
@@ -201,8 +207,8 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
     const t = i / 20;
     aim(-9 + t * 1.5, 1.07 * (1 - t) + 0.05 * t, -1.0);
     frame({ x: 0, y: 6, fx: 0, fy: 6 });
-    const vis = bv._hoverTerrain.visible || bv._hoverSurf.visible;
-    const geo = bv._hoverTerrain.visible ? bv._hoverTerrainRing.geometry : bv._hoverSurfRing.geometry;
+    const vis = bv._hoverTerrain.visible;
+    const geo = bv._hoverTerrain.visible ? bv._hoverTerrainRing.geometry : bv._hoverTerrainRing.geometry;
     let nan = false;
     if (geo) {
       const p = geo.attributes.position;
@@ -214,29 +220,26 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   }
   check('перелаз стена↔пол: 21 луч — маркер всегда виден, без NaN', bad === 0, `проблем=${bad}`);
 
-  // ── 10. Устойчивость: маркеры скрыты по умолчанию (до первого кадра) ──
+  // ── 10. Устойчивость: маркер скрыт по умолчанию (до первого кадра) ──
   const b2 = Object.create(BoardView.prototype);
   b2._hoverTerrain = b2._makeTerrainHover();
-  b2._hoverSurf = b2._makeSurfaceHover();
-  check('билдеры: маркеры скрыты по умолчанию',
-    b2._hoverTerrain.visible === false && b2._hoverSurf.visible === false);
+  check('билдер: маркер скрыт по умолчанию', b2._hoverTerrain.visible === false);
   // РЕГРЕСС #221 («вертикальные поверхности плюют на ховер»): в #220 дети
-  // _hoverSurf создавались с visible=false НАВСЕГДА — группа включалась,
-  // а дети оставались скрытыми. Теперь видимость управляется ТОЛЬКО группой.
-  check('вертикальный декаль: ДЕТИ видимы (скрытие только группой — регресс #220)',
-    b2._hoverSurfRing.visible === true && b2._hoverSurfDisc.visible === true);
-  check('вертикальный декаль: depthTest false — виден даже «в толще» (просьба юзера)',
-    b2._hoverSurfRingMat.depthTest === false && b2._hoverSurfDiscMat.depthTest === false
-    && b2._hoverSurfRingMat.side === THREE.DoubleSide);
+  // маркера создавались с visible=false НАВСЕГДА — группа включалась,
+  // а дети оставались скрытыми. Видимость управляется ТОЛЬКО группой.
+  check('маркер: ДЕТИ видимы (скрытие только группой — регресс #220)',
+    b2._hoverTerrainRing.visible === true && b2._hoverTerrainDisc.visible === true);
+  check('маркер: depthTest false у кольца и диска — виден даже «в толще» (просьба юзера)',
+    b2._hoverTerrainRingMat.depthTest === false && b2._hoverTerrainDiscMat.depthTest === false
+    && b2._hoverTerrainRingMat.side === THREE.DoubleSide);
 
   // ── 11. Материалы unlit (кольцо не может стать чёрным от освещения) ──
   check('материалы ховера unlit Basic',
-    bv._hoverTerrainRingMat?.isMeshBasicMaterial && bv._hoverTerrainDiscMat?.isMeshBasicMaterial
-    && bv._hoverSurfRingMat?.isMeshBasicMaterial && bv._hoverSurfDiscMat?.isMeshBasicMaterial);
+    bv._hoverTerrainRingMat?.isMeshBasicMaterial && bv._hoverTerrainDiscMat?.isMeshBasicMaterial);
   // Геометрия декалей не отсекается фрустумом по устаревшей сфере (маркер
   // виден целиком всегда) — _setHoverGeometry ставит frustumCulled=false.
-  check('маркеры: frustumCulled=false после построения геометрии',
-    bv._hoverTerrainRing.frustumCulled === false && bv._hoverSurfRing.frustumCulled === false);
+  check('маркер: frustumCulled=false после построения геометрии',
+    bv._hoverTerrainRing.frustumCulled === false && bv._hoverTerrainDisc.frustumCulled === false);
 }
 
 console.log(failed ? `\n✖ ЕДИНЫЙ ХОВЕР: ПРОВАЛЕНО ${failed}` : '\nТЕСТ 17 ЕДИНЫЙ ХОВЕР ПРОЙДЕН ✔');
