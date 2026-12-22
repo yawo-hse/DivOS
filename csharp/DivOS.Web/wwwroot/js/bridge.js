@@ -319,7 +319,7 @@ export function init(containerId, dotnetRef) {
                 <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
                 <label class="god-check"><input id="tuneHoverDebug" type="checkbox" /> Отладка ховера (режим + грань)</label>
-                <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell-сэмплер (эксперимент #224)</label>
+                <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell (новый) / марш (legacy)</label>
                 <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
               </div>
             </section>
