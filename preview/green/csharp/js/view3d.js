@@ -16,23 +16,23 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-84';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-84';
+import { Ragdoll } from './ragdoll.js?v=dev-green-85';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-85';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-84';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-84';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-85';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-85';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-84';
+} from './hoverPick.js?v=dev-green-85';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-green-84';
+} from './terrainSmooth.js?v=dev-green-85';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
