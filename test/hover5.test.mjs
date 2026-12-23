@@ -259,8 +259,8 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
   const p = V3(-1, 0.05, 0);
   const info = runShell(p, V3(p.x + 2.2, 1.2, p.z + 8.5));
   const sec = sectorsFull(p, V3(0, 1, 0));
-  check('горизонт-камера: поверхностный проход включён', info?.surfacePass === true,
-    `mode=${info?.surfacePass}`);
+  check('горизонт-камера: радиальный проход (89 — круг как у легаси)',
+    info?.mode === 'radial', `mode=${info?.mode}`);
   check('горизонт-камера: кольцо полное (12/12 секторов, без «()»)',
     sec.every((n) => n >= 1), `sectors=[${sec.join(',')}]`);
   check('горизонт-камера: сплэты на земле (y ≤ 0.09)',
