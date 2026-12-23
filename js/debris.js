@@ -39,8 +39,10 @@ export class DebrisSystem {
     this._maxChips = maxChips;
     this._scene = scene;
     this._world = null;
-    this._ground = null;
+    this._ground = null;   // плоскость (плоский мир) ИЛИ null при heightfield
+    this._hf = null;       // heightfield рельефа (surfaceAt задан)
     this._groundY = FLOOR_TOP_M;
+    this._surfaceAt = null; // (mx, mz) → Y сглаженной поверхности | null
     this._statics = [];
     this._sig = '';
     this._chips = []; // { body, mesh, half, born }
@@ -58,7 +60,34 @@ export class DebrisSystem {
   _ensureWorld() {
     if (this._world) return;
     this._world = createFreeWorld();
+    // Плоскость-страховка ВСЕГДА в мире: ловит щепки, улетевшие за край
+    // heightfield (рельеф покрывает только карту), и служит полом плоского
+    // мира. На рельефе она лежит ПОД heightfield и не мешает.
     this._ground = Engine.ground(this._world, this._groundY);
+  }
+
+  /**
+   * Ground-статик под surfaceAt: heightfield (w+1)×(h+1) узлов с шагом 1 м.
+   * Поворот -90° по X: локальная высота (Z shape) → мировой Y, локальный
+   * Y → мировой -Z; позиция ставит узел (0,0) в (-w/2, +h/2).
+   * Высоты — АБСОЛЮТНЫЕ метры renderedSurfaceY (единая функция с рендером).
+   */
+  _buildGround(surfaceAt, w, h) {
+    if (this._hf) { this._world.removeBody(this._hf); this._hf = null; }
+    if (!surfaceAt) return;
+    const data = [];
+    for (let xi = 0; xi <= w; xi++) {
+      const col = [];
+      for (let yi = 0; yi <= h; yi++) {
+        const mx = xi - w / 2;
+        const mz = h / 2 - yi;
+        col.push(surfaceAt(mx, mz) ?? this._groundY);
+      }
+      data.push(col);
+    }
+    this._hf = Engine.staticHeightfield(this._world, data, 1);
+    this._hf.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+    this._hf.position.set(-w / 2, 0, h / 2);
   }
 
   /**
@@ -70,39 +99,53 @@ export class DebrisSystem {
     if (!world?.tiles) return false;
     const tileTop = opts.tileTop || ((t) => (t.tile?.topM ?? TILE_TOPS.STONE));
     const cellCenter = opts.cellCenter || ((x, y) => ({ mx: x + 0.5, mz: y + 0.5 }));
+    const surfaceAt = opts.surfaceAt || null;
     if (opts.groundY != null && opts.groundY !== this._groundY) {
       this._groundY = opts.groundY;
-      if (this._world) this._ground.position.y = this._groundY - GROUND_EPS;
+      if (this._world && this._ground) this._ground.position.y = this._groundY - GROUND_EPS;
     }
-    let sig = `${world.w}|${world.h}|${this._groundY}`;
+    // Сигнатура: elevM (сглаженный рельеф) обязана входить — иначе heightfield
+    // не перестроится вслед за рельефом.
+    let sig = `${world.w}|${world.h}|${this._groundY}|${surfaceAt ? 'hf' : 'pl'}`;
     for (const row of world.tiles) {
-      for (const t of row) sig += `|${t.id},${t.oid ?? 0},${t.elevation ?? 0},${t.destroyed ? 1 : 0}`;
+      for (const t of row) sig += `|${t.id},${t.oid ?? 0},${t.elevM ?? t.elevation ?? 0},${t.destroyed ? 1 : 0}`;
     }
-    if (sig === this._sig) return false;
+    if (sig === this._sig && surfaceAt === this._surfaceAt) return false;
     this._sig = sig;
+    this._surfaceAt = surfaceAt;
     this._ensureWorld();
+    // Рельеф мог появиться/исчезнуть: ground-статик пересобирается всегда
+    // при смене surfaceAt (внутри _buildGround).
+    if (surfaceAt !== this._groundSurfaceAt) {
+      this._groundSurfaceAt = surfaceAt;
+      this._buildGround(surfaceAt, world.w, world.h);
+    }
 
     for (const b of this._statics) this._world.removeBody(b);
     this._statics = [];
+
+    // База клетки: сглаженная поверхность (рельеф) или плоский пол.
+    const baseAt = (mx, mz) => (surfaceAt ? (surfaceAt(mx, mz) ?? this._groundY) : this._groundY);
 
     for (const row of world.tiles) {
       for (const t of row) {
         if (t.destroyed || !t.tile) continue;
         const { mx, mz } = cellCenter(t.x, t.y);
         const ph = propStaticHalf(t);
+        const base = baseAt(mx, mz);
         if (ph) {
           // Проп (ящик/бочка/кристалл): силуэт по footprint, НЕ вся клетка —
-          // иначе щепки лежат на невидимых углах куба.
+          // иначе щепки лежат на невидимых углах куба. База — поверхность.
           this._statics.push(Engine.staticBox(this._world,
             { x: ph.x, y: ph.y, z: ph.z },
-            { x: mx, y: this._groundY + ph.y, z: mz }));
+            { x: mx, y: base + ph.y, z: mz }));
         } else if (t.tile.solid) {
-          // Стена/башня: полная клетка от пола до верха (meshTop-семантика).
+          // Стена/башня: полная клетка от поверхности до верха (meshTop).
           const top = tileTop(t);
-          const h = Math.max(0.1, top - this._groundY + GROUND_EPS);
+          const h = Math.max(0.1, top - base + GROUND_EPS);
           this._statics.push(Engine.staticBox(this._world,
             { x: 0.5, y: h / 2, z: 0.5 },
-            { x: mx, y: this._groundY + h / 2, z: mz }));
+            { x: mx, y: base + h / 2, z: mz }));
         }
       }
     }
@@ -223,7 +266,10 @@ export class DebrisSystem {
     this._statics = [];
     this._world = null;
     this._ground = null;
+    this._hf = null;
     this._sig = '';
+    this._surfaceAt = null;
+    this._groundSurfaceAt = undefined;
   }
 }
 

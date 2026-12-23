@@ -27,9 +27,25 @@ export const Engine = {
       plane.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
       world.addBody(plane);
       world._ragdollGround = plane;
+    } else if (!world.bodies.includes(plane)) {
+      // Тело вынули из мира (debris._buildGround пересобирает ground при
+      // смене рельеф/плоскость) — вернуть; кэш-ссылка сама по себе не живая.
+      world.addBody(plane);
     }
     plane.position.set(0, y - GROUND_EPS, 0);
     return plane;
+  },
+
+  /**
+   * Статик-heightfield (рельеф): data[xi][yi] — высота в локальной точке
+   * (xi·s, yi·s), shape лежит в локальной XY-плоскости (высота = локальный Z).
+   * Возвращает body — позиция/поворот варьируются снаружи (см. debris.js:
+   * поворот -90° по X ставит высоту в мировой Y).
+   */
+  staticHeightfield(world, data, elementSize = 1) {
+    const body = new CANNON.Body({ mass: 0, shape: new CANNON.Heightfield(data, { elementSize }) });
+    world.addBody(body);
+    return body;
   },
 
   staticBox(world, half, pos) {

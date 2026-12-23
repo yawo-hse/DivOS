@@ -4454,6 +4454,13 @@ export class BoardView {
         this._debris.update(dt, this.world, {
           tileTop: (t) => (t.tile?.topM != null ? t.tile.topM : (t.tile?.solid ? 2.8 : 0.05)),
           cellCenter: (x, y) => { const p = this.cellPos(x, y, 0); return { mx: p.x, mz: p.z }; },
+          // Сглаженная поверхность (renderedSurfaceY — та же функция, что у
+          // рендера и стопов): обломки лежат на ВИДИМОМ рельефе, не на ступенях.
+          surfaceAt: (mx, mz) => {
+            const g = this.world?._smoothGrid;
+            if (!g) return null;
+            return renderedSurfaceY(g, mx + (this.world.w - 1) / 2, mz + (this.world.h - 1) / 2);
+          },
         });
       } catch (err) {
         console.error(err);
@@ -5143,8 +5150,10 @@ export class BoardView {
       this._debris.attach(this.scene);
     }
     const p = this.cellPos(x, y, 0);
-    // Верх бочки ~1.05 м (TILE_TOPS.BARREL): сноп из точки взрыва.
-    this._debris.spawnBurst(p.x, p.z, 0.55, { count: 16 });
+    // База снопа — сглаженная поверхность в клетке взрыва (рельеф), не плоскость.
+    const g = this.world?._smoothGrid;
+    const baseY = g ? (renderedSurfaceY(g, x, y) ?? 0.05) : 0.05;
+    this._debris.spawnBurst(p.x, p.z, baseY + 0.5, { count: 16 });
   }
 
   _syncFx(state, time) {
