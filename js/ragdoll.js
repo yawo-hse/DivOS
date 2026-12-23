@@ -24,7 +24,9 @@
 // =============================================================
 
 import * as THREE from './vendor/three.module.js';
-import * as CANNON from './vendor/cannon-es.js';
+// СЕКЦИЯ A вынесена в physics3d.js (сага «Свободный мир» ч.1: обломки —
+// второй потребитель движка; cannon-es знает только тот файл).
+import { Engine } from './physics3d.js';
 
 // Виден в HUD. Меняется вместе с правкой ragdoll: если в игре старая строка,
 // браузер держит закэшированный js/ragdoll.js.
@@ -37,100 +39,6 @@ const BLEND_S = 0.45;        // возврат позы к idle после сл�
 const FIXED_DT = 1 / 60;
 const DRIFT_MARGIN = 0.25;   // запас за точку старта/цели перелёта (м)
 const GROUND_EPS = 0.02;
-
-// =============================================================
-// СЕКЦИЯ A — ENGINE ADAPTER (cannon-es; при переходе на Rapier меняется
-// только этот объект и импорт выше)
-// =============================================================
-
-const Engine = {
-  createWorld() {
-    const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.82, 0), allowSleep: true });
-    world.broadphase = new CANNON.NaiveBroadphase();
-    world.solver.iterations = 14;
-    world.defaultContactMaterial.friction = 0.3;
-    world.defaultContactMaterial.restitution = 0.28;
-    return world;
-  },
-
-  ground(world, y) {
-    // Переиспользуемая статик-плоскость: поднимаем под ноги слэмящегося актёра.
-    let plane = world._ragdollGround;
-    if (!plane) {
-      plane = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
-      plane.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
-      world.addBody(plane);
-      world._ragdollGround = plane;
-    }
-    plane.position.set(0, y - GROUND_EPS, 0);
-    return plane;
-  },
-
-  staticBox(world, half, pos) {
-    const body = new CANNON.Body({
-      mass: 0,
-      shape: new CANNON.Box(new CANNON.Vec3(half.x, half.y, half.z)),
-      position: new CANNON.Vec3(pos.x, pos.y, pos.z),
-    });
-    world.addBody(body);
-    return body;
-  },
-
-  dynamicBody(world, { pos, quat, mass }) {
-    const body = new CANNON.Body({
-      mass,
-      position: new CANNON.Vec3(pos.x, pos.y, pos.z),
-      quaternion: new CANNON.Quaternion(quat.x, quat.y, quat.z, quat.w),
-      linearDamping: 0.18,
-      angularDamping: 0.35,
-    });
-    body.allowSleep = true;
-    body.sleepSpeedLimit = 0.45;
-    body.sleepTimeLimit = 0.35;
-    world.addBody(body);
-    return body;
-  },
-
-  addBox(body, half, offset) {
-    body.addShape(new CANNON.Box(new CANNON.Vec3(half.x, half.y, half.z)),
-      new CANNON.Vec3(offset.x, offset.y, offset.z));
-  },
-
-  addSphere(body, r, offset) {
-    body.addShape(new CANNON.Sphere(r), new CANNON.Vec3(offset.x, offset.y, offset.z));
-  },
-
-  setVelocity(body, v) { body.velocity.set(v.x, v.y, v.z); },
-  setAngularVelocity(body, v) { body.angularVelocity.set(v.x, v.y, v.z); },
-
-  coneTwist(world, bodyA, bodyB, { pivotA, pivotB, axisA, axisB, angle, twist }) {
-    const c = new CANNON.ConeTwistConstraint(bodyA, bodyB, {
-      pivotA: new CANNON.Vec3(pivotA.x, pivotA.y, pivotA.z),
-      pivotB: new CANNON.Vec3(pivotB.x, pivotB.y, pivotB.z),
-      axisA: new CANNON.Vec3(axisA.x, axisA.y, axisA.z),
-      axisB: new CANNON.Vec3(axisB.x, axisB.y, axisB.z),
-      angle,
-      twistAngle: twist,
-      collideConnected: false,
-      maxForce: 1e5,
-    });
-    world.addConstraint(c);
-    return c;
-  },
-
-  lock(world, bodyA, bodyB) {
-    // collideConnected: false — иначе перекрывающиеся торс и таз расталкивают
-    // друг друга при скреплении (рваное дрожание и отрыв частей).
-    const c = new CANNON.LockConstraint(bodyA, bodyB, { maxForce: 1e5, collideConnected: false });
-    world.addConstraint(c);
-    return c;
-  },
-
-  step(world, dt) { world.step(FIXED_DT, Math.min(dt, 0.05), 3); },
-
-  removeBody(world, body) { world.removeBody(body); },
-  removeConstraint(world, c) { world.removeConstraint(c); },
-};
 
 // =============================================================
 // СЕКЦИЯ B — РИГИ

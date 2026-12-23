@@ -215,6 +215,14 @@ export class UI {
   }
 
   update(dt) {
+    // Свободный мир ч.1: факты взрывов мира → boom-эффекты с seq.
+    // view3d по seq спавнит обломки (без seq — обычный бум, без обломков).
+    const pendingExplosions = this.world?.explosions;
+    if (Array.isArray(pendingExplosions) && pendingExplosions.length) {
+      for (const ex of pendingExplosions.splice(0)) {
+        this.effects.push({ kind: 'boom', x: ex.x, y: ex.y, color: '#ffb347', life: 1, seq: ex.seq });
+      }
+    }
     // Скорость анимаций (админка): масштабирует таймеры анимаций и эффектов,
     // но не облёт камеры и не clock сцены.
     const as = this.animSpeed || 1;
