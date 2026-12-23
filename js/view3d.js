@@ -17,6 +17,7 @@ import {
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
 import { Ragdoll } from './ragdoll.js?v=m193';
+import { DebrisSystem } from './debris.js';
 import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m193';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
@@ -4447,6 +4448,18 @@ export class BoardView {
       console.error(err);
       this._ragdoll.clearAll();
     }
+    // Свободный мир ч.1: обломки (физика + синк мешей; статика — по сигнатуре мира).
+    if (this._debris) {
+      try {
+        this._debris.update(dt, this.world, {
+          tileTop: (t) => (t.tile?.topM != null ? t.tile.topM : (t.tile?.solid ? 2.8 : 0.05)),
+          cellCenter: (x, y) => { const p = this.cellPos(x, y, 0); return { mx: p.x, mz: p.z }; },
+        });
+      } catch (err) {
+        console.error(err);
+        this._debris.clear();
+      }
+    }
 
     const alive = new Set();
     for (const a of actors) {
@@ -5123,9 +5136,26 @@ export class BoardView {
     return group;
   }
 
+  /** Обломки взрыва бочки (свободные тела, cannon-es). */
+  _spawnExplosionDebris(x, y) {
+    if (!this._debris) {
+      this._debris = new DebrisSystem();
+      this._debris.attach(this.scene);
+    }
+    const p = this.cellPos(x, y, 0);
+    // Верх бочки ~1.05 м (TILE_TOPS.BARREL): сноп из точки взрыва.
+    this._debris.spawnBurst(p.x, p.z, 0.55, { count: 16 });
+  }
+
   _syncFx(state, time) {
     this._clearFx();
     for (const e of state.effects || []) {
+      // Свободный мир ч.1: boom с seq = факт взрыва бочки → сноп обломков.
+      if (e.seq && !this._debrisSeenSeq) { this._debrisSeenSeq = new Set(); }
+      if (e.seq && !this._debrisSeenSeq.has(e.seq)) {
+        this._debrisSeenSeq.add(e.seq);
+        try { this._spawnExplosionDebris(e.x, e.y); } catch (err) { console.error(err); }
+      }
       if (e.kind === 'burst' || e.kind === 'boom') {
         const mesh = new THREE.Mesh(
           this._geos.sphere,

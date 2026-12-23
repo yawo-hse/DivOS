@@ -1,0 +1,231 @@
+// =============================================================
+// DivOS — СВОБОДНЫЕ ЖИТЕЛИ МИРА (сага «Свободный мир», ч.1): обломки.
+// =============================================================
+// Первый класс сущностей БЕЗ клетки: непрерывная позиция/скорость/углы,
+// физика cannon-es (полёт, отскок, сон на покое). Правила игры обломки
+// НЕ видят: проекция в клетки = пустая (они не блокируют, не таргетятся,
+// не горят) — поэтому их можно запустить без риска для дискретной логики.
+//
+// Инверсия зависимостей (цель саги): не «мир живёт в клетках», а
+// «свободные тела живут в мире; клетки — одна из проекций». Ч.1
+// демонстрирует инверсию в чистом виде: проекция пуста, координаты
+// дробные, никаких id клеток.
+//
+// Тело системы: cannon-es (адаптер physics3d.js), статика сцены
+// собирается из клеток-преград и пропов при смене сигнатуры мира.
+// Обломки — динамические щепки: взлёт, кувырок, отскок, засыпание.
+// =============================================================
+import * as THREE from './vendor/three.module.js';
+import { Engine, createFreeWorld, GROUND_EPS, FIXED_DT } from './physics3d.js';
+import { TILES } from './config.js';
+import { FLOOR_TOP_M, TILE_TOPS } from './scale.js';
+
+const WOOD_COLORS = [0xa0713f, 0x8a5a30, 0xb98a52];
+const MAX_STEPS_PER_TICK = 4;
+
+/** Габариты статик-коробки пропа (полуразмеры, м) по тайлу.
+ * Силуэты согласованы с propFootprint.js и мешами view3d. */
+export function propStaticHalf(t) {
+  const id = t?.tile?.id;
+  if (id === TILES.CRATE.id) return { x: 0.43, y: 0.4, z: 0.43 };   // 0.86×0.8
+  if (id === TILES.BARREL.id) return { x: 0.36, y: 0.525, z: 0.36 }; // r0.38 → бокс
+  if (id === TILES.CRYSTAL.id) return { x: 0.34, y: 0.5, z: 0.34 };  // 0.68×1.0 (низ)
+  return null;
+}
+
+export class DebrisSystem {
+  constructor({ rng = Math.random, maxChips = 120, scene = null } = {}) {
+    this._rng = rng;
+    this._maxChips = maxChips;
+    this._scene = scene;
+    this._world = null;
+    this._ground = null;
+    this._groundY = FLOOR_TOP_M;
+    this._statics = [];
+    this._sig = '';
+    this._chips = []; // { body, mesh, half, born }
+    this._acc = 0;
+    this._seq = 0;
+    this._geo = null;
+    this._mats = null;
+  }
+
+  attach(scene) { this._scene = scene; }
+
+  get count() { return this._chips.length; }
+  get resting() { return this._chips.filter((c) => c.body.sleepState === 2).length; }
+
+  _ensureWorld() {
+    if (this._world) return;
+    this._world = createFreeWorld();
+    this._ground = Engine.ground(this._world, this._groundY);
+  }
+
+  /**
+   * Статика сцены из клеток. Перестройка при смене сигнатуры мира
+   * (id/oid/elevation любой клетки: разрушение, телекинез, редактор).
+   * opts: groundY, tileTop(t)→м, cellCenter(x,y)→{mx,mz} (метры).
+   */
+  syncStatics(world, opts = {}) {
+    if (!world?.tiles) return false;
+    const tileTop = opts.tileTop || ((t) => (t.tile?.topM ?? TILE_TOPS.STONE));
+    const cellCenter = opts.cellCenter || ((x, y) => ({ mx: x + 0.5, mz: y + 0.5 }));
+    if (opts.groundY != null && opts.groundY !== this._groundY) {
+      this._groundY = opts.groundY;
+      if (this._world) this._ground.position.y = this._groundY - GROUND_EPS;
+    }
+    let sig = `${world.w}|${world.h}|${this._groundY}`;
+    for (const row of world.tiles) {
+      for (const t of row) sig += `|${t.id},${t.oid ?? 0},${t.elevation ?? 0},${t.destroyed ? 1 : 0}`;
+    }
+    if (sig === this._sig) return false;
+    this._sig = sig;
+    this._ensureWorld();
+
+    for (const b of this._statics) this._world.removeBody(b);
+    this._statics = [];
+
+    for (const row of world.tiles) {
+      for (const t of row) {
+        if (t.destroyed || !t.tile) continue;
+        const { mx, mz } = cellCenter(t.x, t.y);
+        const ph = propStaticHalf(t);
+        if (ph) {
+          // Проп (ящик/бочка/кристалл): силуэт по footprint, НЕ вся клетка —
+          // иначе щепки лежат на невидимых углах куба.
+          this._statics.push(Engine.staticBox(this._world,
+            { x: ph.x, y: ph.y, z: ph.z },
+            { x: mx, y: this._groundY + ph.y, z: mz }));
+        } else if (t.tile.solid) {
+          // Стена/башня: полная клетка от пола до верха (meshTop-семантика).
+          const top = tileTop(t);
+          const h = Math.max(0.1, top - this._groundY + GROUND_EPS);
+          this._statics.push(Engine.staticBox(this._world,
+            { x: 0.5, y: h / 2, z: 0.5 },
+            { x: mx, y: this._groundY + h / 2, z: mz }));
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Взрыв в мировых метрах: сноп щепок из точки (mx, topY, mz).
+   * Возвращает число созданных обломков.
+   */
+  spawnBurst(mx, mz, topY, { count = 14, power = 1 } = {}) {
+    this._ensureWorld();
+    const made = [];
+    for (let i = 0; i < count; i++) this._spawnChip(mx, mz, topY, power, made);
+    this._enforceCap();
+    return made.length;
+  }
+
+  _spawnChip(mx, mz, topY, power, made) {
+    const thin = this._rng() < 0.6; // доски против чурок
+    const hx = 0.02 + this._rng() * (thin ? 0.055 : 0.05);
+    const hy = thin ? 0.008 + this._rng() * 0.012 : 0.02 + this._rng() * 0.03;
+    const hz = 0.02 + this._rng() * (thin ? 0.075 : 0.05);
+    const body = Engine.dynamicBody(this._world, {
+      pos: { x: mx + (this._rng() - 0.5) * 0.3, y: topY + this._rng() * 0.15, z: mz + (this._rng() - 0.5) * 0.3 },
+      quat: { x: this._rng() - 0.5, y: this._rng() - 0.5, z: this._rng() - 0.5, w: this._rng() },
+      mass: 0.3,
+    });
+    Engine.addBox(body, { x: hx, y: hy, z: hz }, { x: 0, y: 0, z: 0 });
+    // Щепки гасят вращение быстрее рэгдолла (0.35): раньше засыпают,
+    // не дребезжат на ребре — e^(−0.6t) за 5 с съедает ~95%.
+    body.angularDamping = 0.6;
+    const a = this._rng() * Math.PI * 2;
+    const rad = (0.6 + this._rng() * 2.8) * power;
+    Engine.setVelocity(body, {
+      x: Math.cos(a) * rad,
+      y: (2.0 + this._rng() * 2.5) * power,
+      z: Math.sin(a) * rad,
+    });
+    Engine.setAngularVelocity(body, {
+      x: (this._rng() - 0.5) * 18,
+      y: (this._rng() - 0.5) * 18,
+      z: (this._rng() - 0.5) * 18,
+    });
+    const chip = { body, mesh: null, half: { x: hx, y: hy, z: hz }, born: ++this._seq, colorIdx: (this._rng() * WOOD_COLORS.length) | 0, age: 0, slow: 0 };
+    this._chips.push(chip);
+    this._ensureMesh(chip);
+    made.push(chip);
+  }
+
+  _ensureMesh(chip) {
+    if (!this._scene || chip.mesh) return;
+    if (!this._geo) {
+      this._geo = new THREE.BoxGeometry(1, 1, 1);
+      this._mats = WOOD_COLORS.map((c) => new THREE.MeshLambertMaterial({ color: c }));
+    }
+    const mesh = new THREE.Mesh(this._geo, this._mats[chip.colorIdx]);
+    mesh.scale.set(chip.half.x * 2, chip.half.y * 2, chip.half.z * 2);
+    this._scene.add(mesh);
+    chip.mesh = mesh;
+  }
+
+  /** Кап обломков: старейшие СПЯЩИЕ (затем любые) убираются. */
+  _enforceCap() {
+    while (this._chips.length > this._maxChips) {
+      const idx = this._chips.findIndex((c) => c.body.sleepState === 2);
+      this._remove(idx >= 0 ? idx : 0);
+    }
+  }
+
+  _remove(i) {
+    const c = this._chips[i];
+    if (!c) return;
+    if (c.mesh && this._scene) this._scene.remove(c.mesh);
+    this._world.removeBody(c.body);
+    this._chips.splice(i, 1);
+  }
+
+  /** Тик: статика по сигнатуре мира, фиксированные шаги, синк мешей. */
+  update(dt, world, opts = {}) {
+    if (world) this.syncStatics(world, opts);
+    if (!this._world || this._chips.length === 0) return;
+    this._acc = Math.min(this._acc + Math.max(0, dt), FIXED_DT * MAX_STEPS_PER_TICK);
+    while (this._acc >= FIXED_DT) {
+      Engine.step(this._world, FIXED_DT);
+      this._acc -= FIXED_DT;
+    }
+    // СОН ЩЕПОК (ручной, детерминированный). Уроки cannon-es: sleepTick
+    // смотрит скорость ТОЛЬКО в момент тика (контактные микро-подпрыги
+    // сбрасывают SLEEPY), а контактная трение не гасит спин «монетки»
+    // (av ≈ 5 рад/с при v ≈ 0 — щепка крутится на месте минутами).
+    // Решение: щепка почти стоит ЛИНЕЙНО (v² < 0.01) → глушим ВЕСЬ
+    // угловой момент ×0.85/тик; секунда неподвижности → body.sleep().
+    // Кувырки в полёте (v высокая) не трогаются. Hard-sleep через 10 с.
+    const dts = Math.min(Math.max(0, dt), 0.05);
+    for (const c of this._chips) {
+      const b = c.body;
+      if (b.sleepState !== 2) {
+        c.age += dts;
+        if (b.velocity.lengthSquared() < 0.01) {
+          c.slow += dts;
+          b.angularVelocity.scale(0.85, b.angularVelocity);
+          if (c.slow >= 1.0 || c.age > 10) b.sleep();
+        } else {
+          // Затухание, а не сброс в ноль: контактные спайки cannon
+          // (один тик v > 0.1 м/с) не должны стирать секунду покоя.
+          c.slow = Math.max(0, c.slow - 4 * dts);
+        }
+      }
+      if (!c.mesh) continue;
+      c.mesh.position.set(b.position.x, b.position.y, b.position.z);
+      c.mesh.quaternion.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w);
+    }
+  }
+
+  clear() {
+    for (let i = this._chips.length - 1; i >= 0; i--) this._remove(i);
+    this._statics = [];
+    this._world = null;
+    this._ground = null;
+    this._sig = '';
+  }
+}
+
+// Виден в HUD (перестройка статики, кап, сон) — живой отчёт отладки.
+export const DEBRIS_BUILD = 'dev';

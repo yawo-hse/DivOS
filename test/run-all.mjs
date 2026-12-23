@@ -35,6 +35,7 @@ const tests = [
   'test/hover3.test.mjs',
   'test/hover4.test.mjs',
   'test/hover5.test.mjs',
+  'test/debris.test.mjs',
 ];
 
 let failed = 0;
