@@ -1165,18 +1165,21 @@ console.log('16c2) единый луч: грань стены/объекта н�
   bv.camera.position.set(-8, 2, 0);
   bv.camera.lookAt(-2.5, 2, 0);
   bv.camera.updateMatrixWorld();
+  bv._pickDirty = true; // контракт #237: пик инвалидируется при сдвиге камеры
   const hit = bv._hoverRayHit();
   check('луч в стену-плиту: крутая грань найдена (n горизонтальна)',
     !!hit && Math.abs(hit.normal.y) < 1e-6, hit ? `n.y=${hit.normal.y.toFixed(2)}` : 'null');
   bv.camera.position.set(0, 5, 8);
   bv.camera.lookAt(1, 0, 2);
   bv.camera.updateMatrixWorld();
+  bv._pickDirty = true;
   const floorHit = bv._hoverRayHit();
   check('луч в пол: горизонтальная поверхность (n.y=1)',
     !!floorHit && Math.abs(floorHit.normal.y - 1) < 1e-6);
   bv.camera.position.set(2.5, 1.2, 6);
   bv.camera.lookAt(2.5, 0.6, 2.5);
   bv.camera.updateMatrixWorld();
+  bv._pickDirty = true;
   const hitCrate = bv._hoverRayHit();
   check('луч в ящик сбоку: грань объекта найдена («водить по объектам»)', !!hitCrate);
   // Материалы unlit (анти-«чёрное кольцо»): все ховер-материалы MeshBasic.
