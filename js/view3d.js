@@ -450,6 +450,9 @@ export class BoardView {
   setWorld(world) {
     this.world = world;
     this._clearBoard();
+    // Новый мир = новая нумерация фактов взрывов (seq монотонен внутри
+    // одного ядра) — дедупликатор обломков сбрасывается.
+    this._debrisSeenSeq = null;
     if (!world) return;
     if (this._cliff) {
       this._cliff.scale.set(world.w + 0.7, 1, world.h + 0.7);

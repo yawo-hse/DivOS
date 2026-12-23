@@ -22,6 +22,11 @@ public class World
     public string NextWeather = "rain";
     public int NextPropId = 1;
     public List<EnvEvent> LastEnvEvents = new();
+    // Сага «Свободный мир» ч.1: факты взрывов (одноразовые события) —
+    // потребители: UiInterop (пуш в JS) → bridge → ui.effects (boom c seq)
+    // → view3d (сноп обломков). Правила взрыва остаются клеточными.
+    public List<ExplosionFact> Explosions = new();
+    private int _explosionSeq;
     /// <summary>Устаревший Chebyshev-радиус; для зоны хода — см. JumpReach.SearchRadiusCells.</summary>
     public const int JUMP_REACH = 2;
 
@@ -198,6 +203,7 @@ public class World
 
     private void _Explode(int x, int y)
     {
+        Explosions.Add(new ExplosionFact { X = x, Y = y, Seq = ++_explosionSeq });
         var blast = TilesInRadius(x, y, 1);
         foreach (var t in blast)
         {
@@ -205,6 +211,13 @@ public class World
             if (t.X == x && t.Y == y) continue; if (CanWalk(t.X, t.Y)) SetField(t, Physics.MakeField("oil", 4, 1));
         }
     }
+
+    /// <summary>Свободный взрыв в клетке (админка/демо обломков): факт + правила
+    /// (_Explode) без требования бочки. Бочка взрывается честно — через DamageTile.</summary>
+    public void ExplodeAt(int x, int y) { if (Get(x, y) == null) return; _Explode(x, y); }
+
+    /// <summary>Одноразовая выдача фактов взрывов (один потребитель — UiInterop).</summary>
+    public List<ExplosionFact> DrainExplosions() { var list = new List<ExplosionFact>(Explosions); Explosions.Clear(); return list; }
 
     public List<Cell> TilesInRadius(int x, int y, int r)
     {
