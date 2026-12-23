@@ -38,7 +38,7 @@ const CAM_SHIFT = 0.05;          // сдвиг камеры → ребилд, м
 const GRAZE = 0.45;              // |n·view| ниже → поверхностный проход
 const SURF_LIFT = 2.5;           // старт поверхностного луча над плоскостью (крыши/заслоны)
 const MAX_RAYS = 700;            // лимит лучей ЭКРАННОГО прохода (приёмка)
-const MAX_RAYS_TOTAL = 1300;     // абсолютный кап с гибридом (страховка «()»)
+const MAX_RAYS_TOTAL = 1500;     // честный максимум: 676 экран + 400 сурфас + 400 видимость (п.5 аудита)
 
 const smoothstep = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -272,6 +272,9 @@ export class HoverShell {
         const p = h.point;
         const toP = p.clone().sub(cam.position);
         const distP = toP.length();
+        // Перф-аудит (#237, п.5): луч видимости СЧИТАЕТСЯ в rays — иначе
+        // заявленный кап занижен (реальный ребилд ≈ 676+400+400 лучей).
+        rays++;
         const occ = bv._hoverSurfRay(cam.position, toP.normalize(), distP);
         if (occ && occ.point.distanceTo(p) > 0.05) continue;
         const viewDir = toP.normalize();

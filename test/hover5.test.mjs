@@ -28,6 +28,9 @@ const mkBox = (cx, cz, w, d, hTop, hBot = 0) => {
   return m;
 };
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+// Контракт инвализации ховер-кэшей (#237): ручная подмена _slabs/_objMeshes
+// в стенде обязана бампать версии — как это делает _rebuildSlabs/_rebuildObjects.
+const bumpHoverCaches = () => { bv._slabsVer++; bv._objsVer++; bv._pickDirty = true; };
 const { R_IN, R_OUT } = HOVER_SHELL_PARAMS;
 
 const bv = Object.create(BoardView.prototype);
@@ -39,6 +42,7 @@ const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 1.2, 16), new
 barrel.position.set(6, 0.65, 0); barrel.updateMatrixWorld(true); // ось (6,0), r=0.3
 bv._slabs = [floor, wall];
 bv._objMeshes = new Map([['crate', crate], ['barrel', barrel]]);
+bv._slabsVer = 1; bv._objsVer = 1; // стартовая сцена — задать версии явно (контракт #237)
 bv._hoverTerrain = bv._makeTerrainHover();
 bv._hoverRingKey = null;
 bv._makeGroundSampler = () => (() => 0.05);
@@ -164,8 +168,10 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
   // NB: Raycaster бьёт и по invisible-мешам, поэтому стену убираем из целей.
   const wallRef = bv._slabs[1];
   bv._slabs = [bv._slabs[0]];
+  bumpHoverCaches();
   runShell(p, V3(-1.0, 3.0, 0));
   bv._slabs = [floor, wallRef];
+  bumpHoverCaches();
   check('видимость: без стены та же точка — полоса ЕСТЬ (контроль)',
     bandPts().length >= 8, `band=${bandPts().length}`);
 }
@@ -207,6 +213,7 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
   // Доска-плита 10×10 (края ±5), курсор ЗА краем на 1.5 — весь диск в «пустоте».
   bv._slabs = [mkBox(0, 0, 10, 10, 0.05), wall];
   bv._objMeshes = new Map(); // пустой край: без объектов (бочка затеняла бы плоскость — честная видимость)
+  bumpHoverCaches();
   bv._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); // как в view3d
   const p = V3(6.5, 0.05, 0);
   const info = runShell(p, V3(6.0, 5.5, 2.5));
@@ -223,6 +230,7 @@ console.log('20) SHELL-ХОВЕР: экранная оболочка — при�
     bp.every((s) => Math.abs(s.p.y) <= 0.01), `y=${bp[0]?.p.y?.toFixed(3)}`);
   bv._slabs = [floor, wall]; // восстановить сцену
   bv._objMeshes = new Map([['crate', crate], ['barrel', barrel]]);
+  bumpHoverCaches();
   bv._ground = undefined;
 }
 

@@ -27,6 +27,7 @@ import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
 } from './hoverPick.js?v=m193';
+import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
@@ -109,6 +110,16 @@ export class BoardView {
     this._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this._hit = new THREE.Vector3();
     this._ndc = new THREE.Vector2();
+    // Ховер-перф (#237): версии статики для кэшей targets/BVH + dirty-пик.
+    this._slabsVer = 0;
+    this._objsVer = 0;
+    this._decorVer = 0;
+    this._hoverTargetsCache = null;
+    this._hoverBvhCache = null;
+    this._hoverDynBvhCache = null;
+    this._pickCache = null;
+    this._pickDirty = true;
+    this._pickCam = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: 0 };
     this._dummy = new THREE.Object3D();
     this._fieldColors = new Map();
 
@@ -455,6 +466,9 @@ export class BoardView {
     // Новый мир = новая нумерация фактов взрывов (seq монотонен внутри
     // одного ядра) — дедупликатор обломков сбрасывается.
     this._debrisSeenSeq = null;
+    this._slabsVer++;
+    this._objsVer++;
+    this._pickDirty = true;
     if (!world) return;
     if (this._cliff) {
       this._cliff.scale.set(world.w + 0.7, 1, world.h + 0.7);
@@ -490,6 +504,7 @@ export class BoardView {
     this._slabs = [];
     this._tileOf.clear();
     this._slabKey = '';
+    this._slabsVer++;
     this._clearWallDecor();
     for (const group of this._actors.values()) this.board.remove(group);
     for (const mesh of this._markers.values()) this.board.remove(mesh);
@@ -525,6 +540,8 @@ export class BoardView {
 
   _clearWallDecor() {
     if (!this._wallDecor) return;
+    this._decorVer++;
+    this._pickDirty = true;
     while (this._wallDecor.children.length) {
       const child = this._wallDecor.children.pop();
       child.geometry?.dispose?.();
@@ -1182,6 +1199,23 @@ export class BoardView {
     if (this.mode === 'first' && who) this._syncFirst(who);
     else if (this.mode === 'third' && who) this._syncThird(who);
     else this._syncTactical();
+    // Ховер-перф (#237): пик инвалидируется только при РЕАЛЬНОМ сдвиге
+    // камеры (позиция/поворот/fov). WASD-панорама/облёт — каждый кадр;
+    // в покое сравнение стоит 8 чисел и кадр пика не гоняет.
+    const cam = this.camera;
+    const pc = this._pickCam || (this._pickCam = { pos: cam.position.clone(), quat: cam.quaternion.clone(), fov: cam.fov });
+    // Положительная проверка «НЕ изменилось»: NaN-сравнение должно
+    // трактоваться как ИЗМЕНЕНИЕ (иначе отравленный NaN-кэш живёт вечно —
+    // поймано тестом hover6).
+    const unchanged = pc.pos.distanceToSquared(cam.position) <= 1e-12
+      && Math.abs(1 - pc.quat.dot(cam.quaternion)) <= 1e-9
+      && Math.abs(pc.fov - cam.fov) <= 1e-9;
+    if (!unchanged) {
+      pc.pos.copy(cam.position);
+      pc.quat.copy(cam.quaternion);
+      pc.fov = cam.fov;
+      this._pickDirty = true;
+    }
   }
 
   _syncTactical() {
@@ -1273,6 +1307,7 @@ export class BoardView {
   _setRay(sx, sy) {
     this._ndc.set((sx / this.w) * 2 - 1, -(sy / this.h) * 2 + 1);
     this.raycaster.setFromCamera(this._ndc, this.camera);
+    this._pickDirty = true; // указатель сдвинулся → пик по требованию (#237)
   }
 
   /**
@@ -1886,6 +1921,9 @@ export class BoardView {
     this._rebuildCastleWalls();
     this._rebuildObjects();
     this._rebuildLiquids();
+    // Ховер-перф (#237): статика сменилась → кэши targets/BVH/пика invalidate.
+    this._slabsVer++;
+    this._pickDirty = true;
   }
 
   _computeLiquidKey() {
@@ -2130,6 +2168,10 @@ export class BoardView {
       if (mesh.userData.obj === 'water') this._waterMeshes.push(mesh);
     }
     this._syncPropMeshes();
+    // Ховер-перф (#237): живые меши сменились → кэши targets/пика invalidate
+    // (BVH держит только статику slab'ов и не инвалидируется).
+    this._objsVer++;
+    this._pickDirty = true;
   }
 
   _makeObjectMesh(t, x, y) {
@@ -2617,21 +2659,90 @@ export class BoardView {
     return group;
   }
 
+  /**
+   * Кэш целей ховер-рейкастов (#237, п.1): список и Sets собираются ОДИН раз
+   * на версию статики, а не на каждый луч/кадр. includeDecor — пик-путь
+   * (декор стен в списке; у него raycast отключён — поведение 1:1 со старым).
+   */
+  _hoverTargets(includeDecor = false) {
+    // ver числами (без шаблонных строк в горячем пути), decор флагом.
+    const v = (this._slabsVer || 0) * 4 + (this._objsVer || 0) * 2 + (this._decorVer || 0) + (includeDecor ? 0.5 : 0);
+    if (this._hoverTargetsCache && this._hoverTargetsCache.ver === v) return this._hoverTargetsCache;
+    const objs = this._objMeshes ? [...this._objMeshes.values()] : [];
+    const list = [
+      ...(this._slabs || []),
+      ...objs,
+      ...(includeDecor && this._wallDecor ? this._wallDecor.children : []),
+    ];
+    const cache = {
+      ver: v, list,
+      slabSet: new Set(this._slabs || []),
+      objSet: new Set(objs),
+      // Живые цели (объекты + декор): в BVH-дин (пересборка по позициям).
+      dyn: includeDecor ? [...objs, ...(this._wallDecor ? this._wallDecor.children : [])] : objs,
+    };
+    this._hoverTargetsCache = cache;
+    return cache;
+  }
+
+  /**
+   * Позиционный хеш живых целей: телекинез/пуш двигают меши БЕЗ bump
+   * версий — BVH-dyn перестраивается по факту сдвига. Столько мешей
+   * суммируются в одно число (дрейф позиции → другое число).
+   */
+  _dynPosHash(dyn) {
+    let h = 0;
+    for (const m of dyn) h += m.position.x * 7 + m.position.y * 11 + m.position.z * 13;
+    return h;
+  }
+
+  /**
+   * BVH статичных slab'ов (#237, п.2):merged geometry рельефа/стен — сотни
+   * квадов; 700+ лучей ребилда без BVH проходили их весь. Строится один раз
+   * на версию _slabs; движение объектов/декора его не инвалидирует.
+   */
+  _hoverBvhGet() {
+    const ver = this._slabsVer || 0;
+    if (this._hoverBvhCache && this._hoverBvhCache.ver === ver) return this._hoverBvhCache.bvh;
+    this._hoverBvhCache = { ver, bvh: buildRayBvh(this._slabs || []) };
+    return this._hoverBvhCache.bvh;
+  }
+
+  /** BVH живых целей: пересборка при смене версии ИЛИ позиций мешей
+   * (телекинез/пуш двигают без bump). 1–15 мешей — build микросекунды. */
+  _hoverDynBvhGet(dyn) {
+    const ver = (this._objsVer || 0) * 2 + (this._decorVer || 0);
+    const ph = this._dynPosHash(dyn);
+    if (this._hoverDynBvhCache && this._hoverDynBvhCache.ver === ver && this._hoverDynBvhCache.ph === ph) {
+      return this._hoverDynBvhCache.bvh;
+    }
+    this._hoverDynBvhCache = { ver, ph, bvh: buildRayBvh(dyn) };
+    return this._hoverDynBvhCache.bvh;
+  }
+
+  /**
+   * Ближайшее попадание луча: ДВА BVH (статика slab'ов + живые цели) —
+   * перф-аудит #237: Raycaster в перф-пути применяет matrixWorld к вершинам
+   * треугольников на КАЖДЫЙ луч; BVH делает это один раз на build.
+   * Возвращает hit { point, normal (world), object, distance } | null.
+   */
+  _hoverNearest(origin, dir, maxFar, includeDecor = false) {
+    let best = null;
+    const staticHit = this._hoverBvhGet().intersect(origin, dir, maxFar);
+    if (staticHit) best = staticHit;
+    const dyn = this._hoverTargets(includeDecor).dyn;
+    if (dyn.length) {
+      const dynHit = this._hoverDynBvhGet(dyn).intersect(origin, dir, maxFar);
+      if (dynHit && (!best || dynHit.distance < best.distance)) best = dynHit;
+    }
+    return best;
+  }
+
   /** Луч-проба по мешам рельефа/объектов: {point, normal} первого попадания или null. */
   _hoverSurfRay(origin, dir, maxFar) {
-    const targets = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
-    if (!targets.length) return null;
-    if (!this._hoverRay) this._hoverRay = new THREE.Raycaster();
-    const ray = this._hoverRay;
-    ray.set(origin, dir);
-    ray.near = 0;
-    ray.far = maxFar;
-    const hits = ray.intersectObjects(targets, true);
-    if (!hits.length || !hits[0].face) return null;
-    return {
-      point: hits[0].point,
-      normal: hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld),
-    };
+    const hit = this._hoverNearest(origin, dir, maxFar, false);
+    if (!hit) return null;
+    return { point: hit.point, normal: hit.normal };
   }
 
   /**
@@ -3014,33 +3125,36 @@ export class BoardView {
    * вертикальная → кружок в плоскости грани. Стены/декор НЕ прозрачны
    * (#218/#219), актёров в целях нет (кольцо на них скрывается).
    */
+  /**
+   * Пик-луч от камеры (#237, п.3): С DIRTY-КЭШОМ. Пик гонялся каждый кадр
+   * даже в покое (указатель и камера неподвижны); теперь считается только
+   * после инвализации — движение указателя (_setRay), камеры (syncCamera:
+   * pos/quaternion/fov), смены статики/объектов/декора или мира. В покое
+   * кадр стоит ноль. Кэш-объект read-only по контракту (мутаций нет).
+   */
   _hoverRayHit() {
-    const targets = [
-      ...(this._slabs || []),
-      ...(this._objMeshes ? [...this._objMeshes.values()] : []),
-      ...(this._wallDecor ? this._wallDecor.children : []),
-    ];
+    if (!this._pickDirty && this._pickCache) return this._pickCache;
+    const targets = this._hoverTargets(true);
     this.raycaster.setFromCamera(this._ndc, this.camera);
-    if (targets.length) {
-      const hits = this.raycaster.intersectObjects(targets, true);
-      const hit = hits.find((h) => h.face?.normal);
-      if (hit) {
-        const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-        // Класс цели: плита рельефа или ОБЪЕКТ (луч бьёт и в детей групп).
-        // Нужно драпу: с земли крышка объекта — не поверхность (грань вертикальна).
-        const slabSet = new Set(this._slabs || []);
-        const objSet = new Set(this._objMeshes ? [...this._objMeshes.values()] : []);
-        let root = hit.object, kind = null;
-        while (root) {
-          if (slabSet.has(root)) { kind = 'slab'; break; }
-          if (objSet.has(root)) { kind = 'obj'; break; }
-          root = root.parent;
-        }
-        return { point: hit.point.clone(), normal: n, mesh: root, kind };
+    let result = null;
+    const hit = this._hoverNearest(this.raycaster.ray.origin, this.raycaster.ray.direction, this.raycaster.far, true);
+    if (hit) {
+      // Класс цели: плита рельефа или ОБЪЕКТ (луч бьёт и в детей групп).
+      // Нужно драпу: с земли крышка объекта — не поверхность (грань вертикальна).
+      let root = hit.object, kind = null;
+      while (root) {
+        if (targets.slabSet.has(root)) { kind = 'slab'; break; }
+        if (targets.objSet.has(root)) { kind = 'obj'; break; }
+        root = root.parent;
       }
+      result = { point: hit.point, normal: hit.normal, mesh: root, kind };
+    } else {
+      const p = this.raycaster.ray.intersectPlane(this._ground, this._hit);
+      result = p ? { point: p.clone(), normal: new THREE.Vector3(0, 1, 0), plane: true } : null;
     }
-    const p = this.raycaster.ray.intersectPlane(this._ground, this._hit);
-    return p ? { point: p.clone(), normal: new THREE.Vector3(0, 1, 0), plane: true } : null;
+    this._pickCache = result;
+    this._pickDirty = false;
+    return result;
   }
 
 
