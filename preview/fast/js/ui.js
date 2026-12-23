@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt, JUMP_REACH } from './world.js?v=dev-fast-96';
-import { hoverLabelText } from './hoverPick.js?v=dev-fast-96';
-import { BoardView } from './view3d.js?v=dev-fast-96';
+import { boardCellAt, JUMP_REACH } from './world.js?v=dev-fast-97';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-fast-97';
+import { BoardView } from './view3d.js?v=dev-fast-97';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -96,7 +96,20 @@ export class UI {
         && this.world?.get(lifted.x, lifted.y)) {
       const key = `${lifted.x},${lifted.y}`;
       const aimPlatform = this.moveJumpKeys?.includes(key) || this.moveClimbKeys?.includes(key);
-      if (aimPlatform) return { ...lifted };
+      // Площадка (прыжок/лазание) и прицел заклинанием — в саму клетку стены.
+      if (aimPlatform || this.targeting) return { ...lifted };
+      // Фасад стены (отзыв юзера: «дойти можно до всех точек земли под
+      // стеной»): клик = «идти к стене» — клетка и точка у ПОДНОЖИЯ со
+      // стороны фасада; микро-сетка сажает героя вплотную. Цвет ховера
+      // считается по той же клетке (faceCells.front) — белый означает
+      // ровно это действие.
+      const foot = wallFoot({
+        fx: lifted.fx, fy: lifted.fy, nx: lifted.nx, nz: lifted.nz,
+        cellAt: boardCellAt,
+      });
+      if (foot && this.world.get(foot.x, foot.y)) {
+        return { ...foot, pickDirect: true, kind: 'wall' };
+      }
       if (lifted.x === ground.x && lifted.y === ground.y) {
         return { ...ground, pickDirect: true, kind: lifted.kind };
       }
