@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-green-91';
+import { UI } from '../js/ui.js?v=dev-green-92';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-91';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-91';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-92';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-92';
 
 let ui = null;
 let audio = null;
@@ -214,6 +214,7 @@ const cb = {
       const m = adminMode;
       setAdminMode(null);
       if (m.kind === 'spawn') return dotnet?.invokeMethodAsync('GodSpawnEnemy', m.tpl, x, y);
+      if (m.kind === 'explode') return dotnet?.invokeMethodAsync('GodExplodeAt', x, y);
       const foe = [...shadows.values()].find((a) => a.x === x && a.y === y && !a.isPlayer);
       if (!foe) { toast('Здесь нет врага'); return; }
       return m.kind === 'remove'
@@ -281,6 +282,7 @@ export function init(containerId, dotnetRef) {
                 <button class="dbtn sm god-spawn" data-tpl="brute" title="Спавн брута: клик по свободной клетке">+ Брут</button>
                 <button id="godRemove" class="dbtn sm" title="Убрать врага: клик по врагу">× Враг</button>
                 <button id="godControl" class="dbtn sm" title="Управлять врагом: клик по врагу — движение, атаки, прыжки и его заклинания">👁 Управлять</button>
+                <button id="godExplode" class="dbtn sm" title="Взрыв: клик по клетке — бочка взлетает по правилам, пустая земля — демо-взрыв; сноп обломков (свободный мир ч.1)">💥 Взрыв</button>
               </div>
               <h4>Откат</h4>
               <div class="dadmin-row">
@@ -344,7 +346,6 @@ export function init(containerId, dotnetRef) {
       <div class="ddm">
         <div class="ddm-head">
           <span id="dmStatus" class="dm-status">Мастер: ожидание</span>
-          <a class="dback" href="../">JS-версия</a>
         </div>
         <div id="dmChat" class="ddm-chat"></div>
         <div class="ddm-input">
@@ -430,6 +431,8 @@ export function init(containerId, dotnetRef) {
     setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'remove', btn: e.currentTarget, hint: 'Убрать врага: клик по врагу' }));
   godPanelEl.querySelector('#godControl').addEventListener('click', (e) =>
     setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'control', btn: e.currentTarget, hint: 'Управление врагом: клик по врагу' }));
+  godPanelEl.querySelector('#godExplode').addEventListener('click', (e) =>
+    setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'explode', btn: e.currentTarget, hint: 'Взрыв: клик по клетке (бочка — по полным правилам)' }));
   godEndControlEl = godPanelEl.querySelector('#godEndControl');
   godEndControlEl.addEventListener('click', () => dotnet.invokeMethodAsync('EndControl'));
   // Завершить ход вручную: под управлением врага действия бесплатны и ход
@@ -743,6 +746,19 @@ function applyStateInner(s) {
     if (!god && !mirror.controlledId && adminMode) setAdminMode(null);
     if (godEndControlEl) godEndControlEl.hidden = !mirror.controlledId;
     applyAdminFn?.(); // видимость = adminOpen || godMode || управление (см. init)
+  }
+
+  // Свободный мир ч.1: факты взрывов ядра → мир-тень (ui.update сливает их
+  // в boom-эффекты с seq; view3d по новому seq спавнит обломки). Dedupe по
+  // seq — страховка от повторного пуша того же снимка.
+  if (Array.isArray(s.explosions) && s.explosions.length) {
+    if (!shadowWorld._seenExplosions) shadowWorld._seenExplosions = new Set();
+    if (!shadowWorld.explosions) shadowWorld.explosions = [];
+    for (const ex of s.explosions) {
+      if (shadowWorld._seenExplosions.has(ex.seq)) continue;
+      shadowWorld._seenExplosions.add(ex.seq);
+      shadowWorld.explosions.push({ x: ex.x, y: ex.y, seq: ex.seq });
+    }
   }
 
   shadowWorld.weather = s.weather || 'clear';
