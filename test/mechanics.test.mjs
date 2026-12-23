@@ -10,6 +10,7 @@ import {
   resolveCombo, applySpellToTile, resolveSlam, applyStatus, computeDamage, tickStatuses, makeField,
 } from '../js/physics.js';
 import { ensurePropId } from '../js/props.js';
+import { faceCells } from '../js/hoverPick.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -436,30 +437,22 @@ console.log('6c) Ragdoll');
     Math.abs(g2.position.x) < 0.02 && Math.abs(g2.position.y - 0.05) < 0.02);
   check('ragdoll: мир пуст после всех слэмов', Ragdoll.debugWorld.constraints.length === 0);
 
-  // 3b) Стояночный офсет («невидимая сетка», уровень 1): детерминированный
-  //     визуальный сдвиг моделей от центров клеток.
+  // 3b) Стояночный офсет УДАЛЁН (отзыв юзера): сдвиг моделей от центра
+  //     клетки был нужен до микрогрида (акторы умели стоять только в
+  //     центре). Теперь посадка непрерывная — модель стоит РОВНО на
+  //     логической позиции (заметно на объектах: центр ящика, не рядом).
   {
     const { BoardView } = await import('../js/view3d.js');
     const view = Object.create(BoardView.prototype);
-    const probe = { id: 1, x: 0, y: 0, name: 'goblin' };
-    const o1 = view._actorVisualOffset(probe);
-    check('сетка: офсет детерминирован (не зависит от текущей клетки)',
-      o1.equals(view._actorVisualOffset({ ...probe, x: 9, y: 9 })));
-    check('сетка: офсет ограничен (< 0.25 м, не вылезает из клетки)',
-      Math.hypot(o1.x, o1.z) < 0.25);
-    let distinct = 0;
-    for (let i = 0; i < 10; i++) {
-      if (!view._actorVisualOffset({ id: i + 2, x: 0, y: 0, name: 'x' }).equals(o1)) distinct++;
-    }
-    check('сетка: офсеты разных актёров различаются', distinct >= 8);
-    // ragdoll-rest включает офсет: rest = cellPos + offset
+    check('сетка: офсет удалён (_actorVisualOffset не существует)',
+      view._actorVisualOffset === undefined);
+    // ragdoll-rest без офсета: rest = ровно cellPos логической точки
     view.world = null;
     const a2 = { id: 7, x: 2, y: 3, z: 0, name: 'goblin' };
     const rest = view._actorRestPos(a2);
-    const off2 = view._actorVisualOffset(a2);
     view.cellPos = Object.getPrototypeOf(view).cellPos;
-    check('сетка: ragdoll-rest = клетка + офсет',
-      rest.equals(view.cellPos(2, 3, 0.05).add(off2)));
+    check('сетка: ragdoll-rest = ровно клетка (без офсета)',
+      rest.equals(view.cellPos(2, 3, 0.05)));
   }
 
   // 4) Интеграция с view3d._syncActors — реальный клей вида (фейковый this
@@ -501,14 +494,12 @@ console.log('6c) Ragdoll');
       view._syncActors([goblin], 0, [], 1 / 60);
     };
     try {
-      frame(); // кадр до толчка: группа стоит в клетке from (+стояночный офсет)
+      frame(); // кадр до толчка: группа стоит в клетке from (ровно, без офсета)
       const group = [...view._actors.values()][0];
-      // Стояночный офсет (визуальный, детерминированный) входит и в ожидания,
-      // и в ragdoll-rest: стык физики и обычной синхронизации без рывка.
-      const off = view._actorVisualOffset(goblin);
-      const from = view.cellPos(3, 5, 0.05).add(off);
+      // Стояночный офсет удалён: модель стоит ровно на логической позиции.
+      const from = view.cellPos(3, 5, 0.05);
       // to — дробная точка: (3,5)→стена (6,5) = прижат к 5⅔ (⅓ м от стены).
-      const to = view.cellPos(5 + 2 / 3, 5, 0.05).add(off);
+      const to = view.cellPos(5 + 2 / 3, 5, 0.05);
       check('view+ragdoll: до толчка группа в клетке from', group.position.distanceTo(from) < 0.02);
 
       // Толчок (3,5)→(5,5) на 3 клетки, удар о стену (6,5) → слэм → ragdoll-пайлоад
@@ -741,13 +732,22 @@ console.log('9) Камера');
     for (const [x, y] of cells) {
       const p = u.gridToScreen(x, y, 0);
       // ДИРЕКТИВА ЮЗЕРА (#218): стены НЕ прозрачны для луча указателя —
-      // клетка, заслонённая ближним столбом (угловые стены карты), честно
-      // резолвится в этот столб. Ожидание = клетка ближайшей поверхности;
-      // для видимых клеток это сама клетка (round-trip сохранён).
+      // маркер стоит НА столбе, а не на полу за ним. Клик в фасад с
+      // отзыва юзера (мерцание белый/серый вдоль стены) = «идти к стене»:
+      // клетка ОСНОВАНИЯ со стороны фасада (faceCells.front); верх стены
+      // и горизонтальные грани — как раньше, клетка точки.
       u.view.syncCamera();
       u.view._setRay(p.x, p.y);
       const th = u.view._terrainSlabHit();
-      const expected = th ? u.view.worldToCell(th.point.x, th.point.z) : { x, y };
+      let expected = { x, y };
+      if (th) {
+        const nW = th.face.normal.clone().transformDirection(th.object.matrixWorld);
+        const fcx = faceCells({
+          px: th.point.x, pz: th.point.z, ny: nW.y, nx: nW.x, nz: nW.z,
+          toCell: (cx, cz) => u.view.worldToCell(cx, cz),
+        });
+        expected = fcx.front;
+      }
       const hit = u.screenToGrid(p.x, p.y);
       check(`поворот ${rot * 90}°: (${x},${y}) кликается в ближайшую поверхность`,
         hit.x === expected.x && hit.y === expected.y,
