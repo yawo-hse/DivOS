@@ -91,3 +91,54 @@ shot('debris-flight.png', [0.5, 6.5, 7.5], 3.4);
 stepTo(2.55);
 shot('debris-rest.png', [0.5, 5.5, 6.5], 3.0);
 console.log('resting:', sys.resting, '/', sys.count);
+
+// ── ХОЛМЫ: плато 0.3 на [1..4]² (сетка 8×8), обломки на сглаженном рельефе ──
+import { cornerHeights, renderedSurfaceY } from '../js/terrainSmooth.js';
+{
+  const W2 = 8, H2 = 8;
+  const elevAt = (x, y) => (x >= 1 && x <= 4 && y >= 1 && y <= 4 ? 0.3 : 0);
+  const grid = { g: cornerHeights(W2, H2, elevAt), w: W2, h: H2 };
+  const surf = (mx, mz) => renderedSurfaceY(grid, mx + (W2 - 1) / 2, mz + (H2 - 1) / 2);
+  const sysH = new DebrisSystem({ rng: rngSeed(777), maxChips: 60 });
+  const worldH = { w: W2, h: H2, tiles: [] };
+  for (let y = 0; y < H2; y++) {
+    const row = [];
+    for (let x = 0; x < W2; x++) row.push({ x, y, id: 0, tile: null, destroyed: false, elevation: 0, elevM: elevAt(x, y), oid: undefined });
+    worldH.tiles.push(row);
+  }
+  sysH.syncStatics(worldH, { groundY: FLOOR_TOP_M, surfaceAt: surf });
+  // центр плато (клетка 2,2) и низина (клетка 6,6) — в метрах сцены
+  sysH.spawnBurst(2 - (W2 - 1) / 2, 2 - (H2 - 1) / 2, surf(-1.5, -1.5) + 0.5, { count: 12 });
+  sysH.spawnBurst(6 - (W2 - 1) / 2, 6 - (H2 - 1) / 2, 0.6, { count: 12 });
+  const nH = Math.round(3.2 / FIXED_DT);
+  for (let i = 0; i < nH; i++) sysH.update(FIXED_DT, worldH, { groundY: FLOOR_TOP_M, surfaceAt: surf });
+
+  // Terrain-меш: та же диагональ квада, что в рендере (D(0,1)–B(1,0)).
+  const terrainTris = [];
+  const CH = (cx, cy) => grid.g[cy * (W2 + 1) + cx];
+  const P = (cx, cy) => new THREE.Vector3(cx - W2 / 2, CH(cx, cy), cy - H2 / 2);
+  const tri = (a, b, c, col) => {
+    const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+    if (n.y < 0) { const t = b; terrainTris.push({ v: [a, c, t], n: n.clone().negate(), color: col, kind: 'scene', rad: null }); }
+    else terrainTris.push({ v: [a, b, c], n, color: col, kind: 'scene', rad: null });
+  };
+  for (let y = 0; y < H2; y++) {
+    for (let x = 0; x < W2; x++) {
+      const A = P(x, y), B = P(x + 1, y), C = P(x + 1, y + 1), D = P(x, y + 1);
+      const on = elevAt(x, y) > 0 ? [118, 140, 106] : [104, 126, 94];
+      tri(A, B, D, on); tri(D, B, C, on);
+    }
+  }
+  const chipT = (chip, color) => chipTris(chip, color);
+  const camH = new THREE.Vector3(-1.5 + 5.5, 7.0, -1.5 + 6.5);
+  const tris = [...terrainTris];
+  for (const chip of sysH._chips) tris.push(...chipT(chip, WOOD[chip.colorIdx]));
+  savePng(path.join(outdir, 'debris-hills.png'), render(tris, camH, new THREE.Vector3(-1.5, 0.3, -1.5), 3.6));
+  console.log(`debris-hills.png: щепок ${sysH._chips.length}, спят ${sysH.resting}`);
+  for (const chip of sysH._chips) {
+    const p = chip.body.position;
+    const s = surf(p.x, p.z) ?? FLOOR_TOP_M;
+    const d = (p.y - s).toFixed(2);
+    console.log(`  chip y=${p.y.toFixed(2)} surf=${s.toFixed(2)} Δ=${d}`);
+  }
+}

@@ -15,6 +15,7 @@ import { TILES } from '../js/config.js';
 import { DebrisSystem, propStaticHalf } from '../js/debris.js';
 import { FIXED_DT } from '../js/physics3d.js';
 import { FLOOR_TOP_M, TILE_TOPS } from '../js/scale.js';
+import { cornerHeights, renderedSurfaceY } from '../js/terrainSmooth.js';
 
 let failed = 0;
 let total = 0;
@@ -165,6 +166,40 @@ bv._spawnExplosionDebris(5, 5);
 check('хук создал систему и заспавнил 16 обломков', bv._debris && bv._debris.count === 16, `n=${bv._debris?.count}`);
 const p = bv.cellPos(5, 5, 0);
 check('хук спавнит в клетке-центре (метры)', bv._debris._chips.every((c) => Math.hypot(c.body.position.x - p.x, c.body.position.z - p.z) < 0.8));
+
+// ---------- 7. Рельеф: сглаженная поверхность (heightfield) ----------
+console.log('7) рельеф — обломки на СГЛАЖЕННОМ полу, не на ступенях');
+const world4 = fakeWorld(8, 8);
+// Плато 0.3 на клетках [1..4]² — как в terrain_smooth тесте.
+for (const row of world4.tiles) for (const t of row) t.elevM = (t.x >= 1 && t.x <= 4 && t.y >= 1 && t.y <= 4) ? 0.3 : 0;
+const grid = cornerHeights(8, 8, (x, y) => world4.tiles[y][x].elevM);
+const smooth = { g: grid, w: 8, h: 8 };
+const surfaceAt = (mx, mz) => renderedSurfaceY(smooth, mx + 3.5, mz + 3.5);
+const sys5 = new DebrisSystem({ rng: seededRng(31337), maxChips: 60 });
+sys5.syncStatics(world4, { groundY: FLOOR_TOP_M, surfaceAt });
+check('heightfield собран (плоскость-страховка остаётся под ним)', sys5._hf != null && sys5._ground != null, `hf=${!!sys5._hf}`);
+const PLATEAU = 0.35; // FLOOR_TOP_M + 0.3, внутренность плато точна
+// Спавн над центром плато (клетка 2,2 → метры -1.5,-1.5) и над низиной (6,6 → 2.5,2.5)
+sys5.spawnBurst(-1.5, -1.5, PLATEAU + 0.5, { count: 14 });
+sys5.spawnBurst(2.5, 2.5, 0.55, { count: 14 });
+step(sys5, 9, world4, { groundY: FLOOR_TOP_M, surfaceAt });
+const nearPlateau = sys5._chips.filter((c) => Math.hypot(c.body.position.x + 1.5, c.body.position.z + 1.5) < 1.0);
+check('есть щепки, оставшиеся на плато', nearPlateau.length >= 4, `n=${nearPlateau.length}`);
+const plateauYs = nearPlateau.map((c) => c.body.position.y);
+check('плато: лежат на СГЛАЖЕННОЙ высоте (~0.35+толщина, не на ступени 0.05)',
+  plateauYs.every((y) => y > PLATEAU - 0.05 && y < PLATEAU + 0.25), JSON.stringify(plateauYs.map((y) => +y.toFixed(3))));
+const nearLow = sys5._chips.filter((c) => Math.hypot(c.body.position.x - 2.5, c.body.position.z - 2.5) < 1.2);
+check('низина: лежат на полу (~0.05)', nearLow.length >= 4 && nearLow.every((c) => c.body.position.y < 0.2),
+  `n=${nearLow.length} ys=${nearLow.map((c) => +c.body.position.y.toFixed(3))}`);
+check('никто не провалился под рельеф (допуск: наклон на ребре + диагональ heightfield)',
+  sys5._chips.every((c) => {
+    const surf = surfaceAt(c.body.position.x, c.body.position.z) ?? FLOOR_TOP_M;
+    return c.body.position.y >= surf - 0.12;
+  }));
+check('смена surfaceAt (null) → heightfield снят, плоскость вернулась', (() => {
+  const rebuilt = sys5.syncStatics(world4, { groundY: FLOOR_TOP_M, surfaceAt: null });
+  return rebuilt === true && sys5._hf == null && sys5._ground != null;
+})());
 
 console.log(`\nТЕСТ 21 СВОБОДНЫЙ МИР ${failed === 0 ? 'ПРОЙДЕН' : 'ПРОВАЛЕН'} ✔ (${total - failed}/${total}${failed ? `, FAIL: ${failed}` : ''})`);
 process.exit(failed === 0 ? 0 : 1);
