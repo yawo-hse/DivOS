@@ -80,6 +80,7 @@ public sealed class UiInterop : IUi
                 Field = cell.Field == null ? null : new FieldDto { El = cell.Field.El, Turns = cell.Field.Turns, Power = cell.Field.Power, Obscure = cell.Field.Obscure, FireBoost = cell.Field.FireBoost, Slow = cell.Field.Slow, Dot = cell.Field.Dot, Lava = cell.Field.Lava } });
         }
 
+        foreach (var ex in world.DrainExplosions()) state.Explosions.Add(new ExplosionDto { X = ex.X, Y = ex.Y, Seq = ex.Seq });
         foreach (var a in world.AllActors()) state.Actors.Add(BuildActor(a));
         foreach (var l in game.Combat.Log.TakeLast(40)) state.Log.Add(new LogDto { Text = l.Text, Kind = l.Kind ?? "" });
 

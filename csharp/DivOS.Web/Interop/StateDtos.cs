@@ -57,6 +57,8 @@ public class ActorDto
 public class SpellDto { public string Id { get; set; } public string Name { get; set; } public string Desc { get; set; } public string Element { get; set; } public string Shape { get; set; } public string Delivery { get; set; } public int Ap { get; set; } public int Mp { get; set; } public int Range { get; set; } public int Radius { get; set; } public int Length { get; set; } public int Angle { get; set; } }
 public class ElementDto { public string Color { get; set; } public string Glow { get; set; } }
 public class LogDto { public string Text { get; set; } public string Kind { get; set; } }
+/// <summary>Факт взрыва (свободный мир ч.1): view3d по seq спавнит сноп обломков.</summary>
+public class ExplosionDto { public int X { get; set; } public int Y { get; set; } public int Seq { get; set; } }
 public class TileRefDto { public int X { get; set; } public int Y { get; set; } }
 
 public class GameStateDto
@@ -77,6 +79,8 @@ public class GameStateDto
     public List<CellDto> Cells { get; set; } = new();
     public List<ActorDto> Actors { get; set; } = new();
     public List<LogDto> Log { get; set; } = new();
+    /// <summary>Факты взрывов с последнего пуша (DrainExplosions — ровно один раз).</summary>
+    public List<ExplosionDto> Explosions { get; set; } = new();
     public List<TileRefDto> MoveTiles { get; set; } = new();
     public List<TileRefDto> SpellTiles { get; set; } = new();
     public Dictionary<string, List<TileRefDto>> ShapePreview { get; set; } = new();

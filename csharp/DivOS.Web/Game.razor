@@ -14,8 +14,8 @@
                     <div class="ds-start-sub">тактика · стихии · мастер</div>
                     <div class="ds-start-text">
                         Тактическая РПГ с элементальной физикой и LLM-мастером.
-                        Ядро логики — <code>DivOS.Core</code> (C#, WASM); рендер и звук
-                        переиспользуются из JS-версии.
+                        Ядро логики — <code>DivOS.Core</code> (C#, WASM); рендер и звук —
+                        JS-модули поверх ядра.
                     </div>
                     <div class="ds-start-map">
                         <button class="ds-btn @(string.IsNullOrEmpty(_selectedMapId) ? "primary" : null)" @onclick='() => SelectMap(null)'>Поляна</button>
@@ -27,7 +27,6 @@
                         <button class="ds-btn" @onclick="ShowSettings">Настройки</button>
                     </div>
                     <div class="ds-start-build" title="Номер сборки совпадает с номером PR при слиянии в main">сборка @WebBuild.Label</div>
-                    <a class="ds-start-link" href="../">JS-версия →</a>
                 </div>
             </div>
             break;
@@ -746,6 +745,14 @@
     {
         try { _game?.GodSpawnEnemy(template, x, y); }
         catch (Exception e) { Console.Error.WriteLine($"DivOS GodSpawnEnemy: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task GodExplodeAt(int x, int y)
+    {
+        try { _game?.GodExplodeAt(x, y); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS GodExplodeAt: {e}"); }
         return Task.CompletedTask;
     }
 
