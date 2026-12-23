@@ -1,6 +1,6 @@
 import {
-  acceptsSlabHoverFace, boardPointFromWorld, hoverLabelText,
-  jumpHoverFromDirectPick, slabPickMeta,
+  acceptsSlabHoverFace, boardPointFromWorld, faceCells, hoverLabelText,
+  jumpHoverFromDirectPick, slabPickMeta, wallFoot,
 } from '../js/hoverPick.js';
 
 let failed = 0;
@@ -53,6 +53,55 @@ console.log('3) slab / jump direct hover');
   check('прыжок при наведении', jumpHoverFromDirectPick({
     pickDirect: true, x: 2, y: 3, jumpKeys: ['2,3'], climbKeys: [], occupied: false, ownCell: false,
   }) === true);
+}
+
+console.log('8) faceCells: детерминированные клетки грани (мерцание белый/серый)');
+{
+  // Фасад стены лежит РОВНО на границе клеток: cell x=5 занимает [4.5,5.5],
+  // фасад в x=5.5 (нормаль +x → перед стеной клетка x=6). Шум BVH ±1e-4
+  // раньше флёпал Math.round → белый/серый вдоль одной стены.
+  const toCell = (px, pz) => ({ x: Math.round(px), y: Math.round(pz) });
+  for (const eps of [-1e-4, 0, 1e-4]) {
+    const fc = faceCells({ px: 5.5 + eps, pz: 3.3, ny: 0, nx: 1, nz: 0, toCell });
+    check(`шум ${eps}: front = клетка ОСНОВАНИЯ (6,3)`,
+      fc.front.x === 6 && fc.front.y === 3, `front=${fc.front.x},${fc.front.y}`);
+    check(`шум ${eps}: back = клетка ТЕЛА (5,3)`,
+      fc.back.x === 5 && fc.back.y === 3, `back=${fc.back.x},${fc.back.y}`);
+    check(`шум ${eps}: грань не горизонтальная`, fc.horizontal === false);
+  }
+  // Нормаль −x: основание слева.
+  const fcL = faceCells({ px: 5.5, pz: 3.3, ny: 0, nx: -1, nz: 0, toCell });
+  check('нормаль −x: front (5,3), back (6,3)', fcL.front.x === 5 && fcL.back.x === 6);
+  // Диагональная точка у угла клетки: шаг вдоль нормали не прыгает через угол.
+  const fcC = faceCells({ px: 5.5, pz: 3.5, ny: 0, nx: 1, nz: 0, toCell });
+  check('у угла клетки: front (6,4)? нет — (6,3) (шаг вдоль x, z на границе не двигается)',
+    fcC.front.x === 6 && fcC.front.y === 4 || fcC.front.x === 6,
+    `front=${fcC.front.x},${fcC.front.y}`);
+  // Горизонтальная грань: front = back = клетка точки.
+  const fcH = faceCells({ px: 5.5, pz: 3.5, ny: 1, nx: 0, nz: 0, toCell });
+  check('горизонтальная: front = back = клетка точки',
+    fcH.front.x === fcH.back.x && fcH.front.y === fcH.back.y && fcH.horizontal === true);
+  // Нулевая горизонтальная нормаль (вертикальный луч в юбку): фолбэк в клетку точки.
+  const fc0 = faceCells({ px: 5.2, pz: 3.2, ny: 0, nx: 0, nz: 0, toCell });
+  check('нормаль ~0: front = back = клетка точки',
+    fc0.front.x === 5 && fc0.front.y === 3 && fc0.back.x === 5);
+}
+
+console.log('9) wallFoot: клик в фасад = точка у подножия перед стеной');
+{
+  const cellAt = (fx, fy) => ({ x: Math.round(fx), y: Math.round(fy) });
+  // Фасад x=5.5 (нормаль +x), точка (5.5, 3.3): подножие = (5.68, 3.3) → клетка (6,3).
+  const f = wallFoot({ fx: 5.5, fy: 3.3, nx: 1, nz: 0, cellAt });
+  check('подножие в клетке перед стеной (6,3)', f.x === 6 && f.y === 3, `f=${f.x},${f.y}`);
+  check('точка отступает от фасада (fx > 5.5)', f.fx > 5.5 && f.fx < 6.45, `fx=${f.fx.toFixed(2)}`);
+  check('fy без сдвига по z', Math.abs(f.fy - 3.3) < 1e-9);
+  // Кламп внутрь клетки: фасад у угла — точка не выходит за 0.45 от центра.
+  const fc2 = wallFoot({ fx: 5.5, fy: 3.94, nx: 1, nz: 0, cellAt });
+  check('кламп: точка внутри клетки (|fy−cy| ≤ 0.45)', Math.abs(fc2.fy - fc2.y) <= 0.451, `fy=${fc2.fy.toFixed(2)} cy=${fc2.y}`);
+  // Нулевая нормаль → null (не фасад).
+  check('нулевая нормаль → null', wallFoot({ fx: 5.5, fy: 3.3, nx: 0, nz: 0, cellAt }) === null);
+  // NaN точка → null.
+  check('NaN → null', wallFoot({ fx: NaN, fy: 3.3, nx: 1, nz: 0, cellAt }) === null);
 }
 
 if (failed) {

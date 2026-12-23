@@ -24,7 +24,7 @@ import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurface
 import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m193';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
-  jumpHoverFromDirectPick, slabPickMeta,
+  faceCells, jumpHoverFromDirectPick, slabPickMeta,
 } from './hoverPick.js?v=m193';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -1401,7 +1401,8 @@ export class BoardView {
     if (pickables.length) {
       const hits = this.raycaster.intersectObjects(pickables, true);
       for (const hit of hits) {
-        const { ny, horiz } = this._faceNormalWorld(hit);
+        const n = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld) || new THREE.Vector3(0, 1, 0);
+        const ny = n.y, horiz = Math.hypot(n.x, n.z);
         const root = this._pickHoverRoot(hit);
         if (!root) continue;
         const { fx, fy } = boardPointFromWorld(hit.point.x, hit.point.z, w, h);
@@ -1423,7 +1424,14 @@ export class BoardView {
             pickDirect: true,
           };
         }
-        const cell = this.worldToCell(hit.point.x, hit.point.z);
+        const fc = faceCells({
+          px: hit.point.x, pz: hit.point.z, ny,
+          nx: n.x, nz: n.z,
+          toCell: (x, z) => this.worldToCell(x, z),
+        });
+        // Тело грани: стена/плита — детерминированно, без шума границы клеток
+        // (точка фасада лежит ровно на границе, round по ней флуктуировал).
+        const cell = fc.back;
         const tile = this._tileAtCell(cell.x, cell.y);
         if (!acceptsSlabHoverFace(ny, horiz, tile)) continue;
         const meta = slabPickMeta(tile, ny, horiz);
@@ -1432,6 +1440,8 @@ export class BoardView {
           y: cell.y,
           fx,
           fy,
+          nx: n.x,
+          nz: n.z,
           kind: meta.kind,
           pickDirect: meta.pickDirect,
         };
@@ -4296,25 +4306,43 @@ export class BoardView {
           this._updateHoverRing(hit);
         }
       }
-      const hcell = hit ? this.worldToCell(hit.point.x, hit.point.z) : null;
+      // Клетки грани: точка фасада лежит РОВНО на границе клеток — round по
+      // ней флуктуировал с точностью BVH (±1e-4) → мерцание белый/серый
+      // вдоль одной стены. faceCells разрешает ОБЕ стороны детерминированно:
+      // front — основание (валидность = зона хода клетки перед стеной),
+      // back — тело (цель прыжка/лазания). Горизонтальные грани — как было.
+      const fc = hit ? faceCells({
+        px: hit.point.x, pz: hit.point.z,
+        ny: hit.normal.y, nx: hit.normal.x, nz: hit.normal.z,
+        toCell: (x, z) => this.worldToCell(x, z),
+      }) : null;
+      let hcell = fc ? fc.point : null;
+      const hcellBack = fc ? fc.back : null;
+      // Фасад СПЛОШНОЙ НЕРАЗРУШИМОЙ плиты (каменная стена) — основание
+      // (front): герой ходит к подножию. Ящики/бочки/невысокие стены
+      // (destructible) — прыгаемые/ломаемые цели: клетка точки, как раньше;
+      // юбки холмов (не solid) — тоже.
+      if (hit && !fc.horizontal) {
+        const bt = this._tileAtCell(hcellBack.x, hcellBack.y);
+        if (bt?.solid && !bt.destructible) hcell = fc.front;
+      }
       this._hoverSurfInfo = hit ? {
         mode: hit.normal.y >= 0.55 ? 'поверхность' : 'грань',
         point: hit.point, normal: hit.normal,
         cell: hcell,
+        bodyCell: hcellBack,
         tile: hcell ? (this._tileAtCell(hcell.x, hcell.y)?.name || '—') : '—',
         plane: !!hit.plane,
         center: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.center : this._hoverRingInfo?.center) ?? null,
         yMin: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMin : this._hoverRingInfo?.yMin) ?? null,
         yMax: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMax : this._hoverRingInfo?.yMax) ?? null,
       } : { mode: actorHover ? 'актор' : 'нет' };
-      // Цвет ТОЛЬКО по клетке под указателем (#224, п.2): белый в зоне
-      // доходимости/прыжка, СЕРЫЙ вне. Запрет «вертикаль → всегда серый»
-      // снят: прыжок на ящик и будущий подъём по вертикалям (climb-зоны,
-      // «липкие перчатки») дают белый на гранях без правок цвета.
       // Цвет БЕЛЫЙ/СЕРЫЙ. SHELL (#224, дев-фидбек 87): маркер рисуется
-      // ВСЕГДА (и вне зоны доходимости — серым); валидность — по клетке
-      // земли ПОД ТОЧКОЙ ПОВЕРХНОСТИ (hcell): вертикальная грань наследует
-      // клетку, на которой стоит её объект/стена, а не клетку луча.
+      // ВСЕГДА (и вне зоны доходимости — серым). Фасад стены раскрашивается
+      // по клетке ОСНОВАНИЯ (hcell = front): герой ходит к подножию, поэтому
+      // цвет = «дойти до основания стены здесь можно» (отзыв юзера: вдоль
+      // доходимой стены ховер обязан быть одного цвета). Прыжок/лазание
+      // проверяются ещё и по клетке тела (back: верх стены/объекта).
       let hcol = this._hoverValid === false ? 0x9aa0a8 : 0xffffff;
       if (this._hoverShellMode && hit && hcell) {
         const zk2 = state.moveZone;
@@ -4323,10 +4351,13 @@ export class BoardView {
         const occ2 = (state.actors || []).some((a) =>
           (!heroA2 || a !== heroA2) && a.x === hcell.x && a.y === hcell.y);
         const key2 = `${hcell.x},${hcell.y}`;
+        const keyB = hcellBack ? `${hcellBack.x},${hcellBack.y}` : key2;
         let sv = own2
           || (!occ2 && !!zk2 && typeof zk2.contains === 'function' && zk2.contains(hcell.x, hcell.y))
           || (this._moveJumpKeys || []).includes(key2)
-          || (this._moveClimbKeys || []).includes(key2);
+          || (this._moveClimbKeys || []).includes(key2)
+          || (this._moveJumpKeys || []).includes(keyB)
+          || (this._moveClimbKeys || []).includes(keyB);
         if (occ2 && !own2) sv = false;
         if (state.targeting) sv = true;
         hcol = sv ? 0xffffff : 0x9aa0a8;
@@ -4377,58 +4408,22 @@ export class BoardView {
    *  поставит группу после ragdoll, поэтому возврат из физики в rest
    *  не даёт рывка. Отличается от `cellPos(renderPos())`, пока идёт
    *  интерполяция шага (первые MOVE_MS_PER_CELL мс). */
-  /**
-   * Стояночный офсет модели (визуальный): детерминированный сдвиг от центра
-   * клетки, свой у каждого актёра (хеш по id). Логика занятости клеток не
-   * меняется — глаз перестаёт видеть решётку из ровных центров. Радиус
-   * ограничен, чтобы модель не «въезжала» в соседние клетки визуально.
-   */
-  _actorVisualOffset(a) {
-    const s = String(a.id ?? `${a.x},${a.y},${a.name}`);
-    let h = 2166136261;
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    const u1 = ((h >>> 0) % 1000) / 1000;
-    const u2 = ((Math.imul(h ^ 0x9e3779b9, 2654435761) >>> 0) % 1000) / 1000;
-    let ang = u1 * Math.PI * 2;
-    const rad = 0.10 + u2 * 0.14; // 0.10–0.24 м
-    // Враг в соседней клетке с героем не встаёт в трети, обращённые к герою:
-    // направление офсета — в полуплоскость «от героя» (±55° от вектора прочь).
-    const hero = this._heroSpot;
-    if (hero && !a.isPlayer) {
-      const dx = hero.x - a.x, dy = hero.y - a.y;
-      if (Math.max(Math.abs(dx), Math.abs(dy)) <= 1) {
-        ang = Math.atan2(a.y - hero.y, a.x - hero.x) + (u1 - 0.5) * (110 * Math.PI / 180);
-      }
-    }
-    return new THREE.Vector3(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
-  }
-
   _actorRestPos(a) {
-    // Rest для ragdoll включает стояночный офсет: возврат из физики попадает
-    // ровно в ту же точку, куда обычная синхронизация ставит группу — стык без рывка.
-    // Уровень 2 (микро-сетка): rest — логическая точка посадки слэма (payload.to,
-    // дробные метры). Не центр якорной клетки (рывок ⅓ м на стыке) и не renderPos:
+    // Rest для ragdoll: логическая точка посадки слэма (payload.to, дробные
+    // метры). Не центр якорной клетки (рывок ⅓ м на стыке) и не renderPos:
     // в первый кадр слэма путь только начался, renderPos ≈ from — тела получили
     // rest = from, кламп пускал их на ±0.25 м и весь перелёт ломался.
+    // Стояночный офсет УДАЛЁН (отзыв юзера): сдвиг моделей от центра клетки
+    // был нужен, когда акторы умели стоять только в центре (микрогрида не
+    // было); теперь посадка непрерывная — офсет лишь уводил акторов с
+    // фактической позиции (заметнее всего на объектах: сдвиг с центра ящика).
     const pl = a.anim?.ragdoll;
     const rp = (pl && pl.to) ? pl.to : (a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 });
     const lift = actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 }, true);
-    return this.cellPos(rp.x, rp.y, lift).add(this._actorVisualOffset(a));
+    return this.cellPos(rp.x, rp.y, lift);
   }
 
   _syncActors(actors, time, flashes, dt = 0.016) {
-    // Стоянка героя (дробная) для офсетов врагов: враги держатся подальше
-    // от героя (см. _actorVisualOffset).
-    const heroA = actors.find((x) => x.isPlayer);
-    if (heroA) {
-      const hrp = heroA.renderPos?.() || { x: heroA.x, y: heroA.y };
-      this._heroSpot = { x: hrp.x, y: hrp.y };
-    } else {
-      this._heroSpot = null;
-    }
     // Ragdoll-модуль: шаг физики раз в кадр (ленивая инициализация).
     if (!this._ragdoll) {
       Ragdoll.init({
@@ -4527,14 +4522,9 @@ export class BoardView {
       // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
       const lunge = act * 0.28;
       const recoil = hurtAmt * 0.12;
-      const vOff = this._actorVisualOffset(a); // стояночный офсет (визуальный)
-      // Офсет может смениться (враг «отсаживается» от подошедшего героя) —
-      // сглаживаем, чтобы модель не телепортировалась.
-      const uv = group.userData;
-      if (uv.vOffX == null) { uv.vOffX = vOff.x; uv.vOffZ = vOff.z; }
-      uv.vOffX += (vOff.x - uv.vOffX) * 0.18;
-      uv.vOffZ += (vOff.z - uv.vOffZ) * 0.18;
-      group.position.set(p.x + uv.vOffX, p.y, p.z + uv.vOffZ);
+      // Стояночный офсет удалён (отзыв юзера): микрогрид сажает акторов
+      // непрерывно, офсет только уводил модель с фактической позиции.
+      group.position.set(p.x, p.y, p.z);
       group.translateZ(lunge - recoil);
       if (group.userData.torso) {
         group.userData.torso.position.y = (group.userData.hipY ?? 0) + bob;
