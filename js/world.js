@@ -121,6 +121,11 @@ export class World {
     this.wind = { ...WIND_DIRS[0] };
     this.weather = 'clear'; this.nextWeather = 'rain';
     this._nextPropId = 1;
+    // Сага «Свободный мир» ч.1: факты взрывов (одноразовые события).
+    // Потребитель — ui (boom-эффект с seq) → view3d (спавн обломков).
+    // Правила взрыва (урон, нефть) остаются клеточными.
+    this.explosions = [];
+    this._explosionSeq = 0;
     this.load(map);
   }
 
@@ -312,6 +317,8 @@ export class World {
   }
 
   _explode(x, y) {
+    // Факт взрыва для свободных сущностей (обломки) — см. docs/free-world.md.
+    this.explosions.push({ x, y, seq: ++this._explosionSeq });
     const blast = this.tilesInRadius(x, y, 1);
     for (const t of blast) {
       for (const a of this.actorsAt(t.x, t.y)) {

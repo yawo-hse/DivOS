@@ -50,6 +50,14 @@ public class ComboHit { public Actor Actor; public int Dmg; public string El; pu
 public class ComboResolveResult { public Combo Combo; public List<ComboHit> Hits; public List<Cell> Zone; public bool Slammed; }
 public class CastResult { public int TotalDmg; public Combo Combo; public bool Slammed; }
 public class SpellApplyResult { public Combo Combo; public List<ComboHit> Damage = new(); public bool Slammed; public List<(Actor actor, string status)> Statuses = new(); public bool BrokenTile; public (string el, bool refreshed, bool created) Field; public List<Actor> Pushed = new(); public object PushedTile; }
+/// <summary>Факт взрыва для свободных сущностей (обломки): координата + монотонный seq.</summary>
+public sealed class ExplosionFact
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Seq { get; set; }
+}
+
 public class EnvEvent { public string Kind; public string Text; public int X; public int Y; public Actor Actor; public int Dmg; }
 }
 

@@ -229,6 +229,19 @@ public class GameLoop
         Ui.Toast($"Создан: {c.Name} в ({x},{y})"); SyncUi(); return true;
     }
 
+    /// <summary>Админка: взрыв в клетке (саге «Свободный мир» ч.1 — сноп обломков).
+    /// Бочка/другой Explodes-тайл взрывается по полным правилам (DamageTile),
+    /// пустая земля — голый факт + правила (_Explode) для демо.</summary>
+    public bool GodExplodeAt(int x, int y)
+    {
+        if (World == null) return false;
+        var c = World.Get(x, y);
+        if (c == null) { Ui.Toast("Взрыв: вне карты"); return false; }
+        if (c.Tile?.Explodes == true) World.DamageTile(x, y, 999);
+        else World.ExplodeAt(x, y);
+        Ui.Toast($"💥 Взрыв ({x},{y})"); SyncUi(); return true;
+    }
+
     public bool GodRemoveEnemy(int actorId)
     {
         if (World == null) return false;

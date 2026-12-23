@@ -1,7 +1,7 @@
 // Контракт сглаживания рельефа (terrainSmooth) + высоты мировых функций.
 // Логика ступенчата (ElevM на центре клетки), визуал — билинейные углы.
 import {
-  cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, smoothSurfaceY,
+  cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, smoothSurfaceY, getSmoothGrid,
 } from '../js/terrainSmooth.js';
 import { FLOOR_TOP_M } from '../js/scale.js';
 import { hoverRingHeightM, walkRibbonHeight } from '../js/world.js';
@@ -1165,18 +1165,21 @@ console.log('16c2) единый луч: грань стены/объекта н�
   bv.camera.position.set(-8, 2, 0);
   bv.camera.lookAt(-2.5, 2, 0);
   bv.camera.updateMatrixWorld();
+  bv._pickDirty = true; // контракт #237: пик инвалидируется при сдвиге камеры
   const hit = bv._hoverRayHit();
   check('луч в стену-плиту: крутая грань найдена (n горизонтальна)',
     !!hit && Math.abs(hit.normal.y) < 1e-6, hit ? `n.y=${hit.normal.y.toFixed(2)}` : 'null');
   bv.camera.position.set(0, 5, 8);
   bv.camera.lookAt(1, 0, 2);
   bv.camera.updateMatrixWorld();
+  bv._pickDirty = true;
   const floorHit = bv._hoverRayHit();
   check('луч в пол: горизонтальная поверхность (n.y=1)',
     !!floorHit && Math.abs(floorHit.normal.y - 1) < 1e-6);
   bv.camera.position.set(2.5, 1.2, 6);
   bv.camera.lookAt(2.5, 0.6, 2.5);
   bv.camera.updateMatrixWorld();
+  bv._pickDirty = true;
   const hitCrate = bv._hoverRayHit();
   check('луч в ящик сбоку: грань объекта найдена («водить по объектам»)', !!hitCrate);
   // Материалы unlit (анти-«чёрное кольцо»): все ховер-материалы MeshBasic.
@@ -1523,6 +1526,29 @@ console.log('16d) отчёт отладки ховера: режим, точка
   check('отчёт отладки: режим, точка, нормаль, перепад', rep.includes('режим=грань')
     && rep.includes('нормаль') && rep.includes('0.05') && rep.includes('2.55'));
   check('setHoverDebug переключает флаг', (bv.setHoverDebug(true), bv._hoverDebug === true));
+}
+
+console.log('7) getSmoothGrid: единый владелец сетки (мемо + плоский мир)');
+{
+  const world = { w: W, h: H, tiles: [], get(x, y) { return this.tiles[y]?.[x] ?? null; } };
+  for (let y = 0; y < H; y++) {
+    const row = [];
+    for (let x = 0; x < W; x++) row.push({ x, y, elevM: elev(x, y), destroyed: false });
+    world.tiles.push(row);
+  }
+  const g1 = getSmoothGrid(world);
+  check('рельефная карта: сетка построена', g1 && g1.w === W && g1.h === H);
+  check('golden: как cornerHeights', near(g1.g[3 * (W + 1) + 3], FLOOR_TOP_M + 0.3));
+  const g2 = getSmoothGrid(world);
+  check('мемо: тот же объект без пересборки', g1 === g2);
+  // elevM сменился → новая сигнатура → пересборка
+  world.tiles[2][2].elevM = 0.9;
+  const g3 = getSmoothGrid(world);
+  check('elevM изменился → пересборка', g3 !== g1 && near(g3.g[2 * (W + 1) + 2], FLOOR_TOP_M + (0.3 + 0.3 + 0.3 + 0.9) / 4));
+  // плоский мир: null, но валидирован (не пересобирается каждый раз)
+  const flat = { w: 4, h: 4, tiles: [], get(x, y) { return this.tiles[y]?.[x] ?? null; } };
+  for (let y = 0; y < 4; y++) { const row = []; for (let x = 0; x < 4; x++) row.push({ x, y, elevM: 0 }); flat.tiles.push(row); }
+  check('плоский мир → null (и мемо)', getSmoothGrid(flat) === null && getSmoothGrid(flat) === null);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
