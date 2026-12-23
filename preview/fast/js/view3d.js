@@ -16,23 +16,24 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-90';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-90';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-91';
+import { DebrisSystem } from './debris.js';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-91';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-90';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-90';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-91';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-91';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-90';
+} from './hoverPick.js?v=dev-fast-91';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-90';
+} from './terrainSmooth.js?v=dev-fast-91';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -4444,6 +4445,18 @@ export class BoardView {
       console.error(err);
       this._ragdoll.clearAll();
     }
+    // Свободный мир ч.1: обломки (физика + синк мешей; статика — по сигнатуре мира).
+    if (this._debris) {
+      try {
+        this._debris.update(dt, this.world, {
+          tileTop: (t) => (t.tile?.topM != null ? t.tile.topM : (t.tile?.solid ? 2.8 : 0.05)),
+          cellCenter: (x, y) => { const p = this.cellPos(x, y, 0); return { mx: p.x, mz: p.z }; },
+        });
+      } catch (err) {
+        console.error(err);
+        this._debris.clear();
+      }
+    }
 
     const alive = new Set();
     for (const a of actors) {
@@ -5120,9 +5133,26 @@ export class BoardView {
     return group;
   }
 
+  /** Обломки взрыва бочки (свободные тела, cannon-es). */
+  _spawnExplosionDebris(x, y) {
+    if (!this._debris) {
+      this._debris = new DebrisSystem();
+      this._debris.attach(this.scene);
+    }
+    const p = this.cellPos(x, y, 0);
+    // Верх бочки ~1.05 м (TILE_TOPS.BARREL): сноп из точки взрыва.
+    this._debris.spawnBurst(p.x, p.z, 0.55, { count: 16 });
+  }
+
   _syncFx(state, time) {
     this._clearFx();
     for (const e of state.effects || []) {
+      // Свободный мир ч.1: boom с seq = факт взрыва бочки → сноп обломков.
+      if (e.seq && !this._debrisSeenSeq) { this._debrisSeenSeq = new Set(); }
+      if (e.seq && !this._debrisSeenSeq.has(e.seq)) {
+        this._debrisSeenSeq.add(e.seq);
+        try { this._spawnExplosionDebris(e.x, e.y); } catch (err) { console.error(err); }
+      }
       if (e.kind === 'burst' || e.kind === 'boom') {
         const mesh = new THREE.Mesh(
           this._geos.sphere,
