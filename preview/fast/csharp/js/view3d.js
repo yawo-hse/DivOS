@@ -16,24 +16,25 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-93';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-94';
 import { DebrisSystem } from './debris.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-93';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-94';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-93';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-93';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-94';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-94';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-93';
+} from './hoverPick.js?v=dev-fast-94';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
-  cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=dev-fast-93';
+  cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
+  getSmoothGrid,
+} from './terrainSmooth.js?v=dev-fast-94';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1718,7 +1719,9 @@ export class BoardView {
       return;
     }
     this._slabKey = key;
-    this.world._smoothGrid = null; // пересчёт: сетка появится ниже (если рельеф)
+    // Сглаженная сетка рельефа теперь живёт в terrainSmooth.getSmoothGrid
+    // (ч.4 «Свободного мира»: единый владелец) — мемо по elevM-сигнатуре,
+    // ручного сброса больше не нужно.
 
     for (const mesh of this._slabs) {
       this.board.remove(mesh);
@@ -1735,17 +1738,13 @@ export class BoardView {
     };
     // --- Рельеф: визуальное сглаживание (билинейные углы, шаг сетки = 1 м) ---
     // Логика остаётся ступенчатой (ElevM на центре клетки точен); геометрия
-    // между центрами интерполируется (js/terrainSmooth.js). Клетка рендерится
-    // сглаженной, если в её 3×3-окрестности есть рельеф (заразность до плит).
-    const elevAt = (x, y) => {
-      if (x < 0 || y < 0 || x >= w || y >= h) return 0;
-      return this.world.get(x, y)?.elevM || 0;
-    };
-    const chGrid = cornerHeights(w, h, elevAt);
-    // Сетка живёт на world — actorFootY сажает стопы на сглаженную поверхность.
-    this.world._smoothGrid = this._hasTerrain ? { g: chGrid, w, h } : null;
-    const CH = (cx, cy) => cornerHeightAt(chGrid, w, h, cx, cy);
+    // между центрами интерполируется. Сетку строит/кеширует ОБЩИЙ модуль:
+    // одна поверхность для рендера, стопов, ховера и обломков.
+    const grid = getSmoothGrid(this.world);
+    const chGrid = grid ? grid.g : null;
+    const CH = (cx, cy) => (chGrid ? cornerHeightAt(chGrid, w, h, cx, cy) : FLOOR_TOP_M);
     const CN = (cx, cy) => {
+      if (!chGrid) return new THREE.Vector3(0, 1, 0);
       const n = cornerNormalAt(chGrid, w, h, cx, cy);
       return new THREE.Vector3(n.x, n.y, n.z);
     };
@@ -4457,7 +4456,7 @@ export class BoardView {
           // Сглаженная поверхность (renderedSurfaceY — та же функция, что у
           // рендера и стопов): обломки лежат на ВИДИМОМ рельефе, не на ступенях.
           surfaceAt: (mx, mz) => {
-            const g = this.world?._smoothGrid;
+            const g = getSmoothGrid(this.world);
             if (!g) return null;
             return renderedSurfaceY(g, mx + (this.world.w - 1) / 2, mz + (this.world.h - 1) / 2);
           },
@@ -5151,7 +5150,7 @@ export class BoardView {
     }
     const p = this.cellPos(x, y, 0);
     // База снопа — сглаженная поверхность в клетке взрыва (рельеф), не плоскость.
-    const g = this.world?._smoothGrid;
+    const g = getSmoothGrid(this.world);
     const baseY = g ? (renderedSurfaceY(g, x, y) ?? 0.05) : 0.05;
     this._debris.spawnBurst(p.x, p.z, baseY + 0.5, { count: 16 });
   }
