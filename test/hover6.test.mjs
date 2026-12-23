@@ -127,7 +127,10 @@ bv.camera.updateMatrixWorld(true);
 bv._slabs = [mkBox(0, 0, 30, 30, 0.05), mkBox(-3.5, 0, 1, 9, 2.8, 0.05)];
 bv._slabsVer++;
 const info = shell.update({ point: p, normal: V3(0, 1, 0) });
-check('лучей ≥ экранного прохода (676)', info.rays >= 676, `rays=${info.rays}`);
+// П.5 аудита: счётчик честный. Пол (горизонталь) теперь РАДИАЛЬНЫЙ проход
+// (89): 5 колец × 72 направления = 360 камерных лучей; для стен экранный
+// = 676. Порог 300 ловит оба.
+check('лучей: радиальный/экранный проход посчитан честно', info.rays >= 300, `rays=${info.rays}`);
 check('кап честный (1500) и не превышен', info.rayLimitTotal === 1500 && info.rays <= 1500, `rays=${info.rays}`);
 check('кэш-вызов без сдвига: rays = 0', (shell.update({ point: p, normal: V3(0, 1, 0) })).rays === 0);
 
