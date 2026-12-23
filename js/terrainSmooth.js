@@ -80,6 +80,38 @@ export function smoothSurfaceY(grid, x, y) {
 }
 
 /**
+ * ЕДИНЫЙ ВЛАДЕЛЕЦ сглаженной сетки мира (ч.4 саги «Свободный мир» —
+ * переезд из визуального слоя view3d в общий модуль): строит и кеширует
+ * сетку на world (world._smoothGrid), валидирует по сигнатуре elevM всех
+ * клеток. Все потребители поверхности — рендер (view3d), стопы
+ * (actorFootY), обломки (debris.surfaceAt), ховер — читают ОДНУ
+ * поверхность; C#-зеркало (DivOS.Core/Surface.cs) держит те же golden-значения.
+ * null — рельефа нет (плоский мир: плоскость FLOOR_TOP).
+ */
+export function getSmoothGrid(world) {
+  if (!world || !world.tiles) return null;
+  const w = world.w, h = world.h;
+  let sig = `${w}|${h}`;
+  let any = false;
+  for (const row of world.tiles) {
+    for (const t of row) {
+      const e = t?.elevM || 0;
+      sig += `|${e}`;
+      if (e > 0) any = true;
+    }
+  }
+  if (world._smoothGridSig === sig) return world._smoothGrid;
+  world._smoothGridSig = sig;
+  if (!any) {
+    world._smoothGrid = null;
+    return null;
+  }
+  const elevAt = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? 0 : (world.get(x, y)?.elevM || 0);
+  world._smoothGrid = { g: cornerHeights(w, h, elevAt), w, h };
+  return world._smoothGrid;
+}
+
+/**
  * Высота ОТРИСОВАННОГО пола: пол рендерится двумя треугольниками с
  * диагональю D(0,1)–B(1,0) (как в _rebuildSlabs), а не идеальной билинейной
  * поверхностью. На изгибе диагонали разница до |hA+hC−hB−hD|/4 (~7.5 см на
