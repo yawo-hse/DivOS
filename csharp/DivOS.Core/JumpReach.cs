@@ -55,31 +55,41 @@ public static class JumpReach
 
     sealed class CacheEntry
     {
+        public World World;
         public int MoveStamp;
         public double Fx, Fy, Z;
         public List<Point> Targets = new();
     }
 
+    // Статический кеш делится между всеми мирами и (в тестах) между
+    // параллельными xUnit-коллекциями: InvalidateNear перечисляет словарь,
+    // Clear/Targets мутируют. Без гейта — InvalidOperationException
+    // «Collection was modified» (flaky CI, PropImpactTests.Explosion_*).
+    static readonly object _gate = new();
+
     static readonly Dictionary<int, CacheEntry> _byActorId = new();
 
     public static void Clear(World world)
     {
-        _byActorId.Clear();
+        lock (_gate) { _byActorId.Clear(); }
     }
 
     public static void InvalidateNear(World world, int cellX, int cellY)
     {
-        if (world == null || cellX < -9999) { _byActorId.Clear(); return; }
+        if (world == null || cellX < -9999) { lock (_gate) { _byActorId.Clear(); } return; }
         int r = InvalidateRadiusCells + SearchRadiusCells;
         var drop = new List<int>();
-        foreach (var kv in _byActorId)
+        lock (_gate)
         {
-            var a = world.Actors.Find(x => x.Id == kv.Key);
-            if (a == null) { drop.Add(kv.Key); continue; }
-            int d = Math.Max(Math.Abs(a.X - cellX), Math.Abs(a.Y - cellY));
-            if (d <= r) drop.Add(kv.Key);
+            foreach (var kv in _byActorId)
+            {
+                var a = world.Actors.Find(x => x.Id == kv.Key);
+                if (a == null) { drop.Add(kv.Key); continue; }
+                int d = Math.Max(Math.Abs(a.X - cellX), Math.Abs(a.Y - cellY));
+                if (d <= r) drop.Add(kv.Key);
+            }
+            foreach (var id in drop) _byActorId.Remove(id);
         }
-        foreach (var id in drop) _byActorId.Remove(id);
     }
 
     public static double ArcPeakM(double horizM, double fromZ, double toZ)
@@ -144,16 +154,20 @@ public static class JumpReach
     public static IReadOnlyList<Point> Targets(World world, Actor actor)
     {
         if (world == null || actor == null) return Array.Empty<Point>();
-        if (TryGetCached(actor, out var cached)) return cached;
-        var built = ComputeTargets(world, actor);
-        _byActorId[actor.Id] = new CacheEntry
+        lock (_gate) { if (TryGetCached(actor, out var cached)) return cached; }
+        var built = ComputeTargets(world, actor); // тяжёлый перебор — вне гейта
+        lock (_gate)
         {
-            MoveStamp = actor.MoveStamp,
-            Fx = actor.PosFx,
-            Fy = actor.PosFy,
-            Z = actor.Z,
-            Targets = built,
-        };
+            _byActorId[actor.Id] = new CacheEntry
+            {
+                World = world,
+                MoveStamp = actor.MoveStamp,
+                Fx = actor.PosFx,
+                Fy = actor.PosFy,
+                Z = actor.Z,
+                Targets = built,
+            };
+        }
         return built;
     }
 
@@ -161,6 +175,7 @@ public static class JumpReach
     {
         targets = null;
         if (!_byActorId.TryGetValue(actor.Id, out var e)) return false;
+        if (e.World != actor.World) return false; // ключ Id делится между мирами
         if (e.MoveStamp != actor.MoveStamp) return false;
         if (Math.Abs(e.Fx - actor.PosFx) > 1e-6 || Math.Abs(e.Fy - actor.PosFy) > 1e-6) return false;
         if (Math.Abs(e.Z - actor.Z) > 1e-6) return false;

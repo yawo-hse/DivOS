@@ -84,6 +84,7 @@ public class CutStateTests
         var w = W();
         w.DamageTile(7, 7, 999); // разрез
         Assert.True(w.Get(7, 7).Cut);
+        Assert.Single(w.DrainCuts()); // факт разреза поднят первым добоем — дренируем сразу
         Assert.True(w.DamageTile(7, 7, 999), "добой культи");
         var t = w.Get(7, 7);
         Assert.False(t.Cut);
@@ -142,7 +143,7 @@ public class CutStateTests
         for (int y = 1; y < 9; y++)
         {
             var row = "....................".ToCharArray();
-            if (y == 7) row[7] = 'H'; // LOW_WALL (символ 'H' → id 10)
+            if (y == 7) row[7] = 'L'; // LOW_WALL (символ 'L'/'l' → id 10; 'H' — это LOW_WALL_TALL, id 11)
             rows.Add(new string(row));
         }
         rows.Add("....................");

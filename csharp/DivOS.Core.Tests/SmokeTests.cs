@@ -125,7 +125,12 @@ public class SmokeTests
         var (w, c, dm, hero) = Setup();
         var crate = w.Get(3, 2);
         Assert.Equal("Ящик", crate.Tile.Name);
-        w.DamageTile(3, 2, 50);
+        // Этап 2 (решение юзера 2026-12-24): добой уроном = РАЗРЕЗ → культя
+        // остаётся низким укрытием; добой культи → разрушение («Земля»).
+        Assert.True(w.DamageTile(3, 2, 50));
+        Assert.True(w.Get(3, 2).Cut, "первый добой режет ящик: культя жива");
+        Assert.Equal("Ящик", w.Get(3, 2).Tile.Name);
+        Assert.True(w.DamageTile(3, 2, 50), "добой культи");
         Assert.Equal("Земля", w.Get(3, 2).Tile.Name);
     }
 
