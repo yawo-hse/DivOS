@@ -170,7 +170,7 @@ namespace DivOS.Core
                 if (m <= 0) return false;
                 foreach (var pad in LandingPads)
                 {
-                    if (pad.InsideField(px, py) > 0) continue; // точка не на площадке
+                    if (pad.InsideField(px, py) <= 0) continue; // точка не на площадке
                     // Посадка на площадку — любым диском, накрывшим точку: узел
                     // решётки под центром площадки может быть закрыт телом пропа
                     // (истина позы), диски крыши сидят на покрытых узлах рядом.
