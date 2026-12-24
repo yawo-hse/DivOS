@@ -135,6 +135,50 @@ console.log('Д4) клетки bbox + объекты сцены (холм-про
   check('objects: вне bbox не попадает', !d.objects.some((o) => o.x === 0 && o.y === 0));
 }
 
+console.log('Д7) РЕГРЕСС снапшота 📋: core-грид при _smoothGrid=null — лента/заливка драпируются');
+{
+  // Прод-сценарий снапшота юзера (dev-fast-101): рельеф живёт в ЯДРЕ
+  // (_coreHeightGrid), сырой world._smoothGrid = null → сэмплер, читавший
+  // _smoothGrid напрямую, давал fill yMin=yMax=0.08, ленту 0.188 и
+  // ribbonUnder=183 на склоне до 0.83. Заливка обязана драпироваться.
+  const { bv } = mkView(0);
+  // Холм-плато 1.5 м у восточного края зоны (как «Курган»: плато у стены).
+  for (let y = 5; y <= 8; y++) for (let x = 11; x <= 12; x++) bv.world.tiles[y][x].elevM = 1.5;
+  bv.world._smoothGrid = null; // прод: локальный сырой грид отсутствует
+  const elevAt = (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? bv.world.tiles[y][x].elevM : 0);
+  bv.world._coreHeightGrid = { ver: 1, w: W + 1, h: H + 1, data: cornerHeights(W, H, elevAt) };
+  bv._syncMoveHighlight(zoneFor(keysAll), keysAll, [], [], { externalZone: true });
+  const d = bv._collectZoneDiagnostics();
+  check('Д7: grid.src = core', d.grid?.src === 'core', `got ${d.grid?.src}`);
+  check('Д7: заливка ДРАПИРУЕТСЯ (yMax > 1.2, не плоская 0.08)', d.fill?.yMax > 1.2, `yMin=${d.fill?.yMin} yMax=${d.fill?.yMax}`);
+  check('Д7: заливка не плоская (yMax > yMin)', d.fill?.yMax > d.fill?.yMin);
+  check('Д7: лента на поверхности (under=0)', d.outline?.ribbonUnder === 0, `under=${d.outline?.ribbonUnder}`);
+  check('Д7: заливка на поверхности (under=0)', d.fill?.under === 0, `under=${d.fill?.under}`);
+}
+
+console.log('Д8) РЕГРЕСС кэша зоны: грид появился ПОСЛЕ первой отрисовки — зона перестраивается');
+{
+  const { bv, world } = mkView(0); // плоский мир, без грида
+  bv._syncMoveHighlight(zoneFor(keysAll), keysAll, [], [], { externalZone: true });
+  const keyBefore = bv._moveHlKey;
+  const flatBefore = bv._collectZoneDiagnostics().fill;
+  check('Д8: до грида key содержит #gv:n', keyBefore.includes('#gv:n'), keyBefore.slice(-12));
+  check('Д8: до грида заливка плоская (yMin=yMax)', flatBefore.yMin === flatBefore.yMax, `${flatBefore.yMin}/${flatBefore.yMax}`);
+  // Приехал грид ядра (холм 1.5) — walkKeys НЕ изменились.
+  for (let y = 5; y <= 8; y++) for (let x = 11; x <= 12; x++) world.tiles[y][x].elevM = 1.5;
+  const elevAt = (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? world.tiles[y][x].elevM : 0);
+  world._coreHeightGrid = { ver: 1, w: W + 1, h: H + 1, data: cornerHeights(W, H, elevAt) };
+  bv._syncMoveHighlight(zoneFor(keysAll), keysAll, [], [], { externalZone: true });
+  const d = bv._collectZoneDiagnostics();
+  check('Д8: key изменился (#gv:1)', bv._moveHlKey.includes('#gv:1') && bv._moveHlKey !== keyBefore, bv._moveHlKey.slice(-8));
+  check('Д8: заливка ПЕРЕСТРОИЛАСЬ драпированной (yMax > 1.2)', d.fill?.yMax > 1.2, `yMax=${d.fill?.yMax}`);
+  check('Д8: заливка на поверхности (under=0)', d.fill?.under === 0, `under=${d.fill?.under}`);
+  // Повторный синк без изменений — кэш стабилен (key не растёт).
+  const key2 = bv._moveHlKey;
+  bv._syncMoveHighlight(zoneFor(keysAll), keysAll, [], [], { externalZone: true });
+  check('Д8: повторный синк — кэш стабилен', bv._moveHlKey === key2);
+}
+
 console.log('Д5) пустые состояния не роняют коллектор');
 {
   const { bv } = mkView(1.6);
