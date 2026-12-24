@@ -28,7 +28,12 @@ const MAX_STEPS_PER_TICK = 4;
  * if-таблица — fallback для тайлов без карточки. */
 export function propStaticHalf(t) {
   const c = t?.tile;
-  if (c?.staticHalfX != null) return { x: c.staticHalfX, y: c.staticHalfY, z: c.staticHalfZ };
+  if (c?.staticHalfX != null) {
+    const r = { x: c.staticHalfX, y: c.staticHalfY, z: c.staticHalfZ };
+    // Машина состояний (этап 2): культя разрезанного пропа — силуэт по CutTopM.
+    if (t.cut && c.cutTopM != null && c.topM) r.y *= c.cutTopM / c.topM;
+    return r;
+  }
   const id = c?.id;
   if (id === TILES.CRATE.id) return { x: 0.43, y: 0.4, z: 0.43 };   // 0.86×0.8
   if (id === TILES.BARREL.id) return { x: 0.36, y: 0.525, z: 0.36 }; // r0.38 → бокс

@@ -142,7 +142,10 @@ public class World
     {
         var t = Get(x, y); if (t == null || t.Destroyed) return false; if (ActorAt(x, y) != null) return false;
         var tile = t.Tile; if (tile == null) return false; if (tile.Solid != true) return false;
-        
+        // Машина состояний (этап 2): культя разрезанного пропа — коленная
+        // ступенька, встать можно всегда (в ходьбе, без climb-АП: домен 1.85).
+        if (t.Cut) return true;
+
         double topM = tile.TopM != 0 ? tile.TopM : (tile.StandM ?? 0);
         if (tile.Destructible)
             return topM >= CLIMB_MIN_TOP_M && topM <= CLIMB_NO_GLOVES_MAX_TOP_M;
@@ -180,6 +183,7 @@ public class World
     public object PushDestructible(int x, int y, int dx, int dy, int steps = 1, bool impulse = false)
     {
         var src = Get(x, y); if (src == null || src.Tile?.Solid != true || src.Tile?.Destructible != true) return null; if (dx == 0 && dy == 0) return null;
+        if (src.Cut) return null; // культя статична — не пушится (этап 2)
         // Куда бы проп уехал (БЕЗ коммита): стены/актёры/другие пропы останавливают.
         int cx = x, cy = y, moved = 0;
         for (int i = 0; i < steps; i++) { int nx = cx + dx, ny = cy + dy; if (!CanWalk(nx, ny) || ActorAt(nx, ny) != null) break; cx = nx; cy = ny; moved += 1; }
@@ -452,6 +456,7 @@ public class World
     {
         var from = _CellByOid(oid);
         if (from == null) return false;
+        if (from.Cut) return false; // культя — статичное низкое укрытие (этап 2)
         int tx = (int)Math.Floor(fx), ty = (int)Math.Floor(fy);
         if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
         var to = Get(tx, ty);
@@ -499,11 +504,40 @@ public class World
         if (Props.IsMovableProp(to)) Props.TransferPropId(from, to); return true;
     }
 
+    // ---- Машина состояний пропов (этап 2, решение юзера: «добой уроном =
+    // разрез») ---- ЦЕЛЫЙ (Hp>0) → РАЗРЕЗАН (культя CutTopM карточки: низкое
+    // укрытие — LOS видит поверх, встать в домене ходьбы; тело пропа исчезло —
+    // верхняя половина улетает обломками через канал CutFact → JS) →
+    // РАЗРУШЕН (культю добили — клетка очищается). Бочки НЕ режутся —
+    // взрываются как раньше; куст/мост несолидные — исчезают как раньше.
+
+    public sealed class CutFact { public int X; public int Y; public int Seq; public double TopM; }
+    public List<CutFact> Cuts = new();
+    private int _cutSeq;
+
+    /// <summary>Одноразовая выдача фактов разрезов (потребитель — UiInterop → JS).</summary>
+    public List<CutFact> DrainCuts() { var list = new List<CutFact>(Cuts); Cuts.Clear(); return list; }
+
     public bool DamageTile(int x, int y, int amount)
     {
         var t = Get(x, y); if (t == null || t.Tile?.Destructible != true || t.Hp <= 0) return false;
         t.Hp -= amount;
-        if (t.Hp <= 0) { if (t.Tile?.Explodes == true) _Explode(x, y); t.Id = 0; t.Tile = TILES["FLOOR"]; t.Hp = 0; t.Field = null; BumpNavVersion(x, y); return true; }
+        if (t.Hp <= 0)
+        {
+            if (t.Tile?.Explodes == true) _Explode(x, y);
+            // Разрез: у тайла есть CutTopM и он ещё целый — культя остаётся.
+            if (!t.Cut && t.Tile?.CutTopM != null)
+            {
+                t.Cut = true;
+                t.Hp = Math.Max(1, t.Tile.CutHp ?? Math.Max(1, t.Tile.Hp / 2));
+                Cuts.Add(new CutFact { X = x, Y = y, Seq = ++_cutSeq, TopM = t.Tile.CutTopM.Value });
+                BumpNavVersion(x, y);
+                return true;
+            }
+            // Разрушение (или культю добили): клетка очищается.
+            t.Cut = false;
+            t.Id = 0; t.Tile = TILES["FLOOR"]; t.Hp = 0; t.Field = null; BumpNavVersion(x, y); return true;
+        }
         return true;
     }
 
@@ -872,7 +906,7 @@ public class World
         return decayed;
     }
 
-    public static double MeshTop(Cell t) { if (t == null || t.Destroyed) return Scale.FLOOR_TOP_M; var tile = t.Tile; if (tile == null) return Scale.FLOOR_TOP_M; if (tile.TopM != 0) return tile.TopM; if (tile.Solid) return Scale.STONE_TOP_M; return Scale.FLOOR_TOP_M; }
+    public static double MeshTop(Cell t) { if (t == null || t.Destroyed) return Scale.FLOOR_TOP_M; var tile = t.Tile; if (tile == null) return Scale.FLOOR_TOP_M; if (t.Cut && tile.CutTopM != null) return tile.CutTopM.Value; if (tile.TopM != 0) return tile.TopM; if (tile.Solid) return Scale.STONE_TOP_M; return Scale.FLOOR_TOP_M; }
     /// <summary>Z ног на поверхности клетки. ЕДИНСТВЕННАЯ правда о высоте:
     /// совпадает с визуальной крышей объекта (PlatformSurface.SurfaceM, зеркало
     /// js platformSurfaceM) — прыжок, лазание и подсветка считают один Z,
@@ -884,6 +918,9 @@ public class World
         if (t == null || t.Destroyed) return 0;
         double elev = t.ElevM;
         var tile = t.Tile;
+        // Машина состояний (этап 2): культя разрезанного пропа — CutTopM карточки
+        // (низкое укрытие: LOS видит поверх, встать — в лазательном домене).
+        if (t.Cut && tile?.CutTopM != null) return elev + tile.CutTopM.Value;
         if (tile?.Solid == true) return elev + PlatformSurface.SurfaceM(tile);
         return elev;
     }

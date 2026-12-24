@@ -23,6 +23,9 @@ public class TileMetaDto
     public string PlatformShape { get; set; }
     public double PlatformR { get; set; } public double PlatformHalfW { get; set; } public double PlatformHalfH { get; set; } public double PlatformCornerR { get; set; }
     public double? StaticHalfX { get; set; } public double? StaticHalfY { get; set; } public double? StaticHalfZ { get; set; }
+
+    // Машина состояний (этап 2): культя после разреза (добой уроном).
+    public double? CutTopM { get; set; } public int? CutHp { get; set; }
     public PropBodyDto Body { get; set; }
 }
 
@@ -30,7 +33,7 @@ public class PropBodyDto { public string Shape { get; set; } public double Half 
 
 public class FieldDto { public string El { get; set; } public int Turns { get; set; } public double Power { get; set; } public bool Obscure { get; set; } public bool FireBoost { get; set; } public bool Slow { get; set; } public string Dot { get; set; } public bool Lava { get; set; } }
 
-public class CellDto { public int X { get; set; } public int Y { get; set; } public int Id { get; set; } public int Hp { get; set; } public bool Destroyed { get; set; } public int Oid { get; set; } public double ElevM { get; set; } public FieldDto Field { get; set; } }
+public class CellDto { public int X { get; set; } public int Y { get; set; } public int Id { get; set; } public int Hp { get; set; } public bool Destroyed { get; set; } public int Oid { get; set; } public double ElevM { get; set; } public bool Cut { get; set; } public FieldDto Field { get; set; } }
 
 public class RagdollDto { public int DirX { get; set; } public int DirY { get; set; } public int Remaining { get; set; } public double FromX { get; set; } public double FromY { get; set; } public double ToX { get; set; } public double ToY { get; set; } public int? ObstacleX { get; set; } public int? ObstacleY { get; set; } public bool Flight { get; set; } }
 
@@ -80,6 +83,9 @@ public class LogDto { public string Text { get; set; } public string Kind { get;
 /// <summary>Факт взрыва (свободный мир ч.1): view3d по seq спавнит сноп обломков.</summary>
 public class ExplosionDto { public int X { get; set; } public int Y { get; set; } public int Seq { get; set; } }
 
+/// <summary>Факт разреза пропа (этап 2): верхняя половина улетает обломками.</summary>
+public class CutDto { public int X { get; set; } public int Y { get; set; } public int Seq { get; set; } public double TopM { get; set; } }
+
 /// <summary>Факт столкновения (этап 1): зеркало Core CollisionFact. JS-тест
 /// контракта сверяет имена полей (camelCase) — менять синхронно.</summary>
 public class PropCmdDto
@@ -127,6 +133,7 @@ public class GameStateDto
     public List<LogDto> Log { get; set; } = new();
     /// <summary>Факты взрывов с последнего пуша (DrainExplosions — ровно один раз).</summary>
     public List<ExplosionDto> Explosions { get; set; } = new();
+    public List<CutDto> Cuts { get; set; } = new();
     /// <summary>Факты столкновений с последнего пуша (DrainCollisions — ровно один раз).</summary>
     public List<CollisionDto> Collisions { get; set; } = new();
 
