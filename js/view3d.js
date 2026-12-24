@@ -60,8 +60,9 @@ function tileHeight(t) {
 function actorFootY(world, actor, pos, grounded = true) {
   const z = pos.z || 0;
   const t = world?.get(actor.x, actor.y);
-  if (grounded && world?._smoothGrid && t && !t.destroyed && !(t.tile?.solid)) {
-    const sy = renderedSurfaceY(world._smoothGrid, pos.x, pos.y); // как рендерится пол
+  const footGrid = getSmoothGrid(world); // core-aware (как рендер — урок 📋-снапшота)
+  if (grounded && footGrid && t && !t.destroyed && !(t.tile?.solid)) {
+    const sy = renderedSurfaceY(footGrid, pos.x, pos.y); // как рендерится пол
     if (sy != null) return sy;
   }
   if (z > 0) return z;
@@ -1689,7 +1690,12 @@ export class BoardView {
   }
 
   _makeGroundSampler(zoneSet = null, opts = {}) {
-    const grid = this.world?._smoothGrid;
+    // Сетка рельефа — через getSmoothGrid (core-приоритет #240, fallback —
+    // локальный расчёт). Прямое чтение world._smoothGrid давало ПЛОСКУЮ
+    // зону в core-режиме: ядро кладёт сглаженную сетку в _coreSmoothGrid,
+    // _smoothGrid остаётся null → рампа = FLOOR_TOP_M (снапшот 📋 юзера:
+    // fill yMin=yMax=0.08, лента 0.188 при склоне до 0.83).
+    const grid = getSmoothGrid(this.world);
     const w = this.world?.w, h = this.world?.h;
     const memo = new Map();
     const cellInfo = (cx, cy) => {
@@ -1967,7 +1973,7 @@ export class BoardView {
     this._disposeLiquidMeshes();
     const waterTex = this._makeWaterTexture();
     const oilTex = this._makeOilTexture();
-    const grid = this.world._smoothGrid;
+    const grid = getSmoothGrid(this.world); // core-aware
     const groundAt = this._makeGroundSampler();
     for (const kind of LIQUID_KINDS) {
       const cells = collectLiquidCells(this.world, kind);
@@ -2508,7 +2514,7 @@ export class BoardView {
     const puddleGeo = new THREE.PlaneGeometry(0.86, 0.86, 6, 6);
     puddleGeo.rotateX(-Math.PI / 2);
     {
-      const grid = this.world?._smoothGrid;
+      const grid = getSmoothGrid(this.world); // core-aware
       const h0 = (cx != null && cy != null && grid) ? this._makeGroundSampler()(cx, cy) : null;
       const pp = puddleGeo.attributes.position;
       for (let i = 0; i < pp.count; i++) {
@@ -3251,7 +3257,13 @@ export class BoardView {
     const pcPart = pc && pc.size
       ? [...pc.entries()].map(([k, v]) => `${k}:${v.ap.toFixed(2)}:${v.mode?.[0] || 'w'}`).sort().join(';')
       : '';
-    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}#t:${zone?.terrain ? 1 : 0}#w:${walkPart}`;
+    // Версия грида рельефа в ключе: если грид (core/локальный) появился или
+    // сменился ПОСЛЕ первой отрисовки зоны — зона перестроится, а не останется
+    // плоской (снапшот 📋: syncKey не менялся, плоская лента жила вечно).
+    const gridStamp = getSmoothGrid(this.world)
+      ? (this.world?._coreHeightGrid?.ver ?? 'L')
+      : 'n';
+    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}#t:${zone?.terrain ? 1 : 0}#w:${walkPart}#gv:${gridStamp}`;
     this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
     this._moveJumpKeys = jumpKeys || [];
     this._moveClimbKeys = climbKeys || [];
@@ -3677,7 +3689,7 @@ export class BoardView {
       // без квада: зеркала воды/нефти на своей высоте, квад под ними тонет
       // (достижимость показывают контур зоны / конверт прыжка).
       if (cell && liquidKindAt(cell)) continue;
-      if (cell && !cell.tile?.solid && this.world._smoothGrid) {
+      if (cell && !cell.tile?.solid && getSmoothGrid(this.world)) { // core-aware
         const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
         this._addTerrainFlushQuad(x, y, fillLift, tierMats.fill);
         continue;
@@ -4332,7 +4344,7 @@ export class BoardView {
 
   /** Квад пола вровень со сглаженной поверхностью рельефа (склоны — наклонные). */
   _addTerrainFlushQuad(x, y, lift, material, renderOrder = 7) {
-    const grid = this.world._smoothGrid;
+    const grid = getSmoothGrid(this.world); // core-aware
     if (!grid || !material) return;
     const c = this.cellPos(x, y, 0);
     const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
