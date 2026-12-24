@@ -183,7 +183,10 @@ public class Combat
     public void DoJump(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
         double fromZ = actor.Z;
-        double landZ = World.FootLift(World.Get(x, y));
+        // Непрерывная крыша пропов: прыжок садится НА КРЫШУ в точке клика
+        // (клик по ящику — точка на его крыше), иначе клетка (рельеф/объект).
+        double dfx0 = double.IsNaN(fx) ? x + 0.5 : fx, dfy0 = double.IsNaN(fy) ? y + 0.5 : fy;
+        double landZ = World.GroundZ(dfx0, dfy0);
         // Посадка: точка клика, зажатая в клетку (как шаг на земле);
         // без точки — центр клетки. Стоимость по-прежнему до центра клетки
         // (контракт зоны прыжка), визуальная дуга заканчивается в точке.

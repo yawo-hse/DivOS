@@ -72,6 +72,7 @@ export class PropBodySystem {
     this._debounce = new Map(); // `${oid}:${actorId}` → ts
     this._pendingFacts = [];
     this._settles = []; // [{oid, fx, fy}]
+    this._lastPose = new Map(); // oid → последняя отправленная поза (грязь-чек)
     this._hitN = new CANNON.Vec3(); // нормаль последнего удара полёта
     this._w = 0; this._h = 0;
     this._surfaceAt = null;
@@ -172,6 +173,7 @@ export class PropBodySystem {
       if (!seen.has(oid)) {
         this._world.removeBody(this._bodies.get(oid).body);
         this._bodies.delete(oid);
+        this._lastPose.delete(oid);
       }
     }
   }
@@ -196,6 +198,16 @@ export class PropBodySystem {
   }
 
   bodyOf(oid) { return this._bodies.get(oid)?.body || null; }
+
+  /** Осевшие тела для рендера-трекинга: [{ oid, body, half }] (не held, не полёт). */
+  restingEntries() {
+    const out = [];
+    for (const [oid, e] of this._bodies) {
+      if (e.held || e.flight) continue;
+      out.push({ oid, body: e.body, half: e.half });
+    }
+    return out;
+  }
   entryOf(oid) { return this._bodies.get(oid) || null; }
 
   surfaceAtMx(mx, mz) { return (this._surfaceAt ? this._surfaceAt(mx, mz) : null) ?? 0.05; }
@@ -523,6 +535,30 @@ export class PropBodySystem {
   }
 
   /** Кадр: шаг физики, покой → репорт клетки, флеш фактов. */
+  /**
+   * Снимок поз ОСЕВШИХ пропов (этап A «ходьба по пропам без клеток»):
+   * [{ oid, fx, fy, roof, half }] — полевые координаты, roof = центр+полувысота.
+   * Только покой (не held, не полёт); дельта >2 см от последней отправки —
+   * иначе пусто (ядру нечего обновлять).
+   */
+  drainRestPoses() {
+    if (!this._world) return [];
+    const offX = (this._w - 1) / 2, offY = (this._h - 1) / 2;
+    const out = [];
+    for (const [oid, e] of this._bodies) {
+      if (e.held || e.flight) continue;
+      if (e.restMs < SETTLE_REPORT_MS) continue; // ещё не осел
+      const p = e.body.position;
+      const fx = p.x / CELL_M + offX, fy = p.z / CELL_M + offY;
+      const roof = p.y + e.half;
+      const last = this._lastPose.get(oid);
+      if (last && Math.abs(last.fx - fx) < 0.02 && Math.abs(last.fy - fy) < 0.02 && Math.abs(last.roof - roof) < 0.02) continue;
+      this._lastPose.set(oid, { fx, fy, roof });
+      out.push({ oid, fx: Math.round(fx * 1000) / 1000, fy: Math.round(fy * 1000) / 1000, roof: Math.round(roof * 1000) / 1000, half: e.half });
+    }
+    return out;
+  }
+
   update(dtSec) {
     if (!this._world) return;
     const now = this._now();

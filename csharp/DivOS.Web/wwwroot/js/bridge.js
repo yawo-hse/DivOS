@@ -398,6 +398,7 @@ export function init(containerId, dotnetRef) {
   ui = new UI(canvas, els, cb);
   ui.setWorld(shadowWorld);
   ui.view.onPropFacts = queuePropFacts; // факты контактов пропов → ядро
+  ui.view.onPropPoses = queuePropPoses; // позы осевших пропов → непрерывные крыши ядра
   // Осадка пропов: тело лежит в новой клетке → ядро следует за физикой
   // (клетка — авторитет ядра, поза — у JS; решение юзера «отвязать от клеток»).
   ui.view.onPropSettle = (list) => {
@@ -627,6 +628,24 @@ function queuePropFacts(facts) {
     _factQueue = [];
     if (!batch.length || !dotnet) return;
     dotnet.invokeMethodAsync('ReportPropImpacts', JSON.stringify(batch)).catch(() => { /* мост закрыт */ });
+  }, 250);
+}
+
+// Позы осевших пропов (этап A «ходьба по пропам без клеток»): JS-физика —
+// истина позы, ядро считает непрерывные крыши (GroundZ/PropRoofZ). Снимок
+// приходит уже отфильтрованным (только покой, дельта >2 см) — пачкой 250 мс.
+let _poseQueue = [];
+let _poseTimer = null;
+function queuePropPoses(poses) {
+  if (!Array.isArray(poses) || !poses.length) return;
+  _poseQueue = poses; // снимок заменяет предыдущий (удалённые исчезают)
+  if (_poseTimer) return;
+  _poseTimer = setTimeout(() => {
+    _poseTimer = null;
+    const batch = _poseQueue;
+    _poseQueue = [];
+    if (!batch.length || !dotnet) return;
+    dotnet.invokeMethodAsync('PropPoses', JSON.stringify(batch)).catch(() => { /* мост закрыт */ });
   }, 250);
 }
 

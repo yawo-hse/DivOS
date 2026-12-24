@@ -102,7 +102,7 @@ public class RelocateTests
         Assert.Single(cmds);
         Assert.Equal("push", cmds[0].Kind);
         Assert.Equal(oid, cmds[0].Oid);
-        Assert.Equal(5.5, cmds[0].Fx); // (3,2)+2 → (5,2)
+        Assert.Equal(5.0, cmds[0].Fx); // (3,2)+2 → клетка (5,2); конвенция JS: центр = целое поле
         Assert.Empty(w.DrainPropCommands()); // дренируется ровно один раз
         // Осадка якорит фактическую клетку тела (не обязательно цель).
         Assert.True(w.RelocateSettle(oid, 4.2, 2.4));

@@ -453,7 +453,7 @@ public class GameLoopTests
         Assert.NotEqual(proto.Id, w.Get(10, 1).Id);
         var cmds = w.DrainPropCommands();
         Assert.Single(cmds);
-        Assert.Equal(10.5, cmds[0].Fx); // толчок на восток до (10,1)
+        Assert.Equal(10.0, cmds[0].Fx); // клетка (10,1), конвенция JS: центр клетки = целое поле
         Assert.Equal(2, hero.Ap);
         Assert.False(combat.Busy);
         Assert.Null(combat.SelectedSpell);

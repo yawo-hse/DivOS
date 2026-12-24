@@ -187,8 +187,78 @@ public class World
         // ПУСТА, пока проп летит (герой/враги могут занять старт), поза — у
         // тела физики. Клетка вернётся осадкой (RelocateSettle → якорь).
         _DetachProp(src, oid);
-        PropCommands.Add(new PropCommand { Kind = "push", Oid = oid, Fx = cx + 0.5, Fy = cy + 0.5, Impulse = impulse });
+        // ВНИМАНИЕ, конвенции: JS-сцена рисует центр клетки x в поле x (целое),
+        // клики дают fx = x (floor(fx) = x). Команда пуша — в КОНВЕНЦИИ JS:
+        // fx = cx (целое), иначе тело садится на границу клеток и осадка
+        // округляет в СОСЕДНЮЮ клетку (систематический +полклетки сдвиг).
+        PropCommands.Add(new PropCommand { Kind = "push", Oid = oid, Fx = cx, Fy = cy, Impulse = impulse });
         return new { from = new Point(x, y), to = new Point(cx, cy), steps = moved, oid };
+    }
+
+    // ---- Позы живых пропов (этап A «ходьба по пропам без клеток») ----
+    // JS-физика — истина позы: осевшие пропы периодически присылают снимок
+    // (SetPropPoses), ядро считает непрерывные крыши (PropRoofAt/PropRoofZ):
+    // клик/шаг/прыжок на ЛЮБУЮ точку крыши ящика стоят честного Z. Поза —
+    // только ОСЕВШИЙ проп (held/полёт — не стоять). Клетка по-прежнему
+    // якорится осадкой (RelocateSettle) для полей/логики.
+
+    public sealed class PropPose { public int Oid; public double Fx; public double Fy; public double Roof; public double Half; }
+    private readonly Dictionary<int, PropPose> _propPoses = new();
+
+    /// <summary>Снимок поз осевших пропов из JS (полный список, замена целиком —
+    /// удалённые пропы исчезают автоматически). Инвалидирует кеш зон.</summary>
+    public void SetPropPoses(IEnumerable<PropPose> poses)
+    {
+        _propPoses.Clear();
+        int changed = 0;
+        foreach (var p in poses ?? Enumerable.Empty<PropPose>())
+        {
+            if (p == null || p.Oid <= 0 || p.Half <= 0) continue;
+            _propPoses[p.Oid] = p; changed++;
+        }
+        if (_propPoses.Count > 0 || changed > 0) BumpNavVersion();
+    }
+
+    /// <summary>Непрерывная крыша пропа в точке (fx, fy): верхний из AABB,
+    /// накрывших точку. null — точка не на пропе.</summary>
+    public double? PropRoofAt(double fx, double fy)
+    {
+        double? best = null;
+        foreach (var p in _propPoses.Values)
+        {
+            if (Math.Abs(fx - p.Fx) > p.Half || Math.Abs(fy - p.Fy) > p.Half) continue;
+            if (best == null || p.Roof > best) best = p.Roof;
+        }
+        return best;
+    }
+
+    /// <summary>Крыша пропа над КЛЕТКОЙ (для графа зон): AABB накрывает
+    /// ≥25% площади клетки. Верхний из накрывших. null — не накрыта.</summary>
+    public double? PropRoofZ(Cell t)
+    {
+        if (t == null) return null;
+        double? best = null;
+        foreach (var p in _propPoses.Values)
+        {
+            double dx = Math.Min(p.Fx + p.Half, t.X + 1) - Math.Max(p.Fx - p.Half, t.X);
+            if (dx <= 0) continue;
+            double dy = Math.Min(p.Fy + p.Half, t.Y + 1) - Math.Max(p.Fy - p.Half, t.Y);
+            if (dy <= 0) continue;
+            if (dx * dy < 0.25) continue;
+            if (best == null || p.Roof > best) best = p.Roof;
+        }
+        return best;
+    }
+
+    /// <summary>ЕДИНАЯ правда о высоте пола в ТОЧКЕ (fx, fy): крыша пропа
+    /// (если точка на пропе) иначе рельеф/объект клетки. Для посадки актёров
+    /// (шаг/прыжок) — непрерывное стояние на пропах.</summary>
+    public double GroundZ(double fx, double fy)
+    {
+        var roof = PropRoofAt(fx, fy);
+        if (roof != null) return roof.Value;
+        var t = Get((int)Math.Floor(fx), (int)Math.Floor(fy));
+        return FootLift(t);
     }
 
     // ---- Перестановка/пуши (живые пропы): ПОЛНАЯ отвязка от клеток ----

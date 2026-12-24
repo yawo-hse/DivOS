@@ -2182,6 +2182,8 @@ export class BoardView {
     // Осадка: тело тихо лежит в новой клетке → ядро следует за правдой.
     const settles = sys.consumeSettles();
     if (settles.length) this.onPropSettle?.(settles);
+    const poses = sys.drainRestPoses();
+    if (poses.length) this.onPropPoses?.(poses); // непрерывные крыши → ядро (этап A)
   }
 
   /** Прокси-список актёров для мира физики (позы групп рендера). */
@@ -3494,6 +3496,26 @@ export class BoardView {
     return null;
   }
 
+  /** Живой проп, накрывающий клетку ≥25% (этап A): {oid, roof} | null. */
+  _propCoverAt(x, y) {
+    const bodies = this._propBodies;
+    if (!bodies) return null;
+    let best = null;
+    for (const e of bodies.restingEntries()) {
+      const p = e.body.position;
+      const fx = p.x / CELL_M + (this.world.w - 1) / 2;
+      const fy = p.z / CELL_M + (this.world.h - 1) / 2;
+      const dx = Math.min(fx + e.half, x + 1) - Math.max(fx - e.half, x);
+      if (dx <= 0) continue;
+      const dy = Math.min(fy + e.half, y + 1) - Math.max(fy - e.half, y);
+      if (dy <= 0) continue;
+      if (dx * dy < 0.25) continue;
+      const roof = p.y + e.half;
+      if (!best || roof > best.roof) best = { oid: e.oid, roof };
+    }
+    return best;
+  }
+
   /** Кадро-трекинг квадов целей, стоящих на живых пропах (полная отвязка:
    * поза тела — истина, зона не пересобирается при осадке/толчке). */
   _syncPropQuads() {
@@ -3505,12 +3527,14 @@ export class BoardView {
       const c = this.cellPos(q.x, q.y, 0);
       const dxF = (b.position.x - c.x) / CELL_M;
       const dyF = (b.position.z - c.z) / CELL_M;
-      const roofY = b.position.y + e.half; // крыша из физики
+      // Крыша из физики (центр тела + полувысота) — и для квада цели, и для
+      // квада накрытой клетки (flatRoof — та же формула).
+      const roof = b.position.y + e.half;
       const pos = q.fill?.geometry?.attributes?.position;
       if (pos) {
         for (let i = 0; i < q.fieldVerts.length; i++) {
           const p = q.fieldVerts[i];
-          const v = this.cellPos(p[0] + dxF, p[1] + dyF, roofY + q.fillLift);
+          const v = this.cellPos(p[0] + dxF, p[1] + dyF, roof + q.fillLift);
           pos.setXYZ(i, v.x, v.y, v.z);
         }
         pos.needsUpdate = true;
@@ -3518,7 +3542,7 @@ export class BoardView {
       }
       if (q.ribbon) {
         const loop = q.baseLoop.map((p) => [p[0] + dxF, p[1] + dyF]);
-        const geo = this._ribbonGeometry([loop], 0.05, roofY + q.fillLift + 0.02);
+        const geo = this._ribbonGeometry([loop], 0.05, roof + q.fillLift + 0.02);
         if (geo) { q.ribbon.geometry.dispose?.(); q.ribbon.geometry = geo; }
       }
     }
@@ -4014,6 +4038,21 @@ export class BoardView {
       // без квада: зеркала воды/нефти на своей высоте, квад под ними тонет
       // (достижимость показывают контур зоны / конверт прыжка).
       if (cell && liquidKindAt(cell)) continue;
+      // Накрытая живым пропом клетка: квад НА ЕГО КРЫШЕ и кадро-трекинг за
+      // телом (этап A: ходьба по всему ящику — зона уже считает крышу).
+      const cover = this._propCoverAt(x, y);
+      if (cover) {
+        const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
+        const loopFull = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
+        const m = this._addBoardZoneHighlight(loopFull, cover.roof + fillLift, this._moveJumpHl, tier);
+        if (m) {
+          this._propQuads.set(cover.oid, {
+            fill: m.fill, ribbon: m.ribbon, fieldVerts: m.fieldVerts,
+            baseLoop: loopFull, x, y, fillLift, flatRoof: true,
+          });
+        }
+        continue;
+      }
       if (cell && !cell.tile?.solid && getSmoothGrid(this.world)) { // core-aware
         const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
         this._addTerrainFlushQuad(x, y, fillLift, tierMats.fill);
