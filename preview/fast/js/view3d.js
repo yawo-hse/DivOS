@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-107';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-108';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-107';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-108';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-107';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-107';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-108';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-108';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-107';
+} from './hoverPick.js?v=dev-fast-108';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-107';
+} from './terrainSmooth.js?v=dev-fast-108';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2223,12 +2223,12 @@ export class BoardView {
     const held = sys.hold(pick.oid);
     if (!held) return false;
     const w = this.world.w, h = this.world.h;
-    const off = (w - 1) / 2;
+    const off = (w - 1) / 2, offY = (h - 1) / 2; // Z-ось — свой офсет (неквадратные карты)
     this._relocate = {
       oid: pick.oid,
-      srcFx: held.x / CELL_M + off, srcFy: held.z / CELL_M + off, srcFz: held.y,
+      srcFx: held.x / CELL_M + off, srcFy: held.z / CELL_M + offY, srcFz: held.y,
       h: held.y,
-      aimFx: held.x / CELL_M + off, aimFy: held.z / CELL_M + off,
+      aimFx: held.x / CELL_M + off, aimFy: held.z / CELL_M + offY,
       sx: null, sy: null,
     };
     this._relocateEnsureGroup();
@@ -2283,8 +2283,8 @@ export class BoardView {
       fz = r.srcFz + (fz - r.srcFz) * k;
     }
     const sys = this._propBodies;
-    const off = (this.world.w - 1) / 2;
-    sys.release(r.oid, (fx - off) * CELL_M, fz, (fy - off) * CELL_M);
+    const off = (this.world.w - 1) / 2, offY = (this.world.h - 1) / 2;
+    sys.release(r.oid, (fx - off) * CELL_M, fz, (fy - offY) * CELL_M);
     const cmd = {
       oid: r.oid,
       fx: Math.round(fx * 1000) / 1000, fy: Math.round(fy * 1000) / 1000, fz: Math.round(fz * 1000) / 1000,
@@ -2299,10 +2299,10 @@ export class BoardView {
     const r = this._relocate;
     if (!r) return;
     const sys = this._propBodies;
-    const off = (this.world.w - 1) / 2;
+    const off = (this.world.w - 1) / 2, offY = (this.world.h - 1) / 2;
     if (sys) {
       sys.hold(r.oid);
-      sys.release(r.oid, (r.srcFx - off) * CELL_M, r.srcFz, (r.srcFy - off) * CELL_M);
+      sys.release(r.oid, (r.srcFx - off) * CELL_M, r.srcFz, (r.srcFy - offY) * CELL_M);
     }
     this._relocateClear();
   }
@@ -2333,7 +2333,7 @@ export class BoardView {
     const r = this._relocate;
     const sphere = this._relocateGroup.children[0];
     sphere.scale.setScalar(9); // радиус сферы = Range «Перестановки» (9 м)
-    sphere.position.set((r.srcFx - off) * CELL_M, r.srcFz, (r.srcFy - off) * CELL_M);
+    sphere.position.set((r.srcFx - off) * CELL_M, r.srcFz, (r.srcFy - (h - 1) / 2) * CELL_M);
     this._relocateUpdateGhost();
   }
 
@@ -2344,7 +2344,7 @@ export class BoardView {
     const r = this._relocate;
     const info = this.relocateInfo();
     const ghost = this._relocateGroup.children[1];
-    ghost.position.set((r.aimFx - off) * CELL_M, r.h, (r.aimFy - off) * CELL_M);
+    ghost.position.set((r.aimFx - off) * CELL_M, r.h, (r.aimFy - (h - 1) / 2) * CELL_M);
     const ok = info.dist <= 9.001;
     ghost.material.color.set(ok ? 0xffffff : 0xff5a4a);
     // Призрак поворачивается за телом (куб/бочка — упрощённый куб).
@@ -3983,9 +3983,20 @@ export class BoardView {
         continue;
       }
       const spec = platformSpec(tile);
-      const surfaceY = platformSurfaceM(tile) + cellElev; // крыша НА рельефе
+      let surfaceY = platformSurfaceM(tile) + cellElev; // крыша НА рельефе
+      let loop = platformLoop(x, y, spec);
+      // Полная отвязка пропов: квад цели прыжка/лазания следует за ЖИВОЙ
+      // позой тела (клетка после осадки может быть на полклетки от
+      // фактического ящика) — иначе визуальный разрыв «квад ↔ ящик под ним».
+      const liveProp = cell?.oid != null ? this._propBodies?.entryOf(cell.oid) : null;
+      if (liveProp) {
+        const c = this.cellPos(x, y, 0);
+        const dxF = (liveProp.body.position.x - c.x) / CELL_M;
+        const dyF = (liveProp.body.position.z - c.z) / CELL_M;
+        if (dxF || dyF) loop = loop.map((p) => [p[0] + dxF, p[1] + dyF]);
+        surfaceY = liveProp.body.position.y + liveProp.half; // крыша из физики
+      }
       const liftY = surfaceY + fillLift;
-      const loop = platformLoop(x, y, spec);
       this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, tier);
     }
   }
