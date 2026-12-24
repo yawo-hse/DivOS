@@ -86,7 +86,8 @@ public class FreeWorldInfraTests
         var interop = new UiInterop(new NoopJsObject(), () => game);
         var state = interop.BuildState(game);
         var world = game.World;
-        var gw = world.W + 1, gh = world.H + 1;
+        int gw = world.W + 1;
+        int gh = world.H + 1;
         Assert.Equal(gw * gh, state.HeightGrid!.Count);
         Assert.Equal(gw, state.HeightGridW);
         Assert.Equal(gh, state.HeightGridH);

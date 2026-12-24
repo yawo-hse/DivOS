@@ -55,4 +55,9 @@
           SkipUnchangedFiles="true" />
   </Target>
 
+  <ItemGroup>
+    <!-- Тесты ядра собирают снапшот через internal BuildState (UiInterop). -->
+    <InternalsVisibleTo Include="DivOS.Core.Tests" />
+  </ItemGroup>
+
 </Project>
