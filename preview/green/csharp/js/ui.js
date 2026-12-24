@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt, JUMP_REACH } from './world.js?v=dev-green-103';
-import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-green-103';
-import { BoardView } from './view3d.js?v=dev-green-103';
+import { boardCellAt, JUMP_REACH } from './world.js?v=dev-green-104';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-green-104';
+import { BoardView } from './view3d.js?v=dev-green-104';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -337,11 +337,13 @@ export class UI {
         if (this.dragMode === 'pan') this.panBy(dx, dy); else this.orbitBy(dx, dy);
         this._panStart = { x: sx, y: sy }; return;
       }
+      // Переноска: мышь управляет горизонталью приземления (плоскость высоты).
+      if (this.view?._relocate) { this.view.relocateAim(sx, sy); this.hover = null; return; }
       const g = this.screenToGrid(sx, sy);
       this.hover = this.world?.get(g.x, g.y) ? g : null;
       this.updateAim();
     });
-    this.canvas.addEventListener('mouseleave', () => { this.hover = null; if (this.view) this.view._pointerOnCanvas = false; });
+    this.canvas.addEventListener('mouseleave', () => { this.hover = null; if (this.view) { this.view._pointerOnCanvas = false; this.view._relocateAimLeave?.(); } });
     this.canvas.addEventListener('mousedown', (e) => {
       if (e.button !== 2 && e.button !== 1) return;
       const { x: sx, y: sy } = rectOf(e);
@@ -359,7 +361,21 @@ export class UI {
     this.canvas.addEventListener('click', (e) => {
       if (e.button !== 0) return;
       const { x, y } = rectOf(e);
+      // Перестановка (живые пропы ч.2): режим переноски — второй клик
+      // подтверждает точку (мышь — горизонталь, Q/E — высота).
+      if (this.view?._relocate) {
+        const cmd = this.view.relocateConfirm();
+        if (cmd) this.cb.relocateProp?.(cmd);
+        return;
+      }
       const g = this.screenToGrid(x, y);
+      // Выбор заклинания «Перестановка» + клик по пропу → начать переноску.
+      if (this.targeting?.shape === 'relocate' && g?.kind === 'prop' && g.oid != null
+          && this.view?.relocateStart?.(g)) {
+        this.targeting = null;
+        this.cb.cancelSpell?.();
+        return;
+      }
       // Уровень 2: клик несёт и точку внутри клетки (fx, fy).
       if (g) this.cb.onClick(g.x, g.y, g.fx, g.fy);
     });
@@ -375,6 +391,12 @@ export class UI {
     window.addEventListener('keydown', (e) => {
       if (isText(document.activeElement)) return;
       if (PAN_KEYS[e.code]) { e.preventDefault(); this._keys.add(e.code); }
+      // Переноска (перестановка): Q — ниже, E — выше (решение юзера: полное
+      // 3D-управление); камера поворачивается как обычно вне переноски.
+      else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE') && this.view?._relocate) {
+        e.preventDefault();
+        this.view.relocateHeightDelta(e.code === 'KeyE' ? 0.5 : -0.5);
+      }
       else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) { e.preventDefault(); this.rotateBy(e.code === 'KeyE' ? 1 : -1); }
       else if (!e.repeat && e.code === 'KeyV') { e.preventDefault(); this.cycleCamMode(); }
       else if (e.code === 'KeyR') { this.resetCamera(); }
