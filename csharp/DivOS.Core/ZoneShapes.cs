@@ -27,7 +27,7 @@ namespace DivOS.Core
 
         public static ZoneHole ForCell(Cell cell, int bx, int by, bool enemyCell, bool leakCell)
         {
-            if (enemyCell) return Circle(bx, by, 0.35);
+            if (enemyCell) return Circle(bx, by, World.PointOccR);
             if (leakCell) return Circle(bx, by, Navigation.HoleR);
             // Карточка сущности (docs/entity-cards.md): силуэт дырки — ДАННЫЕ
             // на TileDef (золотые значения прежних if-ов перенесены в Config).
@@ -35,6 +35,16 @@ namespace DivOS.Core
             if (tile?.FootShape == "circle") return Circle(bx, by, tile.FootR);
             if (tile?.FootShape == "roundRect") return RoundRect(bx, by, tile.FootHalfW, tile.FootHalfH, tile.FootCornerR);
             return Circle(bx, by, Navigation.HoleR);
+        }
+
+        /// <summary>Силуэт дырки по КАРТОЧКЕ тайла в произвольной точке (этап B:
+        /// тело пропа живёт по позе JS-физики — дырка контура следует за телом,
+        /// а не за якорной клеткой). Без карточки — круг HoleR.</summary>
+        public static ZoneHole ForTileAt(TileDef tile, double fx, double fy)
+        {
+            if (tile?.FootShape == "circle") return Circle(fx, fy, tile.FootR);
+            if (tile?.FootShape == "roundRect") return RoundRect(fx, fy, tile.FootHalfW, tile.FootHalfH, tile.FootCornerR);
+            return Circle(fx, fy, Navigation.HoleR);
         }
 
         /// <summary>Площадка прыжка на крыше (паритет js/platformSpecForTile).</summary>

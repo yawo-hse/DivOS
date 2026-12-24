@@ -148,7 +148,7 @@ namespace DivOS.Core.Tests
         // ---- Шаги 0/1 плана nav-refactor-plan.md: занятость и один валидатор ----
 
         [Fact]
-        public void CanLand_EnemyCell_Rejected_EvenAtCorner()
+        public void CanLand_EnemyBody_PointDisc_Rejected_CornerAllowed()
         {
             var world = new World(Wall14());
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
@@ -156,12 +156,12 @@ namespace DivOS.Core.Tests
             var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
             foe.World = world;
             var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
-            // центр клетки врага — и дырка, и занятость
-            Assert.False(z.CanLand(9.5, 6.5, world, hero), "центр клетки врага");
-            // угол клетки врага в кольце утечки дырки (HoleR 0.62 < расстояние
-            // до угла 0.68–0.707 < полудиагональ): диски зоны накрывают, поле
-            // дисков пропускает — занятость в CanLand отсекает
-            Assert.False(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага");
+            // Этап B (точечная занятость): тело врага — диск 0.35 вокруг ТОЧКИ
+            // (9,6) на его высоте — и дырка контура, и занятость.
+            Assert.False(z.CanLand(9.0, 6.0, world, hero), "точка врага");
+            Assert.False(z.CanLand(9.25, 6.1, world, hero), "в диске врага");
+            // угол клетки врага вне диска — честно доступен (ко-локация)
+            Assert.True(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага");
             // свободная соседняя клетка в зоне — посадка разрешена
             Assert.True(z.CanLand(9.9, 7.9, world, hero), "свободная (9,7)");
         }
@@ -198,7 +198,7 @@ namespace DivOS.Core.Tests
         }
 
         [Fact]
-        public void ClickMove_EnemyCellBeyondReach_Rejected_NoApSpent()
+        public void ClickMove_EnemyBody_Rejected_NoApSpent_CornerMoves()
         {
             var world = new World(Wall14());
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
@@ -207,13 +207,17 @@ namespace DivOS.Core.Tests
             foe.World = world;
             var combat = new Combat(world, new NoopUi());
             hero.Ap = 3;
-            combat.ClickMoveOrAttack(hero, 9, 6, 9.98, 6.98); // угол клетки врага — кольцо утечки дырки
+            combat.ClickMoveOrAttack(hero, 9, 6, 9.0, 6.0); // тело врага — дырка/занятость
             Assert.Equal(7, hero.X);
             Assert.Equal(7, hero.Y);
             Assert.Equal(3, hero.Ap);
-            combat.ClickMoveOrAttack(hero, 9, 6, 9.5, 6.5); // центр клетки врага
+            combat.ClickMoveOrAttack(hero, 9, 6, 9.25, 6.1); // внутри диска врага
             Assert.Equal(7, hero.X);
             Assert.Equal(3, hero.Ap);
+            combat.ClickMoveOrAttack(hero, 9, 6, 9.98, 6.98); // угол клетки врага — этап B
+            Assert.Equal(9, hero.X);
+            Assert.Equal(6, hero.Y);
+            Assert.Equal(2, hero.Ap);
         }
 
         [Fact]
@@ -226,7 +230,7 @@ namespace DivOS.Core.Tests
             foe.World = world;
             var combat = new Combat(world, new NoopUi());
             hero.Ap = 3;
-            combat.DoMove(hero, 5, 5, 5.5, 5.5);
+            combat.DoMove(hero, 5, 5, 5.0, 5.0); // точка тела врага (9.5 — угол клетки — теперь доступен)
             Assert.Equal(7, hero.X);
             Assert.Equal(7, hero.Y);
             Assert.Equal(3, hero.Ap);

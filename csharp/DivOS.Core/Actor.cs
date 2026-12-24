@@ -244,19 +244,17 @@ public class Actor
         int fromCellY = Y;
         int x = (int)Math.Floor(nfx);
         int y = (int)Math.Floor(nfy);
-        // Инвариант ядра (шаг 0 плана docs/nav-refactor-plan.md): актёр не
-        // приземляется в клетку, занятую другим живым актёром. Охрана на самом
-        // низком уровне — шаг, knockback, слэм и посадка из Combat проходят
-        // здесь; все они останавливаются перед занятыми клетками, поэтому
-        // валидные вызовы не меняются, а нарушение инварианта — тихий no-op.
-        if (world != null)
-        {
-            var occ = world.ActorAt(x, y);
-            if (occ != null && !ReferenceEquals(occ, this)) return;
-        }
         // Непрерывная крыша пропов (этап A): Z ноги из ТОЧКИ посадки — если
         // точка на живом пропе, стоим на его крыше; иначе клетка (рельеф/объект).
         double toZ = world != null ? world.GroundZ(nfx, nfy) : (Z);
+        // Инвариант ядра (шаг 0 плана docs/nav-refactor-plan.md; этап B —
+        // точечная версия): посадка не пересекает ТЕЛО другого живого актёра —
+        // враг: диск 0.35 вокруг его точки на его высоте (угол его клетки вне
+        // диска честно доступен), союзник: клетка целиком (эксклюзивность
+        // «своих» для полей/АоЕ). Охрана на самом низком уровне — шаг,
+        // knockback, слэм и посадка из Combat проходят здесь; валидные вызовы
+        // не меняются, нарушение — тихий no-op.
+        if (world != null && world.PointOccupied(nfx, nfy, toZ, this)) return;
         if (nfx != _fx || nfy != _fy)
         {
             var route = (path != null && path.Count >= 2)
@@ -269,7 +267,11 @@ public class Actor
                 bool last = i == route.Count - 1;
                 double fx = last ? nfx : p.X;
                 double fy = last ? nfy : p.Y;
-                double z = world != null ? World.FootLift(world.Get(p.X, p.Y)) : toZ;
+                // Этап B (Z-путь): высота КАЖДОЙ точки маршрута — из ТОЧКИ
+                // (GroundZ), а не FootLift клетки: на крыше пропа путь идёт
+                // по крыше (0.85), а не по клеточной крыше (0.83) — герой не
+                // тонет при ходьбе по пропу и честно ступает на пол.
+                double z = world != null ? world.GroundZ(fx, fy) : toZ;
                 points.Add(new PointF(fx, fy, z));
             }
             PlayMove(points);
@@ -372,7 +374,9 @@ public class Actor
                     obstacle = new ObstacleInfo { X = cx, Y = cy, Tile = t?.Tile };
                     break;
                 }
-                var other = world.ActorAt(cx, cy);
+                // Этап B: тело другого актёра — диск по ТОЧКЕ (не клетка):
+                // полёт может пройти мимо в углу клетки и НАД врагом (|Δz| > 0.55).
+                var other = world.PointOccupiedAt(MicroGrid.MicroToBoard(nx), MicroGrid.MicroToBoard(ny), Z, this);
                 if (other != null)
                 {
                     blockedBy = "actor";

@@ -162,11 +162,11 @@ public class Combat
             AfterAction(actor);
             return;
         }
-        // Охрана посадки (шаг 0 плана nav-refactor-plan.md): клетка, занятая
-        // другим актёром, — отказ (kernel-guard в MoveToMicro остаётся как
-        // страховка для всех остальных вызовов).
-        var occ = World.ActorAt(x, y);
-        if (occ != null && !ReferenceEquals(occ, actor)) { Ui?.Toast("Клетка занята"); return; }
+        // Охрана посадки (шаг 0 плана; этап B — точечная): тело другого актёра
+        // — отказ (враг: диск 0.35 на его высоте, союзник: клетка). Kernel-guard
+        // в MoveToMicro остаётся страховкой для всех остальных вызовов.
+        double lfx = MicroGrid.BoardFromMicro(mx), lfy = MicroGrid.BoardFromMicro(my);
+        if (World.PointOccupied(lfx, lfy, World.GroundZ(lfx, lfy), actor)) { Ui?.Toast("Клетка занята"); return; }
         // Клеточный путь — только маршрут анимации: единственное правило
         // посадки = CanLand в ClickMoveOrAttack (шаг 1 плана).
         var path = World.FindPath(actor.X, actor.Y, x, y, actor);
