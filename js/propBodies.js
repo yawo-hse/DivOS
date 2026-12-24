@@ -27,9 +27,33 @@ const PROXY_H = 0.85;       // центр прокси над стопами
 const G = 9.82;
 
 /** Полудиагональ/радиус тела по виду пропа (времянка = userData.obj). */
+// «Карточка» удара в полёте (решение юзера 2026-12-24: отклик по типу,
+// массе и форме; в будущем — вынести в карточки объектов): бочка-сфера
+// отскакивает, ящик-бокс гасится и падает у стены.
+// 24 осевые ориентации (куб/сфера): удар о мир «выравнивает» предмет до
+// ближайшей стойки (скачок ≤45°) — иначе посадка на угол конвертируется
+// солвером в отскок-путешествие (нечестно для «упал у стены»).
+const _ORIENTS = (() => {
+  const qs = [];
+  const HA = Math.PI / 2;
+  const X = new CANNON.Vec3(1, 0, 0), Y = new CANNON.Vec3(0, 1, 0), Z = new CANNON.Vec3(0, 0, 1);
+  for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) for (let c = 0; c < 4; c++) {
+    // Четверть-обороты вокруг осей порождают всю кубовую группу (24 уникальных).
+    const qa = new CANNON.Quaternion(), qb = new CANNON.Quaternion(), qc = new CANNON.Quaternion();
+    qa.setFromAxisAngle(X, a * HA);
+    qb.setFromAxisAngle(Y, b * HA);
+    qc.setFromAxisAngle(Z, c * HA);
+    const t = new CANNON.Quaternion(), q = new CANNON.Quaternion();
+    qa.mult(qb, t);
+    t.mult(qc, q);
+    qs.push(q);
+  }
+  return qs;
+})();
+
 function bodySpec(kind) {
-  if (kind === 'barrel') return { shape: 'sphere', half: 0.38, mass: 60 };
-  return { shape: 'box', half: 0.4, mass: 40 };
+  if (kind === 'barrel') return { shape: 'sphere', half: 0.38, mass: 60, flightImpact: 'bounce' };
+  return { shape: 'box', half: 0.4, mass: 40, flightImpact: 'damp' };
 }
 
 export class PropBodySystem {
@@ -48,6 +72,7 @@ export class PropBodySystem {
     this._debounce = new Map(); // `${oid}:${actorId}` → ts
     this._pendingFacts = [];
     this._settles = []; // [{oid, fx, fy}]
+    this._hitN = new CANNON.Vec3(); // нормаль последнего удара полёта
     this._w = 0; this._h = 0;
     this._surfaceAt = null;
   }
@@ -61,6 +86,12 @@ export class PropBodySystem {
       this._world.solver.iterations = 10;
       this._world.defaultContactMaterial.friction = 0.5;
       this._world.defaultContactMaterial.restitution = 0.15;
+      // Проп↔статика (стены): честный отскок при падении сверху (решение
+      // юзера). Земля/рельеф остаются на default 0.15 — мягкая посадка
+      // после снапа прибытия (анти-дрейф).
+      this._matProp = new CANNON.Material('prop');
+      this._matStatic = new CANNON.Material('static');
+      this._world.addContactMaterial(new CANNON.ContactMaterial(this._matProp, this._matStatic, { friction: 0.4, restitution: 0.3 }));
       Engine.ground(this._world, 0); // страховка под heightfield (края карты)
     }
     if (sig === this._hfSig && this._hf) return;
@@ -97,6 +128,7 @@ export class PropBodySystem {
     for (const e of entries || []) {
       const body = new CANNON.Body({
         mass: 0,
+        material: this._matStatic,
         shape: new CANNON.Box(new CANNON.Vec3(e.halfX, e.halfY, e.halfZ)),
         position: new CANNON.Vec3(e.mx, e.surface + e.halfY, e.mz),
       });
@@ -122,6 +154,7 @@ export class PropBodySystem {
       const surface = (this._surfaceAt ? this._surfaceAt(c.mx, c.mz) : null) ?? 0.05;
       const body = new CANNON.Body({
         mass: spec.mass,
+        material: this._matProp,
         linearDamping: 0.02,
         angularDamping: 0.08,
         allowSleep: true,
@@ -293,9 +326,91 @@ export class PropBodySystem {
   }
 
   /** Шаг кинематического полёта: парабола, кувыркин, попадания, прибытие. */
+  /** Ручной swept-чек полёта: AABB статики и рельеф. Шаг тика ≤0.2 м —
+   * туннелирования нет. Нормаль удара — ось наименьшего проникновения.
+   * Кинематика в cannon-es не отвечает на контакты (kinematic↔static
+   * импульса не получает — стену пролетает насквозь), поэтому путь
+   * проверяем вручную. Перелёт ВЫШЕ верха стены остаётся возможен —
+   * проверка по пересечению объёмов, не «барьер до неба». */
+  _flightWorldHit(body, e) {
+    const p = body.position, half = e.half;
+    if (this._statics) {
+      for (const b of this._statics) {
+        const he = b.shapes[0] && b.shapes[0].halfExtents;
+        if (!he) continue;
+        const dx = p.x - b.position.x, dy = p.y - b.position.y, dz = p.z - b.position.z;
+        if (Math.abs(dx) < he.x + half && Math.abs(dy) < he.y + half && Math.abs(dz) < he.z + half) {
+          const px = he.x + half - Math.abs(dx), py = he.y + half - Math.abs(dy), pz = he.z + half - Math.abs(dz);
+          if (px <= py && px <= pz) this._hitN.set(Math.sign(dx) || 1, 0, 0);
+          else if (py <= pz) this._hitN.set(0, Math.sign(dy) || 1, 0);
+          else this._hitN.set(0, 0, Math.sign(dz) || 1);
+          return true;
+        }
+      }
+    }
+    if (p.y - half < this.surfaceAtMx(p.x, p.z)) { this._hitN.set(0, 1, 0); return true; }
+    return false;
+  }
+
+  /** Удар полёта о мир: тело в последнюю безопасную точку, включается в
+   * динамику, отклик по типу объекта (bodySpec.flightImpact — «карточка»
+   * удара, решение юзера): bounce — бочка, отражение нормали (e=0.45) с
+   * ослабленной касательной (0.85) и подкруткой; damp — ящик, нормальная
+   * составляющая гасится СТЕНОВЙ (отскока нет), касательная живёт — проп
+   * скользит по фасаду и падает у основания («упадёт у стены»). Дальше
+   * честная физика: осадка репортит фактическую клетку. */
+  _endFlightImpact(oid, e, px, py, pz) {
+    const f = e.flight;
+    const body = e.body;
+    body.position.set(px, py, pz);
+    // Выравнивание до ближайшей осевой ориентации (кувыркин — хореография
+    // полёта, удар забирает её).
+    let bestDot = -1, bestQ = null;
+    for (const cand of _ORIENTS) {
+      const d = Math.abs(cand.x * body.quaternion.x + cand.y * body.quaternion.y + cand.z * body.quaternion.z + cand.w * body.quaternion.w);
+      if (d > bestDot) { bestDot = d; bestQ = cand; }
+    }
+    if (bestQ) body.quaternion.copy(bestQ);
+    const spec = bodySpec(e.kind);
+    const n = this._hitN;
+    let vx = f.vx, vy = f.vy0 - G * f.t, vz = f.vz;
+    const vn = vx * n.x + vy * n.y + vz * n.z;
+    const TAN = 0.85;
+    if ((spec.flightImpact || 'damp') === 'bounce') {
+      if (vn < 0) {
+        const REST = 0.45;
+        vx = (vx - vn * n.x) * TAN - n.x * vn * REST;
+        vy = (vy - vn * n.y) * TAN - n.y * vn * REST;
+        vz = (vz - vn * n.z) * TAN - n.z * vn * REST;
+      }
+    } else if (vn < 0) {
+      // Гасим только нормаль (импульс съела стена), касательную сохраняем:
+      // предмет падает вдоль поверхности, у её основания.
+      vx -= vn * n.x; vy -= vn * n.y; vz -= vn * n.z;
+    }
+    if ((spec.flightImpact || 'damp') === 'bounce') {
+      const axLen = Math.hypot(f.ax, f.az) || 1;
+      const spin = f.spinRate * 0.5;
+      body.angularVelocity.set((f.ax / axLen) * spin, 0, (f.az / axLen) * spin);
+    } else {
+      // Подкрутка тоже погашена: «шлепок» о фасад забирает и вращение —
+      // иначе кувырнок конвертируется солвером в отскок-путешествие.
+      body.angularVelocity.set(0, 0, 0);
+    }
+    body.type = CANNON.Body.DYNAMIC;
+    body.allowSleep = true;
+    body.velocity.set(vx, vy, vz);
+    body.wakeUp();
+    body.updateMassProperties();
+    e.flight = null;
+    e.restMs = 0;
+    e.lastCell = null;
+  }
+
   _stepFlight(oid, e, dtSec) {
     const f = e.flight;
     const body = e.body;
+    const prevX = body.position.x, prevY = body.position.y, prevZ = body.position.z;
     f.t += dtSec;
     const t = Math.min(f.t, f.T);
     body.position.set(
@@ -307,6 +422,12 @@ export class PropBodySystem {
     const ang = f.spinRate * t;
     const q = body.quaternion;
     q.setFromAxisAngle(new CANNON.Vec3(f.ax, 0, f.az), ang);
+    // Мир против полёта (статика/рельеф): удар — последняя безопасная
+    // точка + отклик по типу объекта, дальше честная физика.
+    if (this._flightWorldHit(body, e)) {
+      this._endFlightImpact(oid, e, prevX, prevY, prevZ);
+      return;
+    }
     // Попадания в актёров (кинематика-кинематика контактов не даёт — считаем
     // вручную по скорости параболы; дебаунс/порог те же, что у контактов).
     const speed = Math.hypot(f.vx, f.vy0 - G * t, f.vz);

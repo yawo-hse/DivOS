@@ -140,5 +140,49 @@ console.log('Т6) проп-проп: падение на ящик — не пр�
   check('верхний ящик НЕ провалился (стоит на нижнем)', b7.y > b6.y + 0.3, `y7=${b7.y.toFixed(2)} y6=${b6.y.toFixed(2)}`);
 }
 
+console.log('Т7) полёт о стену: бочка отскакивает, ящик гасится у стены (телекинез/взрыв)');
+{
+  // Решение юзера: отклик по типу/массе/форме (bodySpec.flightImpact).
+  // Стена в клетке (5,2) — толчок из (2,2) в (8,2) сквозь неё.
+  for (const [kind, bounce] of [['barrel', true], ['crate', false]]) {
+    const sys = mkSystem();
+    sys.syncStatics([{ x: 5, y: 2, mx: cc(5, 2).mx, mz: cc(5, 2).mz, halfX: 0.5, halfZ: 0.5, halfY: 1.4, topM: 2.8, surface: 0.05 }]);
+    sys.syncProps([{ oid: 8, kind, x: 2, y: 2 }], cc);
+    run(sys, 30);
+    sys.pushTo(8, 8, 2, {});
+    let maxFx = -1e9;
+    for (let i = 0; i < 260; i++) {
+      sys.tick();
+      maxFx = Math.max(maxFx, fieldOf(sys.bodyOf(8).position.x));
+    }
+    const finalFx = fieldOf(sys.bodyOf(8).position.x);
+    check(`${kind}: НЕ пролетел стену (max fx < 5.45)`, maxFx < 5.45, `max=${maxFx.toFixed(2)}`);
+    if (bounce) check('barrel: отскок — укатился назад от стены (final < 4.0)', finalFx < 4.0, `final=${finalFx.toFixed(2)}`);
+    else check('crate: упал у стены, не отлетел назад далеко и не за стеной (3.3..4.7)', finalFx > 3.3 && finalFx < 4.7, `final=${finalFx.toFixed(2)}`);
+    check(`${kind}: осадка репортит фактическую клетку`, sys.consumeSettles().some((it) => it.oid === 8));
+  }
+}
+
+console.log('Т8) падение на стену сверху — честный отскок (динамика, rest 0.3)');
+{
+  const sys = mkSystem();
+  sys.syncStatics([{ x: 8, y: 8, mx: cc(8, 8).mx, mz: cc(8, 8).mz, halfX: 0.5, halfZ: 0.5, halfY: 1.4, topM: 2.8, surface: 0.05 }]);
+  sys.syncProps([{ oid: 9, kind: 'barrel', x: 2, y: 2 }], cc);
+  run(sys, 30);
+  sys.hold(9);
+  sys.holdPose(9, cc(8, 8).mx, 5.0, cc(8, 8).mz); // над стеной (верх 2.85)
+  sys.release(9, cc(8, 8).mx, 5.0, cc(8, 8).mz);
+  const restY = 0.05 + 2.8 + 0.38; // 3.23 — покой на крыше стены
+  let maxY = 0, touched = false;
+  for (let i = 0; i < 300; i++) {
+    sys.tick();
+    const y = sys.bodyOf(9).position.y;
+    if (!touched && y < restY + 0.05) touched = true; // первый контакт
+    if (touched) maxY = Math.max(maxY, y);
+  }
+  check('бочка отскочила после удара (max y после контакта > rest + 0.04)', touched && maxY > restY + 0.04, `max=${maxY.toFixed(2)} rest=${restY}`);
+  check('успокоилась на крыше стены', Math.abs(sys.bodyOf(9).position.y - restY) < 0.04, `y=${sys.bodyOf(9).position.y.toFixed(3)}`);
+}
+
 console.log(failed ? `\n✖ ПОСТОЯННЫЕ ТЕЛА ПРОВАЛЕНЫ: ${failed}` : '\nПОСТОЯННЫЕ ТЕЛА ПРОЙДЕНЫ ✔');
 process.exit(failed ? 1 : 0);
