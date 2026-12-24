@@ -23,6 +23,8 @@
 
 namespace DivOS.Core
 {
+    using System;
+
     public static class Los
     {
         /// <summary>Шаг сэмпла луча (м): 4 сэмпла на клетку — угол не проскочить.</summary>
