@@ -168,7 +168,7 @@ public static class Config
         ["WATER"]   = new() { Id = 2, Name = "Вода",     Color = "#1c5fa8", TopM = Scale.TILE_TOPS["WATER"],   Solid = false, Element = "water" },
         ["OIL"]     = new() { Id = 3, Name = "Нефть",    Color = "#33333c", TopM = Scale.TILE_TOPS["OIL"],     Solid = false, Element = "oil"   },
         ["CRATE"]   = new() { Id = 4, Name = "Ящик",     Color = "#a9793f", TopM = Scale.TILE_TOPS["CRATE"],  StandM = Scale.TILE_STAND["CRATE"],  Solid = true, Jumpable = true, Destructible = true, Hp = 30, Flammable = true, Element = null,
-            Model = "crate", Movable = true, FootShape = "roundRect", FootHalfW = 0.43, FootHalfH = 0.43, FootCornerR = 0.04, PlatformShape = "roundRect", PlatformHalfW = 0.43, PlatformHalfH = 0.43, PlatformCornerR = 0.05, StaticHalfX = 0.43, StaticHalfY = 0.4, StaticHalfZ = 0.43, Body = new() { Shape = "box", Half = 0.4, Mass = 40, FlightImpact = "damp" } },
+            Model = "crate", Movable = true, FootShape = "roundRect", FootHalfW = 0.43, FootHalfH = 0.43, FootCornerR = 0.04, PlatformShape = "roundRect", PlatformHalfW = 0.43, PlatformHalfH = 0.43, PlatformCornerR = 0.05, StaticHalfX = 0.43, StaticHalfY = 0.4, StaticHalfZ = 0.43, Body = new() { Shape = "box", Half = 0.4, Mass = 40, FlightImpact = "damp" }, CutTopM = 0.4, CutHp = 15 },
         ["BARREL"]  = new() { Id = 5, Name = "Бочка",    Color = "#7a5230", TopM = Scale.TILE_TOPS["BARREL"], StandM = Scale.TILE_STAND["BARREL"], Solid = true, Jumpable = true, Destructible = true, Hp = 20, Flammable = true, Element = "oil", Explodes = true,
             Model = "barrel", Movable = true, FootShape = "circle", FootR = 0.38, PlatformShape = "circle", PlatformR = 0.34, StaticHalfX = 0.36, StaticHalfY = 0.525, StaticHalfZ = 0.36, Body = new() { Shape = "sphere", Half = 0.38, Mass = 60, FlightImpact = "bounce" } },
         ["BUSH"]    = new() { Id = 6, Name = "Куст",     Color = "#3c5a2a", TopM = Scale.TILE_TOPS["BUSH"],   Solid = false, Destructible = true, Hp = 12, Flammable = true, Element = null, Model = "bush" },
@@ -176,8 +176,8 @@ public static class Config
         ["BRIDGE"]  = new() { Id = 8, Name = "Мост",     Color = "#8a6a3a", TopM = Scale.TILE_TOPS["BRIDGE"], StandM = Scale.TILE_STAND["BRIDGE"], Solid = false, Destructible = true, Hp = 40, Element = null },
         ["CRYSTAL"] = new() { Id = 9, Name = "Кристалл", Color = "#7a5cc4", TopM = Scale.TILE_TOPS["CRYSTAL"], StandM = Scale.TILE_STAND["CRYSTAL"], Solid = true, Jumpable = true, Element = "arcane",
             Model = "crystal", FootShape = "roundRect", FootHalfW = 0.34, FootHalfH = 0.34, FootCornerR = 0.08, PlatformShape = "roundRect", PlatformHalfW = 0.32, PlatformHalfH = 0.32, PlatformCornerR = 0.08, StaticHalfX = 0.34, StaticHalfY = 0.5, StaticHalfZ = 0.34 },
-        ["LOW_WALL"] = new() { Id = 10, Name = "Невысокая стена", Color = "#8b7355", TopM = Scale.TILE_TOPS["LOW_WALL"], StandM = Scale.TILE_STAND["LOW_WALL"], Solid = true, Destructible = true, Hp = 50, Model = "lowWall" },
-        ["LOW_WALL_TALL"] = new() { Id = 11, Name = "Невысокая стена (1,8 м)", Color = "#7a6a52", TopM = Scale.TILE_TOPS["LOW_WALL_TALL"], StandM = Scale.TILE_STAND["LOW_WALL_TALL"], Solid = true, Destructible = true, Hp = 60, Model = "lowWall" },
+        ["LOW_WALL"] = new() { Id = 10, Name = "Невысокая стена", Color = "#8b7355", TopM = Scale.TILE_TOPS["LOW_WALL"], StandM = Scale.TILE_STAND["LOW_WALL"], Solid = true, Destructible = true, Hp = 50, Model = "lowWall", CutTopM = 0.65, CutHp = 25 },
+        ["LOW_WALL_TALL"] = new() { Id = 11, Name = "Невысокая стена (1,8 м)", Color = "#7a6a52", TopM = Scale.TILE_TOPS["LOW_WALL_TALL"], StandM = Scale.TILE_STAND["LOW_WALL_TALL"], Solid = true, Destructible = true, Hp = 60, Model = "lowWall", CutTopM = 0.9, CutHp = 30 },
     };
 
     // ---- Состояния (станы) ----
@@ -411,6 +411,14 @@ public class TileDef
     public double PlatformR = 0.41, PlatformHalfW = 0.41, PlatformHalfH = 0.41, PlatformCornerR = 0.05;
     /// <summary>Полуразмер статик-бокса обломков (debris.js); null — обломков нет.</summary>
     public double? StaticHalfX, StaticHalfY, StaticHalfZ;
+
+    /// <summary>Машина состояний (этап 2): высота КУЛЬТИ после разреза (добой
+    /// уроном); null — тайл не режется (исчезает целиком). Низкое укрытие:
+    /// LOS видит поверх, встать — в лазательном домене ходьбы.</summary>
+    public double? CutTopM;
+
+    /// <summary>Hp культи после разреза; null — половина Hp.</summary>
+    public int? CutHp;
     /// <summary>Живое тело физики (подвижные пропы): Shape "box"|"sphere", Half (м), Mass (кг), FlightImpact "bounce"|"damp".</summary>
     public PropBodyCard Body;
 }

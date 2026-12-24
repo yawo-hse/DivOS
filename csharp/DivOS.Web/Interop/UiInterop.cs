@@ -85,11 +85,12 @@ public sealed class UiInterop : IUi
             var cell = world.Get(x, y); if (cell == null) continue;
             var e = cell.ElevM;
             elevSum += e; elevAbs += Math.Abs(e);
-            state.Cells.Add(new CellDto { X = cell.X, Y = cell.Y, Id = cell.Id, Hp = cell.Hp, Destroyed = cell.Destroyed, Oid = cell.Oid, ElevM = cell.ElevM,
+            state.Cells.Add(new CellDto { X = cell.X, Y = cell.Y, Id = cell.Id, Hp = cell.Hp, Destroyed = cell.Destroyed, Oid = cell.Oid, ElevM = cell.ElevM, Cut = cell.Cut,
                 Field = cell.Field == null ? null : new FieldDto { El = cell.Field.El, Turns = cell.Field.Turns, Power = cell.Field.Power, Obscure = cell.Field.Obscure, FireBoost = cell.Field.FireBoost, Slow = cell.Field.Slow, Dot = cell.Field.Dot, Lava = cell.Field.Lava } });
         }
 
         foreach (var ex in world.DrainExplosions()) state.Explosions.Add(new ExplosionDto { X = ex.X, Y = ex.Y, Seq = ex.Seq });
+        foreach (var c in world.DrainCuts()) state.Cuts.Add(new CutDto { X = c.X, Y = c.Y, Seq = c.Seq, TopM = c.TopM });
         foreach (var cf in world.DrainCollisions()) state.Collisions.Add(new CollisionDto { Seq = cf.Seq, BodyId = cf.BodyId, BodyKind = cf.BodyKind, TargetKind = cf.TargetKind, TargetActorId = cf.TargetActorId, Px = cf.Px, Py = cf.Py, Speed = cf.Speed, Mass = cf.Mass, DamageEstimate = cf.DamageEstimate, AppliedDamage = cf.AppliedDamage });
         foreach (var pc in world.DrainPropCommands()) state.PropCmds.Add(new PropCmdDto { Kind = pc.Kind, Oid = pc.Oid, Fx = pc.Fx, Fy = pc.Fy, Impulse = pc.Impulse });
 
