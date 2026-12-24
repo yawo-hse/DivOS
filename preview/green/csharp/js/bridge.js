@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-green-100';
+import { UI } from '../js/ui.js?v=dev-green-101';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-100';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-100';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-101';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-101';
 
 let ui = null;
 let audio = null;
@@ -264,6 +264,7 @@ export function init(containerId, dotnetRef) {
           <button id="btnGod" class="dbtn sm" title="Бог-режим (G)">Бог</button>
           <button id="btnAdmin" class="dbtn sm" title="Админка: откат, спавн, управление врагами">Админ</button>
           <button id="btnDebug" class="dbtn sm" title="Отладка F8: ragdoll + зона хода. Консоль: __divosZoneDebug">Отладка</button>
+          <button id="btnZoneDump" class="dbtn sm" title="Диагностика зоны хода → буфер обмена (вставь в чат для баг-репорта)">📋</button>
           <button id="btnModel" class="dbtn sm" title="Модель героя (M)">🗡</button>
           <button id="btnFull" class="dbtn sm" title="Полный экран (F)">⛶</button>
           <button id="btnSettings" class="dbtn sm" title="Настройки">⚙</button>
@@ -525,6 +526,14 @@ export function init(containerId, dotnetRef) {
     if (val) val.textContent = `${Number(savedSettings.animSpeed).toFixed(2)}×`;
   }
   host.querySelector('#btnDebug').addEventListener('click', () => ui.view?.setDebug?.(!ui.view._debug));
+  // Диагностика зоны хода → буфер обмена (баг-репорт «зона плоская/под холмом»).
+  host.querySelector('#btnZoneDump').addEventListener('click', async () => {
+    let res;
+    try { res = await window.__divosZoneDebug?.copyZoneSnapshot?.(); } catch (err) { res = { ok: false, error: String(err) }; }
+    if (res?.ok && res.copied) toast(`Зона: ${Math.round(res.bytes / 1024)} КБ в буфере обмена — вставь в чат`);
+    else if (res?.ok) { console.log('[DivOS-Zone] снапшот зоны (копирование недоступно):', res.json); toast('Зона: снапшот в консоли (F12) — скопируй оттуда'); }
+    else toast(`Зона: не удалось — ${res?.error || 'нет данных'}`);
+  });
   host.querySelector('#btnModel').addEventListener('click', () => showModelSelect());
   host.querySelector('#btnFull').addEventListener('click', () => toggleFullscreen());
   host.querySelector('#btnSettings').addEventListener('click', () => dotnet.invokeMethodAsync('ShowSettingsInGame'));
