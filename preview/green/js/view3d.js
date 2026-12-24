@@ -16,17 +16,17 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-98';
+import { Ragdoll } from './ragdoll.js?v=dev-green-99';
 import { DebrisSystem } from './debris.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-98';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-99';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-98';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-98';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-99';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-99';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-98';
+} from './hoverPick.js?v=dev-green-99';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -35,7 +35,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-98';
+} from './terrainSmooth.js?v=dev-green-99';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2605,7 +2605,8 @@ export class BoardView {
    * из обсуждения #223: растяжение «холста» на кривизне не растягивает сам
    * круг; ширина полосы постоянна в радиусном пространстве). Деферред-декаль
    * через depth-буфер — задокументированный вариант «на потом» (docs/ideas.md).
-   * depthTest false: маркер виден целиком всегда (директива юзера #221);
+   * Честная окклюзия: depthTest true + polygonOffset — маркер прячется за
+   * персонажем/стеной (отзыв юзера), не цфайтя с поверхностью;
    * цвет через uniform — unlit, стабилен на земле/стенах/объектах (#211).
    */
   _makeTerrainHover() {
@@ -2654,7 +2655,14 @@ export class BoardView {
       },
       vertexShader: shader.vertex,
       fragmentShader: shader.fragment,
-      transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+      // ЧЕСТНАЯ ОККЛЮЗИЯ (отзыв юзера: «ховер виден поверх персонажа»):
+      // depthTest false (m183/#221) рисовал маркер ПОВЕРХ актёров, стен и
+      // рельефа. Теперь маркер честно прячется за персонажем/стеной;
+      // polygonOffset прижимает фрагменты к камере, чтобы маркер,
+      // лежащий ВПЛОТНУЮ на поверхности (фасад, пол), не цфайтил с ней.
+      transparent: true, depthWrite: false, depthTest: true,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+      side: THREE.DoubleSide,
     });
     this._hoverTerrainRingMat = mkMat({ opacity: 0.55, mode: 0 });
     this._hoverTerrainDiscMat = mkMat({ opacity: 0.2, mode: 1 });

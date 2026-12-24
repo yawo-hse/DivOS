@@ -124,7 +124,11 @@ export class HoverShell {
           gl_FragColor = vec4(uColor * a, a);
         }`,
       transparent: true,
-      depthTest: false, // маркер поверх сцены (традиция марша)
+      // Честная окклюзия (отзыв юзера: «ховер виден поверх персонажа»):
+      // маркер прячется за актёрами/стенами; polygonOffset против цфайта
+      // с поверхностью, на которую лента легла ВПЛОТНУЮ (фасад, пол).
+      depthTest: true,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
       depthWrite: false,
       blending: THREE.CustomBlending,
       blendEquation: THREE.AddEquation,
