@@ -447,8 +447,13 @@ public class GameLoopTests
         int paints = ui.RefreshCount;
         combat.HandleClick(8, 1);
 
+        // Полная отвязка: старт освобождён В МОМЕНТ каста («проп в воздухе»),
+        // клетку цели создаёт осадка; команда пуша — ядровой канал propCmds.
         Assert.NotEqual(proto.Id, w.Get(8, 1).Id);
-        Assert.Equal(proto.Id, w.Get(10, 1).Id);
+        Assert.NotEqual(proto.Id, w.Get(10, 1).Id);
+        var cmds = w.DrainPropCommands();
+        Assert.Single(cmds);
+        Assert.Equal(10.5, cmds[0].Fx); // толчок на восток до (10,1)
         Assert.Equal(2, hero.Ap);
         Assert.False(combat.Busy);
         Assert.Null(combat.SelectedSpell);

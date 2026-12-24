@@ -38,8 +38,10 @@ public class RelocateTests
         Assert.True(ok);
         // Полная отвязка: клетка старта ПУСТА («проп в воздухе»), клетку
         // создаёт ТОЛЬКО осадка — никакой «невидимой бочки» под героем.
+        // (Внимание: oid есть у КАЖДОЙ клетки — EnsurePropId при строительстве
+        // мира, поэтому пустоту проверяем ТАЙЛОМ, не oid.)
         Assert.True(w.Get(3, 2)?.Tile?.Destructible != true, "клетка старта освобождена");
-        Assert.Equal(0, OidAt(w, 6, 2));
+        Assert.True(w.Get(6, 2)?.Tile?.Destructible != true, "клетку цели создаёт осадка");
         // Осадка якорит фактическую клетку тела.
         Assert.True(w.RelocateSettle(oid, 6.2, 2.4));
         Assert.True(w.Get(6, 2)?.Tile?.Destructible == true, "осадка вернула клетку");
@@ -95,7 +97,7 @@ public class RelocateTests
         Assert.NotNull(moved);
         // Стартовая клетка освобождена В МОМЕНТ толчка (враг/герой могут шагнуть).
         Assert.True(w.Get(3, 2)?.Tile?.Destructible != true, "стартовая клетка освобождена");
-        Assert.Equal(0, OidAt(w, 5, 2)); // клетку цели создаёт только осадка
+        Assert.True(w.Get(5, 2)?.Tile?.Destructible != true, "клетку цели создаёт осадка");
         var cmds = w.DrainPropCommands();
         Assert.Single(cmds);
         Assert.Equal("push", cmds[0].Kind);
