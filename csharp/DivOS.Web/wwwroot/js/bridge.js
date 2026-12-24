@@ -386,6 +386,7 @@ export function init(containerId, dotnetRef) {
   applyAudio(); // применить сохранённые настройки громкости
   ui = new UI(canvas, els, cb);
   ui.setWorld(shadowWorld);
+  ui.view.onPropFacts = queuePropFacts; // этап 1: факты контактов полёта
   ui.resize();
   ui.start();
   applyViewSettings(savedSettings || loadSettings());
@@ -620,6 +621,25 @@ function propPushPath(from, to) {
   return path;
 }
 
+// ---- Этап 1 «живые пропы»: факты контактов полёта → ядро ----
+// Детекция на стороне JS (порог 1.5 м/с, дебаунс 0.5 с — propFlight.js);
+// сюда факты приходят пачкой за кадр. Отправка — пачкой 250 мс, вердикт
+// (кап урона 1, валидация цели) — ядро (ReportPropImpacts → GameLoop).
+let _factQueue = [];
+let _factTimer = null;
+function queuePropFacts(facts) {
+  if (!Array.isArray(facts) || !facts.length) return;
+  _factQueue.push(...facts);
+  if (_factTimer) return;
+  _factTimer = setTimeout(() => {
+    _factTimer = null;
+    const batch = _factQueue;
+    _factQueue = [];
+    if (!batch.length || !dotnet) return;
+    dotnet.invokeMethodAsync('ReportPropImpacts', JSON.stringify(batch)).catch(() => { /* мост закрыт */ });
+  }, 250);
+}
+
 function applyCell(c) {
   let cell = shadowWorld.tiles[c.y][c.x];
   const tileMeta = mirror.tiles[c.id] ?? mirror.tiles[String(c.id)] ?? {
@@ -729,11 +749,14 @@ function applyStateInner(s) {
     shadowWorld._collisionFacts.push(...s.collisions);
   }
   const propPushes = [];
+  const blast = shadowWorld._lastBlast && (Date.now() - shadowWorld._lastBlast.ts < 2000)
+    ? shadowWorld._lastBlast : null;
   if (beforeProps.size) {
     for (const [oid, to] of movableOidMap()) {
       const from = beforeProps.get(oid);
       if (from && (from.x !== to.x || from.y !== to.y)) {
-        propPushes.push({ oid, path: propPushPath(from, to) });
+        const impulse = !!(blast && Math.max(Math.abs(from.x - blast.x), Math.abs(from.y - blast.y)) <= 1);
+        propPushes.push({ oid, path: propPushPath(from, to), impulse });
       }
     }
   }
@@ -783,6 +806,9 @@ function applyStateInner(s) {
       if (shadowWorld._seenExplosions.has(ex.seq)) continue;
       shadowWorld._seenExplosions.add(ex.seq);
       shadowWorld.explosions.push({ x: ex.x, y: ex.y, seq: ex.seq });
+      // Этап 1 «живые пропы»: свежий взрыв делает oid-переезды рядом
+      // импульсными (полёт с раскруткой), а не мягким толчком.
+      shadowWorld._lastBlast = { x: ex.x, y: ex.y, ts: Date.now() };
     }
   }
 

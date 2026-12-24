@@ -32,6 +32,30 @@ public class GameLoop
     public int SnapshotCount => _snapshots.Count;
     public event Action<string> OutcomeReached;
 
+    /// <summary>Этап 1 «живые пропы»: вердикт ядра по пачке фактов от
+    /// JS-физики (полёт пропа). Мир валидирует цель и капает урон; здесь —
+    /// float-текст и запись в журнал боя. Возвращает число принятых фактов.</summary>
+    public int ApplyPropImpacts(List<CollisionFact> facts)
+    {
+        if (facts == null || facts.Count == 0) return 0;
+        int accepted = 0;
+        foreach (var f in facts)
+        {
+            CollisionFact fact;
+            try { fact = World.ApplyPropImpact(f); }
+            catch { continue; }
+            if (fact == null) continue;
+            accepted++;
+            if (fact.AppliedDamage > 0)
+            {
+                var a = World.Actors.FirstOrDefault(x => x.Id == fact.TargetActorId);
+                if (a != null) Ui?.FloatDamage(a, fact.AppliedDamage, "physical");
+                Combat?.AddLog($"{a?.Name ?? "Актёр"} сбит летящим телом ({fact.Speed:F1} м/с): −{fact.AppliedDamage}", "info");
+            }
+        }
+        return accepted;
+    }
+
     public GameLoop(IUi ui, IAudio audio, Func<int, Task> delay = null, Func<World, IUi, Combat> combatFactory = null)
     {
         Ui = ui; Audio = audio;

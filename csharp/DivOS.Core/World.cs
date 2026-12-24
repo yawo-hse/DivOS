@@ -208,6 +208,23 @@ public class World
         foreach (var t in blast)
         {
             foreach (var a in ActorsAt(t.X, t.Y)) { if (a.IsDead) continue; int dmg = Math.Max(1, (int)Math.Round(8 * (a.Armor != 0 ? 0.5 : 1), MidpointRounding.AwayFromZero)); a.TakeDamage(dmg, new DamageMeta { El = "fire", Source = "barrel", Name = "Взрыв бочки" }); }
+        }
+        // Этап 1 «живые пропы»: взрыв подбрасывает СОСЕДНИЕ пропы ЦЕЛИКОМ —
+        // ядро сдвигает логику (PushDestructible, до 2 клеток от эпицентра,
+        // занятые/стены честно останавливают), JS показывает 3D-полёт
+        // (мост: oid-переезд + свежий взрыв рядом → импульсный визуал).
+        // ТОЛЧОК ДО нефти: освободившаяся клетка пропа тоже получает лужу
+        // (регресс SmokeTests.Barrel_Explosion_Spills_Oil: walkable == oil).
+        foreach (var t in blast)
+        {
+            if (t.X == x && t.Y == y) continue;
+            if (!Props.IsMovableProp(t)) continue;
+            int dx = Math.Sign(t.X - x), dy = Math.Sign(t.Y - y);
+            if (dx == 0 && dy == 0) continue;
+            PushDestructible(t.X, t.Y, dx, dy, 2);
+        }
+        foreach (var t in blast)
+        {
             if (t.X == x && t.Y == y) continue; if (CanWalk(t.X, t.Y)) SetField(t, Physics.MakeField("oil", 4, 1));
         }
     }
@@ -235,6 +252,22 @@ public class World
 
     /// <summary>Одноразовая выдача фактов столкновений (порядок по Seq).</summary>
     public List<CollisionFact> DrainCollisions() { var list = new List<CollisionFact>(Collisions); Collisions.Clear(); return list; }
+
+    /// <summary>Вердикт ядра по факту от JS-физики (этап 1 «живые пропы»).
+    /// Детекция (порог скорости, дебаунс на паре тело-цель) — сторона JS; ядро
+    /// валидирует цель (живой актор), проверяет порог скорости и капает урон
+    /// (v1: 0 или 1 — баланс позже). Факт поднимается ЭХОМ (Seq, AppliedDamage)
+    /// — журнал/мост видят то, что ядро реально применило. null — цель не
+    /// найдена/мертва (факт не поднимается вовсе).</summary>
+    public CollisionFact ApplyPropImpact(CollisionFact fact)
+    {
+        if (fact == null || fact.TargetKind != "actor" || fact.TargetActorId <= 0) return null;
+        var a = Actors.FirstOrDefault(x => x.Id == fact.TargetActorId);
+        if (a == null || a.IsDead) return null;
+        fact.AppliedDamage = fact.Speed >= 1.5 && fact.DamageEstimate > 0 ? 1 : 0;
+        if (fact.AppliedDamage > 0) a.TakeDamage(fact.AppliedDamage, new DamageMeta { El = "physical", Source = "prop", Name = "Импульс" });
+        return RaiseCollision(fact);
+    }
 
     public List<Cell> TilesInRadius(int x, int y, int r)
     {
