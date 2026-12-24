@@ -105,7 +105,10 @@ export function getSmoothGrid(world) {
     world._coreSmoothGrid = { g, w: gw - 1, h: gh - 1 };
     return world._coreSmoothGrid;
   }
-  if (!world || !world.tiles) return null;
+  // Явно выставленная сетка сильнее отсутствия tiles (миры-стабы тестов,
+  // ручные подставы): уважаем её, иначе потребители getSmoothGrid теряли бы
+  // рельеф, заданный напрямую.
+  if (!world || !world.tiles) return world?._smoothGrid ?? null;
   const w = world.w, h = world.h;
   let sig = `${w}|${h}`;
   let any = false;
