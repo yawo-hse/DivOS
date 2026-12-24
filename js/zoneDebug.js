@@ -124,6 +124,46 @@ export function installZoneDebugGlobal() {
     setRelay(on) {
       try { localStorage.setItem(LS_RELAY_KEY, on ? '1' : '0'); } catch { /* */ }
     },
+    /**
+     * Диагностика зоны хода → буфер обмена (кнопка «📋», отзыв юзера:
+     * «нажать и получить в буфер всю нужную информацию из рантайма»).
+     * Снапшот собирает BoardView._collectZoneDiagnostics; в журнал пишем
+     * только размер (объём снапшота — десятки КБ). Fallback — console.log
+     * (копирование из консоли), если clipboard недоступен.
+     * @returns {Promise<{ok: boolean, bytes?: number, copied?: boolean, json?: string, error?: string}>}
+     */
+    async copyZoneSnapshot() {
+      const view = (typeof window !== 'undefined' && window.__divos?.ui?.view) || null;
+      if (!view || typeof view._collectZoneDiagnostics !== 'function') {
+        return { ok: false, error: 'нет BoardView (мир не загружен?)' };
+      }
+      let snap;
+      try {
+        snap = view._collectZoneDiagnostics();
+      } catch (err) {
+        return { ok: false, error: String(err?.message || err) };
+      }
+      if (!snap) return { ok: false, error: 'мир не готов' };
+      const json = JSON.stringify(snap);
+      let copied = false;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(json);
+          copied = true;
+        }
+      } catch { copied = false; }
+      if (!copied && typeof document !== 'undefined') {
+        const ta = document.createElement('textarea');
+        ta.value = json;
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { copied = document.execCommand('copy'); } catch { copied = false; }
+        ta.remove();
+      }
+      zoneDebugPush('zone:dump', { bytes: json.length, copied });
+      return { ok: true, bytes: json.length, copied, json };
+    },
   };
   window.__divosZoneDebug = api;
   if (window.__divos) window.__divos.zoneDebug = api;
