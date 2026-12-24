@@ -102,7 +102,8 @@ public sealed class UiInterop : IUi
         {
             _terrainSig = terrainSig;
             state.TerrainVer = ++_terrainVer;
-            var gw = world.W + 1, gh = world.H + 1;
+            int gw = world.W + 1;
+            int gh = world.H + 1;
             var grid = new List<double>(gw * gh);
             for (int cy = 0; cy < gh; cy++) for (int cx = 0; cx < gw; cx++) grid.Add(Surface.CornerHeight(world, cx, cy));
             _terrainGrid = grid;
