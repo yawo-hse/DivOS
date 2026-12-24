@@ -23,10 +23,13 @@ import { FLOOR_TOP_M, TILE_TOPS } from './scale.js';
 const WOOD_COLORS = [0xa0713f, 0x8a5a30, 0xb98a52];
 const MAX_STEPS_PER_TICK = 4;
 
-/** Габариты статик-коробки пропа (полуразмеры, м) по тайлу.
- * Силуэты согласованы с propFootprint.js и мешами view3d. */
+/** Габариты статик-коробки пропа (полуразмеры, м) по тайлу. Карточка
+ * сущности (docs/entity-cards.md): размеры — ДАННЫЕ (staticHalf*);
+ * if-таблица — fallback для тайлов без карточки. */
 export function propStaticHalf(t) {
-  const id = t?.tile?.id;
+  const c = t?.tile;
+  if (c?.staticHalfX != null) return { x: c.staticHalfX, y: c.staticHalfY, z: c.staticHalfZ };
+  const id = c?.id;
   if (id === TILES.CRATE.id) return { x: 0.43, y: 0.4, z: 0.43 };   // 0.86×0.8
   if (id === TILES.BARREL.id) return { x: 0.36, y: 0.525, z: 0.36 }; // r0.38 → бокс
   if (id === TILES.CRYSTAL.id) return { x: 0.34, y: 0.5, z: 0.34 };  // 0.68×1.0 (низ)

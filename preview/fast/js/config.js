@@ -163,17 +163,25 @@ export function getCombo(a, b) {
 // ---- Типы ходов -------------------------------------------
 export const TILES = {
   FLOOR:  { id: 0, name: 'Земля',    color: '#5d6b47', topM: TILE_TOPS.FLOOR,  solid: false },
-  STONE:  { id: 1, name: 'Камень',   color: '#6b6f78', topM: TILE_TOPS.STONE,   solid: true  },
+  STONE:  { id: 1, name: 'Камень',   color: '#6b6f78', topM: TILE_TOPS.STONE,   solid: true,
+    footShape: 'roundRect', footHalfW: 0.48, footHalfH: 0.48, footCornerR: 0.03, platformShape: 'roundRect', platformHalfW: 0.44, platformHalfH: 0.44, platformCornerR: 0.02 },
   WATER:  { id: 2, name: 'Вода',     color: '#1c5fa8', topM: TILE_TOPS.WATER,   solid: false, element: 'water' },
   OIL:    { id: 3, name: 'Нефть',    color: '#33333c', topM: TILE_TOPS.OIL,     solid: false, element: 'oil'   },
-  CRATE:  { id: 4, name: 'Ящик',     color: '#a9793f', topM: TILE_TOPS.CRATE,  standM: TILE_STAND.CRATE,  solid: true, jumpable: true, destructible: true, hp: 30, flammable: true, element: null },
-  BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', topM: TILE_TOPS.BARREL, standM: TILE_STAND.BARREL, solid: true, jumpable: true, destructible: true, hp: 20, flammable: true, element: 'oil', explodes: true },
-  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', topM: TILE_TOPS.BUSH,   solid: false, destructible: true, hp: 12, flammable: true, element: null },
+  // Карточка сущности (docs/entity-cards.md): пер-типное поведение — данные.
+  // Золотые значения прежних if-таблиц (footprint/debris/bodySpec) перенесены
+  // сюда; рантайм в игре получает их из меты ЯДРА (TileMetaDto), config.js —
+  // базовая копия для headless-режима.
+  CRATE:  { id: 4, name: 'Ящик',     color: '#a9793f', topM: TILE_TOPS.CRATE,  standM: TILE_STAND.CRATE,  solid: true, jumpable: true, destructible: true, hp: 30, flammable: true, element: null,
+    model: 'crate', movable: true, footShape: 'roundRect', footHalfW: 0.43, footHalfH: 0.43, footCornerR: 0.04, platformShape: 'roundRect', platformHalfW: 0.43, platformHalfH: 0.43, platformCornerR: 0.05, staticHalfX: 0.43, staticHalfY: 0.4, staticHalfZ: 0.43, body: { shape: 'box', half: 0.4, mass: 40, flightImpact: 'damp' } },
+  BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', topM: TILE_TOPS.BARREL, standM: TILE_STAND.BARREL, solid: true, jumpable: true, destructible: true, hp: 20, flammable: true, element: 'oil', explodes: true,
+    model: 'barrel', movable: true, footShape: 'circle', footR: 0.38, platformShape: 'circle', platformR: 0.34, staticHalfX: 0.36, staticHalfY: 0.525, staticHalfZ: 0.36, body: { shape: 'sphere', half: 0.38, mass: 60, flightImpact: 'bounce' } },
+  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', topM: TILE_TOPS.BUSH,   solid: false, destructible: true, hp: 12, flammable: true, element: null, model: 'bush' },
   ICE:    { id: 7, name: 'Лед',      color: '#bfe8ff', topM: TILE_TOPS.ICE,     solid: false, meltable: true, element: 'ice' },
   BRIDGE: { id: 8, name: 'Мост',     color: '#8a6a3a', topM: TILE_TOPS.BRIDGE, standM: TILE_STAND.BRIDGE, solid: false, destructible: true, hp: 40, element: null },
-  CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', topM: TILE_TOPS.CRYSTAL, standM: TILE_STAND.CRYSTAL, solid: true, jumpable: true, element: 'arcane' },
-  LOW_WALL:{ id: 10, name: 'Невысокая стена', color: '#8b7355', topM: TILE_TOPS.LOW_WALL, standM: TILE_STAND.LOW_WALL, solid: true, destructible: true, hp: 50 },
-  LOW_WALL_TALL:{ id: 11, name: 'Невысокая стена (1,8 м)', color: '#7a6a52', topM: TILE_TOPS.LOW_WALL_TALL, standM: TILE_STAND.LOW_WALL_TALL, solid: true, destructible: true, hp: 60 },
+  CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', topM: TILE_TOPS.CRYSTAL, standM: TILE_STAND.CRYSTAL, solid: true, jumpable: true, element: 'arcane',
+    model: 'crystal', footShape: 'roundRect', footHalfW: 0.34, footHalfH: 0.34, footCornerR: 0.08, platformShape: 'roundRect', platformHalfW: 0.32, platformHalfH: 0.32, platformCornerR: 0.08, staticHalfX: 0.34, staticHalfY: 0.5, staticHalfZ: 0.34 },
+  LOW_WALL:{ id: 10, name: 'Невысокая стена', color: '#8b7355', topM: TILE_TOPS.LOW_WALL, standM: TILE_STAND.LOW_WALL, solid: true, destructible: true, hp: 50, model: 'lowWall' },
+  LOW_WALL_TALL:{ id: 11, name: 'Невысокая стена (1,8 м)', color: '#7a6a52', topM: TILE_TOPS.LOW_WALL_TALL, standM: TILE_STAND.LOW_WALL_TALL, solid: true, destructible: true, hp: 60, model: 'lowWall' },
 };
 
 // ---- Состояния (станы) -----------------------------------

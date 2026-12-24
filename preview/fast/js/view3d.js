@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-110';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-111';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-110';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-111';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-110';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-110';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-111';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-111';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-110';
+} from './hoverPick.js?v=dev-fast-111';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-110';
+} from './terrainSmooth.js?v=dev-fast-111';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2205,7 +2205,9 @@ export class BoardView {
     for (const mesh of this._objMeshes.values()) {
       const oid = mesh.userData?.oid;
       if (oid == null) continue;
-      list.push({ oid, kind: mesh.userData.obj === 'barrel' ? 'barrel' : 'crate', x: mesh.userData.cellX, y: mesh.userData.cellY });
+      // Тело пропа — из КАРТОЧКИ сущности (мета ядра); kind — fallback-ключ.
+      const card = mesh.userData.tileMeta?.body || null;
+      list.push({ oid, kind: mesh.userData.obj === 'barrel' ? 'barrel' : 'crate', x: mesh.userData.cellX, y: mesh.userData.cellY, body: card });
     }
     sys.syncProps(list, (x, y) => { const p = this.cellPos(x, y, 0); return { mx: p.x, mz: p.z }; });
   }
@@ -2372,6 +2374,7 @@ export class BoardView {
     mesh.userData.cellX = x;
     mesh.userData.cellY = y;
     mesh.userData.oid = isMovableProp(cell) ? cell.oid : null;
+    mesh.userData.tileMeta = cell.tile; // карточка сущности (тело пропа из меты)
   }
 
   _syncPropMeshes() {
@@ -2484,6 +2487,14 @@ export class BoardView {
   _makeObjectMesh(t, x, y) {
     const id = t.tile.id;
     const pos = this.cellPos(x, y, 0);
+    // Карточка сущности (docs/entity-cards.md): модель — хинт из данных
+    // (фабрики остаются в JS); id-цепочка — fallback для тайлов без Model.
+    const model = t.tile.model || '';
+    if (model === 'bush') return this._makeBush(pos, t);
+    if (model === 'crate') return this._makeCrate(pos, t);
+    if (model === 'barrel') return this._makeBarrel(pos, t);
+    if (model === 'crystal') return this._makeCrystal(pos, t);
+    if (model === 'lowWall') return this._makeLowWall(pos, t);
     if (id === TILES.BUSH.id) return this._makeBush(pos, t);
     if (id === TILES.CRATE.id) return this._makeCrate(pos, t);
     if (id === TILES.BARREL.id) return this._makeBarrel(pos, t);

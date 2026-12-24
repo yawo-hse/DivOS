@@ -150,7 +150,11 @@ export class PropBodySystem {
       if (p.oid == null) continue;
       seen.add(p.oid);
       if (this._bodies.has(p.oid)) continue;
-      const spec = bodySpec(p.kind);
+      // Карточка сущности (docs/entity-cards.md): тело — из меты (p.body);
+      // табличный bodySpec(kind) — fallback для headless-тестов.
+      const spec = p.body
+        ? { shape: p.body.shape === 'sphere' ? 'sphere' : 'box', half: p.body.half, mass: p.body.mass, flightImpact: p.body.flightImpact || 'damp' }
+        : bodySpec(p.kind);
       const c = cellCenter(p.x, p.y);
       const surface = (this._surfaceAt ? this._surfaceAt(c.mx, c.mz) : null) ?? 0.05;
       const body = new CANNON.Body({
@@ -167,7 +171,7 @@ export class PropBodySystem {
       body.position.set(c.mx, surface + spec.half, c.mz);
       body.addEventListener('collide', (e) => this._onCollide(p.oid, e));
       this._world.addBody(body);
-      this._bodies.set(p.oid, { body, kind: p.kind, half: spec.half, mass: spec.mass, restMs: 0, held: false, lastCell: null });
+      this._bodies.set(p.oid, { body, kind: p.kind, half: spec.half, mass: spec.mass, spec, restMs: 0, held: false, lastCell: null });
     }
     for (const oid of [...this._bodies.keys()]) {
       if (!seen.has(oid)) {
@@ -390,7 +394,7 @@ export class PropBodySystem {
       if (d > bestDot) { bestDot = d; bestQ = cand; }
     }
     if (bestQ) body.quaternion.copy(bestQ);
-    const spec = bodySpec(e.kind);
+    const spec = e.spec || bodySpec(e.kind); // карточка — источник, таблица — fallback
     const n = this._hitN;
     let vx = f.vx, vy = f.vy0 - G * f.t, vz = f.vz;
     const vn = vx * n.x + vy * n.y + vz * n.z;
