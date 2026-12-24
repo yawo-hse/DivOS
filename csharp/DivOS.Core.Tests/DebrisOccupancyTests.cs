@@ -103,11 +103,11 @@ public class DebrisOccupancyTests
     public void Debris_OnRoof_DoesNot_Pierce_Contour_AtFloorStart()
     {
         var w = W();
-        w.SetDebrisPoses(new[] { D(1, 9.0, 6.0, 1.45, 0.35) }); // обломок НА крыше ящика (center 1.1)
+        w.SetDebrisPoses(new[] { D(1, 9.0, 6.0, 1.45, 0.35) }); // center 1.1 — вне шагового домена от пола
         var a = Hero(w); // герой на полу (8,8)
         var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
-        // center 1.1 vs старт 0: вне высотного домена ходьбы → дырки нет
-        // (2D-дырка на полу не должна вырезать точки над обломком).
+        // center 1.1 vs старт 0: > PointOccZ 0.55 — обломок НЕ блокирует уровень
+        // старта → дырки нет (2D-дырка на полу не вырезает точки над обломком).
         Assert.DoesNotContain(z.Holes, h => Math.Abs(h.X - 9.0) < 1e-9 && Math.Abs(h.Y - 6.0) < 1e-9);
     }
 

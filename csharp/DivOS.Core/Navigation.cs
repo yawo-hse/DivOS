@@ -434,7 +434,10 @@ namespace DivOS.Core
             foreach (var d in world.DebrisPoses)
             {
                 if (d.Half < World.DebrisOccMinHalf) continue;
-                if (Math.Abs((d.Roof - d.Half) - startZ) > ClimbDomainMax(self) + 1e-6) continue;
+                // Порог = тот же, что в DebrisBlocks (шаговый домен): дырка
+                // только если обломок блокирует УРОВЕНЬ СТАРТА — обломок на
+                // крыше не вырезает пол под собой (правило = визуал бит-в-бит).
+                if (Math.Abs((d.Roof - d.Half) - startZ) > World.PointOccZ + 1e-6) continue;
                 double dist = Math.Sqrt((d.Fx - sfx) * (d.Fx - sfx) + (d.Fy - sfy) * (d.Fy - sfy));
                 if (dist > budget + Pad + d.Half + 0.5) continue;
                 holes.Add(ZoneHole.Circle(d.Fx, d.Fy, Math.Max(d.Half, 0.3)));
