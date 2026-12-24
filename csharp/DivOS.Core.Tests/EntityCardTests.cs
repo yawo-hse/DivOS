@@ -105,7 +105,7 @@ public class EntityCardTests
         // Подвижность — из данных:
         Assert.True(Props.IsMovableProp(new Cell(0, 0, rune.Id, rune, 0, 0)));
         // Карточка тела едет в DTO моста (JS-носители читают мету):
-        var dto = new DivOS.Web.Interop.PropBodyDto { Shape = rune.Body.Shape, Half = rune.Body.Half, Mass = rune.Body.Mass, FlightImpact = rune.Body.FlightImpact };
+        var dto = new DivOS.Web.PropBodyDto { Shape = rune.Body.Shape, Half = rune.Body.Half, Mass = rune.Body.Mass, FlightImpact = rune.Body.FlightImpact };
         Assert.Equal("sphere", dto.Shape);
         Assert.Equal(0.45, dto.Half);
         Assert.Equal(80, dto.Mass);
