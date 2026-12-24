@@ -220,6 +220,10 @@ export class PropBodySystem {
     const p = body.position;
     const dx = tx - p.x, dz = tz - p.z;
     const d = Math.hypot(dx, dz) || 1e-6;
+    // Тело уже у цели: параболу не запускать (иначе отскок при посадке
+    // двигает тело на клетку вбок → новый сеттл → новый «пуш» — вечная
+    // цепочка прыжков, баг «проп прыгает обратно»).
+    if (d < 0.3) return true;
     const T = opts.impulse
       ? Math.min(0.7, Math.max(0.35, 0.3 + 0.1 * d))
       : Math.min(1.05, Math.max(0.5, 0.45 + 0.18 * d));
