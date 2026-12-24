@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-113';
+import { UI } from '../js/ui.js?v=dev-fast-114';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-113';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-113';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-114';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-114';
 
 let ui = null;
 let audio = null;
@@ -399,6 +399,7 @@ export function init(containerId, dotnetRef) {
   ui.setWorld(shadowWorld);
   ui.view.onPropFacts = queuePropFacts; // факты контактов пропов → ядро
   ui.view.onPropPoses = queuePropPoses; // позы осевших пропов → непрерывные крыши ядра
+  ui.view.onDebrisPoses = queueDebrisPoses; // сага 1b: позы обломков → диски занятости ядра
   // Осадка пропов: тело лежит в новой клетке → ядро следует за физикой
   // (клетка — авторитет ядра, поза — у JS; решение юзера «отвязать от клеток»).
   ui.view.onPropSettle = (list) => {
@@ -646,6 +647,28 @@ function queuePropPoses(poses) {
     _poseQueue = [];
     if (!batch.length || !dotnet) return;
     dotnet.invokeMethodAsync('PropPoses', JSON.stringify(batch)).catch(() => { /* мост закрыт */ });
+  }, 250);
+}
+
+// Позы осевших ОБЛОМКОВ (сага этап 1b «диски занятости»): полные снимки
+// раз в 250 мс; идентичный снимок не отправляем — ядро не сбрасывает кеш
+// зон зря (SetDebrisPoses сравнивает и бампит только при изменении).
+let _debrisPoseQueue = [];
+let _debrisPoseTimer = null;
+let _debrisPoseLast = '';
+function queueDebrisPoses(poses) {
+  if (!Array.isArray(poses)) return;
+  const snap = JSON.stringify(poses);
+  if (snap === _debrisPoseLast) return;
+  _debrisPoseLast = snap;
+  _debrisPoseQueue = poses;
+  if (_debrisPoseTimer) return;
+  _debrisPoseTimer = setTimeout(() => {
+    _debrisPoseTimer = null;
+    const batch = _debrisPoseQueue;
+    _debrisPoseQueue = [];
+    if (!batch.length || !dotnet) return;
+    dotnet.invokeMethodAsync('DebrisPoses', JSON.stringify(batch)).catch(() => { /* мост закрыт */ });
   }, 250);
 }
 
