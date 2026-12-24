@@ -208,12 +208,13 @@ public class World
         foreach (var t in blast)
         {
             foreach (var a in ActorsAt(t.X, t.Y)) { if (a.IsDead) continue; int dmg = Math.Max(1, (int)Math.Round(8 * (a.Armor != 0 ? 0.5 : 1), MidpointRounding.AwayFromZero)); a.TakeDamage(dmg, new DamageMeta { El = "fire", Source = "barrel", Name = "Взрыв бочки" }); }
-            if (t.X == x && t.Y == y) continue; if (CanWalk(t.X, t.Y)) SetField(t, Physics.MakeField("oil", 4, 1));
         }
         // Этап 1 «живые пропы»: взрыв подбрасывает СОСЕДНИЕ пропы ЦЕЛИКОМ —
         // ядро сдвигает логику (PushDestructible, до 2 клеток от эпицентра,
         // занятые/стены честно останавливают), JS показывает 3D-полёт
         // (мост: oid-переезд + свежий взрыв рядом → импульсный визуал).
+        // ТОЛЧОК ДО нефти: освободившаяся клетка пропа тоже получает лужу
+        // (регресс SmokeTests.Barrel_Explosion_Spills_Oil: walkable == oil).
         foreach (var t in blast)
         {
             if (t.X == x && t.Y == y) continue;
@@ -221,6 +222,10 @@ public class World
             int dx = Math.Sign(t.X - x), dy = Math.Sign(t.Y - y);
             if (dx == 0 && dy == 0) continue;
             PushDestructible(t.X, t.Y, dx, dy, 2);
+        }
+        foreach (var t in blast)
+        {
+            if (t.X == x && t.Y == y) continue; if (CanWalk(t.X, t.Y)) SetField(t, Physics.MakeField("oil", 4, 1));
         }
     }
 
