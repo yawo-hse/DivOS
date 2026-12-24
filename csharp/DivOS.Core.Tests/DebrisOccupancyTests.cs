@@ -36,6 +36,7 @@ public class DebrisOccupancyTests
     static Actor Hero(World w, int x = 8, int y = 8)
     {
         var a = new Actor(new ActorOpts { Name = "Герой", X = x, Y = y, MaxHp = 10, Team = "player" });
+        a.World = w; // полёт (KnockbackResult) читает this.World
         w.AddActor(a);
         return a;
     }
