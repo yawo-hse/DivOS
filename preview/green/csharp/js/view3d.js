@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-106';
+import { Ragdoll } from './ragdoll.js?v=dev-green-107';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-106';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-107';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-106';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-106';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-107';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-107';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-106';
+} from './hoverPick.js?v=dev-green-107';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-106';
+} from './terrainSmooth.js?v=dev-green-107';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -153,8 +153,6 @@ export class BoardView {
     this.onPropSettle = null; // [{oid, fx, fy}] — ядро следует за физикой
     this._relocate = null; // { oid, srcFx, srcFy, srcFz, h, aimFx, aimFy, sx, sy }
     this._relocateGroup = null;
-    this._settleTs = new Map(); // oid → ts последней осадки (анти-эхо пушей)
-    this._settleCell = new Map(); // oid → клетка последней осадки
     this._waterMeshes = [];
     this._liquids = new THREE.Group();
     this._liquidMeshes = [];
@@ -2105,49 +2103,19 @@ export class BoardView {
    * позы (никаких переигровок: фикс «телепорта» при повторном толчке).
    * cannon-es недоступен/упал — фолбэк на плоский PropSlide.
    */
-  startPropPush(pushed) {
-    if (!pushed?.oid || !pushed.path?.length) return;
-    try {
-      const to = pushed.path[pushed.path.length - 1];
-      const sys = this._ensurePropBodies();
-      // Слой 1: эхо осадки — diff с целью = последняя осевшая клетка тела
-      // (клетка едет за телом, это НЕ пуш; иначе вечная цепочка прыжков:
-      // пуш → отскок на клетку вбок → сеттл → diff → пуш…). Легитимный пуш
-      // (толчок врагом) имеет ДРУГУЮ цель — не подавляется.
-      const settleTs = this._settleTs.get(pushed.oid);
-      const settleCell = this._settleCell.get(pushed.oid);
-      if (settleTs != null && Date.now() - settleTs < 800
-        && settleCell && settleCell.fx === to.x && settleCell.fy === to.y) return;
-      // Слой 2: дивергенция (тело не у исходной клетки пуша — например,
-      // отвергнутый сеттл оставил «призрака»). Тело — правда позы: сообщаем
-      // ядру фактическую клетку и НЕ запускаем полёт через полкарты.
-      const e = sys?.entryOf(pushed.oid);
-      if (sys && e) {
-        const off = (this.world.w - 1) / 2;
-        const bfx = Math.round(e.body.position.x / CELL_M + off);
-        const bfy = Math.round(e.body.position.z / CELL_M + off);
-        const from = pushed.path[0];
-        if (bfx !== from.x || bfy !== from.y) {
-          const ts = Date.now();
-          this._settleTs.set(pushed.oid, ts);
-          this._settleCell.set(pushed.oid, { fx: bfx, fy: bfy });
-          this.onPropSettle?.([{ oid: pushed.oid, fx: bfx, fy: bfy }]);
-          return;
-        }
-      }
-      if (sys?.pushTo(pushed.oid, to.x, to.y, { impulse: !!pushed.impulse })) {
-        this._rebuildObjects();
-        return;
-      }
-    } catch (err) {
-      console.error('prop push fallback:', err);
-    }
-    let slide = this._propSlides.get(pushed.oid);
-    if (!slide) {
-      slide = new PropSlide();
-      this._propSlides.set(pushed.oid, slide);
-    }
-    slide.play(pushed.path);
+  /**
+   * Команда пуша ИЗ ЯДРА (state.propCmds → мост): запустить тело пропа в
+   * полёт. Полная отвязка: клетка ядра уже ПУСТА («проп в воздухе»), герой/
+   * враги могут занять старт; посадку якорит осадка (RelocateSettle). Никаких
+   * дифф-догадок и гвардов — ядро единственный источник команд (фикс
+   * «невидимой бочки» и съеденных толчков; pushTo перезапускает параболу из
+   * живой позы — толчок в полёте легитимен).
+   */
+  startPropPush(cmd) {
+    if (!cmd?.oid) return;
+    const sys = this._ensurePropBodies();
+    if (!sys) return;
+    sys.pushTo(cmd.oid, cmd.fx, cmd.fy, { impulse: !!cmd.impulse });
     this._rebuildObjects();
   }
 
@@ -2212,17 +2180,7 @@ export class BoardView {
     sys.update(dt);
     // Осадка: тело тихо лежит в новой клетке → ядро следует за правдой.
     const settles = sys.consumeSettles();
-    if (settles.length) {
-      // Метка времени+клетки: diff клетки в state, приехавший СЛЕДОМ с той
-      // же целью, — это эхо осадки, а не физический пуш (иначе мост запускает
-      // тело снова → вечная цепочка прыжков). См. startPropPush.
-      const ts = Date.now();
-      for (const it of settles) {
-        this._settleTs.set(it.oid, ts);
-        this._settleCell.set(it.oid, { fx: it.fx, fy: it.fy });
-      }
-      this.onPropSettle?.(settles);
-    }
+    if (settles.length) this.onPropSettle?.(settles);
   }
 
   /** Прокси-список актёров для мира физики (позы групп рендера). */
@@ -2471,6 +2429,16 @@ export class BoardView {
     }
     for (const [key, mesh] of this._objMeshes) {
       if (!wanted.has(key)) {
+        // Полная отвязка: клетка пропа в ядре ПУСТА, пока тело летит («проп в
+        // воздухе») — меш не выбрасывать, рендерит поза тела физики. Когда
+        // осадка якорит клетку и state вернёт тайл (ключ уже другой), старый
+        // меш удаляем — по одному мешу на oid.
+        const keepOid = mesh.userData.oid;
+        if (keepOid != null && this._propBodies?.bodyOf(keepOid)) {
+          let cellBack = false;
+          for (const it of wanted.values()) { if (it.t?.oid === keepOid) { cellBack = true; break; } }
+          if (!cellBack) continue;
+        }
         this._objects.remove(mesh);
         mesh.traverse((o) => {
           if (o.isMesh) {
