@@ -92,10 +92,10 @@ public class PropWalkTests
         w.SetPropPoses(new[] { Pose(3.6, 2.5) });
         var a = new Actor(new ActorOpts { Name = "Герой", X = 5, Y = 5, MaxHp = 10, Team = "player" });
         w.AddActor(a);
-        a.MoveToMicro(3.6, 2.5, w, null); // шаг в точку на крыше
+        a.MoveToMicro(MicroGrid.MicroFromBoard(3.6), MicroGrid.MicroFromBoard(2.5), w, null); // шаг в точку на крыше
         Assert.Equal(0.85, a.Z, 9); // Z из точки посадки: стоим НА ЯЩИКЕ
         Assert.Equal(3, a.X); Assert.Equal(2, a.Y); // клетка якоря
-        a.MoveToMicro(5.5, 5.5, w, null); // сход на пол
+        a.MoveToMicro(MicroGrid.MicroFromBoard(5.5), MicroGrid.MicroFromBoard(5.5), w, null); // сход на пол
         Assert.Equal(World.FootLift(w.Get(5, 5)), a.Z, 9);
     }
 
@@ -115,10 +115,11 @@ public class PropWalkTests
         var c22 = costs.Find(c => c.X == 2 && c.Y == 2);
         Assert.NotNull(c22);
         Assert.Equal("walk", c22!.Mode);
-        // Пол рядом (3,3) — тоже walk (шаг ВНИЗ с крыши — любой перепад).
+        // Пол рядом (3,3) — спуск с уступа 0.85 м = climb 1 АП (контракт m153:
+        // спуск не дешевле подъёма; walk только |Δz| ≤ StepMaxM 0.55).
         var c33 = costs.Find(c => c.X == 3 && c.Y == 3);
         Assert.NotNull(c33);
-        Assert.Equal("walk", c33!.Mode);
+        Assert.Equal("climb", c33!.Mode);
     }
 
     [Fact]
@@ -145,6 +146,8 @@ public class PropWalkTests
         w.AddActor(a);
         var costs = PlatformZone.Costs(w, a, 2); // поз нет — прежняя семантика
         Assert.NotNull(costs);
-        Assert.DoesNotContain(costs, c => c.X == 3 && c.Y == 2 && c.Mode == "walk"); // крыша ящика — не walk с земли
+        // Крыша ящика с земли — climb/jump, не walk (как до этапа A).
+        var c32 = costs.Find(c => c.X == 3 && c.Y == 2);
+        if (c32 != null) Assert.NotEqual("walk", c32.Mode);
     }
 }
