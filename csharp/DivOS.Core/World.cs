@@ -197,7 +197,7 @@ public class World
     // (_AnchorAirborne). Команды пуша ядро шлёт в JS напрямую (PropCommands →
     // state.propCmds), дифф-канал моста больше не существует.
 
-    private sealed class AirborneProp { public int Id; public Tile Tile; public int Hp; public Field Field; }
+    private sealed class AirborneProp { public int Id; public TileDef Tile; public int Hp; public Field Field; }
     private readonly Dictionary<int, AirborneProp> _airborne = new();
 
     /// <summary>Команды ядра → JS-физика (дренируются в state.propCmds).</summary>
