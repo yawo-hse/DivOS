@@ -98,6 +98,9 @@ public sealed class UiInterop : IUi
         // (golden-контракт с js/terrainSmooth): JS строит heightfield физики
         // из данных ядра — двойное зеркало алгоритма исчезает.
         var terrainSig = $"{elevSum:R}|{elevAbs:R}|{world.W}|{world.H}";
+        // Версия едет В КАЖДОМ пушe (клиент держит кэш по ней); сам грид —
+        // только при смене рельефа (null = без изменений).
+        state.TerrainVer = _terrainVer;
         if (terrainSig != _terrainSig || _terrainGrid == null)
         {
             _terrainSig = terrainSig;
