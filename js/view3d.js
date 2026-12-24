@@ -2605,7 +2605,8 @@ export class BoardView {
    * из обсуждения #223: растяжение «холста» на кривизне не растягивает сам
    * круг; ширина полосы постоянна в радиусном пространстве). Деферред-декаль
    * через depth-буфер — задокументированный вариант «на потом» (docs/ideas.md).
-   * depthTest false: маркер виден целиком всегда (директива юзера #221);
+   * Честная окклюзия: depthTest true + polygonOffset — маркер прячется за
+   * персонажем/стеной (отзыв юзера), не цфайтя с поверхностью;
    * цвет через uniform — unlit, стабилен на земле/стенах/объектах (#211).
    */
   _makeTerrainHover() {
@@ -2654,7 +2655,14 @@ export class BoardView {
       },
       vertexShader: shader.vertex,
       fragmentShader: shader.fragment,
-      transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+      // ЧЕСТНАЯ ОККЛЮЗИЯ (отзыв юзера: «ховер виден поверх персонажа»):
+      // depthTest false (m183/#221) рисовал маркер ПОВЕРХ актёров, стен и
+      // рельефа. Теперь маркер честно прячется за персонажем/стеной;
+      // polygonOffset прижимает фрагменты к камере, чтобы маркер,
+      // лежащий ВПЛОТНУЮ на поверхности (фасад, пол), не цфайтил с ней.
+      transparent: true, depthWrite: false, depthTest: true,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+      side: THREE.DoubleSide,
     });
     this._hoverTerrainRingMat = mkMat({ opacity: 0.55, mode: 0 });
     this._hoverTerrainDiscMat = mkMat({ opacity: 0.2, mode: 1 });

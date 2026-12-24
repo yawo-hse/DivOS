@@ -256,14 +256,20 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   // а дети оставались скрытыми. Видимость управляется ТОЛЬКО группой.
   check('маркер: ДЕТИ видимы (скрытие только группой — регресс #220)',
     b2._hoverTerrainRing.visible === true && b2._hoverTerrainDisc.visible === true);
-  check('маркер: depthTest false у кольца и диска — виден даже «в толще» (просьба юзера)',
-    b2._hoverTerrainRingMat.depthTest === false && b2._hoverTerrainDiscMat.depthTest === false
+  // Отзыв юзера (после m183): «ховер виден поверх персонажа» — маркер
+  // обязан честно прятаться за актёрами/стенами. polygonOffset против
+  // цфайта с поверхностью, на которую маркер лег вплотную.
+  check('маркер: depthTest true у кольца и диска — окклюзия персонажем/стеной (отзыв юзера)',
+    b2._hoverTerrainRingMat.depthTest === true && b2._hoverTerrainDiscMat.depthTest === true
     && b2._hoverTerrainRingMat.side === THREE.DoubleSide);
+  check('маркер: polygonOffset против цфайта с поверхностью',
+    b2._hoverTerrainRingMat.polygonOffset === true && b2._hoverTerrainRingMat.polygonOffsetFactor < 0
+    && b2._hoverTerrainRingMat.polygonOffsetUnits < 0);
 
   // ── 11. Материалы unlit (кольцо не может стать чёрным от освещения) ──
-  check('материалы ховера: SDF-шейдер (unlit через uniform), depthTest false',
+  check('материалы ховера: SDF-шейдер (unlit через uniform), честная окклюзия',
     bv._hoverTerrainRingMat?.isShaderMaterial && bv._hoverTerrainDiscMat?.isShaderMaterial
-    && bv._hoverTerrainRingMat.depthTest === false && bv._hoverTerrainDiscMat.depthTest === false
+    && bv._hoverTerrainRingMat.depthTest === true && bv._hoverTerrainDiscMat.depthTest === true
     && bv._hoverTerrainRingMat.uniforms.uInner.value === 0.35
     && bv._hoverTerrainRingMat.uniforms.uOuter.value === 0.43);
   // Геометрия декалей не отсекается фрустумом по устаревшей сфере (маркер
