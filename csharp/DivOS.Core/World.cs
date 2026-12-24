@@ -316,6 +316,92 @@ public class World
     /// <summary>Поза осевшего пропа по oid (для силуэта дырки контура).</summary>
     public PropPose PropPoseOf(int oid) => oid > 0 && _propPoses.TryGetValue(oid, out var p) ? p : null;
 
+    // ---- Сага этап 1b: диски занятости ОБЛОМКОВ ----
+    // Обломки (свободные тела JS-физики, docs/free-world.md ч.2) получают
+    // проекцию в правила: осевший крупный обломок — точечный диск на своей
+    // высоте (посадка в его точку невозможна, пройти мимо/перелезть можно),
+    // полёт отбрасывания останавливается о крупный (>= 0.25 м). Мелочь
+    // (half < 0.15 м) — мусор под ногами, правила не грузит. Обломок — НЕ
+    // поверхность (GroundZ не меняется): стоять на щепке нельзя.
+
+    /// <summary>Порог «мусора»: обломки с полуразмером меньше не блокируют (диск/полёт).</summary>
+    public const double DebrisOccMinHalf = 0.15;
+
+    /// <summary>Порог остановки полёта: только крупный обломок останавливает отброс.</summary>
+    public const double DebrisFlightStopHalf = 0.25;
+
+    /// <summary>Поза осевшего обломка: oid щепки, точка (fx, fy), roof = верх
+    /// тела (центр+полувысота), Half — горизонтальный полуразмер (охватывающий круг).</summary>
+    public sealed class DebrisPose { public int Oid; public double Fx; public double Fy; public double Roof; public double Half; }
+
+    private readonly Dictionary<int, DebrisPose> _debrisPoses = new();
+
+    /// <summary>Снимок поз осевших обломков из JS (полный список; удаляется
+    /// всё, что не в списке). BumpNavVersion только при реальном изменении —
+    /// JS шлёт полные снимки раз в 250 мс, идентичный снимок кеш зон не
+    /// трогает.</summary>
+    public void SetDebrisPoses(IEnumerable<DebrisPose> poses)
+    {
+        var next = new Dictionary<int, DebrisPose>();
+        foreach (var p in poses ?? Enumerable.Empty<DebrisPose>())
+        {
+            if (p == null || p.Oid <= 0 || p.Half <= 0) continue;
+            next[p.Oid] = p;
+        }
+        bool changed = next.Count != _debrisPoses.Count;
+        if (!changed)
+        {
+            foreach (var kv in next)
+            {
+                if (!_debrisPoses.TryGetValue(kv.Key, out var cur)
+                    || cur.Fx != kv.Value.Fx || cur.Fy != kv.Value.Fy
+                    || cur.Roof != kv.Value.Roof || cur.Half != kv.Value.Half) { changed = true; break; }
+            }
+        }
+        if (!changed) return;
+        _debrisPoses.Clear();
+        foreach (var kv in next) _debrisPoses[kv.Key] = kv.Value;
+        BumpNavVersion();
+    }
+
+    /// <summary>Активные позы обломков (для дырок контура зоны).</summary>
+    public IReadOnlyCollection<DebrisPose> DebrisPoses => _debrisPoses.Values;
+
+    /// <summary>Крупный осевший обломок в точке (fx, fy) на высоте z (диск
+    /// радиуса Half, центр = Roof − Half в шаговом домене 0.55). Верхний из
+    /// пересечённых. null — точки не касаются обломка (или он мелкий).</summary>
+    public DebrisPose DebrisBodyAt(double fx, double fy, double z)
+    {
+        DebrisPose best = null;
+        foreach (var p in _debrisPoses.Values)
+        {
+            if (p.Half < DebrisOccMinHalf) continue;
+            double dx = fx - p.Fx, dy = fy - p.Fy;
+            if (dx * dx + dy * dy >= p.Half * p.Half) continue;
+            if (Math.Abs((p.Roof - p.Half) - z) > PointOccZ + 1e-6) continue;
+            if (best == null || p.Roof > best.Roof) best = p;
+        }
+        return best;
+    }
+
+    public bool DebrisBlocks(double fx, double fy, double z) => DebrisBodyAt(fx, fy, z) != null;
+
+    /// <summary>Крупный обломок на пути ПОЛЁТА (порог 0.25): точка в его диске,
+    /// тело пересекает вертикальный домен [z, z+1.8] (ноги..голова актёра).</summary>
+    public bool DebrisFlightStopAt(double fx, double fy, double z, out DebrisPose body)
+    {
+        body = null;
+        foreach (var p in _debrisPoses.Values)
+        {
+            if (p.Half < DebrisFlightStopHalf) continue;
+            double dx = fx - p.Fx, dy = fy - p.Fy;
+            if (dx * dx + dy * dy >= p.Half * p.Half) continue;
+            if (p.Roof <= z - 0.1 || p.Roof - p.Half >= z + 1.8) continue;
+            if (body == null || p.Roof > body.Roof) body = p;
+        }
+        return body != null;
+    }
+
     // ---- Перестановка/пуши (живые пропы): ПОЛНАЯ отвязка от клеток ----
     // Клетка — ТОЛЬКО от физики: пуши/заклинание освобождают клетку («проп в
     // воздухе»), истину позы держит тело JS-физики, осадка возвращает клетку

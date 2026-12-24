@@ -18,7 +18,7 @@
 import * as THREE from './vendor/three.module.js';
 import { Engine, createFreeWorld, GROUND_EPS, FIXED_DT } from './physics3d.js';
 import { TILES } from './config.js';
-import { FLOOR_TOP_M, TILE_TOPS } from './scale.js';
+import { FLOOR_TOP_M, TILE_TOPS, CELL_M } from './scale.js';
 
 const WOOD_COLORS = [0xa0713f, 0x8a5a30, 0xb98a52];
 const MAX_STEPS_PER_TICK = 4;
@@ -100,6 +100,7 @@ export class DebrisSystem {
    */
   syncStatics(world, opts = {}) {
     if (!world?.tiles) return false;
+    this._w = world.w; this._h = world.h; // для репорта поз (полевые координаты)
     const tileTop = opts.tileTop || ((t) => (t.tile?.topM ?? TILE_TOPS.STONE));
     const cellCenter = opts.cellCenter || ((x, y) => ({ mx: x + 0.5, mz: y + 0.5 }));
     const surfaceAt = opts.surfaceAt || null;
@@ -228,6 +229,29 @@ export class DebrisSystem {
   }
 
   /** Тик: статика по сигнатуре мира, фиксированные шаги, синк мешей. */
+  /**
+   * Снимок поз ОСЕВШИХ крупных обломков (сага этап 1b «диски занятости»):
+   * [{ oid, fx, fy, roof, half }] — полевые координаты, roof = верх тела
+   * (центр+полувысота), half — горизонтальный полуразмер (охватывающий круг).
+   * Только СПЯЩИЕ (sleepState === 2 — ручной сон системы); мелочь
+   * (< 0.15 м) — мусор, ядро не грузим. Полный список — замена в ядре.
+   */
+  drainDebrisPoses() {
+    if (!this._world || !this._w) return [];
+    const offX = (this._w - 1) / 2, offY = (this._h - 1) / 2;
+    const out = [];
+    for (const c of this._chips) {
+      if (c.body.sleepState !== 2) continue; // ещё не осел / снова летит
+      const half = Math.max(c.half.x, c.half.z);
+      if (half < 0.15) continue;
+      const p = c.body.position;
+      const fx = p.x / CELL_M + offX, fy = p.z / CELL_M + offY;
+      const roof = p.y + c.half.y;
+      out.push({ oid: c.born, fx: Math.round(fx * 1000) / 1000, fy: Math.round(fy * 1000) / 1000, roof: Math.round(roof * 1000) / 1000, half });
+    }
+    return out;
+  }
+
   update(dt, world, opts = {}) {
     if (world) this.syncStatics(world, opts);
     if (!this._world || this._chips.length === 0) return;

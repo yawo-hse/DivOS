@@ -46,6 +46,7 @@ const tests = [
   'test/prop_nonsquare.test.mjs',
   'test/prop_quads.test.mjs',
   'test/entity_cards.test.mjs',
+  'test/debris_poses.test.mjs',
 ];
 
 let failed = 0;

@@ -356,6 +356,7 @@ public class Actor
         int traveledMicro = 0;
         string blockedBy = null;
         ObstacleInfo obstacle = null;
+        World.DebrisPose hitDebris = null;
         int microSteps = Math.Max(0, steps * MicroGrid.MICRO);
         // Непрерывная посадка (2.1): свободный полёт — ровно на дистанцию.
         double targetMx = fmx + dx * steps * MicroGrid.MICRO;
@@ -383,6 +384,15 @@ public class Actor
                     obstacle = new ObstacleInfo { X = cx, Y = cy, Actor = other };
                     break;
                 }
+                // Сага этап 1b: полёт останавливается о КРУПНЫЙ осевший
+                // обломок (>= 0.25 м, тело в вертикальном домене ног..головы).
+                if (world.DebrisFlightStopAt(MicroGrid.MicroToBoard(nx), MicroGrid.MicroToBoard(ny), Z, out var db))
+                {
+                    blockedBy = "debris";
+                    obstacle = new ObstacleInfo { X = cx, Y = cy };
+                    hitDebris = db;
+                    break;
+                }
             }
             mx = nx; my = ny; traveledMicro += 1;
         }
@@ -391,6 +401,18 @@ public class Actor
         if (moved) MoveToMicro(mx, my, world, null);
         int crossedCells = traveledMicro / MicroGrid.MICRO;
         int impact = Math.Max(0, steps - crossedCells);
+        // Урон удара о крупный обломок — через канал CollisionFact (вердикт
+        // ядра: ApplyPropImpact, кап v1 = 1 HP, порог скорости как у пропов).
+        if (blockedBy == "debris" && hitDebris != null && impact >= 1)
+        {
+            World.ApplyPropImpact(new CollisionFact
+            {
+                BodyId = $"debris-{hitDebris.Oid}", BodyKind = "debris",
+                TargetKind = "actor", TargetActorId = Id,
+                Px = MicroGrid.MicroToBoard(mx), Py = MicroGrid.MicroToBoard(my),
+                Speed = impact * 2.0, DamageEstimate = 1,
+            });
+        }
         return KbResult(moved, traveledMicro / (double)MicroGrid.MICRO, traveledMicro, steps, impact, blockedBy, obstacle, fmx, fmy, mx, my, dx, dy);
     }
 
