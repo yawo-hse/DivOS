@@ -20,6 +20,10 @@ public class NoopJsObject : IJSObjectReference
         => throw new InvalidOperationException("bridge not used in BuildState");
     public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, params object?[]? args)
         => throw new InvalidOperationException("bridge not used in BuildState");
+    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args)
+        => throw new InvalidOperationException("bridge not used in BuildState");
+    public ValueTask<TValue> InvokeAsync<TValue>(string identifier)
+        => throw new InvalidOperationException("bridge not used in BuildState");
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
