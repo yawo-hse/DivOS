@@ -304,7 +304,8 @@ namespace DivOS.Core.Tests
             foe.MoveToMicro(9 * MicroGrid.MICRO + 1, 7 * MicroGrid.MICRO + 1, world, null); // враг шагнул — дырки поехали
             var z2 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             Assert.NotSame(z1, z2);
-            Assert.False(z2.CanLand(9.98, 7.98, world, hero), "новая клетка врага — занята");
+            Assert.False(z2.CanLand(9.0, 7.0, world, hero), "новая точка врага — занята (тело — диск)");
+            Assert.True(z2.CanLand(9.98, 7.98, world, hero), "угол новой клетки врага — точечный диск (этап B)");
         }
 
         [Fact]
