@@ -54,7 +54,6 @@ public class CutStateTests
         // Верх культи = CutTopM (0.4): LOS видит поверх (глаза 1.62).
         Assert.Equal(0.4, World.FootLift(crate), 9);
         var a = Hero(w);
-        var b = Hero(w, 7, 8, x: 7, y: 8);
         Assert.True(Los.Clear(w, 6.0, 7.0, Scale.EYE_HEIGHT_M, 8.0, 7.0, Scale.EYE_HEIGHT_M),
             "культя 0.4 ниже глаз — укрытия для LOS не даёт");
         // Встать на культю — в домене ходьбы (0.4 ≤ 1.85), CanClimb культя → true.
