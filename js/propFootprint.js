@@ -18,8 +18,12 @@ export function tileId(tile) {
   return tile?.id;
 }
 
-/** Дырка в контуре хода (пол / основание). */
+/** Дырка в контуре хода (пол / основание). Карточка сущности
+ * (docs/entity-cards.md): силуэт — ДАННЫЕ на тайле (мета ядра / config.js);
+ * if-таблица ниже — fallback для тайлов без карточки. */
 export function footHoleSpec(tile) {
+  if (tile?.footShape === 'circle') return { kind: 'circle', r: tile.footR };
+  if (tile?.footShape === 'roundRect') return { kind: 'roundRect', halfW: tile.footHalfW, halfH: tile.footHalfH, cornerR: tile.footCornerR };
   const id = tileId(tile);
   if (id === TILE_ID.BARREL) return { kind: 'circle', r: 0.38 };
   // Основание меша 0.86 м (не вся клетка): как у бочки r=0.38 оставляет полосу для hover.
@@ -29,8 +33,10 @@ export function footHoleSpec(tile) {
   return null;
 }
 
-/** Площадка прыжка / лазания наверху. */
+/** Площадка прыжка / лазания наверху (карточка + fallback). */
 export function platformSpecForTile(tile) {
+  if (tile?.platformShape === 'circle') return { kind: 'circle', r: tile.platformR };
+  if (tile?.platformShape === 'roundRect') return { kind: 'roundRect', halfW: tile.platformHalfW, halfH: tile.platformHalfH, cornerR: tile.platformCornerR };
   const id = tileId(tile);
   if (id === TILE_ID.BARREL) return { kind: 'circle', r: 0.34 };
   if (id === TILE_ID.CRATE) return { kind: 'roundRect', halfW: 0.43, halfH: 0.43, cornerR: 0.05 };

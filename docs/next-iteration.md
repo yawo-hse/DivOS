@@ -179,6 +179,21 @@
    мышь — горизонталь, **Q/E — высота** (в переноске перехват у поворота
    камеры) — полное 3D-управление; сфера достижимости **9 м** с центром в
    точке взятия; отпущенный в воздухе предмет **честно падает**.
+2a. **Карточки сущностей построены** (2026-11-29, ревью второго агента
+   подтверждено: пер-типное поведение было if-ами в двух языках, принцип 6
+   существовал на бумаге). Спека: docs/entity-cards.md. TileDef += карточка
+   (Model/Movable/Foot*/Platform*/StaticHalf*/Body) — золотые значения
+   прежних if-ов перенесены в Config (и зеркала config.js). Носители
+   переведены на данные: ZoneHole.ForCell/ForPlatform (8 if-ов убиты),
+   Props.IsMovableProp (Id-список → Movable), propFootprint.js (JS-зеркало
+   C#-ZoneHole!), debris.propStaticHalf, view3d._makeObjectMesh (диспетч по
+   Model-хинту, фабрики в JS), propBodies.syncProps (Body-карточка из меты,
+   bodySpec — fallback для headless-тестов). TileMetaDto += карточка — JS
+   читает пер-типное поведение из меты ядра. Тест: entity_cards.test.mjs
+   (золотая эквивалентность + «новый тип = карточка, ноль правок кода»),
+   EntityCardTests.cs. Фаза 2 (намеренно не здесь): PlatformSurface.SurfaceM
+   (формулы крыш), CanClimb-ветка, props.js MOVABLE_PROP_IDS, config.js →
+   мета-рантайм.
 2b. **Этап A «ходьба по пропам без клеток»** (2026-11-29, «по всему ящику
    невозможно ходить»): JS присылает позы ОСЕВШИХ пропов (drainRestPoses →
    PropPoses пачкой 250 мс, только покой, дельта >2 см), ядро считает

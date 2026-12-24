@@ -630,6 +630,16 @@
                 Explodes = t.Explodes,
                 Meltable = t.Meltable,
                 Element = t.Element,
+                // Карточка сущности (docs/entity-cards.md) — JS читает пер-типное
+                // поведение из меты ядра, а не из своих if-таблиц.
+                Model = t.Model ?? "",
+                Movable = t.Movable,
+                FootShape = t.FootShape,
+                FootR = t.FootR, FootHalfW = t.FootHalfW, FootHalfH = t.FootHalfH, FootCornerR = t.FootCornerR,
+                PlatformShape = t.PlatformShape,
+                PlatformR = t.PlatformR, PlatformHalfW = t.PlatformHalfW, PlatformHalfH = t.PlatformHalfH, PlatformCornerR = t.PlatformCornerR,
+                StaticHalfX = t.StaticHalfX, StaticHalfY = t.StaticHalfY, StaticHalfZ = t.StaticHalfZ,
+                Body = t.Body == null ? null : new PropBodyDto { Shape = t.Body.Shape, Half = t.Body.Half, Mass = t.Body.Mass, FlightImpact = t.Body.FlightImpact },
             };
         }
         return meta;
