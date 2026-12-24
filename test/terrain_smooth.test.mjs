@@ -595,18 +595,18 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
   const gNoZone = bv._makeGroundSampler()(2.56, 2.0);
   check('без zoneSet: в клетке стены сэмплер видит ГРУНТ (0.05), не верх столба (16e)',
     Math.abs(gNoZone - 0.05) < 1e-9, `g=${gNoZone.toFixed(3)}`);
-  // Кламп: рампа ЗА обрывом выше зоны → зажата в [min−0.2, max+0.2].
-  const range = bv._zoneHeightRange(['2,2']);
-  const hillTop = range.max;
-  const gClamped = bv._makeGroundSampler(zone, range)(1.0, 0.0); // далёкая низкая рампа? нет — кламп снизу
-  check('кламп снизу: далёкая точка ниже зоны → min−0.2',
-    Math.abs(gClamped - (range.min - 0.2)) < 1e-9, `g=${gClamped.toFixed(3)} min=${range.min.toFixed(3)}`);
-  // Кламп НЕ действует внутри зоны (заливка драпируется, не «парит» над
-  // дальним склоном — источник «осколков» на скрине m184).
-  const gInClamped = bv._makeGroundSampler(zone, range)(2.5, 2.5);
-  check('кламп внутри зоны не действует: честная рампа',
+  // ОТЗЫВ ЮЗЕРА (плоская зона на «Кургане»): кламп [min−0.2, max+0.2] УДАЛЁН —
+  // вне зоны честная рампа. Выпиры сглаженного контура за границу зоны-плато
+  // обязаны драпироваться, а не зажиматься в константу max+0.2 (плоская дуга
+  // над склоном). Честная окклюзия спрячет то, что за рельефом.
+  const gRaw = bv._makeGroundSampler(zone)(1.0, 0.0);
+  check('вне зоны: честная рампа БЕЗ клампа (= renderedSurfaceY)',
+    Math.abs(gRaw - renderedSurfaceY(bv.world._smoothGrid, 1.0, 0.0)) < 1e-9,
+    `g=${gRaw.toFixed(3)}`);
+  const gInClamped = bv._makeGroundSampler(zone)(2.5, 2.5);
+  check('внутри зоны: честная рампа (без изменений)',
     Math.abs(gInClamped - renderedSurfaceY(bv.world._smoothGrid, 2.5, 2.5)) < 1e-9);
-  check('кламп сверху: рампа за гребнем выше max → max+0.2 (лента не взбирается)',
+  check('вне зоны за обрывом: рампа может быть выше зоны (без max+0.2)',
     (() => {
       const highElev = (x, y) => (x === 2 && y === 2 ? 3.0 : 0); // обрыв за зоной
       const bv3 = Object.create(BoardView.prototype);
@@ -615,10 +615,47 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
         get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? { ...cellAt(x, y), elevM: highElev(x, y) } : null),
         _smoothGrid: { g: cornerHeights(W, H, highElev), w: W, h: H },
       };
-      const r3 = bv3._zoneHeightRange(['2,2']);
-      const g3 = bv3._makeGroundSampler(new Set(['2,2']), r3)(2.6, 2.0); // за зоной, рампа вниз
-      return g3 <= r3.max + 0.2 + 1e-9;
+      const g3 = bv3._makeGroundSampler(new Set(['2,2']))(2.6, 2.0);
+      return Math.abs(g3 - renderedSurfaceY(bv3.world._smoothGrid, 2.6, 2.0)) < 1e-9;
     })());
+  // РЕГРЕСС «плоской зоны» (скрин юзера: двор замка на плато): L-образная
+  // зона с вогнутым углом — сглаженный контур (low-pass) выпирает НАРУЖУ
+  // в вогнутости, вершины попадают в клетки ВНЕ зоны. Кламп зажимал их в
+  // max+0.2 (плоская дуга над склоном); теперь — честная рампа.
+  {
+    const zoneCells = new Set(['2,2', '3,2', '2,3']); // L-образная зона-плато
+    const platElev = (x, y) => (zoneCells.has(`${x},${y}`) ? 0.8 : (Math.abs(x - 2) <= 2 && Math.abs(y - 2) <= 2 ? 0.3 : 0));
+    // СВОЯ фабрика клеток (FLOOR везде): стенд 16a содержит стену в (3,2) —
+    // в зоне-плато все клетки ходибельны.
+    const platCell = (x, y) => ({ x, y, tile: TILES.FLOOR, hp: 30, destroyed: false, oid: 0, elevM: platElev(x, y) });
+    const bv4 = Object.create(BoardView.prototype);
+    bv4.world = {
+      w: W, h: H,
+      get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? platCell(x, y) : null),
+      _smoothGrid: { g: cornerHeights(W, H, platElev), w: W, h: H },
+    };
+    const added = [];
+    bv4._moveJumpHl = { add: (m) => added.push(m) };
+    bv4._addTerrainWalkOutline([...zoneCells], 0.03);
+    const rib = added[0];
+    check('плато L-зона: лента построена', !!rib);
+    const pos = rib.geometry.attributes.position;
+    const off = (W - 1) / 2;
+    const lift = 0.03 + 0.108;
+    let bulge = 0, allDraped = true, worst = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const fx = pos.getX(i) + off, fy = pos.getZ(i) + off;
+      // клетка вершины (как inZone-чек сэмплера: floor(f+0.5))
+      if (!zoneCells.has(`${Math.floor(fx + 0.5)},${Math.floor(fy + 0.5)}`)) bulge++;
+      const want = renderedSurfaceY(bv4.world._smoothGrid, fx, fy) + lift;
+      const dv = Math.abs(pos.getY(i) - want);
+      worst = Math.max(worst, dv);
+      if (dv > 1e-6) allDraped = false;
+    }
+    check('плато L-зона: есть вершины контура ВНЕ зоны (выпир сглаженного блоба)', bulge > 0, `bulge=${bulge}`);
+    check('плато L-зона: ВСЕ вершины ленты = рампа + лифт (без константных кламп-дуг)',
+      allDraped, `worst=${worst.toExponential(2)}`);
+  }
   // Лента: ЧЕСТНАЯ окклюзия (depthTest true) — depthTest:false просвечивал сквозь стену.
   const added = [];
   bv._moveJumpHl = { add: (m) => added.push(m) };
@@ -1322,7 +1359,7 @@ console.log('16f) кольцо на грани: развёрнуто в плос
   bv._hoverTerrain = bv._makeTerrainHover();
   bv._hoverRingKey = null;
   // Полный vs грунтовый сэмплер (семантика #214/#215) — не изменилась.
-  const full = bv._makeGroundSampler(null, null, { full: true });
+  const full = bv._makeGroundSampler(null, { full: true });
   const ground = bv._makeGroundSampler();
   check('полный сэмплер в клетке стены → верх стоящего (2.8), грунтовый → грунт (0.05)',
     Math.abs(full(9.35, 12.5) - 2.8) < 1e-9 && Math.abs(ground(9.35, 12.5) - 0.05) < 1e-9);
