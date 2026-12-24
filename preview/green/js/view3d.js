@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-108';
+import { Ragdoll } from './ragdoll.js?v=dev-green-109';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-108';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-109';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-108';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-108';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-109';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-109';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-108';
+} from './hoverPick.js?v=dev-green-109';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-108';
+} from './terrainSmooth.js?v=dev-green-109';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -241,6 +241,7 @@ export class BoardView {
     this.board.add(this._liquids);
     this._moveHl = new THREE.Group();
     this._moveJumpHl = new THREE.Group();
+    this._propQuads = new Map(); // oid → квад цели прыжка, следующий за телом
     this._moveHlKey = '';
     this.labelAtTileCenter = false;
     this._moveHlMat = null;
@@ -3493,6 +3494,36 @@ export class BoardView {
     return null;
   }
 
+  /** Кадро-трекинг квадов целей, стоящих на живых пропах (полная отвязка:
+   * поза тела — истина, зона не пересобирается при осадке/толчке). */
+  _syncPropQuads() {
+    if (!this._propQuads || !this._propQuads.size) return;
+    for (const [oid, q] of this._propQuads) {
+      const e = this._propBodies?.entryOf(oid);
+      if (!e || !e.body) continue;
+      const b = e.body;
+      const c = this.cellPos(q.x, q.y, 0);
+      const dxF = (b.position.x - c.x) / CELL_M;
+      const dyF = (b.position.z - c.z) / CELL_M;
+      const roofY = b.position.y + e.half; // крыша из физики
+      const pos = q.fill?.geometry?.attributes?.position;
+      if (pos) {
+        for (let i = 0; i < q.fieldVerts.length; i++) {
+          const p = q.fieldVerts[i];
+          const v = this.cellPos(p[0] + dxF, p[1] + dyF, roofY + q.fillLift);
+          pos.setXYZ(i, v.x, v.y, v.z);
+        }
+        pos.needsUpdate = true;
+        q.fill.geometry.computeBoundingSphere();
+      }
+      if (q.ribbon) {
+        const loop = q.baseLoop.map((p) => [p[0] + dxF, p[1] + dyF]);
+        const geo = this._ribbonGeometry([loop], 0.05, roofY + q.fillLift + 0.02);
+        if (geo) { q.ribbon.geometry.dispose?.(); q.ribbon.geometry = geo; }
+      }
+    }
+  }
+
   _clearJumpHighlights() {
     if (!this._moveJumpHl) return;
     for (const mesh of this._moveJumpHl.children) {
@@ -3500,6 +3531,7 @@ export class BoardView {
       if (mesh === this._terrainRibbonMesh) mesh.material?.dispose?.(); // отдельный материал ленты
     }
     this._moveJumpHl.clear();
+    if (this._propQuads) this._propQuads.clear();
     this._terrainRibbonMesh = null;
     this._terrainFillMat?.dispose?.(); // отдельный материал заливки (кэш)
     this._terrainFillMat = null;
@@ -3905,30 +3937,35 @@ export class BoardView {
     }
     if (signed < 0) contour.reverse();
     const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+    let fill = null;
+    const fieldVerts = [];
     if (tris.length) {
       const fpos = [];
       for (let ti = 0; ti < tris.length; ti++) {
         for (const idx of tris[ti]) {
           const p = contour[idx];
+          fieldVerts.push([p.x, p.y]);
           const c = this.cellPos(p.x, p.y, liftY);
           fpos.push(c.x, c.y, c.z);
         }
       }
       const fillGeo = new THREE.BufferGeometry();
       fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
-      const fill = new THREE.Mesh(fillGeo, tierMats.fill);
+      fill = new THREE.Mesh(fillGeo, tierMats.fill);
       fill.renderOrder = 6;
       fill.raycast = () => {};
       parent.add(fill);
     }
     const ribbonLift = liftY + 0.02;
     const ribbonGeo = this._ribbonGeometry([loop], 0.05, ribbonLift);
+    let ribbon = null;
     if (ribbonGeo) {
-      const ribbon = new THREE.Mesh(ribbonGeo, tierMats.line);
+      ribbon = new THREE.Mesh(ribbonGeo, tierMats.line);
       ribbon.renderOrder = 8;
       ribbon.raycast = () => {};
       parent.add(ribbon);
     }
+    return { fill, ribbon, fieldVerts }; // fieldVerts — для кадро-трекинга квадов на живых пропах
   }
 
   /**
@@ -3983,22 +4020,22 @@ export class BoardView {
         continue;
       }
       const spec = platformSpec(tile);
-      let surfaceY = platformSurfaceM(tile) + cellElev; // крыша НА рельефе
-      let loop = platformLoop(x, y, spec);
-      // Полная отвязка пропов: квад цели прыжка/лазания следует за ЖИВОЙ
-      // позой тела (клетка после осадки может быть на полклетки от
-      // фактического ящика) — иначе визуальный разрыв «квад ↔ ящик под ним».
-      const liveProp = cell?.oid != null ? this._propBodies?.entryOf(cell.oid) : null;
-      if (liveProp) {
-        const c = this.cellPos(x, y, 0);
-        const dxF = (liveProp.body.position.x - c.x) / CELL_M;
-        const dyF = (liveProp.body.position.z - c.z) / CELL_M;
-        if (dxF || dyF) loop = loop.map((p) => [p[0] + dxF, p[1] + dyF]);
-        surfaceY = liveProp.body.position.y + liveProp.half; // крыша из физики
-      }
+      const surfaceY = platformSurfaceM(tile) + cellElev; // крыша НА рельефе
       const liftY = surfaceY + fillLift;
-      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, tier);
+      const loop = platformLoop(x, y, spec);
+      // Полная отвязка пропов: квад цели на ЖИВОМ пропе едет за телом КАЖДЫЙ
+      // кадр (осадка/толчок двигают ящик — зона не пересобирается, статичный
+      // квад отрывался). Регистрация в _propQuads, позиции — _syncPropQuads.
+      const liveProp = cell?.oid != null ? this._propBodies?.entryOf(cell.oid) : null;
+      const meshes = this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, tier);
+      if (liveProp && meshes) {
+        this._propQuads.set(cell.oid, {
+          fill: meshes.fill, ribbon: meshes.ribbon, fieldVerts: meshes.fieldVerts,
+          baseLoop: loop, x, y, fillLift,
+        });
+      }
     }
+    this._syncPropQuads(); // мгновенная посадка квадов на живые пропы (без мигания)
   }
 
   /**
@@ -4955,6 +4992,7 @@ export class BoardView {
       }
     }
     this._syncPropMeshes();
+    this._syncPropQuads(); // квады целей на живых пропах — за телом
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
