@@ -219,6 +219,23 @@ public class World
     /// <summary>Одноразовая выдача фактов взрывов (один потребитель — UiInterop).</summary>
     public List<ExplosionFact> DrainExplosions() { var list = new List<ExplosionFact>(Explosions); Explosions.Clear(); return list; }
 
+    // ---- Факты столкновений (этап 1): JS-физика репортит, ядро судит ----
+    public List<CollisionFact> Collisions = new();
+    private int _collisionSeq;
+
+    /// <summary>Репорт столкновения от JS-физики. Детекция — сторона
+    /// представления; вердикт (остановить/урон/удалить) — ядро в точке
+    /// применения фактов. Дебаунс на паре (тело, цель) делает JS.</summary>
+    public CollisionFact RaiseCollision(CollisionFact fact)
+    {
+        fact.Seq = ++_collisionSeq;
+        Collisions.Add(fact);
+        return fact;
+    }
+
+    /// <summary>Одноразовая выдача фактов столкновений (порядок по Seq).</summary>
+    public List<CollisionFact> DrainCollisions() { var list = new List<CollisionFact>(Collisions); Collisions.Clear(); return list; }
+
     public List<Cell> TilesInRadius(int x, int y, int r)
     {
         var result = new List<Cell>();

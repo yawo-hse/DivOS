@@ -23,6 +23,10 @@ let dotnet = null;
 /** Корневой DOM игры (#gameRoot); нужен в state() вне init(). */
 let gameHost = null;
 let shadowWorld = null;
+// Сетка высот рельефа из Core (инфраструктура саги «Свободный мир»): едет
+// только при смене рельефа (TerrainVer). Живёт ВНЕ shadowWorld — переживает
+// перестройку тени при смене карты. view3d/debris читают world._coreHeightGrid.
+let coreHeightGrid = null;
 let heroShadow = null;
 const shadows = new Map();
 // God-панель (админка): режимы клика — спавн врага, убрать, управлять.
@@ -703,6 +707,18 @@ function applyStateInner(s) {
   }
   const beforeProps = movableOidMap();
   for (const c of s.cells || []) applyCell(c);
+  // Сетка высот из ядра: строим ТОЛЬКО при новой версии (старую держим —
+  // может приехать пуш без грида). world._coreHeightGrid потребляет
+  // terrainSmooth.getSmoothGrid — физика и рендер на данных ядра.
+  if (s.heightGrid && s.terrainVer !== coreHeightGrid?.ver) {
+    coreHeightGrid = { ver: s.terrainVer, w: s.heightGridW, h: s.heightGridH, data: s.heightGrid };
+  }
+  shadowWorld._coreHeightGrid = coreHeightGrid;
+  // Факты столкновений (этап 1): JS-физика будет дренировать (по Seq).
+  if (s.collisions?.length) {
+    shadowWorld._collisionFacts = shadowWorld._collisionFacts || [];
+    shadowWorld._collisionFacts.push(...s.collisions);
+  }
   const propPushes = [];
   if (beforeProps.size) {
     for (const [oid, to] of movableOidMap()) {

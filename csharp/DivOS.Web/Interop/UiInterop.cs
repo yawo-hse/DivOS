@@ -3,6 +3,7 @@
 // который рисует через существующие js/ui.js + js/view3d.js.
 // Логика рендера на C# не переписывается: C# только передаёт данные.
 // =============================================================
+using System.Collections.Generic;
 using DivOS.Core;
 using Microsoft.JSInterop;
 using static DivOS.Core.Config;
@@ -39,6 +40,11 @@ public sealed class UiInterop : IUi
 
     public void OnActorDeath(Actor actor) { if (actor == null) return; Fire("fx", new FxDto { Kind = "death", X = actor.X, Y = actor.Y, Color = actor.Color ?? "#fff" }); }
 
+    // Сетка высот: последняя сигнатура/версия (грид едет только при смене рельефа).
+    private string _terrainSig;
+    private int _terrainVer;
+    private List<double> _terrainGrid;
+
     public void SetTargeting(Spell spell) { }
     public void EndPlayerTurn() => Fire("endPlayerTurn");
     public object View => null;
@@ -73,14 +79,41 @@ public sealed class UiInterop : IUi
             CoreBuild = WebBuild.Label,
         };
 
+        double elevSum = 0, elevAbs = 0;
         for (int y = 0; y < world.H; y++) for (int x = 0; x < world.W; x++)
         {
             var cell = world.Get(x, y); if (cell == null) continue;
+            var e = cell.ElevM;
+            elevSum += e; elevAbs += Math.Abs(e);
             state.Cells.Add(new CellDto { X = cell.X, Y = cell.Y, Id = cell.Id, Hp = cell.Hp, Destroyed = cell.Destroyed, Oid = cell.Oid, ElevM = cell.ElevM,
                 Field = cell.Field == null ? null : new FieldDto { El = cell.Field.El, Turns = cell.Field.Turns, Power = cell.Field.Power, Obscure = cell.Field.Obscure, FireBoost = cell.Field.FireBoost, Slow = cell.Field.Slow, Dot = cell.Field.Dot, Lava = cell.Field.Lava } });
         }
 
         foreach (var ex in world.DrainExplosions()) state.Explosions.Add(new ExplosionDto { X = ex.X, Y = ex.Y, Seq = ex.Seq });
+        foreach (var cf in world.DrainCollisions()) state.Collisions.Add(new CollisionDto { Seq = cf.Seq, BodyId = cf.BodyId, BodyKind = cf.BodyKind, TargetKind = cf.TargetKind, TargetActorId = cf.TargetActorId, Px = cf.Px, Py = cf.Py, Speed = cf.Speed, Mass = cf.Mass, DamageEstimate = cf.DamageEstimate, AppliedDamage = cf.AppliedDamage });
+
+        // Сетка высот (инфраструктура саги): едет ТОЛЬКО при смене рельефа —
+        // сигнатура elevM по уже пройденным клеткам (самолечится: rewind/
+        // редактор/любая правка ElevM меняет сумму). Углы = Surface.CornerHeight
+        // (golden-контракт с js/terrainSmooth): JS строит heightfield физики
+        // из данных ядра — двойное зеркало алгоритма исчезает.
+        var terrainSig = $"{elevSum:R}|{elevAbs:R}|{world.W}|{world.H}";
+        // Версия едет В КАЖДОМ пушe (клиент держит кэш по ней); сам грид —
+        // только при смене рельефа (null = без изменений).
+        state.TerrainVer = _terrainVer;
+        if (terrainSig != _terrainSig || _terrainGrid == null)
+        {
+            _terrainSig = terrainSig;
+            state.TerrainVer = ++_terrainVer;
+            int gw = world.W + 1;
+            int gh = world.H + 1;
+            var grid = new List<double>(gw * gh);
+            for (int cy = 0; cy < gh; cy++) for (int cx = 0; cx < gw; cx++) grid.Add(Surface.CornerHeight(world, cx, cy));
+            _terrainGrid = grid;
+            state.HeightGrid = grid;
+            state.HeightGridW = gw;
+            state.HeightGridH = gh;
+        }
         foreach (var a in world.AllActors()) state.Actors.Add(BuildActor(a));
         foreach (var l in game.Combat.Log.TakeLast(40)) state.Log.Add(new LogDto { Text = l.Text, Kind = l.Kind ?? "" });
 

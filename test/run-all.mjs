@@ -37,6 +37,8 @@ const tests = [
   'test/hover5.test.mjs',
   'test/hover6.test.mjs',
   'test/debris.test.mjs',
+  // Сага «Свободный мир»: контракты инфраструктуры (факты, сетка высот).
+  'test/free_world_infra.test.mjs',
 ];
 
 let failed = 0;
