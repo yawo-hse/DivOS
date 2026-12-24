@@ -611,36 +611,6 @@ export function meta(m) {
 
 // ---- Состояние игры (каждый SyncUi) -------------------------
 
-function movableOidMap() {
-  const map = new Map();
-  if (!shadowWorld?.tiles) return map;
-  for (let y = 0; y < shadowWorld.h; y++) {
-    const row = shadowWorld.tiles[y];
-    if (!row) continue;
-    for (let x = 0; x < row.length; x++) {
-      const oid = row[x]?.oid;
-      if (oid != null) map.set(oid, { x, y });
-    }
-  }
-  return map;
-}
-
-// Отрезок толчка ящика или бочки: мост узнаёт о сдвиге только по новым
-// клеткам, поэтому путь собирается здесь, а не в ядре.
-function propPushPath(from, to) {
-  const path = [{ x: from.x, y: from.y }];
-  const sx = Math.sign(to.x - from.x);
-  const sy = Math.sign(to.y - from.y);
-  let x = from.x;
-  let y = from.y;
-  for (let n = 0; n < 8 && (x !== to.x || y !== to.y); n++) {
-    if (x !== to.x) x += sx;
-    if (y !== to.y) y += sy;
-    path.push({ x, y });
-  }
-  return path;
-}
-
 // ---- Этап 1 «живые пропы»: факты контактов полёта → ядро ----
 // Детекция на стороне JS (порог 1.5 м/с, дебаунс 0.5 с — propBodies.js);
 // сюда факты приходят пачкой за кадр. Отправка — пачкой 250 мс, вердикт
@@ -754,7 +724,6 @@ function applyStateInner(s) {
     shadowWorld.actors.length = 0;
     ui.setWorld(shadowWorld);
   }
-  const beforeProps = movableOidMap();
   for (const c of s.cells || []) applyCell(c);
   // Сетка высот из ядра: строим ТОЛЬКО при новой версии (старую держим —
   // может приехать пуш без грида). world._coreHeightGrid потребляет
@@ -768,19 +737,6 @@ function applyStateInner(s) {
     shadowWorld._collisionFacts = shadowWorld._collisionFacts || [];
     shadowWorld._collisionFacts.push(...s.collisions);
   }
-  const propPushes = [];
-  const blast = shadowWorld._lastBlast && (Date.now() - shadowWorld._lastBlast.ts < 2000)
-    ? shadowWorld._lastBlast : null;
-  if (beforeProps.size) {
-    for (const [oid, to] of movableOidMap()) {
-      const from = beforeProps.get(oid);
-      if (from && (from.x !== to.x || from.y !== to.y)) {
-        const impulse = !!(blast && Math.max(Math.abs(from.x - blast.x), Math.abs(from.y - blast.y)) <= 1);
-        propPushes.push({ oid, path: propPushPath(from, to), impulse });
-      }
-    }
-  }
-
   const seen = new Set();
   for (const dto of s.actors || []) {
     applyActor(dto);
@@ -828,7 +784,6 @@ function applyStateInner(s) {
       shadowWorld.explosions.push({ x: ex.x, y: ex.y, seq: ex.seq });
       // Этап 1 «живые пропы»: свежий взрыв делает oid-переезды рядом
       // импульсными (полёт с раскруткой), а не мягким толчком.
-      shadowWorld._lastBlast = { x: ex.x, y: ex.y, ts: Date.now() };
     }
   }
 
@@ -852,7 +807,11 @@ function applyStateInner(s) {
     ui.renderSpells(heroShadow);
   }
   ui.renderWeather(shadowWorld);
-  for (const pushed of propPushes) ui.view?.startPropPush?.(pushed);
+  // Полная отвязка пропов от клеток: команды пуша ядро шлёт НАПРЯМУЮ
+  // (World.PropCommands → state.propCmds, дренируются здесь) — никакой
+  // догадки по diff клеток. Клетка пропа пуста, пока тело летит; посадку
+  // якорит осадка (RelocateSettle).
+  for (const pc of s.propCmds || []) ui.view?.startPropPush?.(pc);
   // До refresh(): иначе highlightMove() рисует замороженный JS-путь (cells,
   // +0.5) и перезатирает зону до прихода Core за тем же applyState.
   const willUseCoreMoveZone = !!(s.canMove && s.heroId && !s.selectedSpell

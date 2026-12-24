@@ -91,6 +91,7 @@ public sealed class UiInterop : IUi
 
         foreach (var ex in world.DrainExplosions()) state.Explosions.Add(new ExplosionDto { X = ex.X, Y = ex.Y, Seq = ex.Seq });
         foreach (var cf in world.DrainCollisions()) state.Collisions.Add(new CollisionDto { Seq = cf.Seq, BodyId = cf.BodyId, BodyKind = cf.BodyKind, TargetKind = cf.TargetKind, TargetActorId = cf.TargetActorId, Px = cf.Px, Py = cf.Py, Speed = cf.Speed, Mass = cf.Mass, DamageEstimate = cf.DamageEstimate, AppliedDamage = cf.AppliedDamage });
+        foreach (var pc in world.DrainPropCommands()) state.PropCmds.Add(new PropCmdDto { Kind = pc.Kind, Oid = pc.Oid, Fx = pc.Fx, Fy = pc.Fy, Impulse = pc.Impulse });
 
         // Сетка высот (инфраструктура саги): едет ТОЛЬКО при смене рельефа —
         // сигнатура elevM по уже пройденным клеткам (самолечится: rewind/

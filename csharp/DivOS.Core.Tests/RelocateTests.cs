@@ -29,16 +29,21 @@ public class RelocateTests
     // ---- World.RelocateProp: сфера и приём клетки ----
 
     [Fact]
-    public void RelocateProp_Moves_Cell()
+    public void RelocateProp_Detaches_Cell_Then_Settle_Anchors()
     {
         var w = W();
         int oid = OidAt(w, 3, 2); // ящик
         // Взятие в точке (3.5, 2.5, 0.5), цель в сфере: (6.5, 2.5, 0.5).
         bool ok = w.RelocateProp(oid, 6.5, 2.5, 0.5, 3.5, 2.5, 0.5);
         Assert.True(ok);
-        Assert.True(w.Get(6, 2)?.Tile?.Destructible == true, "ящик логически в (6,2)");
-        Assert.True(w.Get(3, 2)?.Tile?.Solid != true, "исходная клетка свободна");
-        Assert.Equal(oid, OidAt(w, 6, 2)); // oid переехал с предметом
+        // Полная отвязка: клетка старта ПУСТА («проп в воздухе»), клетку
+        // создаёт ТОЛЬКО осадка — никакой «невидимой бочки» под героем.
+        Assert.True(w.Get(3, 2)?.Tile?.Destructible != true, "клетка старта освобождена");
+        Assert.Equal(0, OidAt(w, 6, 2));
+        // Осадка якорит фактическую клетку тела.
+        Assert.True(w.RelocateSettle(oid, 6.2, 2.4));
+        Assert.True(w.Get(6, 2)?.Tile?.Destructible == true, "осадка вернула клетку");
+        Assert.Equal(oid, OidAt(w, 6, 2));
     }
 
     [Fact]
@@ -75,6 +80,58 @@ public class RelocateTests
         int oid = OidAt(w, 3, 2);
         Assert.False(w.RelocateProp(oid, 5.5, 2.5, 0.5, 3.5, 2.5, 0.5), "в клетку актёра нельзя");
         Assert.False(w.RelocateProp(424242, 5.5, 2.5, 0.5, 3.5, 2.5, 0.5), "чужой oid");
+        // Отказ НЕ отцепляет проп: клетка цела.
+        Assert.True(w.Get(3, 2)?.Tile?.Destructible == true, "отказ не трогает клетку");
+    }
+
+    // ---- Телекинез/взрыв (PushDestructible): клетка пуста, пока летит ----
+
+    [Fact]
+    public void PushDestructible_Cell_Empty_While_Flying_Command_Emitted()
+    {
+        var w = W();
+        int oid = OidAt(w, 3, 2);
+        var moved = w.PushDestructible(3, 2, 1, 0, 2);
+        Assert.NotNull(moved);
+        // Стартовая клетка освобождена В МОМЕНТ толчка (враг/герой могут шагнуть).
+        Assert.True(w.Get(3, 2)?.Tile?.Destructible != true, "стартовая клетка освобождена");
+        Assert.Equal(0, OidAt(w, 5, 2)); // клетку цели создаёт только осадка
+        var cmds = w.DrainPropCommands();
+        Assert.Single(cmds);
+        Assert.Equal("push", cmds[0].Kind);
+        Assert.Equal(oid, cmds[0].Oid);
+        Assert.Equal(5.5, cmds[0].Fx); // (3,2)+2 → (5,2)
+        Assert.Empty(w.DrainPropCommands()); // дренируется ровно один раз
+        // Осадка якорит фактическую клетку тела (не обязательно цель).
+        Assert.True(w.RelocateSettle(oid, 4.2, 2.4));
+        Assert.Equal(oid, OidAt(w, 4, 2));
+        Assert.True(w.Get(4, 2)?.Tile?.Destructible == true);
+    }
+
+    [Fact]
+    public void PushDestructible_Blocked_By_Actor_No_Detach()
+    {
+        var w = W();
+        var a = new Actor(new ActorOpts { Name = "Блок", X = 4, Y = 2, MaxHp = 10, Team = "player" });
+        w.Actors.Add(a);
+        int oid = OidAt(w, 3, 2);
+        Assert.Null(w.PushDestructible(3, 2, 1, 0, 2));
+        Assert.True(w.Get(3, 2)?.Tile?.Destructible == true, "проп не отцеплён");
+        Assert.Empty(w.DrainPropCommands());
+    }
+
+    [Fact]
+    public void Settle_Airborne_Rejects_Actor_Cell_Then_Anchors_Free()
+    {
+        var w = W();
+        var a = new Actor(new ActorOpts { Name = "Цель", X = 5, Y = 2, MaxHp = 10, Team = "player" });
+        w.Actors.Add(a);
+        int oid = OidAt(w, 3, 2);
+        Assert.NotNull(w.PushDestructible(3, 2, 1, 0, 1)); // detach → в воздухе
+        Assert.False(w.RelocateSettle(oid, 5.5, 2.5), "под актёром клетку не занимаем");
+        Assert.True(w.Get(3, 2)?.Tile?.Destructible != true, "проп всё ещё в воздухе");
+        Assert.True(w.RelocateSettle(oid, 4.5, 2.5), "свободная клетка принимается");
+        Assert.Equal(oid, OidAt(w, 4, 2));
     }
 
     // ---- World.RelocateSettle: клетка следует за телом (бесплатно) ----

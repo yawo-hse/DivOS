@@ -175,20 +175,52 @@ public class World
     public void RemoveActor(Actor a) { a.IsDead = true; Actors.Remove(a); BumpNavVersion(); }
     public void SetField(Cell tile, Field field) { tile.Field = field; }
 
-    public object PushDestructible(int x, int y, int dx, int dy, int steps = 1)
+    public object PushDestructible(int x, int y, int dx, int dy, int steps = 1, bool impulse = false)
     {
         var src = Get(x, y); if (src == null || src.Tile?.Solid != true || src.Tile?.Destructible != true) return null; if (dx == 0 && dy == 0) return null;
-        int cx = x, cy = y, moved = 0; var path = new List<Point> { new Point(x, y) };
-        for (int i = 0; i < steps; i++) { int nx = cx + dx, ny = cy + dy; if (!CanWalk(nx, ny) || ActorAt(nx, ny) != null) break; if (!_RelocateDestructible(cx, cy, nx, ny)) break; cx = nx; cy = ny; path.Add(new Point(cx, cy)); moved += 1; }
-        if (moved <= 0) return null; var dest = Get(cx, cy); int? oid = Props.IsMovableProp(dest) ? Props.EnsurePropId(this, dest) : null;
-        return new { from = new Point(x, y), to = new Point(cx, cy), steps = moved, path, oid };
+        // Куда бы проп уехал (БЕЗ коммита): стены/актёры/другие пропы останавливают.
+        int cx = x, cy = y, moved = 0;
+        for (int i = 0; i < steps; i++) { int nx = cx + dx, ny = cy + dy; if (!CanWalk(nx, ny) || ActorAt(nx, ny) != null) break; cx = nx; cy = ny; moved += 1; }
+        if (moved <= 0) return null;
+        int oid = src.Oid != 0 ? src.Oid : Props.EnsurePropId(this, src);
+        // Полная отвязка пропов от клеток (решение юзера 2026-11-29): клетка
+        // ПУСТА, пока проп летит (герой/враги могут занять старт), поза — у
+        // тела физики. Клетка вернётся осадкой (RelocateSettle → якорь).
+        _DetachProp(src, oid);
+        PropCommands.Add(new PropCommand { Kind = "push", Oid = oid, Fx = cx + 0.5, Fy = cy + 0.5, Impulse = impulse });
+        return new { from = new Point(x, y), to = new Point(cx, cy), steps = moved, oid };
     }
 
-    // ---- Перестановка (заклинание «Перестановка», живые пропы ч.2) ----
-    // Гибридная авторитетность: логическая клетка — у ядра (враги/поля/логика
-    // видят правду), непрерывная поза между командами — у JS-физики. Клетка
-    // следует за телом через RelocateSettle (бесплатно), заклинание — через
-    // RelocateProp (с проверкой сферы достижимости и списанием цены).
+    // ---- Перестановка/пуши (живые пропы): ПОЛНАЯ отвязка от клеток ----
+    // Клетка — ТОЛЬКО от физики: пуши/заклинание освобождают клетку («проп в
+    // воздухе»), истину позы держит тело JS-физики, осадка возвращает клетку
+    // (_AnchorAirborne). Команды пуша ядро шлёт в JS напрямую (PropCommands →
+    // state.propCmds), дифф-канал моста больше не существует.
+
+    private sealed class AirborneProp { public int Id; public Tile Tile; public int Hp; public Field Field; }
+    private readonly Dictionary<int, AirborneProp> _airborne = new();
+
+    /// <summary>Команды ядра → JS-физика (дренируются в state.propCmds).</summary>
+    public List<PropCommand> PropCommands = new();
+    public List<PropCommand> DrainPropCommands() { var list = new List<PropCommand>(PropCommands); PropCommands.Clear(); return list; }
+
+    private void _DetachProp(Cell from, int oid)
+    {
+        _airborne[oid] = new AirborneProp { Id = from.Id, Tile = from.Tile, Hp = from.Hp, Field = from.Field };
+        from.Id = TILES["FLOOR"].Id; from.Tile = TILES["FLOOR"]; from.Hp = 0; from.Field = null; from.Oid = 0;
+    }
+
+    private bool _AnchorAirborne(int oid, int tx, int ty)
+    {
+        if (!_airborne.TryGetValue(oid, out var ap)) return false;
+        var to = Get(tx, ty);
+        if (to == null || to.Destroyed || to.Tile?.Solid == true) return false;
+        if (Props.IsMovableProp(to) && to.Oid != oid) return false; // занято другим пропом
+        if (ActorAt(tx, ty) != null) return false;                  // под актёром клетку не занимаем
+        to.Id = ap.Id; to.Tile = ap.Tile; to.Hp = ap.Hp; to.Field = ap.Field; to.Oid = oid;
+        _airborne.Remove(oid);
+        return true;
+    }
 
     private Cell _CellByOid(int oid)
     {
@@ -215,14 +247,14 @@ public class World
         if (to == null) return false;
         double dist = Math.Sqrt((fx - sx) * (fx - sx) + (fy - sy) * (fy - sy) + (fz - sz) * (fz - sz));
         if (dist > RELOCATE_REACH_M + 0.05) return false;
-        // v1: solid-клетки не принимаем вообще. «На крышу» ломает логическую
-        // клетку: _RelocateDestructible подменяет тайл цели (стена стиралась бы
-        // при уходе пропа). Стек клеток — v2. Физически проп на стене лежать
-        // может (тело), но клетка за ним не переедет (RelocateSettle тоже
-        // требует walkable).
+        // v1: solid-клетки не принимаем вообще (стек клеток — v2).
         if (to.Tile?.Solid == true) return false;
         if (ActorAt(tx, ty) != null) return false;
-        return _RelocateDestructible(from.X, from.Y, tx, ty);
+        // Полная отвязка: предмет УЖЕ отпущен JS-физикой (release до вердикта),
+        // клетка источника освобождается («проп в воздухе»), посадку якорит
+        // осадка — фактическую клетку знает только физика.
+        _DetachProp(from, from.Oid);
+        return true;
     }
 
     /// <summary>Осадка пропа (тело физики тихо лежит в клетке): ядро следует
@@ -230,10 +262,14 @@ public class World
     /// другим пропом или вне карты.</summary>
     public bool RelocateSettle(int oid, double fx, double fy)
     {
-        var from = _CellByOid(oid);
-        if (from == null) return false;
         int tx = (int)Math.Floor(fx), ty = (int)Math.Floor(fy);
         if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
+        // Проп в воздухе: осадка ЯКОРИТ клетку (единственный источник клетки).
+        if (_airborne.ContainsKey(oid)) return _AnchorAirborne(oid, tx, ty);
+        // Осевший проп тихо дрейфовал (посадка на краю клетки): клетка следует
+        // за телом бесплатно.
+        var from = _CellByOid(oid);
+        if (from == null) return false;
         if (tx == from.X && ty == from.Y) return true;
         var to = Get(tx, ty);
         if (to == null || (Props.IsMovableProp(to) && to.Oid != oid)) return false;
@@ -280,7 +316,7 @@ public class World
             if (!Props.IsMovableProp(t)) continue;
             int dx = Math.Sign(t.X - x), dy = Math.Sign(t.Y - y);
             if (dx == 0 && dy == 0) continue;
-            PushDestructible(t.X, t.Y, dx, dy, 2);
+            PushDestructible(t.X, t.Y, dx, dy, 2, impulse: true);
         }
         foreach (var t in blast)
         {

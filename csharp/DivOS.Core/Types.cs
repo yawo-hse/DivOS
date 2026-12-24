@@ -64,6 +64,11 @@ public sealed class ExplosionFact
 /// решает остановку/урон/удаление. Speed/Mass/DamageEstimate — честный расчёт
 /// стороны физики; AppliedDamage — то, что реально применено (v1 = кап 1,
 /// баланс позже). Контракт формы: SurfaceTests-стиль — xUnit + JS.</summary>
+/// <summary>Команда ядра → JS-физика: запустить тело пропа в полёт. Клетка
+/// ядра к этому моменту УЖЕ пуста («проп в воздухе», полная отвязка), посадку
+/// якорит осадка (RelocateSettle).</summary>
+public sealed class PropCommand { public string Kind; public int Oid; public double Fx; public double Fy; public bool Impulse; }
+
 public sealed class CollisionFact
 {
     public int Seq { get; set; }
