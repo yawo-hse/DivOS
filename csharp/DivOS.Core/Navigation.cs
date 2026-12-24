@@ -170,11 +170,13 @@ namespace DivOS.Core
                 if (m <= 0) return false;
                 foreach (var pad in LandingPads)
                 {
-                    if (pad.InsideField(px, py) <= 0) continue;
+                    if (pad.InsideField(px, py) <= 0) continue; // точка не на площадке
+                    // Посадка на площадку — любым диском, накрывшим точку: узел
+                    // решётки под центром площадки может быть закрыт телом пропа
+                    // (истина позы), диски крыши сидят на покрытых узлах рядом.
                     foreach (var d in Disks)
                     {
-                        if (Math.Abs(d.X - pad.X) > 1e-6 || Math.Abs(d.Y - pad.Y) > 1e-6) continue;
-                        if (d.R - Math.Sqrt((px - pad.X) * (px - pad.X) + (py - pad.Y) * (py - pad.Y)) > 0)
+                        if (d.R - Math.Sqrt((px - d.X) * (px - d.X) + (py - d.Y) * (py - d.Y)) > 0)
                             return true;
                     }
                 }
@@ -212,7 +214,7 @@ namespace DivOS.Core
                 if (world.PropBodyBlocksPoint(px, py)) return false;
                 if (!world.CanStand(cx, cy, self)) return false;
                 double myZ = world.GroundZ(self.PosFx, self.PosFy);
-                if (Math.Abs(world.GroundZ(px, py) - myZ) > PlatformZone.StepMaxM + 1e-6) return false;
+                if (Math.Abs(world.GroundZ(px, py) - myZ) > ClimbDomainMax(self) + 1e-6) return false;
                 if (world.PointOccupied(px, py, world.GroundZ(px, py), self)) return false;
                 return true;
             }
@@ -289,11 +291,15 @@ namespace DivOS.Core
                         {
                             if (!disc.NodeOpen(world, cur.Kx + dkx, cur.Ky, self) || !disc.NodeOpen(world, cur.Kx, cur.Ky + dky, self)) continue;
                         }
-                        // Этап B — Z-домен ходьбы: шаг по поверхностям ≤ StepMaxM
-                        // (крыша ящика/пол/рельеф — честный рельеф пути; уступ
-                        // глубже — climb, выше — jump, отдельные действия).
+                        // Этап B + реставрация (2026-12-24): верха ЛАЗАЕМЫХ
+                        // объектов — узлы ходьбы (как до этапа B) с ЧЕСТНЫМ Z узла
+                        // (GroundZ): «подойти и перелезть» одним ходом; проход «на
+                        // уровне пола под телом» структурно невозможен (точки тела
+                        // = крыша). Домен переходов = лазательный (ClimbDomainMax);
+                        // глубже — climb/jump. Стены (не лазаемые) узлами не
+                        // становятся — NodeOpen/CanStand.
                         double nz = world.GroundZ(disc.BoardOf(nkx), disc.BoardOf(nky));
-                        if (Math.Abs(nz - zOf[(cur.Kx, cur.Ky)]) > PlatformZone.StepMaxM + 1e-6) continue;
+                        if (Math.Abs(nz - zOf[(cur.Kx, cur.Ky)]) > ClimbDomainMax(self) + 1e-6) continue;
                         double nd = cur.D + disc.EdgeMeters(dkx != 0 && dky != 0);
                         if (nd > budget + 1e-9) continue;
                         if (!cost.TryGetValue((nkx, nky), out var old) || nd < old - 1e-9)
@@ -307,6 +313,14 @@ namespace DivOS.Core
             }
             return cost;
         }
+
+        /// <summary>Домен переходов пол↔крыша в ходьбе (реставрация удобства
+        /// 2026-12-24: «раньше можно было сразу подойти к стене и забраться»):
+        /// лазательный порог CanClimb — 1.85 м без перчаток, 2.85 с перчатками.
+        /// Верха лазаемых объектов — узлы ходьбы с честным Z точки («подойти и
+        /// перелезть» одним ходом); глубже — climb/jump, отдельные действия.</summary>
+        public static double ClimbDomainMax(Actor self) =>
+            Combat.HasStickyGloves(self) ? World.CLIMB_GLOVES_MAX_TOP_M : World.CLIMB_NO_GLOVES_MAX_TOP_M;
 
         /// <summary>Зона хода по метрам пути от точки стояния.
         /// withLoops=false — без полигона (быстрая валидация клика).
@@ -380,7 +394,8 @@ namespace DivOS.Core
                         {
                             var pose = world.PropPoseOf(t.Oid);
                             holes.Add(pose != null ? ZoneHole.ForTileAt(t.Tile, pose.Fx, pose.Fy) : ZoneHole.ForCell(t, bx, by, false, false));
-                            z.LandingPads.Add(ZoneHole.ForPlatform(t.Tile, bx, by));
+                            // Площадка — тоже по позе: дырка и площадка следуют за телом.
+                            z.LandingPads.Add(pose != null ? ZoneHole.ForPlatformAt(t.Tile, pose.Fx, pose.Fy) : ZoneHole.ForPlatform(t.Tile, bx, by));
                             z.ClimbCells.Add((bx, by));
                             if (eu <= budget + 1.2) circle = false;
                             continue;

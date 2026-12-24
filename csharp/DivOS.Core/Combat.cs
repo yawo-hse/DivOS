@@ -75,13 +75,13 @@ public class Combat
         if (target != null && !actor.IsFriendlyTo(target) && Dist(actor, target) <= actor.Reach) { DoAttack(actor, target); return; }
         int hop = Dist(actor, x, y);
         if (hop == 1 && World.CanClimb(x, y, HasStickyGloves(actor))) { DoClimb(actor, x, y, fx, fy); return; }
-        // Этап B: сход с объекта/уступа ВНИЗ на соседний пол — climb 1 АП
-        // (контракт m153: спуск не дешевле подъёма; walk-домен рёбер |Δz| ≤ 0.55
-        // пешую посадку ниже уровня ног не пускает).
+        // Реставрация (2026-12-24): сход в домене лазания — часть ходьбы (зона);
+        // ГЛУБЖЕ домена (каменная стена без перчаток, 2.8 > 1.85) в упор —
+        // climb 1 АП (контракт m153: спуск не дешевле подъёма).
         if (hop == 1 && World.CanWalk(x, y))
         {
             double dfx = double.IsNaN(fx) ? x : fx, dfy = double.IsNaN(fy) ? y : fy;
-            if (World.GroundZ(dfx, dfy) < actor.Z - PlatformZone.StepMaxM - 1e-6) { DoClimb(actor, x, y, fx, fy); return; }
+            if (World.GroundZ(dfx, dfy) < actor.Z - Navigation.ClimbDomainMax(actor) - 1e-6) { DoClimb(actor, x, y, fx, fy); return; }
         }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
         // Карта с рельефом: ходьба/лазание/прыжок маршрутизирует PlatformZone
