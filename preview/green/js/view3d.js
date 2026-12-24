@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-113';
+import { Ragdoll } from './ragdoll.js?v=dev-green-114';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-113';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-114';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-113';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-113';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-114';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-114';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-113';
+} from './hoverPick.js?v=dev-green-114';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-113';
+} from './terrainSmooth.js?v=dev-green-114';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -2190,6 +2190,8 @@ export class BoardView {
     if (settles.length) this.onPropSettle?.(settles);
     const poses = sys.drainRestPoses();
     if (poses.length) this.onPropPoses?.(poses); // непрерывные крыши → ядро (этап A)
+    const dposes = this._debris?.drainDebrisPoses?.();
+    if (dposes && dposes.length) this.onDebrisPoses?.(dposes); // сага 1b: диски занятости обломков → ядро
   }
 
   /** Прокси-список актёров для мира физики (позы групп рендера). */
