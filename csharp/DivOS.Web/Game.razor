@@ -732,6 +732,20 @@
         return Task.CompletedTask;
     }
 
+    // Сага этап 1b: позы осевших ОБЛОМКОВ (диски занятости в правилах).
+    [JSInvokable]
+    public Task DebrisPoses(string json)
+    {
+        if (_game == null || string.IsNullOrWhiteSpace(json)) return Task.CompletedTask;
+        try
+        {
+            var poses = JsonSerializer.Deserialize<List<World.DebrisPose>>(json, FactJson);
+            if (poses != null) _game.World.SetDebrisPoses(poses);
+        }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS DebrisPoses: {e}"); }
+        return Task.CompletedTask;
+    }
+
     // Перестановка (живые пропы ч.2): команда из JS-UI (мышь — горизонталь,
     // Q/E — высота). Вердикт ядра: цена + сфера достижимости + приём клетки.
     [JSInvokable]

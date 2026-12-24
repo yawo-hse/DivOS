@@ -2190,6 +2190,8 @@ export class BoardView {
     if (settles.length) this.onPropSettle?.(settles);
     const poses = sys.drainRestPoses();
     if (poses.length) this.onPropPoses?.(poses); // непрерывные крыши → ядро (этап A)
+    const dposes = this._debris?.drainDebrisPoses?.();
+    if (dposes && dposes.length) this.onDebrisPoses?.(dposes); // сага 1b: диски занятости обломков → ядро
   }
 
   /** Прокси-список актёров для мира физики (позы групп рендера). */

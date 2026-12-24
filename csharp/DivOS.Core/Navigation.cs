@@ -110,6 +110,7 @@ namespace DivOS.Core
                 bool ownCell = cx == self.X && cy == self.Y;
                 if (!ownCell && world.PropBodyBlocksPoint(bx, by)) return false;
                 if (!ownCell && !world.CanStand(cx, cy, self)) return false;
+                if (world.DebrisBlocks(bx, by, world.GroundZ(bx, by))) return false; // сага 1b: крупный обломок
                 if (world.PointOccupied(bx, by, world.GroundZ(bx, by), self)) return false;
                 return true;
             }
@@ -215,6 +216,7 @@ namespace DivOS.Core
                 if (!world.CanStand(cx, cy, self)) return false;
                 double myZ = world.GroundZ(self.PosFx, self.PosFy);
                 if (Math.Abs(world.GroundZ(px, py) - myZ) > ClimbDomainMax(self) + 1e-6) return false;
+                if (world.DebrisBlocks(px, py, world.GroundZ(px, py))) return false; // сага 1b: крупный обломок
                 if (world.PointOccupied(px, py, world.GroundZ(px, py), self)) return false;
                 return true;
             }
@@ -455,6 +457,22 @@ namespace DivOS.Core
                 if (jt?.Tile != null && jt.Tile.Jumpable)
                     z.LandingPads.Add(ZoneHole.ForPlatform(jt.Tile, j.X, j.Y));
             }
+            // Сага этап 1b: дырки крупных осевших обломков (правило = визуал).
+            // Обломок НЕ в клетках — дырка в ТОЧКЕ тела: в высотном домене
+            // старта (иначе крыша над обломком ложно вырезалась бы дыркой на
+            // полу) и в радиусе зоны. Радиус = тело (не меньше 0.3 — мельче
+            // шумовая петля, отсечётся фильтром контура).
+            double startZ = world.GroundZ(sfx, sfy);
+            foreach (var d in world.DebrisPoses)
+            {
+                if (d.Half < World.DebrisOccMinHalf) continue;
+                if (Math.Abs((d.Roof - d.Half) - startZ) > ClimbDomainMax(self) + 1e-6) continue;
+                double dist = Math.Sqrt((d.Fx - sfx) * (d.Fx - sfx) + (d.Fy - sfy) * (d.Fy - sfy));
+                if (dist > budget + Pad + d.Half + 0.5) continue;
+                holes.Add(ZoneHole.Circle(d.Fx, d.Fy, Math.Max(d.Half, 0.3)));
+                circle = false;
+            }
+
             z.Holes = holes;
             if (withLoops) { z.Loops = BuildOutline(z.Disks, holes, sfx, sfy); z.LoopsBuilt = true; }
             return z;
