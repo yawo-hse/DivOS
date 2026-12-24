@@ -126,7 +126,7 @@ public class PropImpactTests
         Assert.True(w.Get(3, 2)?.Tile?.Solid != true, "исходная клетка ящика свободна");
         var cmds = w.DrainPropCommands();
         Assert.True(cmds.Count == 1, $"commands={cmds.Count}");
-        Assert.Equal(5.5, cmds[0].Fx); // толчок на восток на 2 → (5,2)
+        Assert.Equal(5.0, cmds[0].Fx); // толчок на восток на 2 → клетка (5,2), конвенция JS: центр клетки = целое поле
         Assert.True(cmds[0].Impulse, "взрыв подбрасывает с impulse");
         Assert.True(w.RelocateSettle(cmds[0].Oid, 5.2, 2.4), "осадка якорит фактическую клетку");
         Assert.True(w.Get(5, 2)?.Tile?.Destructible == true, "осадка вернула ящик в (5,2)");

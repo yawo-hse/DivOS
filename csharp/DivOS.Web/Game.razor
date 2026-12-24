@@ -277,7 +277,9 @@
     private SettingsDto _settings = new();
 
     // Факты столкновений от JS-физики: camelCase (тот же контракт, что в снапшоте).
-    private static readonly JsonSerializerOptions FactJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    // IncludeFields: факты/позы состоят из ПОЛЕЙ (CollisionFact/PropPose) —
+        // без флага System.Text.Json молча пропускает их (латентный баг моста).
+        private static readonly JsonSerializerOptions FactJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, IncludeFields = true };
 
     // ---- Редактор карты ----
     private EditorMap _ed = new(20, 14);
@@ -702,6 +704,21 @@
             if (facts != null && facts.Count > 0) _game.ApplyPropImpacts(facts);
         }
         catch (Exception e) { Console.Error.WriteLine($"DivOS ReportPropImpacts: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    // Позы осевших пропов (этап A «ходьба по пропам без клеток»): JS-физика
+    // присылает снимок — ядро считает непрерывные крыши (GroundZ/PropRoofZ).
+    [JSInvokable]
+    public Task PropPoses(string json)
+    {
+        if (_game == null || string.IsNullOrWhiteSpace(json)) return Task.CompletedTask;
+        try
+        {
+            var poses = JsonSerializer.Deserialize<List<World.PropPose>>(json, FactJson);
+            if (poses != null) _game.World.SetPropPoses(poses);
+        }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS PropPoses: {e}"); }
         return Task.CompletedTask;
     }
 

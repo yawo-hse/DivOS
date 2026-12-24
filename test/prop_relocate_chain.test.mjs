@@ -45,7 +45,7 @@ function mkCore() {
       if (moved <= 0) return null;
       this.oid.delete(`${x},${y}`); // detach: клетка ПУСТА, пока летит
       this.airborne.set(oid, { kind: 'crate' });
-      this.commands.push({ kind: 'push', oid, fx: cx + 0.5, fy: cy + 0.5, impulse });
+      this.commands.push({ kind: 'push', oid, fx: cx, fy: cy, impulse }); // конвенция JS: центр клетки = целое поле
       return { oid, to: { x: cx, y: cy } };
     },
     relocateProp(oid, fx, fy) {
@@ -124,7 +124,7 @@ console.log('Т1) телекинез: клетка старта ПУСТА ср�
   check('пуш ушёл в цель', moved && moved.to.x === 6 && moved.to.y === 2, JSON.stringify(moved?.to));
   check('клетка старта ПУСТА в момент каста (нет «невидимой бочки»)', !core.oid.has('2,2') && core.airborne.has(1));
   check('враг может шагнуть в клетку старта', core.walkable(2, 2));
-  check('команда пуша в ядре (fx=6.5)', core.commands.some((c) => c.oid === 1 && c.fx === 6.5));
+  check('команда пуша в ядре (fx=6, конвенция JS)', core.commands.some((c) => c.oid === 1 && c.fx === 6));
   st.sync(); // мост: команда → реальный startPropPush → pushTo
   st.frame(30);
   check('тело в полёте (не телепорт)', JSON.stringify(st.bodyCell(1)) !== '{"x":6,"y":2}');

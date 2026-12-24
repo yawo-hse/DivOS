@@ -41,7 +41,10 @@ namespace DivOS.Core
             public int X, Y, Ap; public double Z, Used; public string Mode;
         }
 
-        /// <summary>Точка стояния клетки: верх solid-тайла (FootLift) или 0 для пола. null — стоять нельзя.</summary>
+        /// <summary>Точка стояния клетки: КРЫША ЖИВОГО ПРОПА (поза из JS-физики,
+        /// ≥25% накрытия — непрерывное стояние: ходьба по всему ящику плоская,
+        /// сход на пол — шагом вниз, возврат — прыжок), верх solid-тайла
+        /// (FootLift) или рельеф. null — стоять нельзя.</summary>
         static double? SurfaceZ(World w, int x, int y, Actor self)
         {
             if (x < 0 || y < 0 || x >= w.W || y >= w.H) return null;
@@ -49,6 +52,8 @@ namespace DivOS.Core
             if (t == null || t.Destroyed) return null;
             var occupant = w.ActorAt(x, y);
             if (occupant != null && (self == null || occupant.Id != self.Id)) return null; // чужой актёр занял клетку целиком
+            var propRoof = w.PropRoofZ(t); // живой проп накрывает клетку → стой на его крыше
+            if (propRoof != null) return propRoof;
             if (t.Tile != null && t.Tile.Solid == true)
             {
                 var z = World.FootLift(t);

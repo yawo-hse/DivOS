@@ -254,7 +254,9 @@ public class Actor
             var occ = world.ActorAt(x, y);
             if (occ != null && !ReferenceEquals(occ, this)) return;
         }
-        double toZ = world != null ? World.FootLift(world.Get(x, y)) : (Z);
+        // Непрерывная крыша пропов (этап A): Z ноги из ТОЧКИ посадки — если
+        // точка на живом пропе, стоим на его крыше; иначе клетка (рельеф/объект).
+        double toZ = world != null ? world.GroundZ(nfx, nfy) : (Z);
         if (nfx != _fx || nfy != _fy)
         {
             var route = (path != null && path.Count >= 2)
