@@ -705,6 +705,25 @@
         return Task.CompletedTask;
     }
 
+    // Перестановка (живые пропы ч.2): команда из JS-UI (мышь — горизонталь,
+    // Q/E — высота). Вердикт ядра: цена + сфера достижимости + приём клетки.
+    [JSInvokable]
+    public Task<bool> RelocateProp(int oid, double fx, double fy, double fz, double sx, double sy, double sz)
+    {
+        if (_game == null) return Task.FromResult(false);
+        try { return Task.FromResult(_game.RelocateProp(oid, fx, fy, fz, sx, sy, sz)); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS RelocateProp: {e}"); return Task.FromResult(false); }
+    }
+
+    // Осадка пропа (тело физики улеглось): клетка следует за правдой, бесплатно.
+    [JSInvokable]
+    public Task RelocateSettle(int oid, double fx, double fy)
+    {
+        try { _game?.World?.RelocateSettle(oid, fx, fy); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS RelocateSettle: {e}"); }
+        return Task.CompletedTask;
+    }
+
     [JSInvokable]
     public Task EndPlayerTurn()
     {

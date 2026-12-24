@@ -184,6 +184,65 @@ public class World
         return new { from = new Point(x, y), to = new Point(cx, cy), steps = moved, path, oid };
     }
 
+    // ---- Перестановка (заклинание «Перестановка», живые пропы ч.2) ----
+    // Гибридная авторитетность: логическая клетка — у ядра (враги/поля/логика
+    // видят правду), непрерывная поза между командами — у JS-физики. Клетка
+    // следует за телом через RelocateSettle (бесплатно), заклинание — через
+    // RelocateProp (с проверкой сферы достижимости и списанием цены).
+
+    private Cell _CellByOid(int oid)
+    {
+        if (oid <= 0) return null;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+        {
+            var t = Tiles[y][x];
+            if (t != null && t.Oid == oid && Props.IsMovableProp(t)) return t;
+        }
+        return null;
+    }
+
+    /// <summary>Перестановка пропа в точку (fx, fy, fz) из точки взятия
+    /// (sx, sy, sz): сфера достижимости 9 м; клетка цели принимает предмет
+    /// (несолидная, либо солидная «на верх» — точка выше крыши). false —
+    /// отказ (проп не найден, вне сферы, клетка не принимает).</summary>
+    public bool RelocateProp(int oid, double fx, double fy, double fz, double sx, double sy, double sz)
+    {
+        var from = _CellByOid(oid);
+        if (from == null) return false;
+        int tx = (int)Math.Floor(fx), ty = (int)Math.Floor(fy);
+        if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
+        var to = Get(tx, ty);
+        if (to == null) return false;
+        double dist = Math.Sqrt((fx - sx) * (fx - sx) + (fy - sy) * (fy - sy) + (fz - sz) * (fz - sz));
+        if (dist > RELOCATE_REACH_M + 0.05) return false;
+        // v1: solid-клетки не принимаем вообще. «На крышу» ломает логическую
+        // клетку: _RelocateDestructible подменяет тайл цели (стена стиралась бы
+        // при уходе пропа). Стек клеток — v2. Физически проп на стене лежать
+        // может (тело), но клетка за ним не переедет (RelocateSettle тоже
+        // требует walkable).
+        if (to.Tile?.Solid == true) return false;
+        if (ActorAt(tx, ty) != null) return false;
+        return _RelocateDestructible(from.X, from.Y, tx, ty);
+    }
+
+    /// <summary>Осадка пропа (тело физики тихо лежит в клетке): ядро следует
+    /// за правдой физики — клетка едет бесплатно. Отказ, если клетка занята
+    /// другим пропом или вне карты.</summary>
+    public bool RelocateSettle(int oid, double fx, double fy)
+    {
+        var from = _CellByOid(oid);
+        if (from == null) return false;
+        int tx = (int)Math.Floor(fx), ty = (int)Math.Floor(fy);
+        if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
+        if (tx == from.X && ty == from.Y) return true;
+        var to = Get(tx, ty);
+        if (to == null || (Props.IsMovableProp(to) && to.Oid != oid)) return false;
+        return _RelocateDestructible(from.X, from.Y, tx, ty);
+    }
+
+    /// <summary>Радиус сферы достижимости «Перестановки», м (= Range спелла).</summary>
+    public const double RELOCATE_REACH_M = 9.0;
+
     private bool _RelocateDestructible(int fx, int fy, int tx, int ty)
     {
         var from = Get(fx, fy); var to = Get(tx, ty); if (from == null || to == null || from.Tile?.Destructible != true) return false; if (!CanWalk(tx, ty) || ActorAt(tx, ty) != null) return false;

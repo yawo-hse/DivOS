@@ -35,6 +35,26 @@ public class GameLoop
     /// <summary>Этап 1 «живые пропы»: вердикт ядра по пачке фактов от
     /// JS-физики (полёт пропа). Мир валидирует цель и капает урон; здесь —
     /// float-текст и запись в журнал боя. Возвращает число принятых фактов.</summary>
+    /// <summary>Заклинание «Перестановка»: валидация цены, вердикт ядра
+    /// (World.RelocateProp), журнал. Гибрид: клетку меняет ядро, позу между
+    /// командами держит JS-физика; осадка приходит бесплатно (RelocateSettle).</summary>
+    public bool RelocateProp(int oid, double fx, double fy, double fz, double sx, double sy, double sz)
+    {
+        var a = ControlledActor ?? Hero;
+        if (a == null || a.IsDead) return false;
+        var spell = Config.SPELLS.GetValueOrDefault("relocate");
+        if (spell == null) return false;
+        if (a.Mp < spell.Mp) { Ui?.Toast("Не хватает маны"); return false; }
+        if (a.Ap < spell.Ap) { Ui?.Toast("Не хватает действий"); return false; }
+        bool ok = World.RelocateProp(oid, fx, fy, fz, sx, sy, sz);
+        if (!ok) { Ui?.Toast("Здесь предмету не место"); return false; }
+        a.Mp -= spell.Mp;
+        a.Ap -= spell.Ap;
+        Combat?.AddLog($"{a.Name} переставил предмет в ({fx:F1}, {fy:F1}, {fz:F1} м).", "info");
+        SyncUi();
+        return true;
+    }
+
     public int ApplyPropImpacts(List<CollisionFact> facts)
     {
         if (facts == null || facts.Count == 0) return 0;

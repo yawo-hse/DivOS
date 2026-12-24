@@ -41,7 +41,7 @@ const tests = [
   'test/free_world_infra.test.mjs',
   // Сага «Свободный мир», этап 1: диагностика зоны + 3D-полёт пропов.
   'test/zone_dump.test.mjs',
-  'test/prop_flight.test.mjs',
+  'test/prop_bodies.test.mjs',
 ];
 
 let failed = 0;

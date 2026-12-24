@@ -18,7 +18,7 @@ import {
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
 import { Ragdoll } from './ragdoll.js?v=m193';
 import { DebrisSystem } from './debris.js';
-import { PropFlightSystem } from './propFlight.js';
+import { PropBodySystem } from './propBodies.js';
 import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m193';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
@@ -143,11 +143,16 @@ export class BoardView {
     this._objects = new THREE.Group();
     this._objMeshes = new Map();
     this._propSlides = new Map();
-    // Этап 1 «живые пропы»: 3D-полёт (cannon-es) вместо плоского слайда;
-    // факты контактов — наверх (bridge пачкой в ядро). Ленивая инициализация.
-    this._propFlight = null;
-    this._flightHfKey = null;
+    // «Живые пропы» ч.2: ПОСТОЯННЫЕ тела (cannon-es) — непрерывная поза у
+    // физики, клетка у ядра; факты контактов и осадка — наверх (bridge).
+    // Ленивая инициализация; карри-перестановка (мышь+Q/E) в this._relocate.
+    this._propBodies = null;
+    this._bodiesHfKey = null;
+    this._bodiesStaticsSig = null;
     this.onPropFacts = null;
+    this.onPropSettle = null; // [{oid, fx, fy}] — ядро следует за физикой
+    this._relocate = null; // { oid, srcFx, srcFy, srcFz, h, aimFx, aimFy, sx, sy }
+    this._relocateGroup = null;
     this._waterMeshes = [];
     this._liquids = new THREE.Group();
     this._liquidMeshes = [];
@@ -1468,6 +1473,7 @@ export class BoardView {
             fx,
             fy,
             kind: 'prop',
+            oid: root.root.userData.oid ?? null,
             pickDirect: true,
           };
         }
@@ -2092,43 +2098,22 @@ export class BoardView {
   }
 
   /**
-   * Толчок ящика/бочки (телекинез, взрыв — логика клетки уже обновлена
-   * ядром). Этап 1 «живые пропы»: 3D-полёт по баллистике с посадкой в клетку
-   * (решение юзера: телекинез + взрыв → полёт; доводка 200 мс). cannon-es
-   * недоступен/упал — фолбэк на плоский PropSlide (старое поведение).
+   * Толчок ящика/бочки (телекинез, взрыв — логическая клетка уже обновлена
+   * ядром). Постоянное тело пропа получает баллистическую скорость из ЖИВОЙ
+   * позы (никаких переигровок: фикс «телепорта» при повторном толчке).
+   * cannon-es недоступен/упал — фолбэк на плоский PropSlide.
    */
   startPropPush(pushed) {
     if (!pushed?.oid || !pushed.path?.length) return;
     try {
-      if (!this._propFlight) {
-        this._propFlight = new PropFlightSystem({
-          onFacts: (facts) => this.onPropFacts?.(facts),
-          onDone: (oid) => { this._propSlides.delete(oid); },
-        });
-        this._flightHfKey = null;
-      }
-      const mesh = [...this._objMeshes.values()].find((m) => m.userData?.oid === pushed.oid);
-      if (mesh) {
-        const adapter = this._propFlight.launch({
-          oid: pushed.oid,
-          from: pushed.path[0],
-          to: pushed.path[pushed.path.length - 1],
-          kind: mesh.userData.obj === 'barrel' ? 'barrel' : 'crate',
-          mass: mesh.userData.obj === 'barrel' ? 60 : 40,
-          baseY: mesh.userData.baseY ?? 0.05,
-          impulse: !!pushed.impulse,
-          cellCenter: (x, y) => { const p = this.cellPos(x, y, 0); return { mx: p.x, mz: p.z }; },
-        });
-        if (adapter) {
-          this._ensureFlightGround();
-          this._propSlides.set(pushed.oid, adapter);
-          this._rebuildObjects();
-          return;
-        }
+      const to = pushed.path[pushed.path.length - 1];
+      this._ensurePropBodies();
+      if (this._propBodies?.pushTo(pushed.oid, to.x, to.y, { impulse: !!pushed.impulse })) {
+        this._rebuildObjects();
+        return;
       }
     } catch (err) {
-      console.error('prop flight fallback:', err);
-      try { this._propFlight?.cancelAll(); } catch { /* */ }
+      console.error('prop push fallback:', err);
     }
     let slide = this._propSlides.get(pushed.oid);
     if (!slide) {
@@ -2139,18 +2124,242 @@ export class BoardView {
     this._rebuildObjects();
   }
 
-  /** Рельеф-грунт мира полётов (heightfield по renderedSurfaceY) — при смене грида. */
-  _ensureFlightGround() {
+  /** Мир постоянных тел пропов (лениво): рельеф + статика по сигнатурам. */
+  _ensurePropBodies() {
     const w = this.world?.w, h = this.world?.h;
-    if (!w || !h) return;
+    if (!w || !h) return null;
+    if (!this._propBodies) {
+      this._propBodies = new PropBodySystem({
+        onFacts: (facts) => this.onPropFacts?.(facts),
+      });
+      this._bodiesHfKey = null;
+    }
     const g = getSmoothGrid(this.world);
-    const key = `${w}x${h}:${this.world?._coreHeightGrid?.ver ?? (g ? 'L' : 'n')}`;
-    if (key === this._flightHfKey && this._propFlight._world) return;
-    this._flightHfKey = key;
+    const hfKey = `${w}x${h}:${this.world?._coreHeightGrid?.ver ?? (g ? 'L' : 'n')}`;
+    if (hfKey !== this._bodiesHfKey) {
+      this._bodiesHfKey = hfKey;
+      const off = (w - 1) / 2;
+      this._propBodies.ensureWorld(w, h, g
+        ? (mx, mz) => renderedSurfaceY(g, mx / CELL_M + off, mz / CELL_M + (h - 1) / 2)
+        : null);
+    }
+    return this._propBodies;
+  }
+
+  /**
+   * Синхронизация тел пропов и статики (стены и пр. — НЕ пропы). Вызывается
+   * из кадра; пересборка мешей (_rebuildObjects) синхронизирует список пропов.
+   */
+  _syncPropBodies(dt) {
+    const sys = this._ensurePropBodies();
+    if (!sys) return;
+    // Статика: солидные НЕ-пропы (у пропов свои тела).
+    let sig = '';
+    const entries = [];
+    const g = getSmoothGrid(this.world);
+    const off = (this.world.w - 1) / 2;
+    const surfaceOf = (x, y) => (g ? (renderedSurfaceY(g, x, y) ?? 0.05) : 0.05);
+    for (let y = 0; y < this.world.h; y++) {
+      for (let x = 0; x < this.world.w; x++) {
+        const t = this.world.get(x, y);
+        if (!t?.tile?.solid || t.destroyed) continue;
+        if (t.oid != null && t.tile?.destructible) continue; // живой проп — у него тело
+        const topM = t.tile?.topM ?? 2.8;
+        sig += `${t.id},${x},${y},${t.elevM || 0};`;
+        const p = this.cellPos(x, y, 0);
+        entries.push({
+          x, y,
+          mx: p.x, mz: p.z,
+          halfX: 0.5, halfZ: 0.5,
+          halfY: Math.max(0.05, topM / 2),
+          topM,
+          surface: surfaceOf(x, y),
+        });
+      }
+    }
+    if (sig !== this._bodiesStaticsSig) {
+      this._bodiesStaticsSig = sig;
+      sys.syncStatics(entries);
+    }
+    sys.syncActors(this._actorProxyList());
+    sys.update(dt);
+    // Осадка: тело тихо лежит в новой клетке → ядро следует за правдой.
+    const settles = sys.consumeSettles();
+    if (settles.length) this.onPropSettle?.(settles);
+  }
+
+  /** Прокси-список актёров для мира физики (позы групп рендера). */
+  _actorProxyList() {
+    const list = [];
+    for (const [key, group] of this._actors || []) {
+      if (!key.startsWith('id:')) continue;
+      const id = Number(key.slice(3));
+      if (Number.isFinite(id)) list.push({ id, mx: group.position.x, mz: group.position.z, y: group.position.y });
+    }
+    return list;
+  }
+
+  /** Список пропов для постоянных тел (после _rebuildObjects). */
+  _syncPropBodyList() {
+    const sys = this._ensurePropBodies();
+    if (!sys) return;
+    const list = [];
+    for (const mesh of this._objMeshes.values()) {
+      const oid = mesh.userData?.oid;
+      if (oid == null) continue;
+      list.push({ oid, kind: mesh.userData.obj === 'barrel' ? 'barrel' : 'crate', x: mesh.userData.cellX, y: mesh.userData.cellY });
+    }
+    sys.syncProps(list, (x, y) => { const p = this.cellPos(x, y, 0); return { mx: p.x, mz: p.z }; });
+  }
+
+  // ---- Перестановка (заклинание «Перестановка»): мышь — горизонталь,
+  // Q/E — высота, сфера достижимости 9 м от точки взятия; отпущенный в
+  // воздухе предмет честно падает (постоянное тело). ----
+
+  /**
+   * Взять предмет (клик по пропу с выбранным заклинанием). pick: {oid, x, y}.
+   * Тело становится кинематическим; возвращает true, если перенос начался.
+   */
+  relocateStart(pick) {
+    if (!pick?.oid || this._relocate) return false;
+    const sys = this._ensurePropBodies();
+    if (!sys) return false;
+    this._syncPropBodyList();
+    const held = sys.hold(pick.oid);
+    if (!held) return false;
+    const w = this.world.w, h = this.world.h;
     const off = (w - 1) / 2;
-    this._propFlight.ensureWorld(w, h, g
-      ? (mx, mz) => renderedSurfaceY(g, mx / CELL_M + off, mz / CELL_M + (h - 1) / 2)
-      : null);
+    this._relocate = {
+      oid: pick.oid,
+      srcFx: held.x / CELL_M + off, srcFy: held.z / CELL_M + off, srcFz: held.y,
+      h: held.y,
+      aimFx: held.x / CELL_M + off, aimFy: held.z / CELL_M + off,
+      sx: null, sy: null,
+    };
+    this._relocateEnsureGroup();
+    return true;
+  }
+
+  /** Мышь: горизонталь приземления (луч на горизонтальной плоскости высоты h). */
+  relocateAim(sx, sy) {
+    const r = this._relocate;
+    if (!r) return;
+    r.sx = sx; r.sy = sy;
+    this.raycaster.setFromCamera({ x: (sx / (this.canvas?.clientWidth || 1)) * 2 - 1, y: -(sy / (this.canvas?.clientHeight || 1)) * 2 + 1 }, this.camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -r.h);
+    const hit = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!hit) return;
+    const w = this.world.w, h = this.world.h;
+    r.aimFx = THREE.MathUtils.clamp(hit.x / CELL_M + (w - 1) / 2, -0.5, w - 0.5);
+    r.aimFy = THREE.MathUtils.clamp(hit.z / CELL_M + (h - 1) / 2, -0.5, h - 0.5);
+    this._relocateUpdateGhost();
+  }
+
+  /** Q (ниже) / E (выше): шаг высоты, м; затем повторный луч на новой плоскости. */
+  relocateHeightDelta(d) {
+    const r = this._relocate;
+    if (!r) return;
+    r.h = THREE.MathUtils.clamp(r.h + d, 0.15, 12);
+    if (r.sx != null) this.relocateAim(r.sx, r.sy);
+    else this._relocateUpdateGhost();
+  }
+
+  /** Сфера достижимости: центр — точка взятия; радиус — Range заклинания (9 м). */
+  relocateInfo() {
+    const r = this._relocate;
+    if (!r) return null;
+    const dx = r.aimFx - r.srcFx, dy = r.aimFy - r.srcFy, dz = r.h - r.srcFz;
+    return { dist: Math.hypot(dx, dy, dz), fx: r.aimFx, fy: r.aimFy, h: r.h };
+  }
+
+  /**
+   * Подтверждение (второй клик): точка клампится в сферу 9 м, тело
+   * отпускается — честное падение. Возвращает команду ядру или null.
+   */
+  relocateConfirm(REACH_M = 9) {
+    const r = this._relocate;
+    if (!r) return null;
+    const info = this.relocateInfo();
+    let fx = info.fx, fy = info.fy, fz = r.h;
+    if (info.dist > REACH_M) {
+      const k = REACH_M / info.dist;
+      fx = r.srcFx + (fx - r.srcFx) * k;
+      fy = r.srcFy + (fy - r.srcFy) * k;
+      fz = r.srcFz + (fz - r.srcFz) * k;
+    }
+    const sys = this._propBodies;
+    const off = (this.world.w - 1) / 2;
+    sys.release(r.oid, (fx - off) * CELL_M, fz, (fy - off) * CELL_M);
+    const cmd = {
+      oid: r.oid,
+      fx: Math.round(fx * 1000) / 1000, fy: Math.round(fy * 1000) / 1000, fz: Math.round(fz * 1000) / 1000,
+      sx: Math.round(r.srcFx * 1000) / 1000, sy: Math.round(r.srcFy * 1000) / 1000, sz: Math.round(r.srcFz * 1000) / 1000,
+    };
+    this._relocateClear();
+    return cmd;
+  }
+
+  /** Отказ ядра/отмена: предмет возвращается в точку взятия. */
+  relocateAbort() {
+    const r = this._relocate;
+    if (!r) return;
+    const sys = this._propBodies;
+    const off = (this.world.w - 1) / 2;
+    if (sys) {
+      sys.hold(r.oid);
+      sys.release(r.oid, (r.srcFx - off) * CELL_M, r.srcFz, (r.srcFy - off) * CELL_M);
+    }
+    this._relocateClear();
+  }
+
+  _relocateEnsureGroup() {
+    if (!this._relocateGroup) {
+      const sphere = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 24, 16),
+        new THREE.MeshBasicMaterial({ color: 0x8fd0ff, wireframe: true, transparent: true, opacity: 0.12, depthWrite: false }),
+      );
+      sphere.renderOrder = 9;
+      sphere.raycast = () => {};
+      const ghost = new THREE.Mesh(
+        new THREE.BoxGeometry(0.86, 0.86, 0.86),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false }),
+      );
+      ghost.renderOrder = 9;
+      ghost.raycast = () => {};
+      const group = new THREE.Group();
+      group.add(sphere, ghost);
+      group.visible = false;
+      this.scene.add(group);
+      this._relocateGroup = group;
+    }
+    this._relocateGroup.visible = true;
+    const w = this.world.w, h = this.world.h;
+    const off = (w - 1) / 2;
+    const r = this._relocate;
+    const sphere = this._relocateGroup.children[0];
+    sphere.scale.setScalar(9); // радиус сферы = Range «Перестановки» (9 м)
+    sphere.position.set((r.srcFx - off) * CELL_M, r.srcFz, (r.srcFy - off) * CELL_M);
+    this._relocateUpdateGhost();
+  }
+
+  _relocateUpdateGhost() {
+    if (!this._relocateGroup || !this._relocate) return;
+    const w = this.world.w, h = this.world.h;
+    const off = (w - 1) / 2;
+    const r = this._relocate;
+    const info = this.relocateInfo();
+    const ghost = this._relocateGroup.children[1];
+    ghost.position.set((r.aimFx - off) * CELL_M, r.h, (r.aimFy - off) * CELL_M);
+    const ok = info.dist <= 9.001;
+    ghost.material.color.set(ok ? 0xffffff : 0xff5a4a);
+    // Призрак поворачивается за телом (куб/бочка — упрощённый куб).
+    const pose = this._propBodies?.pose(r.oid);
+    if (pose?.quat) ghost.quaternion.set(pose.quat.x, pose.quat.y, pose.quat.z, pose.quat.w);
+  }
+
+  _relocateClear() {
+    this._relocate = null;
+    if (this._relocateGroup) this._relocateGroup.visible = false;
   }
 
   _placeObjectMesh(mesh, x, y) {
@@ -2174,6 +2383,20 @@ export class BoardView {
       const lx = mesh.userData.cellX;
       const ly = mesh.userData.cellY;
       const slide = oid != null ? this._propSlides.get(oid) : null;
+      // «Живые пропы» ч.2: постоянное тело — непрерывная поза из физики
+      // (происхождение меша учтено: ящик — низ, бочка — центр).
+      const pose = oid != null ? this._propBodies?.pose(oid) : null;
+      if (pose) {
+        const q = pose.quat;
+        mesh.quaternion.set(q.x, q.y, q.z, q.w);
+        if (mesh.userData.obj === 'barrel') {
+          mesh.position.set(pose.x, pose.y, pose.z); // origin = центр
+        } else {
+          const off = new THREE.Vector3(0, pose.half, 0).applyQuaternion(mesh.quaternion);
+          mesh.position.set(pose.x - off.x, pose.y - off.y, pose.z - off.z); // origin = низ
+        }
+        continue;
+      }
       const r = slide ? slide.renderPos(lx, ly) : { x: lx, y: ly, hop: 0, spin: 0, rollAxis: null };
       const base = this.cellPos(r.x, r.y, 0);
       mesh.position.x = base.x;
@@ -2242,6 +2465,7 @@ export class BoardView {
     for (const mesh of this._objMeshes.values()) {
       if (mesh.userData.obj === 'water') this._waterMeshes.push(mesh);
     }
+    this._syncPropBodyList(); // постоянные тела пропов (создать/убрать)
     this._syncPropMeshes();
     // Ховер-перф (#237): живые меши сменились → кэши targets/пика invalidate
     // (BVH держит только статику slab'ов и не инвалидируется).
@@ -4704,23 +4928,14 @@ export class BoardView {
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
     const heroProbe = (state.actors || []).find((a) => a.isPlayer);
     this._heroProbePos = heroProbe ? this.cellPos(heroProbe.x, heroProbe.y, 0.3) : null;
-    // Этап 1 «живые пропы»: шаг мира полётов + прокси актёров (свежие позы
-    // групп), затем _syncPropMeshes подхватит позы тел через renderPos.
-    if (this._propFlight) {
+    // «Живые пропы» ч.2: постоянные тела — шаг мира, статика, прокси актёров,
+    // осадка (клетка следует за физикой), затем _syncPropMeshes возьмёт позы.
+    if (this._propBodies || (this.world?.w && this._objMeshes.size)) {
       try {
-        this._ensureFlightGround();
-        const proxies = [];
-        for (const [key, group] of this._actors || []) {
-          if (!key.startsWith('id:')) continue;
-          const id = Number(key.slice(3));
-          if (!Number.isFinite(id)) continue;
-          proxies.push({ id, mx: group.position.x, mz: group.position.z, y: group.position.y });
-        }
-        this._propFlight.syncActors(proxies);
-        this._propFlight.update(state.dt || 0.016);
+        this._syncPropBodies(state.dt || 0.016);
+        if (this._relocate) this._relocateUpdateGhost();
       } catch (err) {
-        console.error('prop flight:', err);
-        try { this._propFlight.cancelAll(); } catch { /* */ }
+        console.error('prop bodies:', err);
       }
     }
     this._syncPropMeshes();
