@@ -44,6 +44,7 @@ const tests = [
   'test/prop_bodies.test.mjs',
   'test/prop_relocate_chain.test.mjs',
   'test/prop_nonsquare.test.mjs',
+  'test/prop_quads.test.mjs',
 ];
 
 let failed = 0;
