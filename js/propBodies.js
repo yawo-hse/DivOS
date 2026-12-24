@@ -1,0 +1,428 @@
+// =============================================================
+// DivOS — «живые пропы» ч.2: ПОСТОЯННЫЕ тела ящиков/бочек (cannon-es).
+// Проп живёт в НЕПРЕРЫВНЫХ координатах: клетка — только авторитет ядра
+// (логическая клетка для врагов/полей), непрерывная поза между командами —
+// физика (решение юзера «отвязать пропы от клеток»). Тело создаётся один
+// раз на проп (никаких переигровок полёта — фикс «телепорта» и утечки тел),
+// следует за командами: pushTo (толчок/взрыв — кинематическая парабола из
+// ЖИВОЙ позы, гарантированное прибытие; попадания в актёров — ручная
+// детекция по скорости параболы), hold/holdPose/release (перестановка:
+// мышь — горизонталь, Q/E — высота; отпущенный в воздухе предмет честно
+// падает — тело динамическое). Контакты (скорость ≥1.5 м/с, дебаунс 0.5 с
+// на пару) и осадка (покой → репорт клетки) — факты в ядро.
+// =============================================================
+import * as CANNON from './vendor/cannon-es.js';
+import { Engine, FIXED_DT } from './physics3d.js';
+import { CELL_M } from './scale.js';
+
+const REST_MS = 300;        // покой → кандидат на репорт клетки
+const REST_V2 = 0.09;       // (0.3 м/с)² — порог линейной скорости покоя
+const REST_W2 = 0.06;       // порог угловой скорости покоя
+const SETTLE_REPORT_MS = 350; // мс покоя до репорта клетки
+const IMPACT_V = 1.5;       // порог факта, м/с (решение юзера)
+const DEBOUNCE_MS = 500;    // на пару (тело, цель), решение юзера
+const KE_PER_DAMAGE = 120;  // джоулей за 1 ед. честной оценки урона
+const PROXY_R = 0.55;       // радиус сферы-прокси актёра
+const PROXY_H = 0.85;       // центр прокси над стопами
+const G = 9.82;
+
+/** Полудиагональ/радиус тела по виду пропа (времянка = userData.obj). */
+function bodySpec(kind) {
+  if (kind === 'barrel') return { shape: 'sphere', half: 0.38, mass: 60 };
+  return { shape: 'box', half: 0.4, mass: 40 };
+}
+
+export class PropBodySystem {
+  /** @param {{onFacts?: (facts: object[]) => void, now?: () => number}} opts */
+  constructor(opts = {}) {
+    this._onFacts = opts.onFacts || null;
+    this._now = opts.now || (() => Date.now());
+    this._world = null;
+    this._hf = null;
+    this._hfSig = '';
+    this._statics = null;
+    this._staticsSig = '';
+    this._bodies = new Map(); // oid → {body, kind, half, mass, restMs, held, lastCell}
+    this._proxies = new Map(); // actorId → body
+    this._actorTargets = new Map();
+    this._debounce = new Map(); // `${oid}:${actorId}` → ts
+    this._pendingFacts = [];
+    this._settles = []; // [{oid, fx, fy}]
+    this._w = 0; this._h = 0;
+    this._surfaceAt = null;
+  }
+
+  /** Мир/рельеф по сигнатуре (вызывать при смене грида, НЕ каждый кадр). */
+  ensureWorld(w, h, surfaceAt) {
+    const sig = `${w}|${h}|${surfaceAt ? 'hf' : 'pl'}`;
+    if (!this._world) {
+      this._world = new CANNON.World({ gravity: new CANNON.Vec3(0, -G, 0), allowSleep: true });
+      this._world.broadphase = new CANNON.NaiveBroadphase();
+      this._world.solver.iterations = 10;
+      this._world.defaultContactMaterial.friction = 0.5;
+      this._world.defaultContactMaterial.restitution = 0.15;
+      Engine.ground(this._world, 0); // страховка под heightfield (края карты)
+    }
+    if (sig === this._hfSig && this._hf) return;
+    this._hfSig = sig;
+    this._w = w; this._h = h;
+    this._surfaceAt = surfaceAt;
+    if (this._hf) { this._world.removeBody(this._hf); this._hf = null; }
+    if (!surfaceAt) return;
+    const data = [];
+    for (let xi = 0; xi <= w; xi++) {
+      const col = [];
+      for (let yi = 0; yi <= h; yi++) col.push(surfaceAt(xi - w / 2, h / 2 - yi) ?? 0.05);
+      data.push(col);
+    }
+    this._hf = Engine.staticHeightfield(this._world, data, 1);
+    this._hf.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+    this._hf.position.set(-w / 2, 0, h / 2);
+  }
+
+  /**
+   * Статика сцены (стены/низкие стены/кристаллы — НЕ пропы, у пропов свои
+   * тела): [{ x, y, halfX, halfY, halfZ, topM, surface }] — клетки, высота
+   * бокса = topM над поверхностью surface (метры сцены). Перестройка по
+   * сигнатуре. Пропы-тела сталкиваются со статикой и друг с другом.
+   */
+  syncStatics(entries) {
+    if (!this._world) return;
+    let sig = '';
+    for (const e of entries || []) sig += `${e.x},${e.y},${e.topM},${Math.round(e.surface * 100)};`;
+    if (sig === this._staticsSig) return;
+    this._staticsSig = sig;
+    if (this._statics) for (const b of this._statics) this._world.removeBody(b);
+    this._statics = [];
+    for (const e of entries || []) {
+      const body = new CANNON.Body({
+        mass: 0,
+        shape: new CANNON.Box(new CANNON.Vec3(e.halfX, e.halfY, e.halfZ)),
+        position: new CANNON.Vec3(e.mx, e.surface + e.halfY, e.mz),
+      });
+      this._world.addBody(body);
+      this._statics.push(body);
+    }
+  }
+
+  /**
+   * Тела пропов: [{ oid, kind, x, y }] — клетки (логические) для первичной
+   * посадки; cellCenter(x, y) → {mx, mz} метры сцены. Тело живёт пока проп
+   * существует; смена клетки тело НЕ двигает (поза — у физики).
+   */
+  syncProps(list, cellCenter) {
+    if (!this._world) return;
+    const seen = new Set();
+    for (const p of list || []) {
+      if (p.oid == null) continue;
+      seen.add(p.oid);
+      if (this._bodies.has(p.oid)) continue;
+      const spec = bodySpec(p.kind);
+      const c = cellCenter(p.x, p.y);
+      const surface = (this._surfaceAt ? this._surfaceAt(c.mx, c.mz) : null) ?? 0.05;
+      const body = new CANNON.Body({
+        mass: spec.mass,
+        linearDamping: 0.02,
+        angularDamping: 0.08,
+        allowSleep: true,
+        sleepSpeedLimit: 0.15,
+        sleepTimeLimit: 0.4,
+      });
+      if (spec.shape === 'sphere') body.addShape(new CANNON.Sphere(spec.half));
+      else body.addShape(new CANNON.Box(new CANNON.Vec3(spec.half, spec.half, spec.half)));
+      body.position.set(c.mx, surface + spec.half, c.mz);
+      body.addEventListener('collide', (e) => this._onCollide(p.oid, e));
+      this._world.addBody(body);
+      this._bodies.set(p.oid, { body, kind: p.kind, half: spec.half, mass: spec.mass, restMs: 0, held: false, lastCell: null });
+    }
+    for (const oid of [...this._bodies.keys()]) {
+      if (!seen.has(oid)) {
+        this._world.removeBody(this._bodies.get(oid).body);
+        this._bodies.delete(oid);
+      }
+    }
+  }
+
+  /** Прокси актёров: [{ id, mx, mz, y }] — метры сцены, y = высота стопов. */
+  syncActors(list) {
+    if (!this._world) return;
+    this._actorTargets = new Map((list || []).map((a) => [a.id, a]));
+    for (const [id, p] of this._actorTargets) {
+      let b = this._proxies.get(id);
+      if (!b) {
+        b = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, shape: new CANNON.Sphere(PROXY_R) });
+        b.userData = { actorId: id };
+        this._world.addBody(b);
+        this._proxies.set(id, b);
+      }
+      b.position.set(p.mx, (p.y ?? 0) + PROXY_H, p.mz);
+    }
+    for (const [id, b] of [...this._proxies]) {
+      if (!this._actorTargets.has(id)) { this._world.removeBody(b); this._proxies.delete(id); }
+    }
+  }
+
+  bodyOf(oid) { return this._bodies.get(oid)?.body || null; }
+  entryOf(oid) { return this._bodies.get(oid) || null; }
+
+  surfaceAtMx(mx, mz) { return (this._surfaceAt ? this._surfaceAt(mx, mz) : null) ?? 0.05; }
+
+  /**
+   * Толчок из ЖИВОЙ позы (телекинез/взрыв): кинематический полёт по точной
+   * параболе до точки поля (fx, fy) — гарантированное прибытие (фикс
+   * «телепорта» и недолёта heightfield-контактов), кувыркин по пути; на
+   * приземлении тело снова динамическое — осадка/столкновения честны.
+   * Попадания в актёров ВО ВРЕМЯ полёта детектируются вручную (прокси-контакт
+   * между кинематиками cannon не даёт) — по скорости параболы.
+   */
+  pushTo(oid, fx, fy, opts = {}) {
+    const e = this._bodies.get(oid);
+    if (!e) return false;
+    const body = e.body;
+    const off = (this._w - 1) / 2;
+    const tx = (fx - off) * CELL_M, tz = (fy - off) * CELL_M;
+    // 2 см над поверхностью: прибытие без пенетрации (иначе солвер
+    // выталкивает тело — «подпрыг» и блуждание после посадки).
+    const ty = this.surfaceAtMx(tx, tz) + e.half + 0.02;
+    const p = body.position;
+    const dx = tx - p.x, dz = tz - p.z;
+    const d = Math.hypot(dx, dz) || 1e-6;
+    const T = opts.impulse
+      ? Math.min(0.7, Math.max(0.35, 0.3 + 0.1 * d))
+      : Math.min(1.05, Math.max(0.5, 0.45 + 0.18 * d));
+    // Кувыркин: обороты КРАТНЫ 2π за время полёта — прибытие стойкой
+    // (иначе ящик садится на угол и солвер его опрокидывает — блуждание).
+    const turns = opts.impulse ? 2 : 1;
+    const spinDir = Math.random() < 0.5 ? 1 : -1;
+    e.held = false;
+    e.restMs = 0;
+    e.lastCell = null; // после толчка клетка переоткрылась
+    e.flight = {
+      t: 0,
+      T,
+      x0: p.x, y0: p.y, z0: p.z,
+      vx: dx / T, vy0: 0.5 * G * T + (ty - p.y) / T, vz: dz / T,
+      ax: Math.random() - 0.5, az: Math.random() - 0.5,
+      spinRate: spinDir * (2 * Math.PI * turns) / T,
+      destX: tx, destY: ty, destZ: tz,
+    };
+    body.type = CANNON.Body.KINEMATIC;
+    body.allowSleep = false;
+    body.velocity.set(0, 0, 0);
+    body.angularVelocity.set(0, 0, 0);
+    body.updateMassProperties();
+    return true;
+  }
+
+  /** Взять в руку (перестановка): тело кинематическое, гравитация не тянет. */
+  hold(oid) {
+    const e = this._bodies.get(oid);
+    if (!e) return null;
+    const b = e.body;
+    e.flight = null; // перехватили летящее — полёт отменён
+    e.held = true;
+    e.restMs = 0;
+    e.lastCell = null;
+    b.type = CANNON.Body.KINEMATIC;
+    b.allowSleep = false;
+    b.velocity.set(0, 0, 0);
+    b.angularVelocity.set(0, 0, 0);
+    b.updateMassProperties();
+    return { x: b.position.x, y: b.position.y, z: b.position.z, kind: e.kind, half: e.half };
+  }
+
+  /** Поза руки (метры сцены) — меш следует через _syncPropMeshes. */
+  holdPose(oid, x, y, z) {
+    const e = this._bodies.get(oid);
+    if (!e || !e.held) return;
+    e.body.position.set(x, y, z);
+    e.body.velocity.set(0, 0, 0);
+  }
+
+  /**
+   * Отпустить (в точке, метры сцены): тело снова динамическое с нулевой
+   * скоростью — если точка в воздухе, предмет ЧЕСТНО ПАДАЕТ (решение юзера).
+   */
+  release(oid, x, y, z) {
+    const e = this._bodies.get(oid);
+    if (!e) return;
+    const b = e.body;
+    e.flight = null;
+    if (x != null) b.position.set(x, y, z);
+    e.held = false;
+    e.restMs = 0;
+    e.lastCell = null;
+    b.type = CANNON.Body.DYNAMIC;
+    b.allowSleep = true;
+    b.velocity.set(0, 0, 0);
+    b.angularVelocity.set(0, 0, 0);
+    b.wakeUp();
+    b.updateMassProperties();
+  }
+
+  /** Поза тела (метры сцены + кватернион) — для меша и UI. */
+  pose(oid) {
+    const e = this._bodies.get(oid);
+    if (!e) return null;
+    const p = e.body.position, q = e.body.quaternion;
+    return {
+      x: p.x, y: p.y, z: p.z,
+      quat: { x: q.x, y: q.y, z: q.z, w: q.w },
+      held: e.held,
+      kind: e.kind,
+      half: e.half,
+    };
+  }
+
+  /** Покой тела (посадка завершена) — для логики подтверждения. */
+  resting(oid) {
+    const e = this._bodies.get(oid);
+    return !!e && !e.held && e.restMs >= SETTLE_REPORT_MS;
+  }
+
+  /**
+   * Осадка: тела, которые тихо лежат НЕ в своей последней известной клетке
+   * (клетка = round центра в поле). Вызывается раз в кадр; возвращает пачку
+   * {oid, fx, fy} и запоминает клетку (повторно не репортит).
+   */
+  consumeSettles() {
+    if (!this._world) return [];
+    const out = this._settles;
+    this._settles = [];
+    return out;
+  }
+
+  /** Шаг кинематического полёта: парабола, кувыркин, попадания, прибытие. */
+  _stepFlight(oid, e, dtSec) {
+    const f = e.flight;
+    const body = e.body;
+    f.t += dtSec;
+    const t = Math.min(f.t, f.T);
+    body.position.set(
+      f.x0 + f.vx * t,
+      f.y0 + f.vy0 * t - 0.5 * G * t * t,
+      f.z0 + f.vz * t,
+    );
+    // Кувыркин вокруг случайной горизонтальной оси.
+    const ang = f.spinRate * t;
+    const q = body.quaternion;
+    q.setFromAxisAngle(new CANNON.Vec3(f.ax, 0, f.az), ang);
+    // Попадания в актёров (кинематика-кинематика контактов не даёт — считаем
+    // вручную по скорости параболы; дебаунс/порог те же, что у контактов).
+    const speed = Math.hypot(f.vx, f.vy0 - G * t, f.vz);
+    for (const [id, p] of this._actorTargets) {
+      const dxp = body.position.x - p.mx, dzp = body.position.z - p.mz;
+      if (Math.hypot(dxp, dzp) > e.half + PROXY_R) continue;
+      const dy = Math.abs(body.position.y - ((p.y ?? 0) + PROXY_H));
+      if (dy > e.half + PROXY_H) continue;
+      if (speed < IMPACT_V) continue;
+      const now = this._now();
+      const key = `${oid}:${id}`;
+      const last = this._debounce.get(key);
+      if (last != null && now - last < DEBOUNCE_MS) continue;
+      this._debounce.set(key, now);
+      const damage = Math.max(1, Math.round((0.5 * body.mass * speed * speed) / KE_PER_DAMAGE));
+      this._pendingFacts.push({
+        bodyId: `p:${oid}`,
+        bodyKind: 'prop',
+        targetKind: 'actor',
+        targetActorId: id,
+        px: Math.round((body.position.x / CELL_M + (this._w - 1) / 2) * 1000) / 1000,
+        py: Math.round((body.position.z / CELL_M + (this._h - 1) / 2) * 1000) / 1000,
+        speed: Math.round(speed * 100) / 100,
+        mass: body.mass,
+        damageEstimate: damage,
+        appliedDamage: 0,
+      });
+    }
+    // Прибытие: точная посадка в клетку, тело снова динамическое.
+    if (f.t >= f.T) {
+      body.position.set(f.destX, f.destY, f.destZ);
+      body.type = CANNON.Body.DYNAMIC;
+      body.allowSleep = true;
+      body.velocity.set(0, 0, 0);
+      body.angularVelocity.set(0, 0, 0);
+      body.wakeUp();
+      body.updateMassProperties();
+      e.flight = null;
+      e.restMs = 0;
+      e.lastCell = null;
+    }
+  }
+
+  _cellOf(p) {
+    return {
+      fx: Math.round(p.x / CELL_M + (this._w - 1) / 2),
+      fy: Math.round(p.z / CELL_M + (this._h - 1) / 2),
+    };
+  }
+
+  _onCollide(oid, e) {
+    const entry = this._bodies.get(oid);
+    if (!entry || entry.held || entry.flight) return; // полёт — ручная детекция
+    const other = e.body;
+    const actorId = other?.userData?.actorId;
+    if (actorId == null) return;
+    const v = Math.abs(e.contact?.getImpactVelocityAlongNormal?.() || 0);
+    if (!(v >= IMPACT_V)) return;
+    const now = this._now();
+    const key = `${oid}:${actorId}`;
+    const last = this._debounce.get(key);
+    if (last != null && now - last < DEBOUNCE_MS) return;
+    this._debounce.set(key, now);
+    const c = e.contact;
+    const body = entry.body;
+    let px = body.position.x, py = body.position.z;
+    if (c) {
+      if (c.bi === body) { px = c.bi.position.x + c.ri.x; py = c.bi.position.z + c.ri.z; }
+      else if (c.bj === body) { px = c.bj.position.x + c.rj.x; py = c.bj.position.z + c.rj.z; }
+    }
+    const mass = body.mass;
+    const speed = body.velocity.length();
+    const damage = Math.max(1, Math.round((0.5 * mass * speed * speed) / KE_PER_DAMAGE));
+    this._pendingFacts.push({
+      bodyId: `p:${oid}`,
+      bodyKind: 'prop',
+      targetKind: 'actor',
+      targetActorId: actorId,
+      px: Math.round((px / CELL_M + (this._w - 1) / 2) * 1000) / 1000,
+      py: Math.round((py / CELL_M + (this._h - 1) / 2) * 1000) / 1000,
+      speed: Math.round(v * 100) / 100,
+      mass,
+      damageEstimate: damage,
+      appliedDamage: 0,
+    });
+  }
+
+  /** Кадр: шаг физики, покой → репорт клетки, флеш фактов. */
+  update(dtSec) {
+    if (!this._world) return;
+    const now = this._now();
+    for (const [id, p] of this._actorTargets) {
+      const b = this._proxies.get(id);
+      if (b) b.position.set(p.mx, (p.y ?? 0) + PROXY_H, p.mz);
+    }
+    Engine.step(this._world, FIXED_DT);
+    for (const [oid, e] of this._bodies) {
+      if (e.held) { e.restMs = 0; continue; }
+      // Кинематический полёт: точная парабола + ручная детекция попаданий.
+      if (e.flight) { this._stepFlight(oid, e, dtSec); continue; }
+      const v2 = e.body.velocity.lengthSquared();
+      const w2 = e.body.angularVelocity.lengthSquared();
+      if (v2 < REST_V2 && w2 < REST_W2) e.restMs += dtSec * 1000;
+      else e.restMs = 0;
+      if (e.restMs >= SETTLE_REPORT_MS) {
+        const c = this._cellOf(e.body.position);
+        if (!e.lastCell || e.lastCell.fx !== c.fx || e.lastCell.fy !== c.fy) {
+          e.lastCell = c;
+          this._settles.push({ oid, fx: c.fx, fy: c.fy });
+        }
+      }
+    }
+    if (this._pendingFacts.length && this._onFacts) {
+      const facts = this._pendingFacts;
+      this._pendingFacts = [];
+      this._onFacts(facts);
+    }
+  }
+}

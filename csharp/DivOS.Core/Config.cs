@@ -204,6 +204,7 @@ public static class Config
         ["arcaneBolt"] = new() { Id = "arcaneBolt", Name = "Магический снаряд", Element = "arcane", Shape = "line", Ap = 1, Mp = 8, Range = 7, Length = 5, Power = 2.1, Desc = "Прямой удар чистой магией. Игнорирует укрытия." },
         ["throwingKnife"] = new() { Id = "throwingKnife", Name = "Метательный нож", Element = "physical", Shape = "line", Delivery = "projectile", Ap = 1, Mp = 0, Range = 6, Length = 6, Power = 2.0, Desc = "Летит по прямой и бьёт первую цель или препятствие." },
         ["telekinesis"] = new() { Id = "telekinesis", Name = "Телекинетика", Element = null, Shape = "point", Ap = 1, Mp = 6, Range = 5, Power = 0, Desc = "Сдвигает врага, ящик или бочку на 2 клетки в сторону.", Push = true, PushForce = 2 },
+        ["relocate"] = new() { Id = "relocate", Name = "Перестановка", Element = null, Shape = "relocate", Ap = 1, Mp = 6, Range = 9, Power = 0, Desc = "Переставляет ящик или бочку в любую точку сферы 9 м от места взятия: мышь — горизонталь, Q/E — высота. Отпущенный в воздухе предмет честно падает." },
         ["smokeScreen"] = new() { Id = "smokeScreen", Name = "Завеса дыма", Element = "air", Shape = "zone", Ap = 1, Mp = 8, Range = 5, Radius = 2, Power = 0, LeavesField = "water", FieldTurns = 3, Obscure = true, Desc = "Туман скрывает перемещения." },
         ["summonFire"] = new() { Id = "summonFire", Name = "Призыв: Огненный", Element = "fire", Shape = "point", Ap = 1, Mp = 10, Range = 4, Power = 0, Summon = "fire_elemental", Desc = "Призывает огненного элементаля-союзника. При ударе и смерти поджигает клетки." },
         ["summonWater"] = new() { Id = "summonWater", Name = "Призыв: Водяной", Element = "water", Shape = "point", Ap = 1, Mp = 10, Range = 4, Power = 0, Summon = "water_elemental", Desc = "Призывает водяного элементаля-союзника. Оставляет лужи воды при ударе и смерти." },
@@ -213,9 +214,9 @@ public static class Config
     // ---- Классы героев ----
     public static readonly Dictionary<string, ClassDef> CLASSES = new()
     {
-        ["warrior"] = new() { Name = "Воин", Hp = 46, Mp = 8, Str = 4, Dex = 2, Int = 1, Proficiency = "physical", Spells = new() { "throwingKnife", "flameWall", "telekinesis", "summonWater" }, StartItems = new() { ["potion"] = 2 }, Desc = "Брона, меч и толстая броня. Низкая магия, но выживаемость." },
+        ["warrior"] = new() { Name = "Воин", Hp = 46, Mp = 8, Str = 4, Dex = 2, Int = 1, Proficiency = "physical", Spells = new() { "throwingKnife", "flameWall", "telekinesis", "relocate", "summonWater" }, StartItems = new() { ["potion"] = 2 }, Desc = "Брона, меч и толстая броня. Низкая магия, но выживаемость." },
         ["mage"] = new() { Name = "Маг", Hp = 28, Mp = 22, Str = 1, Dex = 2, Int = 5, Proficiency = "arcane", Spells = new() { "fireball", "createWater", "lightning", "arcaneBolt", "throwingKnife", "summonFire" }, StartItems = new() { ["potion"] = 1 }, Desc = "Полный спектр стихий. Слаб физически, но разрушителен." },
-        ["trickster"] = new() { Name = "Трикстер", Hp = 34, Mp = 15, Str = 3, Dex = 4, Int = 3, Proficiency = "mixed", Spells = new() { "throwingKnife", "oilSlick", "whirlwind", "poisonCloud", "telekinesis", "summonPoison" }, StartItems = new() { ["potion"] = 2 }, Desc = "Контроль поля: нефть, ветер, облака. Задаёт условия для комбо." },
+        ["trickster"] = new() { Name = "Трикстер", Hp = 34, Mp = 15, Str = 3, Dex = 4, Int = 3, Proficiency = "mixed", Spells = new() { "throwingKnife", "oilSlick", "whirlwind", "poisonCloud", "telekinesis", "relocate", "summonPoison" }, StartItems = new() { ["potion"] = 2 }, Desc = "Контроль поля: нефть, ветер, облака. Задаёт условия для комбо." },
     };
 
     public static readonly Dictionary<int, Dictionary<string, List<string>>> LEARN_AT_LEVEL = new()

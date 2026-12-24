@@ -229,6 +229,17 @@ const cb = {
       Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y);
   },
   onSpell: (id) => dotnet?.invokeMethodAsync('OnSpell', id),
+  // Перестановка (живые пропы ч.2): вердикт ядра; отказ — предмет вернётся.
+  relocateProp: (cmd) => {
+    dotnet?.invokeMethodAsync('RelocateProp', cmd.oid, cmd.fx, cmd.fy, cmd.fz, cmd.sx, cmd.sy, cmd.sz)
+      .then((ok) => {
+        if (ok) return;
+        ui?.view?.relocateAbort?.();
+        toast('Здесь предмету не место (или не хватает MP/АП)');
+      })
+      .catch(() => { /* мост закрыт */ });
+  },
+  cancelSpell: () => dotnet?.invokeMethodAsync('CancelSpell'),
   getLog: () => mirror.log,
   getClassName: () => mirror.className || '',
   getSpell: (id) => mirror.spells[id],
@@ -386,7 +397,14 @@ export function init(containerId, dotnetRef) {
   applyAudio(); // применить сохранённые настройки громкости
   ui = new UI(canvas, els, cb);
   ui.setWorld(shadowWorld);
-  ui.view.onPropFacts = queuePropFacts; // этап 1: факты контактов полёта
+  ui.view.onPropFacts = queuePropFacts; // факты контактов пропов → ядро
+  // Осадка пропов: тело лежит в новой клетке → ядро следует за физикой
+  // (клетка — авторитет ядра, поза — у JS; решение юзера «отвязать от клеток»).
+  ui.view.onPropSettle = (list) => {
+    for (const it of list || []) {
+      dotnet?.invokeMethodAsync('RelocateSettle', it.oid, it.fx, it.fy).catch(() => { /* */ });
+    }
+  };
   ui.resize();
   ui.start();
   applyViewSettings(savedSettings || loadSettings());
@@ -568,6 +586,8 @@ export function init(containerId, dotnetRef) {
     if (code === hotkeyFor('model') && !e.repeat) { e.preventDefault(); showModelSelect(); return; }
     if (code === hotkeyFor('fullscreen') && !e.repeat) { e.preventDefault(); toggleFullscreen(); return; }
     if (e.key === 'Escape') {
+      // Переноска «Перестановки»: предмет возвращается в точку взятия.
+      if (ui?.view?._relocate) { ui.view.relocateAbort(); return; }
       if (adminMode) { setAdminMode(null); return; }
       if (godPanelEl?.classList.contains('show')) { setAdminOpen?.(false); return; }
       dotnet.invokeMethodAsync('CancelSpell');
