@@ -1,12 +1,14 @@
 // =============================================================
-// Этап B «точечный нав-граф» (2026-12-24): поверхность и занятость —
-// по ТОЧКЕ и телам, узлы решётки читают мир точками, рёбра — Z-домен.
-// Тело пропа (поза из JS-физики) — истина поверхности: пешком сквозь
-// ящик нельзя (шаг |Δz| ≤ 0.55), ходьба по крыше плоская, дырка
-// контура — силуэт тела по позе, враг — диск 0.35 на своей высоте,
-// путь анимации — Z из GroundZ (герой не тонет на крыше).
-// Карта БЕЗ стен: конструктор World авторельефит y≤4/x≤2/x≥W−3
-// elevation 1 — держим клетки в плоской зоне (x∈[3,16], y≥5).
+// Этап B «точечный нав-граф» (2026-12-24) + РЕСТАВРАЦИЯ удобства
+// (юзер-сессии: «раньше можно было сразу подойти к стене и забраться»).
+// Поверхность и занятость — по ТОЧКЕ и телам; верха ЛАЗАЕМЫХ объектов —
+// узлы ходьбы с честным Z точки (переходы пол↔крыша в лазательном
+// домене CanClimb 1.85/2.85 — ClimbDomainMax): «подойти и перелезть»
+// одним ходом, сход — часть ходьбы, сквозь НЕлазаемое пешком нельзя,
+// точки тела пропа = крыша (проход «на уровне пола под телом»
+// структурно невозможен). Враг — диск 0.35 на своей высоте, союзник —
+// клетка целиком. Карта БЕЗ стен: конструктор World авторельефит
+// y≤4/x≤2/x≥W−3 — держим клетки в плоской зоне (x∈[3,16], y≥5).
 // =============================================================
 using System;
 using DivOS.Core;
@@ -47,46 +49,36 @@ public class NavPointTests
     /// поза из JS матчится по cell.Oid, не по «1».</summary>
     static int CrateOid(World w) => w.Get(6, 6).Oid;
 
-    // ---- Тело пропа: пешком сквозь ящик нельзя ----
+    // ---- «Подойти и забраться» одним ходом (реставрация) ----
 
     [Fact]
-    public void PropBody_Blocks_Walkthrough_ByPointDomain()
+    public void PropBody_Roof_OnFoot_Point_Truth()
     {
         var w = W();
         w.SetPropPoses(new[] { Pose(6.1, 6.5, oid: CrateOid(w)) }); // тело осело на полклетки вбок
-        var a = Hero(w);
-        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
-        // Ни один достижимый пешком узел не лежит в силуэте тела: точки на
-        // теле — крыша 0.85, из пола недостижимы (Z-домен шага 0.55).
-        foreach (var kv in z.Cost)
-        {
-            double bx = z.Disc.BoardOf(kv.Key.Kx), by = z.Disc.BoardOf(kv.Key.Ky);
-            Assert.False(Math.Abs(bx - 6.1) <= 0.4 && Math.Abs(by - 6.5) <= 0.4,
-                $"узел ({bx:F2},{by:F2}) внутри тела ящика");
-        }
-        Assert.False(z.CanLand(6.1, 6.5, w, a), "тело ящика — не пешая посадка");
-        // Точечный граф: обход тела по полу достижим (клетка под телом не
-        // «закрыта целиком» — закрыта только его геометрия).
-        Assert.True(z.CanLand(7.5, 6.5, w, a), "восточнее тела — пол, посадка");
+        var a = Hero(w, 7, 7);
+        var z = w.MoveZoneMicro(7.0, 7.0, 4.0, a, withLoops: false);
+        // Точка тела = КРЫША (Z честный по точке): посадка пешком в
+        // лазательном домене — как до этапа B, но без прохода «сквозь».
+        Assert.True(z.CanLand(6.1, 6.5, w, a), "крыша тела — пешая посадка (реставрация)");
+        Assert.True(z.CanLand(7.5, 6.5, w, a), "пол рядом — тоже в зоне");
     }
 
-    // ---- Крыша: плоская ходьба, сход — не пешком (контракт m153) ----
-
     [Fact]
-    public void Roof_Walking_Flat_NoFreeDescent()
+    public void Roof_Walking_Flat_Descent_In_Walk_Zone()
     {
         var w = W();
-        w.SetPropPoses(new[] { Pose(6.1, 6.1, oid: CrateOid(w)) }); // AABB [5.7,6.5]² накрывает угол клетки
+        w.SetPropPoses(new[] { Pose(6.1, 6.1, oid: CrateOid(w)) }); // AABB [5.7,6.5]²
         var a = Hero(w);
         a.SetPos(6.1, 6.1, w, null);
-        Assert.Equal(0.85, a.Z, 9); // стоим на крыше ящика
+        Assert.Equal(0.85, a.Z, 9); // стоим на крыше
         var z = w.MoveZoneMicro(6.1, 6.1, 4.0, a, withLoops: false);
-        // Шаг по крыше — микросдвиг в своей клетке (клик в свою клетку идёт
-        // мимо CanLand): Z остаётся 0.85, герой не тонет.
+        // Шаг по крыше — микросдвиг: Z не тонет (крыша 0.85, не клеточная 0.83).
         a.MoveToMicro(MicroGrid.MicroFromBoard(6.3), MicroGrid.MicroFromBoard(6.2), w, null);
         Assert.Equal(6, a.X); Assert.Equal(6, a.Y);
         Assert.Equal(0.85, a.Z, 9);
-        Assert.False(z.CanLand(8.5, 8.5, w, a), "пол с крыши пешком — отказ (Z-домен: сход = climb/jump)");
+        // Сход на пол — ЧАСТЬ ходьбы (реставрация; в #254 был climb 1 АП).
+        Assert.True(z.CanLand(7.5, 7.5, w, a), "сход на пол пешком — в зоне");
     }
 
     // ---- Точечная занятость: враг — диск на своей высоте ----
@@ -141,37 +133,66 @@ public class NavPointTests
         Assert.Equal(0.85, a.MovePath[a.MovePath.Count - 1].Z, 9);
     }
 
-    // ---- Контур: дырка следует за телом (поза), площадка и climb ----
+    // ---- Контур: дырка и площадка следуют за телом (поза) ----
 
     [Fact]
-    public void Hole_Follows_Body_Pose_Climb_Affordance()
+    public void Hole_And_Pad_Follow_Body_Pose()
     {
         var w = W();
         w.SetPropPoses(new[] { Pose(6.1, 6.5, oid: CrateOid(w)) });
         var a = Hero(w);
         var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
-        // Силуэт дырки — по позе тела (6.1, 6.5), не по центру клетки.
+        // Силуэт дырки и площадка — по позе тела (6.1, 6.5), не по центру клетки.
         Assert.Contains(z.Holes, h => Math.Abs(h.X - 6.1) < 1e-9 && Math.Abs(h.Y - 6.5) < 1e-9);
-        // Площадка прыжка и climb-клетка остаются аффордансами.
-        Assert.Contains(z.LandingPads, p => p.X == 6 && p.Y == 6);
+        Assert.Contains(z.LandingPads, p => Math.Abs(p.X - 6.1) < 1e-9 && Math.Abs(p.Y - 6.5) < 1e-9);
         Assert.Contains(z.ClimbCells, c => c.X == 6 && c.Y == 6);
+    }
+
+    // ---- Интеграция клика: один ход «подойти и забраться» ----
+
+    [Fact]
+    public void Click_Object_TwoCellsAway_Walks_OnRoof_OneAp()
+    {
+        var w = W();
+        w.SetPropPoses(new[] { Pose(6.1, 6.5, oid: CrateOid(w)) });
+        var a = Hero(w);
+        var combat = new Combat(w, new NoopUi());
+        a.Ap = 3;
+        combat.ClickMoveOrAttack(a, 6, 6, 6.1, 6.5);
+        Assert.Equal(6, a.X); Assert.Equal(6, a.Y);
+        Assert.Equal(0.85, a.Z, 9);  // на крыше
+        Assert.Equal(2, a.Ap);       // один ход — «подойти и забраться»
+    }
+
+    [Fact]
+    public void Descent_From_Roof_Walks_OneAp()
+    {
+        var w = W();
+        w.SetPropPoses(new[] { Pose(6.1, 6.1, oid: CrateOid(w)) });
+        var a = Hero(w);
+        a.SetPos(6.1, 6.1, w, null);
+        var combat = new Combat(w, new NoopUi());
+        a.Ap = 3;
+        combat.ClickMoveOrAttack(a, 7, 7, 7.5, 7.5);
+        Assert.Equal(7, a.X); Assert.Equal(7, a.Y);
+        Assert.Equal(World.FootLift(w.Get(7, 7)), a.Z, 9); // на полу
+        Assert.Equal(2, a.Ap);       // один ход — сход в составе ходьбы
     }
 
     // ---- Fallback: без поз — клеточная правда (headless) ----
 
     [Fact]
-    public void NoPose_Legacy_CellTruth_ZDomain_Still_Honest()
+    public void NoPose_Legacy_CellTruth_ClimbCell_InZone()
     {
         var w = W(); // поз нет (headless/первые 350 мс)
         var a = Hero(w);
         var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
-        // Крыша ящика с пола пешком недостижима и без позы: Z-домен (0.83 > 0.55).
-        Assert.False(z.CanLand(6.3, 6.3, w, a), "крыша ящика с пола пешком — нет");
-        // Герой «на» ящике без позы (клеточная правда): зона строится — старт
-        // открыт всегда; сход на пол — не пешком.
+        // Клеточная правда без поз: клетка ящика — узел по CanClimb (как до
+        // этапа B), крыша 0.83 в лазательном домене.
+        Assert.True(z.CanLand(6.3, 6.3, w, a), "крыша ящика с пола одним ходом (fallback)");
         a.SetPos(6.5, 6.5, w, null);
         var z2 = w.MoveZoneMicro(6.5, 6.5, 4.0, a, withLoops: false);
         Assert.NotEmpty(z2.Cost);
-        Assert.False(z2.CanLand(8.5, 8.5, w, a), "сход с ящика пешком — нет (Z-домен)");
+        Assert.True(z2.CanLand(8.5, 8.5, w, a), "сход на пол пешком (fallback)");
     }
 }

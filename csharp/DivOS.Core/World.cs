@@ -135,6 +135,8 @@ public class World
     public const double CLIMB_GLOVES_REQUIRED_TOP_M = 1.5;
     /// <summary>Destructible выше — без перчаток не лазаем (зарезерв под очень высокие объекты).</summary>
     public const double CLIMB_NO_GLOVES_MAX_TOP_M = 1.85;
+    /// <summary>Потолок лазания с перчатками (паритет PlatformZone: уступ до 2.85 м).</summary>
+    public const double CLIMB_GLOVES_MAX_TOP_M = 2.85;
 
     public bool CanClimb(int x, int y, bool hasStickyGloves = false)
     {

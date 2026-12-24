@@ -399,7 +399,7 @@ namespace DivOS.Core.Tests
         }
 
         [Fact]
-        public void CanLand_CrateRoof_NotWalkable_FromFloor_PadsAfford()
+        public void CanLand_CrateRoof_OnFoot_PadsAfford()
         {
             var world = new World(CrateAt(8, 7));
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
@@ -407,9 +407,9 @@ namespace DivOS.Core.Tests
             var z = world.MoveZoneMicro(7.5, 7.5, 4.0, hero, withLoops: false);
             Assert.Contains(z.JumpCells, j => j.X == 8 && j.Y == 7);
             Assert.NotEmpty(z.LandingPads);
-            // Этап B: крыша ящика из пола — не пешая посадка (Z-домен 0.83 > 0.55):
-            // залезть = climb (в упор) или прыжок (режим J, площадка в контуре).
-            Assert.False(z.CanLand(8, 7, world, hero), "крыша ящика с пола — не walk");
+            // Реставрация (2026-12-24): «подойти и забраться» одним ходом —
+            // крыша лазаемого ящика в walk-домене, посадка по площадке.
+            Assert.True(z.CanLand(8, 7, world, hero), "центр крыши ящика — пешая посадка");
             Assert.True(z.CanLand(7.0, 8.0, world, hero), "пол рядом — пешая посадка");
         }
 

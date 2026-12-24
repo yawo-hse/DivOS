@@ -47,6 +47,15 @@ namespace DivOS.Core
             return Circle(fx, fy, Navigation.HoleR);
         }
 
+        /// <summary>Площадка (крыша) по КАРТОЧКЕ тайла в точке тела (этап B:
+        /// тело живёт по позе JS-физики — площадка следует за телом).</summary>
+        public static ZoneHole ForPlatformAt(TileDef tile, double fx, double fy)
+        {
+            if (tile?.PlatformShape == "circle") return Circle(fx, fy, tile.PlatformR);
+            if (tile?.PlatformShape == "roundRect") return RoundRect(fx, fy, tile.PlatformHalfW, tile.PlatformHalfH, tile.PlatformCornerR);
+            return RoundRect(fx, fy, 0.41, 0.41, 0.05);
+        }
+
         /// <summary>Площадка прыжка на крыше (паритет js/platformSpecForTile).</summary>
         public static ZoneHole ForPlatform(TileDef tile, int bx, int by)
         {
