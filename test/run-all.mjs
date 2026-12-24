@@ -43,6 +43,7 @@ const tests = [
   'test/zone_dump.test.mjs',
   'test/prop_bodies.test.mjs',
   'test/prop_relocate_chain.test.mjs',
+  'test/prop_nonsquare.test.mjs',
 ];
 
 let failed = 0;
