@@ -212,8 +212,11 @@ export class PropBodySystem {
     const e = this._bodies.get(oid);
     if (!e) return false;
     const body = e.body;
-    const off = (this._w - 1) / 2;
-    const tx = (fx - off) * CELL_M, tz = (fy - off) * CELL_M;
+    // ОФСЕТЫ РАЗНЫЕ для неквадратных карт (фикс «пуши уезжают на север» на
+    // «Холмах» 20×14): X — (w−1)/2, Y — (h−1)/2. Одна общая off на обе оси
+    // сдвигала цель по Z ровно на (w−h)/2 клеток — на север.
+    const offX = (this._w - 1) / 2, offY = (this._h - 1) / 2;
+    const tx = (fx - offX) * CELL_M, tz = (fy - offY) * CELL_M;
     // 2 см над поверхностью: прибытие без пенетрации (иначе солвер
     // выталкивает тело — «подпрыг» и блуждание после посадки).
     const ty = this.surfaceAtMx(tx, tz) + e.half + 0.02;
