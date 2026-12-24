@@ -16,17 +16,17 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-100';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-101';
 import { DebrisSystem } from './debris.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-100';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-101';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-100';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-100';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-101';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-101';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-100';
+} from './hoverPick.js?v=dev-fast-101';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -35,7 +35,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-100';
+} from './terrainSmooth.js?v=dev-fast-101';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -352,7 +352,7 @@ export class BoardView {
     const lastPose = this.poseLog?.[this.poseLog.length - 1];
     if (lastPose && this._debug) lines.push(lastPose.text);
     if (this._debug) {
-      lines.push('отладка F8: вкл · __divosZoneDebug.downloadJsonl()');
+      lines.push('отладка F8: вкл · 📋 зона → буфер · __divosZoneDebug.copyZoneSnapshot()');
       for (const zl of zoneDebugDisplayLines(12)) lines.push(zl);
       for (const a of actors || []) {
         if (a.isPlayer) continue;
@@ -3259,6 +3259,7 @@ export class BoardView {
     // Рельефная карта: квад-зона по всем reachable-поверхностям (включая пол).
     this._terrainZone = !!zone?.terrain;
     this._zoneWalkKeys = zone?.walkKeys || null;
+    this._lastZone = zone || null; // диагностика 📋: параметры зоны снапшота
     if (key === this._moveHlKey) return;
     try {
       this._rebuildMoveHighlight(zone, key, jumpKeys, climbKeys);
@@ -3363,6 +3364,150 @@ export class BoardView {
       syncKey: key?.slice?.(0, 96),
     });
     if (this._debug) this._refreshBuildBadge([]);
+  }
+
+  /**
+   * Диагностика зоны хода → снапшот для баг-репорта (кнопка «📋» в топ-баре,
+   * консоль: __divosZoneDebug.copyZoneSnapshot()). ТОЛЬКО данные, без DOM —
+   * буфер обмена и тост в zoneDebug.copyZoneSnapshot. Собирает: параметры
+   * зоны + walkKeys, syncKey, источник сетки рельефа (core/local) и её углы,
+   * сырые петли контура (до сглаживания), итоговую ленту в координатах поля
+   * + её провалы под отрисованную поверхность, статистику заливки (вершины
+   * под поверхностью = «зона ушла под холм»), клетки bbox зоны (тип/elev)
+   * и объекты сцены возле зоны (холм — проп или рельеф?).
+   */
+  _collectZoneDiagnostics() {
+    const w = this.world;
+    if (!w?.tiles) return null;
+    const zone = this._lastZone || null;
+    const walkKeys = this._zoneWalkKeys || zone?.walkKeys || [];
+    const g = getSmoothGrid(w);
+    const core = w._coreHeightGrid || null;
+    const off = (w.w - 1) / 2;
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const fieldX = (mx) => mx / CELL_M + off;
+    const surfAt = (mx, mz) => (g ? renderedSurfaceY(g, fieldX(mx), fieldX(mz)) : null);
+
+    // bbox зоны (для клеток/объектов рядом).
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const k of walkKeys) {
+      const parts = String(k).split(',');
+      const cx = Number(parts[0]), cy = Number(parts[1]);
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+      x0 = Math.min(x0, cx); y0 = Math.min(y0, cy);
+      x1 = Math.max(x1, cx); y1 = Math.max(y1, cy);
+    }
+    const pad = 2;
+    const inBbox = (x, y) => Number.isFinite(x0) && x >= x0 - pad && x <= x1 + pad && y >= y0 - pad && y <= y1 + pad;
+
+    // Сырые петли контура (ДО сглаживания) — те же входы, что у рендера.
+    let loopsRaw = null;
+    try {
+      loopsRaw = this._terrainWalkLoops(walkKeys).slice(0, 3).map((l) =>
+        l.slice(0, 512).map(([px, py]) => [r3(px), r3(py)]));
+    } catch { loopsRaw = null; }
+
+    // Лента: координаты поля + провалы под отрисованную поверхность.
+    const ribbonPts = [];
+    let ribbonUnder = 0;
+    let ribbonWorst = 0;
+    const rb = this._terrainRibbonMesh;
+    if (rb?.geometry?.attributes?.position) {
+      const pos = rb.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const mx = pos.getX(i), my = pos.getY(i), mz = pos.getZ(i);
+        const s = surfAt(mx, mz);
+        if (s != null && s - my > 0.02) {
+          ribbonUnder++;
+          ribbonWorst = Math.max(ribbonWorst, s - my);
+        }
+        if (i % 2 === 0) ribbonPts.push([r3(fieldX(mx)), r3(fieldX(mz)), r3(my), s != null ? r3(s) : null]);
+      }
+    }
+
+    // Заливка (все меши группы зоны, кроме ленты): провалы под поверхность —
+    // «зона ушла под холм» видна здесь как under > 0.
+    const fill = { meshes: 0, verts: 0, yMin: null, yMax: null, under: 0, worstUnder: 0, underSamples: [] };
+    for (const ch of this._moveJumpHl.children) {
+      if (ch === rb || !ch.isMesh || !ch.geometry?.attributes?.position) continue;
+      const pos = ch.geometry.attributes.position;
+      fill.meshes++;
+      for (let i = 0; i < pos.count; i++) {
+        const mx = pos.getX(i), my = pos.getY(i), mz = pos.getZ(i);
+        fill.verts++;
+        if (fill.yMin == null || my < fill.yMin) fill.yMin = r3(my);
+        if (fill.yMax == null || my > fill.yMax) fill.yMax = r3(my);
+        const s = surfAt(mx, mz);
+        if (s != null && s - my > 0.02) {
+          fill.under++;
+          fill.worstUnder = Math.max(fill.worstUnder, r3(s - my));
+          if (fill.underSamples.length < 40) fill.underSamples.push([r3(fieldX(mx)), r3(fieldX(mz)), r3(my), r3(s)]);
+        }
+      }
+    }
+
+    // Клетки bbox зоны: тип плитки + elevM (холм в ДАННЫХ рельефа?).
+    const cells = [];
+    if (Number.isFinite(x0)) {
+      for (let y = Math.max(0, y0 - pad); y <= Math.min(w.h - 1, y1 + pad); y++) {
+        for (let x = Math.max(0, x0 - pad); x <= Math.min(w.w - 1, x1 + pad); x++) {
+          const t = w.get(x, y);
+          if (!t) continue;
+          const e = t.elevM || 0;
+          const inside = x >= x0 && x <= x1 && y >= y0 && y <= y1;
+          if (e > 0 || inside) cells.push(`${x},${y}:${t.tile?.id ?? '?'}${e ? `:${r3(e)}` : ''}`);
+        }
+      }
+    }
+
+    // Объекты сцены возле зоны (холм-проп? ящики? малые стены?).
+    const objects = [];
+    for (const mesh of this._objMeshes.values()) {
+      const ux = mesh.userData?.cellX;
+      const uy = mesh.userData?.cellY;
+      if (ux == null || !inBbox(ux, uy)) continue;
+      mesh.geometry?.computeBoundingSphere?.();
+      objects.push({
+        obj: mesh.userData?.obj ?? null,
+        x: ux, y: uy,
+        oid: mesh.userData?.oid ?? null,
+        r: r3(mesh.geometry?.boundingSphere?.radius || 0),
+      });
+    }
+
+    const pc = this._movePlatformCosts;
+    return {
+      ts: Date.now(),
+      build: Ragdoll.build || null,
+      coreBuild: (typeof window !== 'undefined' && window.__divos?.coreBuild) || null,
+      world: { w: w.w, h: w.h },
+      zone: zone ? {
+        type: zone.type ?? null,
+        terrain: !!zone.terrain,
+        ruleCore: !!zone.ruleCore,
+        cx: zone.cx ?? null, cy: zone.cy ?? null, r: zone.r ?? null,
+        loopsSnapshot: zone.loops?.length ?? null,
+        walkCount: walkKeys.length,
+        walkKeys: walkKeys.slice().sort(),
+        jumpCount: (this._moveJumpKeys || []).length,
+        climbCount: (this._moveClimbKeys || []).length,
+        platformCosts: pc && pc.size
+          ? [...pc.entries()].map(([k, v]) => `${k}:${v.ap?.toFixed?.(2) ?? v.ap}:${v.mode?.[0] || 'w'}`)
+          : [],
+      } : null,
+      syncKey: this._moveHlKey || null,
+      grid: {
+        src: core?.data?.length ? 'core' : (g ? 'local' : 'none'),
+        coreVer: core?.ver ?? null,
+        gw: g?.w ?? 0, gh: g?.h ?? 0,
+        corners: g ? Array.from(g.g, (v) => r3(v)) : null,
+      },
+      outline: { loopsRaw, ribbonPts, ribbonUnder, ribbonWorstUnder: r3(ribbonWorst) },
+      fill,
+      cells,
+      objects,
+      terrainZone: !!this._terrainZone,
+    };
   }
 
   _clearWalkZoneFill() {
