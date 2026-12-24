@@ -4,7 +4,7 @@
 // =============================================================
 import { TILES } from './config.js';
 
-export { platformSurfaceM } from './world.js?v=dev-green-115';
+export { platformSurfaceM } from './world.js?v=dev-green-116';
 
 export const TILE_ID = {
   STONE: TILES.STONE.id,

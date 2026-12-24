@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-115';
+import { Ragdoll } from './ragdoll.js?v=dev-green-116';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-115';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-116';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-115';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-115';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-116';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-116';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-115';
+} from './hoverPick.js?v=dev-green-116';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-115';
+} from './terrainSmooth.js?v=dev-green-116';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -74,6 +74,7 @@ function actorFootY(world, actor, pos, grounded = true) {
   }
   if (z > 0) return z;
   if (!t || t.destroyed) return FLOOR_TOP_M;
+  if (t.cut && t.tile?.cutTopM != null) return t.tile.cutTopM; // культя (этап 2)
   if (t.tile?.solid && t.tile.standM != null) return t.tile.standM;
   return FLOOR_TOP_M;
 }
@@ -2092,8 +2093,9 @@ export class BoardView {
   }
 
   _objectMeshKey(cell, x, y) {
-    if (isMovableProp(cell) && cell.oid != null) return `oid:${cell.oid}`;
-    return `${x},${y}`;
+    // Машина состояний (этап 2): разрез меняет геометрию — ключ с :cut.
+    if (isMovableProp(cell) && cell.oid != null) return `oid:${cell.oid}${cell.cut ? ':cut' : ''}`;
+    return `${x},${y}${cell.cut ? ':cut' : ''}`;
   }
 
   /** Меш объекта на клетке (для тестов и отладки). */
@@ -2213,6 +2215,7 @@ export class BoardView {
     for (const mesh of this._objMeshes.values()) {
       const oid = mesh.userData?.oid;
       if (oid == null) continue;
+      if (mesh.userData?.cut) continue; // культя (этап 2) — тело пропа исчезло
       // Тело пропа — из КАРТОЧКИ сущности (мета ядра); kind — fallback-ключ.
       const card = mesh.userData.tileMeta?.body || null;
       list.push({ oid, kind: mesh.userData.obj === 'barrel' ? 'barrel' : 'crate', x: mesh.userData.cellX, y: mesh.userData.cellY, body: card });
@@ -2382,6 +2385,7 @@ export class BoardView {
     mesh.userData.cellX = x;
     mesh.userData.cellY = y;
     mesh.userData.oid = isMovableProp(cell) ? cell.oid : null;
+    mesh.userData.cut = !!cell.cut; // машина состояний (этап 2)
     mesh.userData.tileMeta = cell.tile; // карточка сущности (тело пропа из меты)
   }
 
@@ -2554,7 +2558,9 @@ export class BoardView {
 
   // Ящик: скруглённый, чуть ниже исходной высоты.
   _makeCrate(pos, t) {
-    const topM = (t.tile.topM || TILE_TOPS.CRATE) * 0.9;
+    // Машина состояний (этап 2): культя разрезанного ящика — CutTopM.
+    const baseTop = t.cut ? (t.tile.cutTopM ?? (t.tile.topM || TILE_TOPS.CRATE) * 0.5) : (t.tile.topM || TILE_TOPS.CRATE);
+    const topM = baseTop * 0.9;
     const geo = this._makeCrateGeometry(0.86, topM, 0.86, CRATE_MESH_BEVEL_M);
     const wood = this._makeWoodTexture();
     const mat = new THREE.MeshLambertMaterial({
@@ -5802,6 +5808,18 @@ export class BoardView {
     return group;
   }
 
+  /** Разрез пропа (этап 2): ВЕРХНЯЯ половина улетает обломками от верха культи. */
+  _spawnCutDebris(x, y, topM) {
+    if (!this._debris) {
+      this._debris = new DebrisSystem();
+      this._debris.attach(this.scene);
+    }
+    const p = this.cellPos(x, y, 0);
+    const g = getSmoothGrid(this.world);
+    const baseY = g ? (renderedSurfaceY(g, x, y) ?? 0.05) : 0.05;
+    this._debris.spawnBurst(p.x, p.z, baseY + topM, { count: 10, power: 0.8 });
+  }
+
   /** Обломки взрыва бочки (свободные тела, cannon-es). */
   _spawnExplosionDebris(x, y) {
     if (!this._debris) {
@@ -5822,7 +5840,10 @@ export class BoardView {
       if (e.seq && !this._debrisSeenSeq) { this._debrisSeenSeq = new Set(); }
       if (e.seq && !this._debrisSeenSeq.has(e.seq)) {
         this._debrisSeenSeq.add(e.seq);
-        try { this._spawnExplosionDebris(e.x, e.y); } catch (err) { console.error(err); }
+        try {
+          if (e.kind === 'cut') this._spawnCutDebris(e.x, e.y, e.topM || 0.4); // этап 2
+          else this._spawnExplosionDebris(e.x, e.y);
+        } catch (err) { console.error(err); }
       }
       if (e.kind === 'burst' || e.kind === 'boom') {
         const mesh = new THREE.Mesh(

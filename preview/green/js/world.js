@@ -15,6 +15,8 @@ export function meshTop(t) {
   if (!t || t.destroyed) return FLOOR_TOP_M;
   const tile = t.tile;
   if (!tile) return FLOOR_TOP_M;
+  // Машина состояний (этап 2): культя разрезанного пропа — высота CutTopM.
+  if (t.cut && tile.cutTopM != null) return tile.cutTopM;
   if (tile.topM != null) return tile.topM;
   if (tile.solid) return STONE_TOP_M;
   return FLOOR_TOP_M;
