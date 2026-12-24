@@ -16,17 +16,17 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-99';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-100';
 import { DebrisSystem } from './debris.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-99';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-100';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-99';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-99';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-100';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-100';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-99';
+} from './hoverPick.js?v=dev-fast-100';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -35,7 +35,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-99';
+} from './terrainSmooth.js?v=dev-fast-100';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1654,10 +1654,13 @@ export class BoardView {
    * на стену; за гребнем холма → ныряли под склон (подсветка «уходит под
    * землю»). Вне зоны рисовать нечего — рампа соседей честнее плиты.
    *
-   * clampRange {min, max}: высоты зажаты в [min−0.2, max+0.2] самой зоны
-   * (центры её клеток). Край блоба за гребнем/обрывом следует рампе ВВЕРХ —
-   * лента взбиралась на склон за зоной и пряталась за гребнем. Зажатая
-   * лента упирается в препятствие на уровне зоны и честно им заслоняется.
+   * ОТЗЫВ ЮЗЕРА (плоская зона дохождения на «Кургане»): кламп [min−0.2,
+   * max+0.2] по высотам зоны УДАЛЁН. На зонe-плато (герой наверху) выпиры
+   * сглаженного контура за границу клетки зажимались в max+0.2 = КОНСТАНТА
+   * → плоская дуга, висящая над склоном, с «обрывами» у стен (окклюзия).
+   * Теперь вне зоны — ТА ЖЕ честная рампа: драпировка непрерывна через
+   * границу блоба; стены не climbs (грунт под столбом), а то, что за
+   * рельефом, честно прячется (depthTest true).
    */
   /**
    * Высота ГРУНТА клетки (семантика «все клетки — земля»): у сплошных
@@ -1685,7 +1688,7 @@ export class BoardView {
     return this._cellSig(x, y).h;
   }
 
-  _makeGroundSampler(zoneSet = null, clampRange = null, opts = {}) {
+  _makeGroundSampler(zoneSet = null, opts = {}) {
     const grid = this.world?._smoothGrid;
     const w = this.world?.w, h = this.world?.h;
     const memo = new Map();
@@ -1726,13 +1729,10 @@ export class BoardView {
         return info.smoothed ? ramp(px, py)
           : (Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M);
       }
-      // Вне зоны: честная рампа, зажатая в диапазон зоны — подсветка не
-      // взбирается на стену/обрыв и не ныряет за гребень.
-      let hgt = ramp(px, py);
-      if (clampRange) {
-        hgt = Math.min(Math.max(hgt, clampRange.min - 0.2), clampRange.max + 0.2);
-      }
-      return hgt;
+      // Вне зоны: ТА ЖЕ честная рампа (без клампа — отзыв юзера: кламп
+      // делал плоские дуги над склоном у зон-плато). Стены рампа не
+      // поднимает (грунт под столбом), за рельефом честно спрячет окклюзия.
+      return ramp(px, py);
     };
   }
 
@@ -3091,7 +3091,7 @@ export class BoardView {
     // Перепад грани под вертикальным центром — для живого отчёта (#215).
     let yMin = null, yMax = null;
     if (this.world && Math.abs(N.y) < 0.55) {
-      const smp = this._makeGroundSampler(null, null, { full: true });
+      const smp = this._makeGroundSampler(null, { full: true });
       const bw = this.world?.w || 1, bh = this.world?.h || 1;
       const toF = (wx, wz) => [wx / TILE + (bw - 1) / 2, wz / TILE + (bh - 1) / 2];
       const hl = Math.hypot(N.x, N.z);
@@ -3554,7 +3554,7 @@ export class BoardView {
   _addTerrainWalkFill(walkKeys, fillLift = 0.03) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
-    const groundAt = this._makeGroundSampler(new Set(walkKeys), this._zoneHeightRange(walkKeys));
+    const groundAt = this._makeGroundSampler(new Set(walkKeys));
     const liftAt = (px, py) => groundAt(px, py) + fillLift;
     // Внешние петли не лежат внутри других; петли внутри — их дырки.
     // Тест по ВЕРШИНЕ петли (центроид кольцеобразного контура попадает
@@ -4159,24 +4159,10 @@ export class BoardView {
    * Белая лента по СГЛАЖЕННОМУ контуру walk-области (плавная дуга, как
    * кольцо зоны на «Поляне»); высоты — по отрисованной поверхности.
    */
-  /** Диапазон высот зоны по центрам её клеток (для клампа края блоба). */
-  _zoneHeightRange(walkKeys) {
-    const groundAt = this._makeGroundSampler();
-    let min = Infinity, max = -Infinity;
-    for (const key of walkKeys) {
-      const [sx, sy] = key.split(',');
-      const hgt = groundAt(Number(sx), Number(sy));
-      if (!Number.isFinite(hgt)) continue;
-      min = Math.min(min, hgt);
-      max = Math.max(max, hgt);
-    }
-    return Number.isFinite(min) ? { min, max } : null;
-  }
-
   _addTerrainWalkOutline(walkKeys, fillLift = 0.012) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
-    const groundAt = this._makeGroundSampler(new Set(walkKeys), this._zoneHeightRange(walkKeys));
+    const groundAt = this._makeGroundSampler(new Set(walkKeys));
     const liftAt = (px, py) => {
       const h = groundAt(px, py) + fillLift + 0.108;
       return Number.isFinite(h) ? h : FLOOR_TOP_M + 0.108;
