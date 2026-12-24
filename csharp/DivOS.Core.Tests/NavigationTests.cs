@@ -329,11 +329,12 @@ namespace DivOS.Core.Tests
             var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
             foe.World = world;
             var z1 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
-            Assert.False(z1.CanLand(9.98, 6.98, world, hero), "враг стоит");
+            Assert.False(z1.CanLand(9.0, 6.0, world, hero), "враг стоит (точка тела — диск)");
             world.RemoveActor(foe);
             var z2 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             Assert.NotSame(z1, z2);
-            Assert.True(z2.CanLand(9.98, 6.98, world, hero), "враг умер — клетка свободна");
+            Assert.True(z2.CanLand(9.0, 6.0, world, hero), "враг умер — точка тела свободна");
+            Assert.True(z2.CanLand(9.98, 6.98, world, hero), "враг умер — угол клетки свободен");
         }
 
         // ---- Шаг 2 (вторая половина): hover/контур из дисков, C#-растр из живого пути уходит ----
@@ -352,8 +353,9 @@ namespace DivOS.Core.Tests
             // правило (CanLand) полностью работает без растра — на нём висят
             // валидация клика и hover-паритет клиента
             Assert.True(z.CanLand(7.5, 7.5, world, hero), "своя клетка");
-            Assert.False(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага");
-            Assert.False(z.CanLand(9.5, 6.5, world, hero), "центр клетки врага");
+            Assert.False(z.CanLand(9.0, 6.0, world, hero), "точка врага (тело — диск)");
+            Assert.False(z.CanLand(9.25, 6.1, world, hero), "в диске врага");
+            Assert.True(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага — точечный диск (этап B)");
             Assert.True(Near(Navigation.HoleR, 0.62), "holeR уходит в DTO клиенту");
         }
 
@@ -396,7 +398,7 @@ namespace DivOS.Core.Tests
         }
 
         [Fact]
-        public void CanLand_CrateJump_CenterOnRoof_Allowed()
+        public void CanLand_CrateRoof_NotWalkable_FromFloor_PadsAfford()
         {
             var world = new World(CrateAt(8, 7));
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
@@ -404,7 +406,10 @@ namespace DivOS.Core.Tests
             var z = world.MoveZoneMicro(7.5, 7.5, 4.0, hero, withLoops: false);
             Assert.Contains(z.JumpCells, j => j.X == 8 && j.Y == 7);
             Assert.NotEmpty(z.LandingPads);
-            Assert.True(z.CanLand(8, 7, world, hero), "центр крыши ящика — посадка для прыжка/hover");
+            // Этап B: крыша ящика из пола — не пешая посадка (Z-домен 0.83 > 0.55):
+            // залезть = climb (в упор) или прыжок (режим J, площадка в контуре).
+            Assert.False(z.CanLand(8, 7, world, hero), "крыша ящика с пола — не walk");
+            Assert.True(z.CanLand(7.0, 8.0, world, hero), "пол рядом — пешая посадка");
         }
 
         [Fact]
@@ -626,11 +631,14 @@ namespace DivOS.Core.Tests
 
         public static IEnumerable<object[]> ZoneParityCases()
         {
-            yield return new object[] { "wall", 7.0, 7.0, 4.0 };
-            yield return new object[] { "wall", 3.4, 10.6, 3.0 };
+            // Этап B (точечный нав-граф) изменил ПРАВИЛА: Z-домен рёбер (верха
+            // объектов больше не walk-узлы), диски врагов по точке, тела пропов —
+            // истина поверхности. Замороженный доэтапный эталон (RefBuildZone)
+            // валиден только там, где правила не менялись: открытое поле без
+            // врагов/пропов. Новые семантики стен/ящиков/врагов покрыты
+            // NavPointTests и Dense025-тестами (решётки 3×3 и 0.25 живут в одних
+            // правилах — см. NodeOpen/Dijkstra).
             yield return new object[] { "open", 7.0, 7.0, 4.0 };
-            yield return new object[] { "crate", 7.0, 7.0, 4.0 };
-            yield return new object[] { "crate", 2.5, 3.5, 2.5 };
         }
 
         [Theory]
@@ -708,8 +716,9 @@ namespace DivOS.Core.Tests
             // силуэтов дырок соседних стен), в клетку врага — нет (углы тоже);
             // точка внутри силуэта дырки стены (6,5) — посадки нет
             Assert.True(z.CanLand(6.5, 4.6, world, hero), "у стены посадка (клетка (6,4))");
-            Assert.False(z.CanLand(9.5, 6.5, world, hero), "центр клетки врага");
-            Assert.False(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага");
+            Assert.False(z.CanLand(9.0, 6.0, world, hero), "точка врага");
+            Assert.False(z.CanLand(9.25, 6.1, world, hero), "в диске врага");
+            Assert.True(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага — точечный диск (этап B)");
             Assert.False(z.CanLand(6.2, 5.2, world, hero), "в силуэте дырки стены (6,5)");
             // прореженные дискиdense-зоны: объединение = полному (тот же инвариант)
             var pruned = z.PrunedDisks();

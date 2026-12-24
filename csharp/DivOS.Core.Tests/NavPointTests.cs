@@ -40,8 +40,12 @@ public class NavPointTests
         return a;
     }
 
-    static World.PropPose Pose(double fx, double fy, double roof = 0.85, double half = 0.4, int oid = 1)
+    static World.PropPose Pose(double fx, double fy, double roof = 0.85, double half = 0.4, int oid = 0)
         => new() { Oid = oid, Fx = fx, Fy = fy, Roof = roof, Half = half };
+
+    /// <summary>oid ящика (6,6): EnsurePropId даёт oid КАЖДОЙ клетке —
+    /// поза из JS матчится по cell.Oid, не по «1».</summary>
+    static int CrateOid(World w) => w.Get(6, 6).Oid;
 
     // ---- Тело пропа: пешком сквозь ящик нельзя ----
 
@@ -49,7 +53,7 @@ public class NavPointTests
     public void PropBody_Blocks_Walkthrough_ByPointDomain()
     {
         var w = W();
-        w.SetPropPoses(new[] { Pose(6.1, 6.5) }); // тело осело на полклетки вбок
+        w.SetPropPoses(new[] { Pose(6.1, 6.5, oid: CrateOid(w)) }); // тело осело на полклетки вбок
         var a = Hero(w);
         var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
         // Ни один достижимый пешком узел не лежит в силуэте тела: точки на
@@ -72,12 +76,16 @@ public class NavPointTests
     public void Roof_Walking_Flat_NoFreeDescent()
     {
         var w = W();
-        w.SetPropPoses(new[] { Pose(6.1, 6.1) }); // AABB [5.7,6.5]² накрывает угол клетки
+        w.SetPropPoses(new[] { Pose(6.1, 6.1, oid: CrateOid(w)) }); // AABB [5.7,6.5]² накрывает угол клетки
         var a = Hero(w);
         a.SetPos(6.1, 6.1, w, null);
         Assert.Equal(0.85, a.Z, 9); // стоим на крыше ящика
         var z = w.MoveZoneMicro(6.1, 6.1, 4.0, a, withLoops: false);
-        Assert.True(z.CanLand(6.3, 6.2, w, a), "крыша — в зоне, посадка пешком");
+        // Шаг по крыше — микросдвиг в своей клетке (клик в свою клетку идёт
+        // мимо CanLand): Z остаётся 0.85, герой не тонет.
+        a.MoveToMicro(MicroGrid.MicroFromBoard(6.3), MicroGrid.MicroFromBoard(6.2), w, null);
+        Assert.Equal(6, a.X); Assert.Equal(6, a.Y);
+        Assert.Equal(0.85, a.Z, 9);
         Assert.False(z.CanLand(8.5, 8.5, w, a), "пол с крыши пешком — отказ (Z-домен: сход = climb/jump)");
     }
 
@@ -109,11 +117,12 @@ public class NavPointTests
     {
         var w = W();
         var a = Hero(w);
-        var buddy = ActorFactory.CreateHero("warrior", 12, 8);
+        var buddy = ActorFactory.CreateHero("warrior", 11, 8);
         w.AddActor(buddy);
         var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
-        // Союзник держит клетку целиком (kernel-инвариант «своих» для полей/АоЕ).
-        Assert.False(z.CanLand(12.9, 8.9, w, a), "клетка союзника целиком");
+        // Союзник держит клетку целиком (kernel-инвариант «своих» для полей/АоЕ):
+        // угол его клетки вне дырки-диска, в зоне — и всё равно посадки нет.
+        Assert.False(z.CanLand(11.9, 8.9, w, a), "клетка союзника целиком");
     }
 
     // ---- Z-путь: высота маршрута из GroundZ ----
@@ -122,7 +131,7 @@ public class NavPointTests
     public void MovePath_Z_Follows_GroundZ()
     {
         var w = W();
-        w.SetPropPoses(new[] { Pose(6.1, 6.1) });
+        w.SetPropPoses(new[] { Pose(6.1, 6.1, oid: CrateOid(w)) });
         var a = Hero(w);
         a.SetPos(6.1, 6.1, w, null);
         a.MoveToMicro(MicroGrid.MicroFromBoard(6.3), MicroGrid.MicroFromBoard(6.2), w, null);
@@ -138,7 +147,7 @@ public class NavPointTests
     public void Hole_Follows_Body_Pose_Climb_Affordance()
     {
         var w = W();
-        w.SetPropPoses(new[] { Pose(6.1, 6.5) });
+        w.SetPropPoses(new[] { Pose(6.1, 6.5, oid: CrateOid(w)) });
         var a = Hero(w);
         var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
         // Силуэт дырки — по позе тела (6.1, 6.5), не по центру клетки.
