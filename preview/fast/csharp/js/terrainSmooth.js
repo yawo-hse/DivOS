@@ -89,6 +89,22 @@ export function smoothSurfaceY(grid, x, y) {
  * null — рельефа нет (плоский мир: плоскость FLOOR_TOP).
  */
 export function getSmoothGrid(world) {
+  // Инфраструктура саги: сетка углов из ЯДРА (снапшот, Surface.CornerHeight —
+  // golden-контракт с cornerHeights). Приоритет: физика/рендер живут на
+  // данных ядра — двойное зеркало алгоритма исчезает (дрейф при тюнинге
+  // terrainSmooth больше не требует двойных коммитов золотых значений).
+  // Fallback — локальный расчёт (pure-JS режим без Core).
+  const core = world?._coreHeightGrid;
+  if (core?.data?.length) {
+    if (world._coreGridVer === core.ver && world._coreSmoothGrid) return world._coreSmoothGrid;
+    const gw = core.w, gh = core.h;
+    // Формат как у cornerHeights: ПЛОСКИЙ массив, index = cy*(gw)+cx.
+    const g = new Array(gw * gh);
+    for (let i = 0; i < g.length; i++) g[i] = core.data[i];
+    world._coreGridVer = core.ver;
+    world._coreSmoothGrid = { g, w: gw - 1, h: gh - 1 };
+    return world._coreSmoothGrid;
+  }
   if (!world || !world.tiles) return null;
   const w = world.w, h = world.h;
   let sig = `${w}|${h}`;
