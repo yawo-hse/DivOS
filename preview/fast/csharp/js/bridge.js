@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-115';
+import { UI } from '../js/ui.js?v=dev-fast-116';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-115';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-115';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-116';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-116';
 
 let ui = null;
 let audio = null;
@@ -686,6 +686,7 @@ function applyCell(c) {
   cell.tile = tileMeta;
   cell.hp = c.hp;
   cell.destroyed = c.destroyed;
+  cell.cut = c.cut || undefined; // машина состояний (этап 2)
   cell.oid = c.oid || undefined;
   cell.field = c.field ? {
     el: c.field.el,
@@ -817,6 +818,15 @@ function applyStateInner(s) {
   // Свободный мир ч.1: факты взрывов ядра → мир-тень (ui.update сливает их
   // в boom-эффекты с seq; view3d по новому seq спавнит обломки). Dedupe по
   // seq — страховка от повторного пуша того же снимка.
+  if (Array.isArray(s.cuts) && s.cuts.length) {
+    if (!shadowWorld._seenCuts) shadowWorld._seenCuts = new Set();
+    if (!shadowWorld.cuts) shadowWorld.cuts = [];
+    for (const c of s.cuts) {
+      if (shadowWorld._seenCuts.has(c.seq)) continue;
+      shadowWorld._seenCuts.add(c.seq);
+      shadowWorld.cuts.push({ x: c.x, y: c.y, seq: c.seq, topM: c.topM });
+    }
+  }
   if (Array.isArray(s.explosions) && s.explosions.length) {
     if (!shadowWorld._seenExplosions) shadowWorld._seenExplosions = new Set();
     if (!shadowWorld.explosions) shadowWorld.explosions = [];

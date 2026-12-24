@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt, JUMP_REACH } from './world.js?v=dev-fast-115';
-import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-fast-115';
-import { BoardView } from './view3d.js?v=dev-fast-115';
+import { boardCellAt, JUMP_REACH } from './world.js?v=dev-fast-116';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-fast-116';
+import { BoardView } from './view3d.js?v=dev-fast-116';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -234,6 +234,13 @@ export class UI {
     if (Array.isArray(pendingExplosions) && pendingExplosions.length) {
       for (const ex of pendingExplosions.splice(0)) {
         this.effects.push({ kind: 'boom', x: ex.x, y: ex.y, color: '#ffb347', life: 1, seq: ex.seq });
+      }
+    }
+    // Машина состояний (этап 2): факты разрезов → эффекты с seq (сноп обломков).
+    const pendingCuts = this.world?.cuts;
+    if (Array.isArray(pendingCuts) && pendingCuts.length) {
+      for (const c of pendingCuts.splice(0)) {
+        this.effects.push({ kind: 'cut', x: c.x, y: c.y, topM: c.topM, color: '#d8c9a0', life: 1, seq: c.seq });
       }
     }
     // Скорость анимаций (админка): масштабирует таймеры анимаций и эффектов,
