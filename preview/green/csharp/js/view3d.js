@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-105';
+import { Ragdoll } from './ragdoll.js?v=dev-green-106';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-105';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-106';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-105';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-105';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-green-106';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-106';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-105';
+} from './hoverPick.js?v=dev-green-106';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-105';
+} from './terrainSmooth.js?v=dev-green-106';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -153,6 +153,8 @@ export class BoardView {
     this.onPropSettle = null; // [{oid, fx, fy}] — ядро следует за физикой
     this._relocate = null; // { oid, srcFx, srcFy, srcFz, h, aimFx, aimFy, sx, sy }
     this._relocateGroup = null;
+    this._settleTs = new Map(); // oid → ts последней осадки (анти-эхо пушей)
+    this._settleCell = new Map(); // oid → клетка последней осадки
     this._waterMeshes = [];
     this._liquids = new THREE.Group();
     this._liquidMeshes = [];
@@ -2107,8 +2109,33 @@ export class BoardView {
     if (!pushed?.oid || !pushed.path?.length) return;
     try {
       const to = pushed.path[pushed.path.length - 1];
-      this._ensurePropBodies();
-      if (this._propBodies?.pushTo(pushed.oid, to.x, to.y, { impulse: !!pushed.impulse })) {
+      const sys = this._ensurePropBodies();
+      // Слой 1: эхо осадки — diff с целью = последняя осевшая клетка тела
+      // (клетка едет за телом, это НЕ пуш; иначе вечная цепочка прыжков:
+      // пуш → отскок на клетку вбок → сеттл → diff → пуш…). Легитимный пуш
+      // (толчок врагом) имеет ДРУГУЮ цель — не подавляется.
+      const settleTs = this._settleTs.get(pushed.oid);
+      const settleCell = this._settleCell.get(pushed.oid);
+      if (settleTs != null && Date.now() - settleTs < 800
+        && settleCell && settleCell.fx === to.x && settleCell.fy === to.y) return;
+      // Слой 2: дивергенция (тело не у исходной клетки пуша — например,
+      // отвергнутый сеттл оставил «призрака»). Тело — правда позы: сообщаем
+      // ядру фактическую клетку и НЕ запускаем полёт через полкарты.
+      const e = sys?.entryOf(pushed.oid);
+      if (sys && e) {
+        const off = (this.world.w - 1) / 2;
+        const bfx = Math.round(e.body.position.x / CELL_M + off);
+        const bfy = Math.round(e.body.position.z / CELL_M + off);
+        const from = pushed.path[0];
+        if (bfx !== from.x || bfy !== from.y) {
+          const ts = Date.now();
+          this._settleTs.set(pushed.oid, ts);
+          this._settleCell.set(pushed.oid, { fx: bfx, fy: bfy });
+          this.onPropSettle?.([{ oid: pushed.oid, fx: bfx, fy: bfy }]);
+          return;
+        }
+      }
+      if (sys?.pushTo(pushed.oid, to.x, to.y, { impulse: !!pushed.impulse })) {
         this._rebuildObjects();
         return;
       }
@@ -2185,7 +2212,17 @@ export class BoardView {
     sys.update(dt);
     // Осадка: тело тихо лежит в новой клетке → ядро следует за правдой.
     const settles = sys.consumeSettles();
-    if (settles.length) this.onPropSettle?.(settles);
+    if (settles.length) {
+      // Метка времени+клетки: diff клетки в state, приехавший СЛЕДОМ с той
+      // же целью, — это эхо осадки, а не физический пуш (иначе мост запускает
+      // тело снова → вечная цепочка прыжков). См. startPropPush.
+      const ts = Date.now();
+      for (const it of settles) {
+        this._settleTs.set(it.oid, ts);
+        this._settleCell.set(it.oid, { fx: it.fx, fy: it.fy });
+      }
+      this.onPropSettle?.(settles);
+    }
   }
 
   /** Прокси-список актёров для мира физики (позы групп рендера). */
