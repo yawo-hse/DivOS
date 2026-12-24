@@ -53,16 +53,17 @@ public class RelocateTests
     }
 
     [Fact]
-    public void RelocateProp_Rejects_Solid_Cell_But_Accepts_On_Top()
+    public void RelocateProp_Rejects_Solid_Cell_Even_On_Top()
     {
         var w = W();
         int oid = OidAt(w, 3, 2);
-        // Стена (0,2): точка НА фасаде у земли — отказ.
+        // Стена (0,2): у земли — отказ.
         Assert.False(w.RelocateProp(oid, 0.5, 2.5, 0.5, 3.5, 2.5, 0.5));
-        // Точка НА КРЫШЕ стены (fz выше TopM 2.8) — приём.
-        Assert.True(w.RelocateProp(oid, 0.5, 2.5, 3.1, 3.5, 2.5, 0.5), "на крышу стены можно");
-        Assert.True(w.Get(0, 2)?.Tile?.Destructible == true);
-        Assert.Equal(oid, OidAt(w, 0, 2));
+        // v1: и «на крыше» (fz выше TopM 2.8) отказ — логическая клетка не
+        // может держать стену+проп (подменялся бы тайл, стена стиралась бы).
+        Assert.False(w.RelocateProp(oid, 0.5, 2.5, 3.1, 3.5, 2.5, 0.5), "solid-клетка отвергается на любой высоте");
+        Assert.True(w.Get(3, 2)?.Tile?.Destructible == true, "ящик не тронут");
+        Assert.NotEqual(oid, OidAt(w, 0, 2));
     }
 
     [Fact]
@@ -115,6 +116,8 @@ public class RelocateTests
         game.Combat = new Combat(w, ui);
         var hero = ActorFactory.CreateHero("warrior", 5, 5);
         hero.World = w;
+        hero.Mp = 20;
+        hero.Ap = 3; // StartGame ставит PlayerAp — тут мир ручной, ставим явно
         game.Hero = hero;
         w.Actors.Add(hero);
         int oid = OidAt(w, 3, 2);
@@ -137,9 +140,10 @@ public class RelocateTests
         game.Combat = new Combat(w, ui);
         var hero = ActorFactory.CreateHero("warrior", 5, 5);
         hero.World = w;
+        hero.Ap = 3;
         game.Hero = hero;
         w.Actors.Add(hero);
-        hero.Mp = 1; // меньше цены спелла (6)
+        hero.Mp = 1; // меньше цены спелла (6); АП хватает — отклонит именно мана
         int oid = OidAt(w, 3, 2);
         bool ok = game.RelocateProp(oid, 6.5, 2.5, 0.5, 3.5, 2.5, 0.5);
         Assert.False(ok);

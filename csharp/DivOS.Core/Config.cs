@@ -215,7 +215,7 @@ public static class Config
     public static readonly Dictionary<string, ClassDef> CLASSES = new()
     {
         ["warrior"] = new() { Name = "Воин", Hp = 46, Mp = 8, Str = 4, Dex = 2, Int = 1, Proficiency = "physical", Spells = new() { "throwingKnife", "flameWall", "telekinesis", "relocate", "summonWater" }, StartItems = new() { ["potion"] = 2 }, Desc = "Брона, меч и толстая броня. Низкая магия, но выживаемость." },
-        ["mage"] = new() { Name = "Маг", Hp = 28, Mp = 22, Str = 1, Dex = 2, Int = 5, Proficiency = "arcane", Spells = new() { "fireball", "createWater", "lightning", "arcaneBolt", "throwingKnife", "summonFire" }, StartItems = new() { ["potion"] = 1 }, Desc = "Полный спектр стихий. Слаб физически, но разрушителен." },
+        ["mage"] = new() { Name = "Маг", Hp = 28, Mp = 22, Str = 1, Dex = 2, Int = 5, Proficiency = "arcane", Spells = new() { "fireball", "createWater", "lightning", "arcaneBolt", "throwingKnife", "relocate", "summonFire" }, StartItems = new() { ["potion"] = 1 }, Desc = "Полный спектр стихий. Слаб физически, но разрушителен." },
         ["trickster"] = new() { Name = "Трикстер", Hp = 34, Mp = 15, Str = 3, Dex = 4, Int = 3, Proficiency = "mixed", Spells = new() { "throwingKnife", "oilSlick", "whirlwind", "poisonCloud", "telekinesis", "relocate", "summonPoison" }, StartItems = new() { ["potion"] = 2 }, Desc = "Контроль поля: нефть, ветер, облака. Задаёт условия для комбо." },
     };
 

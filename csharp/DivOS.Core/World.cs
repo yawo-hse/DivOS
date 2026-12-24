@@ -215,9 +215,12 @@ public class World
         if (to == null) return false;
         double dist = Math.Sqrt((fx - sx) * (fx - sx) + (fy - sy) * (fy - sy) + (fz - sz) * (fz - sz));
         if (dist > RELOCATE_REACH_M + 0.05) return false;
-        bool solid = to.Tile?.Solid == true;
-        bool onTop = solid && fz >= (to.ElevM + (to.Tile?.TopM ?? 0)) + 0.15;
-        if (solid && !onTop) return false;
+        // v1: solid-клетки не принимаем вообще. «На крышу» ломает логическую
+        // клетку: _RelocateDestructible подменяет тайл цели (стена стиралась бы
+        // при уходе пропа). Стек клеток — v2. Физически проп на стене лежать
+        // может (тело), но клетка за ним не переедет (RelocateSettle тоже
+        // требует walkable).
+        if (to.Tile?.Solid == true) return false;
         if (ActorAt(tx, ty) != null) return false;
         return _RelocateDestructible(from.X, from.Y, tx, ty);
     }
