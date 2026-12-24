@@ -30,10 +30,11 @@ public class JumpCommandTests
         game.Hero.X = 2;
         game.Hero.Y = 2;
         int ap0 = game.Hero.Ap;
-        game.HandleClick(4, 2); // без режима прыжка — шаг/лазание по пути, не прыжок
-        Assert.Equal(4, game.Hero.X);
+        game.HandleClick(4, 2); // этап B: крыша ящика в 2 клетках — не пешая посадка
+        // (Z-домен 0.83 > 0.55) и не прыжок без режима J — клик честно отклонён
+        Assert.Equal(2, game.Hero.X);
         Assert.Equal(2, game.Hero.Y);
-        Assert.Equal(ap0 - 1, game.Hero.Ap);
+        Assert.Equal(ap0, game.Hero.Ap);
         Assert.False(game.Combat.JumpMode);
     }
 

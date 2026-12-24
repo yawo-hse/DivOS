@@ -261,6 +261,59 @@ public class World
         return FootLift(t);
     }
 
+    // ---- Этап B «точечный нав-граф»: поверхность и занятость по ТОЧКЕ ----
+    // Граф ходьбы читает мир точками (узлы решётки), а не клетками: тело
+    // пропа — истина поверхности (пешком сквозь ящик нельзя — Z-домен шага
+    // 0.55 м не пускает с пола на его крышу и обратно), занятость — диск
+    // вокруг ТОЧКИ врага на его высоте (враг на полу не блокирует крышу
+    // ящика над собой). Эксклюзивность клетки остаётся для «своих»
+    // (союзники) и для клеточных механик (ИИ, поля, ближний бой).
+
+    /// <summary>Радиус точечной занятости (враг — диск вокруг точки тела;
+    /// тот же радиус рисует дырка контура).</summary>
+    public const double PointOccR = 0.35;
+
+    /// <summary>Высотный домен диска занятости = макс. шаг ходьбы (PlatformZone.StepMaxM).</summary>
+    public const double PointOccZ = PlatformZone.StepMaxM;
+
+    /// <summary>Тело другого актёра в точке (fx, fy, z): враг — диск PointOccR
+    /// на своей высоте (|Δz| ≤ PointOccZ), союзник — клетка целиком
+    /// (kernel-инвариант эксклюзивности клетки для «своих»). self — exempt;
+    /// null — точка свободна.</summary>
+    public Actor PointOccupiedAt(double fx, double fy, double z, Actor self)
+    {
+        int cx = (int)Math.Floor(fx), cy = (int)Math.Floor(fy);
+        foreach (var a in Actors)
+        {
+            if (a == null || a.IsDead || ReferenceEquals(a, self)) continue;
+            if (self == null || a.IsFriendlyTo(self))
+            {
+                if (a.X == cx && a.Y == cy) return a;
+                continue;
+            }
+            double dx = fx - a.PosFx, dy = fy - a.PosFy;
+            if (dx * dx + dy * dy < PointOccR * PointOccR && Math.Abs(a.Z - z) <= PointOccZ + 1e-6) return a;
+        }
+        return null;
+    }
+
+    public bool PointOccupied(double fx, double fy, double z, Actor self) => PointOccupiedAt(fx, fy, z, self) != null;
+
+    /// <summary>Тело пропа — истина поверхности (этап B): осевший проп (поза
+    /// из JS-физики) закрывает точки ВНЕ своего силуэта — стоять на воздухе
+    /// нельзя. Без позы (headless-тесты, первые 350 мс) — клеточная правда
+    /// (fallback: CanStand клетки, как до этапа B).</summary>
+    public bool PropBodyBlocksPoint(double fx, double fy)
+    {
+        var t = Get((int)Math.Floor(fx), (int)Math.Floor(fy));
+        if (t == null || !Props.IsMovableProp(t) || t.Oid <= 0) return false;
+        if (!_propPoses.ContainsKey(t.Oid)) return false;
+        return PropRoofAt(fx, fy) == null; // тело ушло с точки — поверхности нет
+    }
+
+    /// <summary>Поза осевшего пропа по oid (для силуэта дырки контура).</summary>
+    public PropPose PropPoseOf(int oid) => oid > 0 && _propPoses.TryGetValue(oid, out var p) ? p : null;
+
     // ---- Перестановка/пуши (живые пропы): ПОЛНАЯ отвязка от клеток ----
     // Клетка — ТОЛЬКО от физики: пуши/заклинание освобождают клетку («проп в
     // воздухе»), истину позы держит тело JS-физики, осадка возвращает клетку

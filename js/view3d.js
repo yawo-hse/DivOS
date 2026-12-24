@@ -64,7 +64,13 @@ function actorFootY(world, actor, pos, grounded = true) {
   const footGrid = getSmoothGrid(world); // core-aware (как рендер — урок 📋-снапшота)
   if (grounded && footGrid && t && !t.destroyed && !(t.tile?.solid)) {
     const sy = renderedSurfaceY(footGrid, pos.x, pos.y); // как рендерится пол
-    if (sy != null) return sy;
+    if (sy != null) {
+      // Этап B (Z-путь): герой на крыше пропа, чей якорь — половая клетка
+      // (тело накрывает соседнюю клетку): логический Z (крыша из GroundZ)
+      // честнее сглаженного пола, иначе ноги тонут в полу на 0.85 м.
+      if (z > sy + 0.3) return z;
+      return sy;
+    }
   }
   if (z > 0) return z;
   if (!t || t.destroyed) return FLOOR_TOP_M;
