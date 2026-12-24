@@ -62,6 +62,15 @@ public class ExplosionDto { public int X { get; set; } public int Y { get; set; 
 
 /// <summary>Факт столкновения (этап 1): зеркало Core CollisionFact. JS-тест
 /// контракта сверяет имена полей (camelCase) — менять синхронно.</summary>
+public class PropCmdDto
+{
+    public string Kind { get; set; }
+    public int Oid { get; set; }
+    public double Fx { get; set; }
+    public double Fy { get; set; }
+    public bool Impulse { get; set; }
+}
+
 public class CollisionDto
 {
     public int Seq { get; set; }
@@ -100,6 +109,9 @@ public class GameStateDto
     public List<ExplosionDto> Explosions { get; set; } = new();
     /// <summary>Факты столкновений с последнего пуша (DrainCollisions — ровно один раз).</summary>
     public List<CollisionDto> Collisions { get; set; } = new();
+
+    /// <summary>Команды пуша пропов с последнего пуша (DrainPropCommands).</summary>
+    public List<PropCmdDto> PropCmds { get; set; } = new();
     /// <summary>Версия сетки высот (растёт при каждом изменении рельефа).
     /// JS кэширует сглаженную поверхность по вер — дрейф зеркала исчезает.</summary>
     public int TerrainVer { get; set; }

@@ -121,9 +121,15 @@ public class PropImpactTests
         Assert.True(w.Get(3, 2)?.Tile?.Destructible == true, "ящик в (3,2)");
         w.DamageTile(2, 2, 999); // бочка взрывается
         Assert.True(barrel.Id == 0, "бочка уничтожена");
-        Assert.True(w.Get(5, 2)?.Tile?.Destructible == true, "ящик уехал на 2 клетки к (5,2)");
+        // Полная отвязка: клетка старта пуста («проп в воздухе»), команда пуша
+        // уходит в JS напрямую, клетку цели создаёт осадка.
         Assert.True(w.Get(3, 2)?.Tile?.Solid != true, "исходная клетка ящика свободна");
-        Assert.True((w.Get(5, 2)?.Oid ?? 0) != 0, "oid переехал вместе с ящиком");
+        var cmds = w.DrainPropCommands();
+        Assert.True(cmds.Count == 1, $"commands={cmds.Count}");
+        Assert.Equal(5.5, cmds[0].Fx); // толчок на восток на 2 → (5,2)
+        Assert.True(cmds[0].Impulse, "взрыв подбрасывает с impulse");
+        Assert.True(w.RelocateSettle(cmds[0].Oid, 5.2, 2.4), "осадка якорит фактическую клетку");
+        Assert.True(w.Get(5, 2)?.Tile?.Destructible == true, "осадка вернула ящик в (5,2)");
     }
 
     [Fact]
