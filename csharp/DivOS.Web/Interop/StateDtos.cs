@@ -59,6 +59,23 @@ public class ElementDto { public string Color { get; set; } public string Glow {
 public class LogDto { public string Text { get; set; } public string Kind { get; set; } }
 /// <summary>Факт взрыва (свободный мир ч.1): view3d по seq спавнит сноп обломков.</summary>
 public class ExplosionDto { public int X { get; set; } public int Y { get; set; } public int Seq { get; set; } }
+
+/// <summary>Факт столкновения (этап 1): зеркало Core CollisionFact. JS-тест
+/// контракта сверяет имена полей (camelCase) — менять синхронно.</summary>
+public class CollisionDto
+{
+    public int Seq { get; set; }
+    public string BodyId { get; set; }
+    public string BodyKind { get; set; }
+    public string TargetKind { get; set; }
+    public int TargetActorId { get; set; }
+    public double Px { get; set; }
+    public double Py { get; set; }
+    public double Speed { get; set; }
+    public double Mass { get; set; }
+    public int DamageEstimate { get; set; }
+    public int AppliedDamage { get; set; }
+}
 public class TileRefDto { public int X { get; set; } public int Y { get; set; } }
 
 public class GameStateDto
@@ -81,6 +98,17 @@ public class GameStateDto
     public List<LogDto> Log { get; set; } = new();
     /// <summary>Факты взрывов с последнего пуша (DrainExplosions — ровно один раз).</summary>
     public List<ExplosionDto> Explosions { get; set; } = new();
+    /// <summary>Факты столкновений с последнего пуша (DrainCollisions — ровно один раз).</summary>
+    public List<CollisionDto> Collisions { get; set; } = new();
+    /// <summary>Версия сетки высот (растёт при каждом изменении рельефа).
+    /// JS кэширует сглаженную поверхность по вер — дрейф зеркала исчезает.</summary>
+    public int TerrainVer { get; set; }
+    /// <summary>Сглаженные УГЛЫ рельефа (W+1)×(H+1), построчно (index = cy*(W+1)+cx),
+    /// метры — Surface.CornerHeight. Едет ТОЛЬКО при смене рельефа; null — без изменений.
+    /// Это убивает «зеркало-двойник»: JS-физика строит heightfield из данных ядра.</summary>
+    public List<double> HeightGrid { get; set; }
+    public int HeightGridW { get; set; }
+    public int HeightGridH { get; set; }
     public List<TileRefDto> MoveTiles { get; set; } = new();
     public List<TileRefDto> SpellTiles { get; set; } = new();
     public Dictionary<string, List<TileRefDto>> ShapePreview { get; set; } = new();

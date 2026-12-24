@@ -58,6 +58,36 @@ public sealed class ExplosionFact
     public int Seq { get; set; }
 }
 
+/// <summary>Факт столкновения летящего свободного тела (этап 1 саги «Свободный
+/// мир»). JS-физика детектирует контакт и ТОЛЬКО репортит (принцип 3 «физика
+/// репортит — ядро судит»): в детерминированной точке применения фактов ядро
+/// решает остановку/урон/удаление. Speed/Mass/DamageEstimate — честный расчёт
+/// стороны физики; AppliedDamage — то, что реально применено (v1 = кап 1,
+/// баланс позже). Контракт формы: SurfaceTests-стиль — xUnit + JS.</summary>
+public sealed class CollisionFact
+{
+    public int Seq { get; set; }
+    /// <summary>Id летящего тела (JS prop id).</summary>
+    public string BodyId { get; set; }
+    /// <summary>«prop» (живой проп) | «debris» (обломок).</summary>
+    public string BodyKind { get; set; }
+    /// <summary>«actor» | «prop» | «static» | «ground».</summary>
+    public string TargetKind { get; set; }
+    /// <summary>Id актора-цели (TargetKind = actor), иначе 0.</summary>
+    public int TargetActorId { get; set; }
+    /// <summary>Точка контакта, дробные метры поля.</summary>
+    public double Px { get; set; }
+    public double Py { get; set; }
+    /// <summary>Скорость тела в момент контакта, м/с.</summary>
+    public double Speed { get; set; }
+    /// <summary>Масса тела, кг (усл.).</summary>
+    public double Mass { get; set; }
+    /// <summary>Честная оценка урона ядром не обязана приниматься.</summary>
+    public int DamageEstimate { get; set; }
+    /// <summary>Применённый урон (v1: 0 или 1 — кап до баланса).</summary>
+    public int AppliedDamage { get; set; }
+}
+
 public class EnvEvent { public string Kind; public string Text; public int X; public int Y; public Actor Actor; public int Dmg; }
 }
 

@@ -1551,5 +1551,50 @@ console.log('7) getSmoothGrid: единый владелец сетки (мем�
   check('плоский мир → null (и мемо)', getSmoothGrid(flat) === null && getSmoothGrid(flat) === null);
 }
 
+// ── Сетка из ЯДРА (инфраструктура саги): приоритет над локальным расчётом ──
+// Снапшот Core шлёт углы Surface.CornerHeight ((W+1)×(H+1), построчно).
+// Контракт: (1) данные ядра ≡ локальному cornerHeights на той же карте;
+// (2) вер кэширует; (3) новая вер перестраивает; (4) данные ядра
+// ПЕРЕКРЫВАЮТ elevM мира (физика на данных ядра, дрейф зеркала убит);
+// (5) пустой мир — fallback на локальный расчёт.
+{
+  const w = 7, h = 7;
+  const tiles = [];
+  for (let y = 0; y < h; y++) { const row = []; for (let x = 0; x < w; x++) row.push({ x, y, elevM: (x >= 1 && x <= 4 && y >= 1 && y <= 4) ? 0.3 : 0 }); tiles.push(row); }
+  const world = { w, h, tiles, get(x, y) { return this.tiles[y]?.[x] ?? null; } };
+  const local = getSmoothGrid(world);
+  check('ядро-тест: локальная сетка существует (плато 0.3)', !!local);
+
+  // (1) Core-сетка с ТЕМИ ЖЕ значениями ≡ локальной (по всем углам)
+  const data = [];
+  for (let cy = 0; cy <= h; cy++) for (let cx = 0; cx <= w; cx++) data.push(local.g[cy * (w + 1) + cx]);
+  world._coreHeightGrid = { ver: 1, w: w + 1, h: h + 1, data };
+  const fromCore = getSmoothGrid(world);
+  let equal = fromCore && fromCore.g.length === (w + 1) * (h + 1);
+  for (let i = 0; equal && i < data.length; i++) equal = fromCore.g[i] === data[i];
+  check('ядро-тест: сетка из ядра ≡ локальному расчёту (golden-контракт)', equal === true);
+
+  // (2) та же вер → кэш (объект не пересобирается)
+  const cached = getSmoothGrid(world);
+  check('ядро-тест: та же вер → кэш', cached === fromCore);
+
+  // (3) новая вер → перестройка по новым данным
+  const data2 = data.slice(); data2[0] += 0.1;
+  world._coreHeightGrid = { ver: 2, w: w + 1, h: h + 1, data: data2 };
+  const v2 = getSmoothGrid(world);
+  check('ядро-тест: новая вер → перестройка', v2 !== cached && v2.g[0] === data2[0]);
+
+  // (4) данные ядра перекрывают elevM мира: правим elevM БЕЗ новой вер —
+  // сетка остаётся ядром (пуш без грида не сбрасывает).
+  world.tiles[2][2].elevM = 0.9;
+  const v2b = getSmoothGrid(world);
+  check('ядро-тест: elevM правки не трогают ядро-сетку (нет пуша — нет смены)', v2b === v2);
+
+  // (5) без грида — fallback локальный
+  const worldBare = { w, h, tiles: world.tiles, get(x, y) { return this.tiles[y]?.[x] ?? null; } };
+  const localBare = getSmoothGrid(worldBare);
+  check('ядро-тест: без грида — локальный расчёт (fallback)', !!localBare && localBare.g[0] !== undefined);
+}
+
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');
 process.exit(failed ? 1 : 0);
