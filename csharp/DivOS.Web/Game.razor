@@ -1,5 +1,6 @@
 @using static DivOS.Core.Config
 @using DivOS.Core
+@using System.Text.Json
 @inject IJSRuntime JS
 @implements IDisposable
 
@@ -274,6 +275,9 @@
     private string? _error;
     private int _turn;
     private SettingsDto _settings = new();
+
+    // Факты столкновений от JS-физики: camelCase (тот же контракт, что в снапшоте).
+    private static readonly JsonSerializerOptions FactJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     // ---- Редактор карты ----
     private EditorMap _ed = new(20, 14);
@@ -684,6 +688,21 @@
     {
         if (_game == null) return Task.CompletedTask;
         return SafeAsync(() => _game.AskDM(text));
+    }
+
+    // Этап 1 «живые пропы»: пачка фактов столкновений от JS-физики (полёт
+    // пропа). Ядро валидирует цель и капает урон (v1 = 1), float/журнал — здесь.
+    [JSInvokable]
+    public Task ReportPropImpacts(string json)
+    {
+        if (_game == null || string.IsNullOrWhiteSpace(json)) return Task.CompletedTask;
+        try
+        {
+            var facts = JsonSerializer.Deserialize<List<CollisionFact>>(json, FactJson);
+            if (facts != null && facts.Count > 0) _game.ApplyPropImpacts(facts);
+        }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS ReportPropImpacts: {e}"); }
+        return Task.CompletedTask;
     }
 
     [JSInvokable]

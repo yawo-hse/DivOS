@@ -1,0 +1,183 @@
+// =============================================================
+// Сага «Свободный мир», этап 1 «живые пропы»: вердикт ядра по фактам
+// JS-физики (World.ApplyPropImpact) + взрыв подбрасывает соседние пропы
+// целиком (_Explode → PushDestructible). Дебаунс/порог детекции — сторона
+// JS (test/prop_flight.test.mjs); ядро перепроверяет порог независимо.
+// =============================================================
+using DivOS.Core;
+using static DivOS.Core.Config;
+using Xunit;
+
+namespace DivOS.Core.Tests;
+
+public class PropImpactTests
+{
+    // Карта: стены по периметру, бочка (2,2), ящик (3,2).
+    static readonly string[] Map = new[]
+    {
+        "########",
+        "#......#",
+        "#.cb...#",
+        "#......#",
+        "########",
+    };
+
+    static Actor Spawn(World w, int x, int y, string name = "Цель")
+    {
+        var a = new Actor(new ActorOpts { Name = name, X = x, Y = y, MaxHp = 10, Team = "player" });
+        a.Hp = 10; a.Ap = 2;
+        w.Actors.Add(a);
+        return a;
+    }
+
+    // ---- ApplyPropImpact: валидация цели + кап урона ----
+
+    [Fact]
+    public void ApplyPropImpact_Caps_Damage_At_One()
+    {
+        var w = new World(Map);
+        var a = Spawn(w, 4, 2);
+        var f = w.ApplyPropImpact(new CollisionFact { BodyId = "p:3", BodyKind = "prop", TargetKind = "actor", TargetActorId = a.Id, Px = 3.5, Py = 2.2, Speed = 3.1, Mass = 60, DamageEstimate = 5 });
+        Assert.NotNull(f);
+        Assert.Equal(1, f!.AppliedDamage); // кап v1: DamageEstimate=5 → 1
+        Assert.Equal(9, a.Hp);
+        Assert.Equal(1, f.Seq); // факт поднят эхом с монотонным Seq
+        Assert.Single(w.DrainCollisions());
+    }
+
+    [Fact]
+    public void ApplyPropImpact_Slow_Impact_Zero_Damage()
+    {
+        var w = new World(Map);
+        var a = Spawn(w, 4, 2);
+        // Медленный проп: ядро независимо перепроверяет порог 1.5 м/с.
+        var f = w.ApplyPropImpact(new CollisionFact { BodyId = "p:3", BodyKind = "prop", TargetKind = "actor", TargetActorId = a.Id, Px = 3.5, Py = 2.2, Speed = 0.9, Mass = 60, DamageEstimate = 4 });
+        Assert.NotNull(f);
+        Assert.Equal(0, f!.AppliedDamage);
+        Assert.Equal(10, a.Hp);
+        Assert.Single(w.DrainCollisions());
+    }
+
+    [Fact]
+    public void ApplyPropImpact_Dead_Actor_Rejected()
+    {
+        var w = new World(Map);
+        var a = Spawn(w, 4, 2);
+        a.TakeDamage(99);
+        Assert.True(a.IsDead);
+        var f = w.ApplyPropImpact(new CollisionFact { BodyId = "p:3", BodyKind = "prop", TargetKind = "actor", TargetActorId = a.Id, Px = 3.5, Py = 2.2, Speed = 3.1, Mass = 60, DamageEstimate = 3 });
+        Assert.Null(f);
+        Assert.Empty(w.DrainCollisions());
+    }
+
+    [Fact]
+    public void ApplyPropImpact_Unknown_Target_Rejected()
+    {
+        var w = new World(Map);
+        var f = w.ApplyPropImpact(new CollisionFact { BodyId = "p:3", BodyKind = "prop", TargetKind = "actor", TargetActorId = 999, Px = 3.5, Py = 2.2, Speed = 3.1, Mass = 60, DamageEstimate = 3 });
+        Assert.Null(f);
+    }
+
+    [Fact]
+    public void ApplyPropImpact_NonActor_Target_Rejected()
+    {
+        var w = new World(Map);
+        Spawn(w, 4, 2);
+        var f = w.ApplyPropImpact(new CollisionFact { BodyId = "p:3", BodyKind = "prop", TargetKind = "static", Px = 3.5, Py = 2.2, Speed = 3.1, Mass = 60, DamageEstimate = 3 });
+        Assert.Null(f);
+        Assert.Empty(w.DrainCollisions());
+    }
+
+    // ---- GameLoop.ApplyPropImpacts: пачка + float/журнал ----
+
+    [Fact]
+    public void GameLoop_Applies_Batch_And_Floats()
+    {
+        var w = new World(Map);
+        var a = Spawn(w, 4, 2);
+        var ui = new FloatRecordingUi();
+        var game = new GameLoop(ui, new NoopAudio());
+        game.World = w;
+        game.Combat = new Combat(w, ui);
+        var n = game.ApplyPropImpacts(new List<CollisionFact>
+        {
+            new() { BodyId = "p:1", BodyKind = "prop", TargetKind = "actor", TargetActorId = a.Id, Px = 3.5, Py = 2.2, Speed = 2.4, Mass = 40, DamageEstimate = 2 },
+            new() { BodyId = "p:1", BodyKind = "prop", TargetKind = "actor", TargetActorId = 424242, Px = 3.5, Py = 2.2, Speed = 2.4, Mass = 40, DamageEstimate = 2 },
+        });
+        Assert.Equal(1, n); // второй факт: цель не найдена → не принят
+        Assert.Equal(9, a.Hp);
+        Assert.Contains(ui.Floats, fl => fl.Text == "1" && fl.X == 4 && fl.Y == 2);
+        Assert.Contains(game.Combat.Log, l => l.Text.Contains("сбит летящим телом"));
+    }
+
+    // ---- Взрыв подбрасывает соседние пропы целиком ----
+
+    [Fact]
+    public void Explosion_Pushes_Neighbor_Crate_Two_Cells()
+    {
+        var w = new World(Map);
+        var barrel = w.Get(2, 2);
+        Assert.True(barrel?.Tile?.Explodes == true, "бочка в (2,2)");
+        Assert.True(w.Get(3, 2)?.Tile?.Destructible == true, "ящик в (3,2)");
+        w.DamageTile(2, 2, 999); // бочка взрывается
+        Assert.True(barrel.Id == 0, "бочка уничтожена");
+        Assert.True(w.Get(5, 2)?.Tile?.Destructible == true, "ящик уехал на 2 клетки к (5,2)");
+        Assert.True(w.Get(3, 2)?.Tile?.Solid != true, "исходная клетка ящика свободна");
+        Assert.True((w.Get(5, 2)?.Oid ?? 0) != 0, "oid переехал вместе с ящиком");
+    }
+
+    [Fact]
+    public void Explosion_Push_Blocked_By_Wall()
+    {
+        // Ящик (3,2), восток — стена (4,2): толчку некуда ехать → ящик на месте.
+        var map = new[]
+        {
+            "######",
+            "#....#",
+            "#.cb##",
+            "#....#",
+            "######",
+        };
+        var w = new World(map);
+        Assert.True(w.Get(3, 2)?.Tile?.Destructible == true);
+        w.DamageTile(2, 2, 999);
+        Assert.True(w.Get(3, 2)?.Tile?.Destructible == true, "ящик остался на месте (стена остановила)");
+    }
+
+    [Fact]
+    public void Explosion_Push_Into_Actor_Cell_Stops_At_Actor()
+    {
+        // Актёр на (4,2): PushDestructible запрещает клетку с актёром → ящик
+        // с (3,2) остаётся дома (сквозь актёра не проезжает).
+        var w = new World(Map);
+        var a = Spawn(w, 4, 2);
+        w.DamageTile(2, 2, 999);
+        Assert.False(a.IsDead, "актёр пережил взрыв (урон 8 при Hp 10)");
+        Assert.True(w.Get(3, 2)?.Tile?.Destructible == true, "ящик остановлен актёром");
+        Assert.True(w.Get(5, 2)?.Tile?.Solid != true, "сквозь актёра ящик не проехал");
+    }
+}
+
+/// <summary>IUi-заглушка с записью float-текстов урона.</summary>
+public class FloatRecordingUi : IUi
+{
+    public List<(int X, int Y, string Text, string El)> Floats = new();
+    public List<object> Effects { get; } = new();
+    public object View => null;
+    public void Toast(string msg) { }
+    public void AddDMMessage(string text, string source) { }
+    public void SetDMStatus(string status) { }
+    public void FlashActor(Actor actor, string el) { }
+    public void FloatDamage(Actor actor, int dmg, string el) { if (actor != null) Floats.Add((actor.X, actor.Y, dmg.ToString(), el ?? "physical")); }
+    public void FlashCombo(int x, int y, string color) { }
+    public void FlashStatus(Actor actor, string status) { }
+    public void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles) { }
+    public void OnActorDeath(Actor actor) { }
+    public void SetTargeting(Spell spell) { }
+    public void Refresh() { }
+    public void RenderLog() { }
+    public void RenderHero() { }
+    public void RenderSpells() { }
+    public void HighlightMove() { }
+    public void EndPlayerTurn() { }
+}

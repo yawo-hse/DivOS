@@ -18,6 +18,7 @@ import {
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
 import { Ragdoll } from './ragdoll.js?v=m193';
 import { DebrisSystem } from './debris.js';
+import { PropFlightSystem } from './propFlight.js';
 import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m193';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
@@ -142,6 +143,11 @@ export class BoardView {
     this._objects = new THREE.Group();
     this._objMeshes = new Map();
     this._propSlides = new Map();
+    // Этап 1 «живые пропы»: 3D-полёт (cannon-es) вместо плоского слайда;
+    // факты контактов — наверх (bridge пачкой в ядро). Ленивая инициализация.
+    this._propFlight = null;
+    this._flightHfKey = null;
+    this.onPropFacts = null;
     this._waterMeshes = [];
     this._liquids = new THREE.Group();
     this._liquidMeshes = [];
@@ -2085,9 +2091,45 @@ export class BoardView {
     return this._objMeshes.get(`${x},${y}`) || null;
   }
 
-  /** Плавный сдвиг ящика/бочки после телекинеза (логика клетки уже обновлена). */
+  /**
+   * Толчок ящика/бочки (телекинез, взрыв — логика клетки уже обновлена
+   * ядром). Этап 1 «живые пропы»: 3D-полёт по баллистике с посадкой в клетку
+   * (решение юзера: телекинез + взрыв → полёт; доводка 200 мс). cannon-es
+   * недоступен/упал — фолбэк на плоский PropSlide (старое поведение).
+   */
   startPropPush(pushed) {
     if (!pushed?.oid || !pushed.path?.length) return;
+    try {
+      if (!this._propFlight) {
+        this._propFlight = new PropFlightSystem({
+          onFacts: (facts) => this.onPropFacts?.(facts),
+          onDone: (oid) => { this._propSlides.delete(oid); },
+        });
+        this._flightHfKey = null;
+      }
+      const mesh = [...this._objMeshes.values()].find((m) => m.userData?.oid === pushed.oid);
+      if (mesh) {
+        const adapter = this._propFlight.launch({
+          oid: pushed.oid,
+          from: pushed.path[0],
+          to: pushed.path[pushed.path.length - 1],
+          kind: mesh.userData.obj === 'barrel' ? 'barrel' : 'crate',
+          mass: mesh.userData.obj === 'barrel' ? 60 : 40,
+          baseY: mesh.userData.baseY ?? 0.05,
+          impulse: !!pushed.impulse,
+          cellCenter: (x, y) => { const p = this.cellPos(x, y, 0); return { mx: p.x, mz: p.z }; },
+        });
+        if (adapter) {
+          this._ensureFlightGround();
+          this._propSlides.set(pushed.oid, adapter);
+          this._rebuildObjects();
+          return;
+        }
+      }
+    } catch (err) {
+      console.error('prop flight fallback:', err);
+      try { this._propFlight?.cancelAll(); } catch { /* */ }
+    }
     let slide = this._propSlides.get(pushed.oid);
     if (!slide) {
       slide = new PropSlide();
@@ -2095,6 +2137,20 @@ export class BoardView {
     }
     slide.play(pushed.path);
     this._rebuildObjects();
+  }
+
+  /** Рельеф-грунт мира полётов (heightfield по renderedSurfaceY) — при смене грида. */
+  _ensureFlightGround() {
+    const w = this.world?.w, h = this.world?.h;
+    if (!w || !h) return;
+    const g = getSmoothGrid(this.world);
+    const key = `${w}x${h}:${this.world?._coreHeightGrid?.ver ?? (g ? 'L' : 'n')}`;
+    if (key === this._flightHfKey && this._propFlight._world) return;
+    this._flightHfKey = key;
+    const off = (w - 1) / 2;
+    this._propFlight.ensureWorld(w, h, g
+      ? (mx, mz) => renderedSurfaceY(g, mx / CELL_M + off, mz / CELL_M + (h - 1) / 2)
+      : null);
   }
 
   _placeObjectMesh(mesh, x, y) {
@@ -2123,7 +2179,10 @@ export class BoardView {
       mesh.position.x = base.x;
       mesh.position.z = base.z;
       mesh.position.y = (mesh.userData.baseY ?? 0.05) + (r.hop || 0) + (this.world.get(r.x, r.y)?.elevM || 0);
-      if (mesh.userData.obj === 'barrel' && r.rollAxis) {
+      // Полёт пропа (этап 1): честный поворот тела из физики.
+      if (r.quat) {
+        mesh.quaternion.set(r.quat.x, r.quat.y, r.quat.z, r.quat.w);
+      } else if (mesh.userData.obj === 'barrel' && r.rollAxis) {
         const { dx, dy } = r.rollAxis;
         if (dx !== 0) mesh.rotation.z = (r.spin || 0) * (dx > 0 ? 1 : -1);
         else if (dy !== 0) mesh.rotation.x = (r.spin || 0) * (dy > 0 ? -1 : 1);
@@ -4645,6 +4704,25 @@ export class BoardView {
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
     const heroProbe = (state.actors || []).find((a) => a.isPlayer);
     this._heroProbePos = heroProbe ? this.cellPos(heroProbe.x, heroProbe.y, 0.3) : null;
+    // Этап 1 «живые пропы»: шаг мира полётов + прокси актёров (свежие позы
+    // групп), затем _syncPropMeshes подхватит позы тел через renderPos.
+    if (this._propFlight) {
+      try {
+        this._ensureFlightGround();
+        const proxies = [];
+        for (const [key, group] of this._actors || []) {
+          if (!key.startsWith('id:')) continue;
+          const id = Number(key.slice(3));
+          if (!Number.isFinite(id)) continue;
+          proxies.push({ id, mx: group.position.x, mz: group.position.z, y: group.position.y });
+        }
+        this._propFlight.syncActors(proxies);
+        this._propFlight.update(state.dt || 0.016);
+      } catch (err) {
+        console.error('prop flight:', err);
+        try { this._propFlight.cancelAll(); } catch { /* */ }
+      }
+    }
     this._syncPropMeshes();
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
