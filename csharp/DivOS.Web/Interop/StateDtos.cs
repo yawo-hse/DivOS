@@ -6,7 +6,27 @@
 namespace DivOS.Web
 {
 
-public class TileMetaDto { public int Id { get; set; } public string Name { get; set; } public string Color { get; set; } public bool Solid { get; set; } public double TopM { get; set; } public double? StandM { get; set; } public bool Jumpable { get; set; } public bool Destructible { get; set; } public bool Flammable { get; set; } public bool Explodes { get; set; } public bool Meltable { get; set; } public string Element { get; set; } }
+public class TileMetaDto
+{
+    public int Id { get; set; } public string Name { get; set; } public string Color { get; set; }
+    public bool Solid { get; set; } public double TopM { get; set; } public double? StandM { get; set; }
+    public bool Jumpable { get; set; } public bool Destructible { get; set; }
+    public bool Flammable { get; set; } public bool Explodes { get; set; } public bool Meltable { get; set; }
+    public string Element { get; set; }
+
+    // ==== Карточка сущности (docs/entity-cards.md): пер-типное поведение —
+    // данные, JS-носители (footprint/статик/модель/тело) читают мету ядра. ====
+    public string Model { get; set; } = "";
+    public bool Movable { get; set; }
+    public string FootShape { get; set; }
+    public double FootR { get; set; } public double FootHalfW { get; set; } public double FootHalfH { get; set; } public double FootCornerR { get; set; }
+    public string PlatformShape { get; set; }
+    public double PlatformR { get; set; } public double PlatformHalfW { get; set; } public double PlatformHalfH { get; set; } public double PlatformCornerR { get; set; }
+    public double? StaticHalfX { get; set; } public double? StaticHalfY { get; set; } public double? StaticHalfZ { get; set; }
+    public PropBodyDto Body { get; set; }
+}
+
+public class PropBodyDto { public string Shape { get; set; } public double Half { get; set; } public double Mass { get; set; } public string FlightImpact { get; set; } }
 
 public class FieldDto { public string El { get; set; } public int Turns { get; set; } public double Power { get; set; } public bool Obscure { get; set; } public bool FireBoost { get; set; } public bool Slow { get; set; } public string Dot { get; set; } public bool Lava { get; set; } }
 

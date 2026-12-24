@@ -1,0 +1,63 @@
+# Карточки сущностей (принцип 6 саги) — спецификация
+
+> Цель: **новый тип сущности = одна запись-карточка** (в `Config.TILES` ядра),
+> а не PR в пять файлов. Ревью (2026-11-29, второй агент): пер-типное
+> поведение было размазано if-цепочками в двух языках (~12 точек), слой
+> карточек объявлен, но не построен. Эта спека его строит.
+
+## Принцип
+
+Карточка = **данные на TileDef**. Код-носители (ZoneHole, footprint, статик
+физики, модель, тело) читают карточку и НЕ знают имён сущностей. If-цепочка
+по именам — запах: её место в карточке.
+
+## Поля карточки (TileDef, C#; зеркала — TileMetaDto → mirror.tiles → config.js)
+
+| Поле | Смысл | Носитель, который читает |
+|---|---|---|
+| `Model` | хинт модели рендера (bush/crate/barrel/crystal/lowWall/…) | `view3d._makeObjectMesh` (фабрики остаются в JS) |
+| `Movable` | подвижный проп (живое тело, перестановка, пуш) | `Props.IsMovableProp`, `props.js MOVABLE` (фаза 2) |
+| `FootShape`+`FootR/HalfW/HalfH/CornerR` | силуэт дырки зоны хода | `ZoneHole.ForCell`, `propFootprint` |
+| `PlatformShape`+`PlatformR/HalfW/HalfH/CornerR` | площадка прыжка на крыше | `ZoneHole.ForPlatform`, `propFootprint` |
+| `StaticHalfX/Y/Z` | полуразмер статик-бокса обломков | `debris.propStaticHalf` |
+| `Body` | живое тело физики: Shape/Half/Mass/FlightImpact | `propBodies.syncProps` (карточка переопределяет `bodySpec`) |
+
+Конвенции форм (золотые значения неизменны):
+`circle(r)` · `roundRect(halfW, halfH, cornerR)` — те же SDF, что в ZoneHole.
+
+## Носители, переведённые на карточки (этот PR)
+
+1. `ZoneHole.ForCell` / `ForPlatform` (C#) — if-ы по BARREL/CRATE/CRYSTAL/STONE убиты.
+2. `Props.IsMovableProp` (C#) — `tile.Movable`.
+3. `propFootprint.js` (JS-зеркало ZoneHole!) — читает `t.tile.foot*` из меты ядра.
+4. `debris.propStaticHalf` (JS) — читает `t.tile.staticHalf*`.
+5. `view3d._makeObjectMesh` (JS) — диспетч по `t.tile.model`, фабрики — в JS.
+6. `propBodies` (JS) — `syncProps({…, body})` принимает карточку тела из меты;
+   табличный `bodySpec(kind)` остаётся fallback'ом для headless-тестов.
+
+## Намеренно НЕ в этом PR (фаза 2)
+
+- `PlatformSurface.SurfaceM` — формулы (crate: `0.05 + TopM*0.9 + bevel`).
+  Перенос = вычислить значение в карточке один раз при старте (данные
+  несут результат, формула живёт в комментарии Config). Риск: golden-тесты
+  высот крыш в двух языках — отдельный PR.
+- `World.CanClimb` — пороги уже данные (topM), ветка Destructible — фаза 2.
+- `props.js MOVABLE_PROP_IDS` и `config.js TILES` как runtime-источник:
+  рантайм постепенно переходит на мету снапшота (как убитый двойник Surface
+  в #240); config.js остаётся для headless-тестов до этапа B.
+
+## Правило добавления сущности (после этого PR)
+
+1. Запись в `Config.TILES` (C#) со всеми полями карточки — это ЕДИНСТВЕННОЕ
+   ядро-изменение.
+2. Опционально: фабрика модели в `view3d` (если нужен новый визуал) + строка
+   `Model` в карточке.
+3. Опционально: золотые значения карточки в тест карточек (не в 10 файлах
+   по имени сущности).
+
+## Тест-политика
+
+- Тесты на носители (zone/footprint/debris/body) — на ФОРМЫ (circle/roundRect
+  с числами), не на имена сущностей.
+- Один тест «новая карточка»: регистрация TestTile с заполненной карточкой →
+  все носители работают без единой правки кода.

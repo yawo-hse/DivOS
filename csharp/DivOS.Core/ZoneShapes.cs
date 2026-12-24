@@ -29,22 +29,20 @@ namespace DivOS.Core
         {
             if (enemyCell) return Circle(bx, by, 0.35);
             if (leakCell) return Circle(bx, by, Navigation.HoleR);
+            // Карточка сущности (docs/entity-cards.md): силуэт дырки — ДАННЫЕ
+            // на TileDef (золотые значения прежних if-ов перенесены в Config).
             var tile = cell?.Tile;
-            if (tile == Config.TILES["BARREL"]) return Circle(bx, by, 0.38);
-            // Основание ящика ~1×1 м на клетке (_makeCrate 0.86 + обод 0.88).
-            if (tile == Config.TILES["CRATE"]) return RoundRect(bx, by, 0.43, 0.43, 0.04);
-            if (tile == Config.TILES["CRYSTAL"]) return RoundRect(bx, by, 0.34, 0.34, 0.08);
-            if (tile == Config.TILES["STONE"]) return RoundRect(bx, by, 0.48, 0.48, 0.03);
+            if (tile?.FootShape == "circle") return Circle(bx, by, tile.FootR);
+            if (tile?.FootShape == "roundRect") return RoundRect(bx, by, tile.FootHalfW, tile.FootHalfH, tile.FootCornerR);
             return Circle(bx, by, Navigation.HoleR);
         }
 
         /// <summary>Площадка прыжка на крыше (паритет js/platformSpecForTile).</summary>
         public static ZoneHole ForPlatform(TileDef tile, int bx, int by)
         {
-            if (tile == Config.TILES["BARREL"]) return Circle(bx, by, 0.34);
-            if (tile == Config.TILES["CRATE"]) return RoundRect(bx, by, 0.43, 0.43, 0.05);
-            if (tile == Config.TILES["CRYSTAL"]) return RoundRect(bx, by, 0.32, 0.32, 0.08);
-            if (tile == Config.TILES["STONE"]) return RoundRect(bx, by, 0.44, 0.44, 0.02);
+            // Карточка сущности: площадка прыжка — данные (docs/entity-cards.md).
+            if (tile?.PlatformShape == "circle") return Circle(bx, by, tile.PlatformR);
+            if (tile?.PlatformShape == "roundRect") return RoundRect(bx, by, tile.PlatformHalfW, tile.PlatformHalfH, tile.PlatformCornerR);
             return RoundRect(bx, by, 0.41, 0.41, 0.05);
         }
 
