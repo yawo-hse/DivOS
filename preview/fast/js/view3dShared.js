@@ -3,8 +3,8 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
-import { meshTop } from './boardGeom.js?v=dev-fast-146';
-import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-146';
+import { meshTop } from './boardGeom.js?v=dev-fast-147';
+import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-147';
 
 export const TILE = CELL_M;
 

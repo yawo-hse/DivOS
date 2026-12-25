@@ -6,11 +6,11 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { actorHeightM, FLOOR_TOP_M } from './scale.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-146';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-147';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld, faceCells, propHitMeta,
   slabPickMeta, slabStopsPointer,
-} from './hoverPick.js?v=dev-fast-146';
+} from './hoverPick.js?v=dev-fast-147';
 import { buildRayBvh } from './rayBvh.js';
 import { layoutLabel } from './labelLayout.js';
 import { TILE, tileHeight } from './view3dShared.js';
