@@ -87,9 +87,9 @@ public class EntityCardTests
         // у CRATE/BARREL); носитель PlatformSurface.SurfaceM — только generic.
         Assert.Equal(0.83, PlatformSurface.SurfaceM(Crate), 9);
         Assert.Equal(Scale.FLOOR_TOP_M + Scale.TILE_TOPS["BARREL"], PlatformSurface.SurfaceM(Barrel), 9);
-        // Generic: CRYSTAL/STONE — StandM ?? TopM; null-PlatformM не мешает.
-        Assert.Equal(Crystal.StandM!.Value, PlatformSurface.SurfaceM(Crystal), 9);
-        Assert.Equal(Stone.StandM!.Value, PlatformSurface.SurfaceM(Stone), 9);
+        // Generic: CRYSTAL — StandM; STONE — без StandM → TopM; null-PlatformM не мешает.
+        Assert.Equal(Crystal.StandM ?? Crystal.TopM, PlatformSurface.SurfaceM(Crystal), 9);
+        Assert.Equal(Stone.StandM ?? Stone.TopM, PlatformSurface.SurfaceM(Stone), 9);
         Assert.Null(Config.TILES["FLOOR"].PlatformM);
         Assert.Equal(Scale.FLOOR_TOP_M, PlatformSurface.SurfaceM(null), 9);
     }

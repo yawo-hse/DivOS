@@ -25,7 +25,11 @@ public class PlatformSurfaceTests
     [Fact]
     public void PlainTopM_OverridesDefaults()
     {
+        // Фаза B (PR-B): носитель generic — спец-формулы у карточек
+        // (PlatformM). Plain-тайл с чужим Id, но без карточки-PlatformM:
+        // honest TopM носителя (старая id-ветка бочки FLOOR+TopM больше не
+        // существует — она ушла в данные карточки).
         var custom = new TileDef { Id = TILES["BARREL"].Id, TopM = 1.2 };
-        Assert.Equal(Scale.FLOOR_TOP_M + 1.2, PlatformSurface.SurfaceM(custom), 6);
+        Assert.Equal(1.2, PlatformSurface.SurfaceM(custom), 6);
     }
 }

@@ -28,6 +28,9 @@ public class TileMetaDto
 
     // Машина состояний (этап 2): культя после разреза (добой уроном).
     public double? CutTopM { get; set; } public int? CutHp { get; set; }
+    // Фаза B (PR-B): данные несут РЕЗУЛЬТАТ — крыша подсветки и топливо.
+    public double? PlatformM { get; set; }
+    public bool Fuel { get; set; }
     public PropBodyDto Body { get; set; }
 }
 
