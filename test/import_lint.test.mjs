@@ -28,7 +28,7 @@ const ALLOW = {
   'js/actors.js': ['STATUSES', 'CLASSES', 'CREATURES', 'SPELLS', 'LEARN_AT_LEVEL', 'ELEMENTS'], // ЯДРО
   'js/combat.js': ['SPELLS', 'STATUSES', 'ELEMENTS'], // ЯДРО
   'js/dm.js': ['CREATURES', 'ELEMENTS', 'SPELLS', 'WEATHER'], // ЯДРО
-  'js/physics.js': ['COMBOS', 'getCombo', 'ELEMENTS', 'STATUSES', 'SLAM'], // ЯДРО
+  'js/physics.js': ['COMBOS', 'getCombo', 'ELEMENTS', 'STATUSES', 'SLAM'], // ЯДРО (COMBOS/STATUSES fixture-backed: parity ≡ мета, PR-D)
   'js/world.js': ['MAP_W', 'MAP_H', 'TILES', 'WEATHER', 'WIND_DIRS'], // ЯДРО + shadowWorld (гибрид)
   'js/props.js': ['TILES'], // ОСТАТОК: SCENE_OBJECT_IDS (замена на model!='' меняет поведение lowWall)
   'js/propFootprint.js': ['TILES'], // ФОЛБЭК: card-first ветки, if-ы — для тайлов без карточки

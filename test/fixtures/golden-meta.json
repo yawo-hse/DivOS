@@ -765,5 +765,291 @@
       "fuel": false,
       "body": null
     }
+  },
+  "combos": {
+    "fire+water": {
+      "name": "Пар",
+      "color": "#cfe9ff",
+      "field": "water",
+      "aoe": 1,
+      "chain": 0,
+      "statuses": null,
+      "obscure": true,
+      "fireBoost": true,
+      "slow": false,
+      "freeze": 0,
+      "dot": null,
+      "explode": false,
+      "push": false,
+      "lava": false,
+      "desc": "Горящая вода испаряется: в облаке пары огонь бьёт в два раза сильнее, но видимость падает.",
+      "dmg": {
+        "el": "fire",
+        "mul": 0.3
+      }
+    },
+    "fire+oil": {
+      "name": "Взрыв",
+      "color": "#ffb347",
+      "field": "fire",
+      "aoe": 2,
+      "chain": 0,
+      "statuses": null,
+      "obscure": false,
+      "fireBoost": false,
+      "slow": false,
+      "freeze": 0,
+      "dot": null,
+      "explode": true,
+      "push": true,
+      "lava": false,
+      "desc": "Нефть вспыхивает: мощный взрыв с отбрасыванием и онемением.",
+      "dmg": {
+        "el": "fire",
+        "mul": 1.4
+      }
+    },
+    "electricity+water": {
+      "name": "Молния",
+      "color": "#fff7b0",
+      "field": null,
+      "aoe": 0,
+      "chain": 3,
+      "statuses": [
+        "stun"
+      ],
+      "obscure": false,
+      "fireBoost": false,
+      "slow": false,
+      "freeze": 0,
+      "dot": null,
+      "explode": false,
+      "push": false,
+      "lava": false,
+      "desc": "Ток разбегается по луже и цепью бьёт ближайших врагов, оглушая их.",
+      "dmg": {
+        "el": "electricity",
+        "mul": 1
+      }
+    },
+    "fire+poison": {
+      "name": "Токсичное облако",
+      "color": "#a8e86a",
+      "field": "poison",
+      "aoe": 1,
+      "chain": 0,
+      "statuses": null,
+      "obscure": false,
+      "fireBoost": false,
+      "slow": false,
+      "freeze": 0,
+      "dot": "poison",
+      "explode": false,
+      "push": false,
+      "lava": false,
+      "desc": "Яд сгорает и превращается в смертельное облако, которое медленно губит тех, кто внутри.",
+      "dmg": {
+        "el": "poison",
+        "mul": 0.35
+      }
+    },
+    "earth+water": {
+      "name": "Грязь",
+      "color": "#7a5a33",
+      "field": "earth",
+      "aoe": 1,
+      "chain": 0,
+      "statuses": null,
+      "obscure": false,
+      "fireBoost": false,
+      "slow": true,
+      "freeze": 0,
+      "dot": null,
+      "explode": false,
+      "push": false,
+      "lava": false,
+      "desc": "Грязное дно замедляет всех, кто по нему ступает.",
+      "dmg": {
+        "el": "earth",
+        "mul": 0.25
+      }
+    },
+    "earth+fire": {
+      "name": "Лава",
+      "color": "#ff5a1f",
+      "field": "fire",
+      "aoe": 1,
+      "chain": 0,
+      "statuses": [
+        "burn"
+      ],
+      "obscure": false,
+      "fireBoost": false,
+      "slow": false,
+      "freeze": 0,
+      "dot": "burn",
+      "explode": false,
+      "push": false,
+      "lava": true,
+      "desc": "Раскалённая земля горит годами: по ней идти — значит гореть.",
+      "dmg": {
+        "el": "fire",
+        "mul": 0.6
+      }
+    },
+    "ice+water": {
+      "name": "Ледяная корка",
+      "color": "#d8f2ff",
+      "field": "ice",
+      "aoe": 1,
+      "chain": 0,
+      "statuses": [
+        "freeze"
+      ],
+      "obscure": false,
+      "fireBoost": false,
+      "slow": false,
+      "freeze": 0.5,
+      "dot": null,
+      "explode": false,
+      "push": false,
+      "lava": false,
+      "desc": "Вода замерзает: враги на льду могут оказаться в ледяном плену.",
+      "dmg": {
+        "el": "ice",
+        "mul": 0.4
+      }
+    },
+    "electricity+oil": {
+      "name": "Взрыв",
+      "color": "#ffe45e",
+      "field": "fire",
+      "aoe": 2,
+      "chain": 0,
+      "statuses": null,
+      "obscure": false,
+      "fireBoost": false,
+      "slow": false,
+      "freeze": 0,
+      "dot": null,
+      "explode": true,
+      "push": true,
+      "lava": false,
+      "desc": "Электричество по нефтяной луже — чистая физика: шаровая молния и взрыв.",
+      "dmg": {
+        "el": "electricity",
+        "mul": 1.3
+      }
+    },
+    "air+water": {
+      "name": "Туман",
+      "color": "#dfeaff",
+      "field": "water",
+      "aoe": 1,
+      "chain": 0,
+      "statuses": null,
+      "obscure": true,
+      "fireBoost": false,
+      "slow": false,
+      "freeze": 0,
+      "dot": null,
+      "explode": false,
+      "push": false,
+      "lava": false,
+      "desc": "Воздух с мокрым паром сгущается в туман, скрывающий всё внутри.",
+      "dmg": {
+        "el": "air",
+        "mul": 0.2
+      }
+    },
+    "air+earth": {
+      "name": "Пыльный вихрь",
+      "color": "#e8d3a8",
+      "field": "air",
+      "aoe": 1,
+      "chain": 0,
+      "statuses": null,
+      "obscure": true,
+      "fireBoost": false,
+      "slow": false,
+      "freeze": 0,
+      "dot": null,
+      "explode": false,
+      "push": true,
+      "lava": false,
+      "desc": "Ветер поднимает пыль и бурю, отбрасывая врагов и перекрывая обзор.",
+      "dmg": {
+        "el": "earth",
+        "mul": 0.45
+      }
+    },
+    "fire+ice": {
+      "name": "Паровый лёд",
+      "color": "#b8e8ff",
+      "field": "ice",
+      "aoe": 1,
+      "chain": 0,
+      "statuses": null,
+      "obscure": false,
+      "fireBoost": true,
+      "slow": true,
+      "freeze": 0,
+      "dot": null,
+      "explode": false,
+      "push": false,
+      "lava": false,
+      "desc": "Лед испаряется с дымом: зона замедлена, а огонь в ней бьёт сильнее.",
+      "dmg": {
+        "el": "fire",
+        "mul": 0.6
+      }
+    }
+  },
+  "statuses": {
+    "burn": {
+      "name": "Горение",
+      "color": "#ff6a2b",
+      "tick": true,
+      "dmg": 0.25,
+      "el": "fire",
+      "skip": false,
+      "mod": null
+    },
+    "poison": {
+      "name": "Отравление",
+      "color": "#7ee063",
+      "tick": true,
+      "dmg": 0.22,
+      "el": "poison",
+      "skip": false,
+      "mod": null
+    },
+    "stun": {
+      "name": "Оглушение",
+      "color": "#ffe45e",
+      "tick": false,
+      "dmg": 0,
+      "el": null,
+      "skip": true,
+      "mod": null
+    },
+    "freeze": {
+      "name": "Ледяной плен",
+      "color": "#a9e4ff",
+      "tick": false,
+      "dmg": 0,
+      "el": null,
+      "skip": true,
+      "mod": null
+    },
+    "slow": {
+      "name": "Замедление",
+      "color": "#9fe8ff",
+      "tick": false,
+      "dmg": 0,
+      "el": null,
+      "skip": false,
+      "mod": "slow"
+    }
   }
 }
