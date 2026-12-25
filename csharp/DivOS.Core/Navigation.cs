@@ -270,14 +270,15 @@ namespace DivOS.Core
             // край тела пропа — это не делает позицию непроходимой).
             cost[(skx, sky)] = 0;
             zOf[(skx, sky)] = world.GroundZ(disc.BoardOf(skx), disc.BoardOf(sky));
-            // очередь с линейным извлечением минимума: фронт ограничен бюджетом (~сотни узлов)
-            var queue = new List<(double D, int Kx, int Ky)> { (0, skx, sky) };
+            // Устойчивая куча (D, порядок вставки): порядок извлечения бит-в-бит
+            // как у прежней очереди с линейным поиском минимума (StableMinHeap.cs),
+            // но O(log фронта) вместо O(фронта) на извлечение.
+            var queue = new StableMinHeap<(int Kx, int Ky)>();
+            queue.Push(0, (skx, sky));
             while (queue.Count > 0)
             {
-                int bi = 0;
-                for (int i = 1; i < queue.Count; i++) if (queue[i].D < queue[bi].D) bi = i;
-                var cur = queue[bi];
-                queue.RemoveAt(bi);
+                var (cKx, cKy) = queue.Pop(out double cD);
+                var cur = (D: cD, Kx: cKx, Ky: cKy);
                 if (cur.D > cost[(cur.Kx, cur.Ky)] + 1e-9) continue;
                 for (int dky = -1; dky <= 1; dky++)
                 {
@@ -308,7 +309,7 @@ namespace DivOS.Core
                         {
                             cost[(nkx, nky)] = nd;
                             zOf[(nkx, nky)] = nz;
-                            queue.Add((nd, nkx, nky));
+                            queue.Push(nd, (nkx, nky));
                         }
                     }
                 }
