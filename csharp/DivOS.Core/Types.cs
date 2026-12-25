@@ -28,7 +28,10 @@ public class Field
 {
     public string El; public int Turns; public double Power; public bool Obscure; public bool FireBoost;
     public bool Slow; public string Dot; public bool Lava; public int Spread;
-    public Field Clone() { return new Field { El = El, Turns = Turns, Power = Power, Obscure = Obscure, FireBoost = FireBoost, Slow = Slow, Dot = Dot, Lava = Lava, Spread = Spread }; }
+    /// <summary>Плотность дыма (м⁻¹) для Obscure-полей; 0 — по умолчанию
+    /// (Visibility.DefaultSmokeDensity). Редеет с Turns — Visibility.SmokeDensity.</summary>
+    public double Density;
+    public Field Clone() { return new Field { El = El, Turns = Turns, Power = Power, Obscure = Obscure, FireBoost = FireBoost, Slow = Slow, Dot = Dot, Lava = Lava, Spread = Spread, Density = Density }; }
 }
 
 public class DamageMeta { public string El; public string Source; public string Name; }
