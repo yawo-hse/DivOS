@@ -22,7 +22,7 @@ import { PropBodySystem } from './propBodies.js';
 import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m193';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m193';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=m193';
 import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m193';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
