@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-140';
+import { Ragdoll } from './ragdoll.js?v=dev-green-141';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-140';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-141';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-140';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-140';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-141';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-141';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
-  faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-140';
+  faceCells, jumpHoverFromDirectPick, propHitMeta, slabPickMeta, slabStopsPointer,
+} from './hoverPick.js?v=dev-green-141';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-140';
+} from './terrainSmooth.js?v=dev-green-141';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -1408,7 +1408,8 @@ export class BoardView {
         hit.point.z - n.z * 0.01,
       );
       const tile = this._tileAtCell(cell.x, cell.y);
-      if (tile?.solid && !tile.destructible) {
+      // HOVER-005: любая сплошная клетка (и невысокая разрушаемая стена).
+      if (slabStopsPointer(tile)) {
         hit.point.addScaledVector(n, -0.01); // внутрь стены → её клетка
         return hit;
       }
@@ -1518,14 +1519,19 @@ export class BoardView {
         }
         if (root.kind === 'prop') {
           if (!acceptsPropHoverFace(ny, horiz)) continue;
+          // HOVER-005: меш непрозрачен; фасад статичной постройки (невысокая
+          // стена) — «стена» с нормалью (клик → подножие), иначе проп.
+          const px = root.root.userData.cellX, py = root.root.userData.cellY;
+          const meta = propHitMeta(this._tileAtCell(px, py), ny, horiz);
           return {
-            x: root.root.userData.cellX,
-            y: root.root.userData.cellY,
+            x: px,
+            y: py,
             fx,
             fy,
-            kind: 'prop',
+            ...(meta.kind === 'wall' ? { nx: n.x, nz: n.z } : {}),
+            kind: meta.kind,
             oid: root.root.userData.oid ?? null,
-            pickDirect: true,
+            pickDirect: meta.pickDirect,
           };
         }
         const fc = faceCells({
