@@ -585,9 +585,10 @@ namespace DivOS.Core.Tests
                 double bx = MicroGrid.BoardFromMicro(kv.Key.Mx), by = MicroGrid.BoardFromMicro(kv.Key.My);
                 z.Disks.Add((bx, by, budget - kv.Value + Navigation.Pad));
             }
+            // Эталон обновлён осознанно (2026-12-25, решение юзера): прыжковые
+            // клетки больше не дают кругов поля ходьбы — только площадки.
             foreach (var j in z.JumpCells)
             {
-                z.Disks.Add((j.X, j.Y, Navigation.Pad));
                 var jt = world.Get(j.X, j.Y);
                 if (jt?.Tile != null && jt.Tile.Jumpable)
                     z.LandingPads.Add(ZoneHole.ForPlatform(jt.Tile, j.X, j.Y));
