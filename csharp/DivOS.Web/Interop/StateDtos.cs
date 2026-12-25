@@ -23,6 +23,8 @@ public class TileMetaDto
     public string PlatformShape { get; set; }
     public double PlatformR { get; set; } public double PlatformHalfW { get; set; } public double PlatformHalfH { get; set; } public double PlatformCornerR { get; set; }
     public double? StaticHalfX { get; set; } public double? StaticHalfY { get; set; } public double? StaticHalfZ { get; set; }
+    /// <summary>Максимальный HP тайла (полоска HP пропа: ratio = hp / hp).</summary>
+    public int Hp { get; set; }
 
     // Машина состояний (этап 2): культя после разреза (добой уроном).
     public double? CutTopM { get; set; } public int? CutHp { get; set; }

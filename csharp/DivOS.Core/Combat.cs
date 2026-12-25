@@ -45,14 +45,14 @@ public class Combat
     public void SelectJump() { if (Busy || Over) return; CancelSpell(); JumpMode = true; }
     public void CancelJump() { JumpMode = false; }
 
-    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
+    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
     {
         if (World == null || Busy || Over) return;
         var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer);
         if (actor == null) return;
         var tile = World.Get(x, y); if (tile == null) return;
         if (JumpMode) { ClickJump(actor, x, y, fx, fy); return; }
-        if (SelectedSpell == null) { ClickMoveOrAttack(actor, x, y, fx, fy); return; }
+        if (SelectedSpell == null) { ClickMoveOrAttack(actor, x, y, fx, fy, shift); return; }
         var spell = SPELLS[SelectedSpell];
         if (actor.Mp < spell.Mp) { CancelSpell(); return; }
         CastSpell(actor, spell, x, y, fx, fy);
@@ -69,10 +69,23 @@ public class Combat
     public int Dist(Actor a, int bx, int by) { return Math.Max(Math.Abs(a.X - bx), Math.Abs(a.Y - by)); }
     public int Dist(Actor a, Actor b) { return Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y)); }
 
-    public void ClickMoveOrAttack(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
+    public void ClickMoveOrAttack(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
     {
         var target = World.ActorAt(x, y);
         if (target != null && !actor.IsFriendlyTo(target) && Dist(actor, target) <= actor.Reach) { DoAttack(actor, target); return; }
+        // Удар по пропу (решение юзера 2026-11-29): Shift+клик в упор —
+        // мили-урон тайлу (добой уроном = разрез/разрушение, машина
+        // состояний). Обычный клик сохраняет «подойти и забраться».
+        if (shift)
+        {
+            var prop = World.Get(x, y);
+            if (prop?.Tile?.Destructible == true && prop.Hp > 0)
+            {
+                if (Dist(actor, x, y) <= actor.Reach) DoAttackProp(actor, prop);
+                else Ui?.Toast("Слишком далеко для удара");
+                return;
+            }
+        }
         int hop = Dist(actor, x, y);
         if (hop == 1 && World.CanClimb(x, y, HasStickyGloves(actor))) { DoClimb(actor, x, y, fx, fy); return; }
         // Реставрация (2026-12-24): сход в домене лазания — часть ходьбы (зона);
@@ -137,6 +150,23 @@ public class Combat
         Ui?.FlashActor(target, "physical"); Ui?.FloatDamage(target, dmg, "physical");
         AddLog(heightMul > 1.0 ? $"{actor.Name} бьёт {target.Name} сверху — {dmg}" : $"{actor.Name} бьёт {target.Name} — {dmg}", target.IsDead ? "kill" : "hit");
         _ApplyOnHitField(actor, target);
+        SpendAp(actor, 1); ResolveDeaths(actor); AfterAction(actor);
+    }
+
+    /// <summary>Удар по пропу в упор (Shift+клик): урон = атака+сила (у тайла
+    /// нет брони). Добой уроном запускает машину состояний — разрез (культя
+    /// CutTopM) или разрушение; бочка при добое взрывается по полным правилам
+    /// (DamageTile → _Explode). АП тратится как за обычную атаку.</summary>
+    public void DoAttackProp(Actor actor, Cell tile)
+    {
+        if (World == null || tile == null) return;
+        string name = tile.Tile?.Name ?? "препятствие";
+        actor.Facing = actor.FacingTo(tile.X, tile.Y);
+        int dmg = Math.Max(1, actor.Attack + actor.Str);
+        World.DamageTile(tile.X, tile.Y, dmg);
+        Audio?.Sfx("hit"); actor.Anim["act"] = 1;
+        Ui?.FloatDamageAt(tile.X, tile.Y, dmg, "physical");
+        AddLog($"{actor.Name} бьёт {name} — {dmg}", "hit");
         SpendAp(actor, 1); ResolveDeaths(actor); AfterAction(actor);
     }
 

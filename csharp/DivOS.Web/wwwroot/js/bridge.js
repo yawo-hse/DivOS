@@ -211,7 +211,7 @@ class ShadowWorld {
 const cb = {
   getPlayer: () => heroShadow,
   canMove: () => mirror.canMove,
-  onClick: (x, y, fx, fy) => {
+  onClick: (x, y, fx, fy, shift) => {
     // God-панель: активный режим перехватывает клик (спавн по клетке,
     // убрать/управлять — по врагу в клетке), обычный ход не выполняется.
     if (adminMode) {
@@ -226,7 +226,7 @@ const cb = {
         : dotnet?.invokeMethodAsync('GodControlEnemy', foe.id);
     }
     return dotnet?.invokeMethodAsync('OnClick', x, y,
-      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y);
+      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y, !!shift);
   },
   onSpell: (id) => dotnet?.invokeMethodAsync('OnSpell', id),
   // Перестановка (живые пропы ч.2): вердикт ядра; отказ — предмет вернётся.

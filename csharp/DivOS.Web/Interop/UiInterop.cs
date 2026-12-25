@@ -27,6 +27,7 @@ public sealed class UiInterop : IUi
     public void FlashActor(Actor actor, string el) { if (actor == null) return; Fire("fx", new FxDto { Kind = "flash", ActorId = actor.Id, El = el ?? "physical", X = actor.X, Y = actor.Y }); }
     public void FlashStatus(Actor actor, string status) { if (actor == null) return; Fire("fx", new FxDto { Kind = "status", ActorId = actor.Id, El = status, X = actor.X, Y = actor.Y }); }
     public void FloatDamage(Actor actor, int dmg, string el) { if (actor == null) return; Fire("float", new FloatDto { X = actor.X, Y = actor.Y, Text = dmg.ToString(), El = el ?? "physical" }); }
+    public void FloatDamageAt(int x, int y, int dmg, string el) { Fire("float", new FloatDto { X = x, Y = y, Text = dmg.ToString(), El = el ?? "physical" }); }
     public void FlashCombo(int x, int y, string color) => Fire("combo", x, y, color ?? "#fff");
 
     public void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles)
