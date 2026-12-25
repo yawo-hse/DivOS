@@ -16,23 +16,27 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=m232';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m232';
+import { Ragdoll } from './ragdoll.js?v=m268';
+import { DebrisSystem } from './debris.js';
+import { PropBodySystem } from './propBodies.js';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m268';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m232';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m232';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=m268';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m268';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
-  jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=m232';
+  faceCells, jumpHoverFromDirectPick, slabPickMeta,
+} from './hoverPick.js?v=m268';
+import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
   lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
 import {
-  cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
-} from './terrainSmooth.js?v=m232';
+  cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
+  getSmoothGrid,
+} from './terrainSmooth.js?v=m268';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -57,12 +61,20 @@ function tileHeight(t) {
 function actorFootY(world, actor, pos, grounded = true) {
   const z = pos.z || 0;
   const t = world?.get(actor.x, actor.y);
-  if (grounded && world?._smoothGrid && t && !t.destroyed && !(t.tile?.solid)) {
-    const sy = renderedSurfaceY(world._smoothGrid, pos.x, pos.y); // как рендерится пол
-    if (sy != null) return sy;
+  const footGrid = getSmoothGrid(world); // core-aware (как рендер — урок 📋-снапшота)
+  if (grounded && footGrid && t && !t.destroyed && !(t.tile?.solid)) {
+    const sy = renderedSurfaceY(footGrid, pos.x, pos.y); // как рендерится пол
+    if (sy != null) {
+      // Этап B (Z-путь): герой на крыше пропа, чей якорь — половая клетка
+      // (тело накрывает соседнюю клетку): логический Z (крыша из GroundZ)
+      // честнее сглаженного пола, иначе ноги тонут в полу на 0.85 м.
+      if (z > sy + 0.3) return z;
+      return sy;
+    }
   }
   if (z > 0) return z;
   if (!t || t.destroyed) return FLOOR_TOP_M;
+  if (t.cut && t.tile?.cutTopM != null) return t.tile.cutTopM; // культя (этап 2)
   if (t.tile?.solid && t.tile.standM != null) return t.tile.standM;
   return FLOOR_TOP_M;
 }
@@ -107,6 +119,16 @@ export class BoardView {
     this._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this._hit = new THREE.Vector3();
     this._ndc = new THREE.Vector2();
+    // Ховер-перф (#237): версии статики для кэшей targets/BVH + dirty-пик.
+    this._slabsVer = 0;
+    this._objsVer = 0;
+    this._decorVer = 0;
+    this._hoverTargetsCache = null;
+    this._hoverBvhCache = null;
+    this._hoverDynBvhCache = null;
+    this._pickCache = null;
+    this._pickDirty = true;
+    this._pickCam = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: 0 };
     this._dummy = new THREE.Object3D();
     this._fieldColors = new Map();
 
@@ -128,6 +150,21 @@ export class BoardView {
     this._objects = new THREE.Group();
     this._objMeshes = new Map();
     this._propSlides = new Map();
+    // Полоски HP пропов (решение юзера 2026-11-29): сцен-левел unlit-меши,
+    // следуют за мешом пропа (в т.ч. в полёте). Хоткей H — вкл/выкл вместе
+    // с полосками актёров.
+    this._propBars = new Map();
+    this._propBarGroup = null;
+    // «Живые пропы» ч.2: ПОСТОЯННЫЕ тела (cannon-es) — непрерывная поза у
+    // физики, клетка у ядра; факты контактов и осадка — наверх (bridge).
+    // Ленивая инициализация; карри-перестановка (мышь+Q/E) в this._relocate.
+    this._propBodies = null;
+    this._bodiesHfKey = null;
+    this._bodiesStaticsSig = null;
+    this.onPropFacts = null;
+    this.onPropSettle = null; // [{oid, fx, fy}] — ядро следует за физикой
+    this._relocate = null; // { oid, srcFx, srcFy, srcFz, h, aimFx, aimFy, sx, sy }
+    this._relocateGroup = null;
     this._waterMeshes = [];
     this._liquids = new THREE.Group();
     this._liquidMeshes = [];
@@ -154,6 +191,8 @@ export class BoardView {
     // Тени от солнца (запрос юзера): карта теней на направленном свете;
     // границы фрустума — под размер доски (_fitSunToBoard в setWorld).
     this.sunShadows = true;
+    // Полоски HP (актёры + пропы): включены по умолчанию; хоткей H, persist.
+    try { this._hpBars = localStorage.getItem('divosHpBars') !== '0'; } catch { this._hpBars = true; }
     // Персист тумблера админки — сильнее дефолта настроек: если юзер
     // выключил тени галкой админки, настройки их не включат обратно.
     try {
@@ -216,6 +255,7 @@ export class BoardView {
     this.board.add(this._liquids);
     this._moveHl = new THREE.Group();
     this._moveJumpHl = new THREE.Group();
+    this._propQuads = new Map(); // oid → квад цели прыжка, следующий за телом
     this._moveHlKey = '';
     this.labelAtTileCenter = false;
     this._moveHlMat = null;
@@ -339,7 +379,7 @@ export class BoardView {
     const lastPose = this.poseLog?.[this.poseLog.length - 1];
     if (lastPose && this._debug) lines.push(lastPose.text);
     if (this._debug) {
-      lines.push('отладка F8: вкл · __divosZoneDebug.downloadJsonl()');
+      lines.push('отладка F8: вкл · 📋 зона → буфер · __divosZoneDebug.copyZoneSnapshot()');
       for (const zl of zoneDebugDisplayLines(12)) lines.push(zl);
       for (const a of actors || []) {
         if (a.isPlayer) continue;
@@ -447,9 +487,30 @@ export class BoardView {
     this.syncCamera();
   }
 
+  /** Спека стихии: МЕТА мира (world.meta.elements — фаза B, PR-C) первична;
+   * ELEMENTS — ЯВНЫЙ fallback для headless-тестов и кадров до первой меты
+   * (parity гарантирует равенство меты и fallback-копии). */
+  _elementSpec(el) {
+    if (!el) return null;
+    return this.world?.meta?.elements?.[el] || ELEMENTS[el] || null;
+  }
+
+  /** Карточка из МЕТЫ по каноническому id (фаза B, C2): палитра/текстуры —
+   * данные карточки; null — меты нет (ранние кадры) → fallback TILES
+   * (parity-фикстура ≡ мета). id — CORE-канонические константы (Config.cs). */
+  _metaTile(id) { return this.world?.meta?.tiles?.[String(id)] || null; }
+  _floorColor() { return this._metaTile(0)?.color || TILES.FLOOR.color; }
+  _stoneColor() { return this._metaTile(1)?.color || TILES.STONE.color; }
+
   setWorld(world) {
     this.world = world;
     this._clearBoard();
+    // Новый мир = новая нумерация фактов взрывов (seq монотонен внутри
+    // одного ядра) — дедупликатор обломков сбрасывается.
+    this._debrisSeenSeq = null;
+    this._slabsVer++;
+    this._objsVer++;
+    this._pickDirty = true;
     if (!world) return;
     if (this._cliff) {
       this._cliff.scale.set(world.w + 0.7, 1, world.h + 0.7);
@@ -485,6 +546,7 @@ export class BoardView {
     this._slabs = [];
     this._tileOf.clear();
     this._slabKey = '';
+    this._slabsVer++;
     this._clearWallDecor();
     for (const group of this._actors.values()) this.board.remove(group);
     for (const mesh of this._markers.values()) this.board.remove(mesh);
@@ -520,6 +582,8 @@ export class BoardView {
 
   _clearWallDecor() {
     if (!this._wallDecor) return;
+    this._decorVer++;
+    this._pickDirty = true;
     while (this._wallDecor.children.length) {
       const child = this._wallDecor.children.pop();
       child.geometry?.dispose?.();
@@ -1177,6 +1241,23 @@ export class BoardView {
     if (this.mode === 'first' && who) this._syncFirst(who);
     else if (this.mode === 'third' && who) this._syncThird(who);
     else this._syncTactical();
+    // Ховер-перф (#237): пик инвалидируется только при РЕАЛЬНОМ сдвиге
+    // камеры (позиция/поворот/fov). WASD-панорама/облёт — каждый кадр;
+    // в покое сравнение стоит 8 чисел и кадр пика не гоняет.
+    const cam = this.camera;
+    const pc = this._pickCam || (this._pickCam = { pos: cam.position.clone(), quat: cam.quaternion.clone(), fov: cam.fov });
+    // Положительная проверка «НЕ изменилось»: NaN-сравнение должно
+    // трактоваться как ИЗМЕНЕНИЕ (иначе отравленный NaN-кэш живёт вечно —
+    // поймано тестом hover6).
+    const unchanged = pc.pos.distanceToSquared(cam.position) <= 1e-12
+      && Math.abs(1 - pc.quat.dot(cam.quaternion)) <= 1e-9
+      && Math.abs(pc.fov - cam.fov) <= 1e-9;
+    if (!unchanged) {
+      pc.pos.copy(cam.position);
+      pc.quat.copy(cam.quaternion);
+      pc.fov = cam.fov;
+      this._pickDirty = true;
+    }
   }
 
   _syncTactical() {
@@ -1268,6 +1349,7 @@ export class BoardView {
   _setRay(sx, sy) {
     this._ndc.set((sx / this.w) * 2 - 1, -(sy / this.h) * 2 + 1);
     this.raycaster.setFromCamera(this._ndc, this.camera);
+    this._pickDirty = true; // указатель сдвинулся → пик по требованию (#237)
   }
 
   /**
@@ -1401,7 +1483,8 @@ export class BoardView {
     if (pickables.length) {
       const hits = this.raycaster.intersectObjects(pickables, true);
       for (const hit of hits) {
-        const { ny, horiz } = this._faceNormalWorld(hit);
+        const n = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld) || new THREE.Vector3(0, 1, 0);
+        const ny = n.y, horiz = Math.hypot(n.x, n.z);
         const root = this._pickHoverRoot(hit);
         if (!root) continue;
         const { fx, fy } = boardPointFromWorld(hit.point.x, hit.point.z, w, h);
@@ -1420,10 +1503,18 @@ export class BoardView {
             fx,
             fy,
             kind: 'prop',
+            oid: root.root.userData.oid ?? null,
             pickDirect: true,
           };
         }
-        const cell = this.worldToCell(hit.point.x, hit.point.z);
+        const fc = faceCells({
+          px: hit.point.x, pz: hit.point.z, ny,
+          nx: n.x, nz: n.z,
+          toCell: (x, z) => this.worldToCell(x, z),
+        });
+        // Тело грани: стена/плита — детерминированно, без шума границы клеток
+        // (точка фасада лежит ровно на границе, round по ней флуктуировал).
+        const cell = fc.back;
         const tile = this._tileAtCell(cell.x, cell.y);
         if (!acceptsSlabHoverFace(ny, horiz, tile)) continue;
         const meta = slabPickMeta(tile, ny, horiz);
@@ -1432,6 +1523,8 @@ export class BoardView {
           y: cell.y,
           fx,
           fy,
+          nx: n.x,
+          nz: n.z,
           kind: meta.kind,
           pickDirect: meta.pickDirect,
         };
@@ -1558,12 +1651,13 @@ export class BoardView {
     // Объектные клетки (куст, ящик, бочка, кристалл, вода, нефть) рисуются
     // как ровное основание — сам объект выставляется отдельной сеткой.
     const elev = t?.elevM || 0;
-    if (t && (isSceneObject(t) || t.id === TILES.WATER.id || t.id === TILES.OIL.id)) {
+    if (t && (isSceneObject(t) || LIQUID_KINDS.includes(t.tile?.element))) {
       // Объекты/жидкости стоят НА рельефе: основание = пол + ElevM.
-      return { h: FLOOR_TOP_M + elev, color: TILES.FLOOR.color, key: `${FLOOR_TOP_M + elev}|${TILES.FLOOR.color}` };
+      const fc = this._floorColor();
+      return { h: FLOOR_TOP_M + elev, color: fc, key: `${FLOOR_TOP_M + elev}|${fc}` };
     }
     const h = tileHeight(t) + elev;
-    const color = t?.destroyed ? TILES.FLOOR.color : (t?.tile?.color || '#5d6b47');
+    const color = t?.destroyed ? this._floorColor() : (t?.tile?.color || '#5d6b47');
     return { h, color, key: `${h}|${color}` };
   }
 
@@ -1580,7 +1674,7 @@ export class BoardView {
     if (!this.world || x < 0 || y < 0 || x >= w || y >= h) return false;
     const t = this.world.get(x, y);
     if (!t || t.tile?.solid) return false;
-    if (this._cellSig(x, y).color !== TILES.FLOOR.color) return false;
+    if (this._cellSig(x, y).color !== this._floorColor()) return false;
     const elevAt = (gx, gy) => {
       if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
       return this.world.get(gx, gy)?.elevM || 0;
@@ -1604,10 +1698,13 @@ export class BoardView {
    * на стену; за гребнем холма → ныряли под склон (подсветка «уходит под
    * землю»). Вне зоны рисовать нечего — рампа соседей честнее плиты.
    *
-   * clampRange {min, max}: высоты зажаты в [min−0.2, max+0.2] самой зоны
-   * (центры её клеток). Край блоба за гребнем/обрывом следует рампе ВВЕРХ —
-   * лента взбиралась на склон за зоной и пряталась за гребнем. Зажатая
-   * лента упирается в препятствие на уровне зоны и честно им заслоняется.
+   * ОТЗЫВ ЮЗЕРА (плоская зона дохождения на «Кургане»): кламп [min−0.2,
+   * max+0.2] по высотам зоны УДАЛЁН. На зонe-плато (герой наверху) выпиры
+   * сглаженного контура за границу клетки зажимались в max+0.2 = КОНСТАНТА
+   * → плоская дуга, висящая над склоном, с «обрывами» у стен (окклюзия).
+   * Теперь вне зоны — ТА ЖЕ честная рампа: драпировка непрерывна через
+   * границу блоба; стены не climbs (грунт под столбом), а то, что за
+   * рельефом, честно прячется (depthTest true).
    */
   /**
    * Высота ГРУНТА клетки (семантика «все клетки — земля»): у сплошных
@@ -1635,8 +1732,13 @@ export class BoardView {
     return this._cellSig(x, y).h;
   }
 
-  _makeGroundSampler(zoneSet = null, clampRange = null, opts = {}) {
-    const grid = this.world?._smoothGrid;
+  _makeGroundSampler(zoneSet = null, opts = {}) {
+    // Сетка рельефа — через getSmoothGrid (core-приоритет #240, fallback —
+    // локальный расчёт). Прямое чтение world._smoothGrid давало ПЛОСКУЮ
+    // зону в core-режиме: ядро кладёт сглаженную сетку в _coreSmoothGrid,
+    // _smoothGrid остаётся null → рампа = FLOOR_TOP_M (снапшот 📋 юзера:
+    // fill yMin=yMax=0.08, лента 0.188 при склоне до 0.83).
+    const grid = getSmoothGrid(this.world);
     const w = this.world?.w, h = this.world?.h;
     const memo = new Map();
     const cellInfo = (cx, cy) => {
@@ -1676,13 +1778,10 @@ export class BoardView {
         return info.smoothed ? ramp(px, py)
           : (Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M);
       }
-      // Вне зоны: честная рампа, зажатая в диапазон зоны — подсветка не
-      // взбирается на стену/обрыв и не ныряет за гребень.
-      let hgt = ramp(px, py);
-      if (clampRange) {
-        hgt = Math.min(Math.max(hgt, clampRange.min - 0.2), clampRange.max + 0.2);
-      }
-      return hgt;
+      // Вне зоны: ТА ЖЕ честная рампа (без клампа — отзыв юзера: кламп
+      // делал плоские дуги над склоном у зон-плато). Стены рампа не
+      // поднимает (грунт под столбом), за рельефом честно спрячет окклюзия.
+      return ramp(px, py);
     };
   }
 
@@ -1714,7 +1813,9 @@ export class BoardView {
       return;
     }
     this._slabKey = key;
-    this.world._smoothGrid = null; // пересчёт: сетка появится ниже (если рельеф)
+    // Сглаженная сетка рельефа теперь живёт в terrainSmooth.getSmoothGrid
+    // (ч.4 «Свободного мира»: единый владелец) — мемо по elevM-сигнатуре,
+    // ручного сброса больше не нужно.
 
     for (const mesh of this._slabs) {
       this.board.remove(mesh);
@@ -1731,17 +1832,13 @@ export class BoardView {
     };
     // --- Рельеф: визуальное сглаживание (билинейные углы, шаг сетки = 1 м) ---
     // Логика остаётся ступенчатой (ElevM на центре клетки точен); геометрия
-    // между центрами интерполируется (js/terrainSmooth.js). Клетка рендерится
-    // сглаженной, если в её 3×3-окрестности есть рельеф (заразность до плит).
-    const elevAt = (x, y) => {
-      if (x < 0 || y < 0 || x >= w || y >= h) return 0;
-      return this.world.get(x, y)?.elevM || 0;
-    };
-    const chGrid = cornerHeights(w, h, elevAt);
-    // Сетка живёт на world — actorFootY сажает стопы на сглаженную поверхность.
-    this.world._smoothGrid = this._hasTerrain ? { g: chGrid, w, h } : null;
-    const CH = (cx, cy) => cornerHeightAt(chGrid, w, h, cx, cy);
+    // между центрами интерполируется. Сетку строит/кеширует ОБЩИЙ модуль:
+    // одна поверхность для рендера, стопов, ховера и обломков.
+    const grid = getSmoothGrid(this.world);
+    const chGrid = grid ? grid.g : null;
+    const CH = (cx, cy) => (chGrid ? cornerHeightAt(chGrid, w, h, cx, cy) : FLOOR_TOP_M);
     const CN = (cx, cy) => {
+      if (!chGrid) return new THREE.Vector3(0, 1, 0);
       const n = cornerNormalAt(chGrid, w, h, cx, cy);
       return new THREE.Vector3(n.x, n.y, n.z);
     };
@@ -1780,7 +1877,7 @@ export class BoardView {
         const c = this.cellPos(x, y, 0);
         const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
         const y1 = sig.h;
-        const ground = sig.color === TILES.FLOOR.color && terrainTex;
+        const ground = sig.color === this._floorColor() && terrainTex;
         const uvScale = 0.42;
         const uvRect = ground
           ? { u0: x0 * uvScale, v0: z1 * uvScale, u1: x1 * uvScale, v1: z0 * uvScale }
@@ -1792,10 +1889,11 @@ export class BoardView {
         // драп-кольцо видят землю ПОД стеной, как под ящиком/бочкой.
         const cellT = this.world.get(x, y);
         if (cellT?.tile?.solid && !isSceneObject(cellT)) {
-          let gF = groups.get(TILES.FLOOR.color);
+          const fc = this._floorColor();
+          let gF = groups.get(fc);
           if (!gF) {
             gF = { pos: [], nrm: [], uv: [], idx: [] };
-            groups.set(TILES.FLOOR.color, gF);
+            groups.set(fc, gF);
           }
           const bh = FLOOR_TOP_M + (cellT.elevM || 0);
           const gUv = terrainTex
@@ -1863,10 +1961,10 @@ export class BoardView {
       geo.setIndex(g.idx);
       geo.computeBoundingSphere();
       const matOpts = { color: hexColor(color) };
-      if (color === TILES.FLOOR.color && terrainTex) {
+      if (color === this._floorColor() && terrainTex) {
         matOpts.map = terrainTex;
         matOpts.color = new THREE.Color('#ffffff');
-      } else if (color === TILES.STONE.color && stoneTex) {
+      } else if (color === this._stoneColor() && stoneTex) {
         matOpts.map = stoneTex;
         matOpts.color = new THREE.Color('#ffffff');
       }
@@ -1883,6 +1981,9 @@ export class BoardView {
     this._rebuildCastleWalls();
     this._rebuildObjects();
     this._rebuildLiquids();
+    // Ховер-перф (#237): статика сменилась → кэши targets/BVH/пика invalidate.
+    this._slabsVer++;
+    this._pickDirty = true;
   }
 
   _computeLiquidKey() {
@@ -1916,7 +2017,7 @@ export class BoardView {
     this._disposeLiquidMeshes();
     const waterTex = this._makeWaterTexture();
     const oilTex = this._makeOilTexture();
-    const grid = this.world._smoothGrid;
+    const grid = getSmoothGrid(this.world); // core-aware
     const groundAt = this._makeGroundSampler();
     for (const kind of LIQUID_KINDS) {
       const cells = collectLiquidCells(this.world, kind);
@@ -2016,8 +2117,9 @@ export class BoardView {
   }
 
   _objectMeshKey(cell, x, y) {
-    if (isMovableProp(cell) && cell.oid != null) return `oid:${cell.oid}`;
-    return `${x},${y}`;
+    // Машина состояний (этап 2): разрез меняет геометрию — ключ с :cut.
+    if (isMovableProp(cell) && cell.oid != null) return `oid:${cell.oid}${cell.cut ? ':cut' : ''}`;
+    return `${x},${y}${cell.cut ? ':cut' : ''}`;
   }
 
   /** Меш объекта на клетке (для тестов и отладки). */
@@ -2028,16 +2130,271 @@ export class BoardView {
     return this._objMeshes.get(`${x},${y}`) || null;
   }
 
-  /** Плавный сдвиг ящика/бочки после телекинеза (логика клетки уже обновлена). */
-  startPropPush(pushed) {
-    if (!pushed?.oid || !pushed.path?.length) return;
-    let slide = this._propSlides.get(pushed.oid);
-    if (!slide) {
-      slide = new PropSlide();
-      this._propSlides.set(pushed.oid, slide);
-    }
-    slide.play(pushed.path);
+  /**
+   * Толчок ящика/бочки (телекинез, взрыв — логическая клетка уже обновлена
+   * ядром). Постоянное тело пропа получает баллистическую скорость из ЖИВОЙ
+   * позы (никаких переигровок: фикс «телепорта» при повторном толчке).
+   * cannon-es недоступен/упал — фолбэк на плоский PropSlide.
+   */
+  /**
+   * Команда пуша ИЗ ЯДРА (state.propCmds → мост): запустить тело пропа в
+   * полёт. Полная отвязка: клетка ядра уже ПУСТА («проп в воздухе»), герой/
+   * враги могут занять старт; посадку якорит осадка (RelocateSettle). Никаких
+   * дифф-догадок и гвардов — ядро единственный источник команд (фикс
+   * «невидимой бочки» и съеденных толчков; pushTo перезапускает параболу из
+   * живой позы — толчок в полёте легитимен).
+   */
+  startPropPush(cmd) {
+    if (!cmd?.oid) return;
+    const sys = this._ensurePropBodies();
+    if (!sys) return;
+    sys.pushTo(cmd.oid, cmd.fx, cmd.fy, { impulse: !!cmd.impulse });
     this._rebuildObjects();
+  }
+
+  /** Мир постоянных тел пропов (лениво): рельеф + статика по сигнатурам. */
+  _ensurePropBodies() {
+    const w = this.world?.w, h = this.world?.h;
+    if (!w || !h) return null;
+    if (!this._propBodies) {
+      this._propBodies = new PropBodySystem({
+        onFacts: (facts) => this.onPropFacts?.(facts),
+      });
+      this._bodiesHfKey = null;
+    }
+    const g = getSmoothGrid(this.world);
+    const hfKey = `${w}x${h}:${this.world?._coreHeightGrid?.ver ?? (g ? 'L' : 'n')}`;
+    if (hfKey !== this._bodiesHfKey) {
+      this._bodiesHfKey = hfKey;
+      const off = (w - 1) / 2;
+      this._propBodies.ensureWorld(w, h, g
+        ? (mx, mz) => renderedSurfaceY(g, mx / CELL_M + off, mz / CELL_M + (h - 1) / 2)
+        : null);
+    }
+    return this._propBodies;
+  }
+
+  /**
+   * Синхронизация тел пропов и статики (стены и пр. — НЕ пропы). Вызывается
+   * из кадра; пересборка мешей (_rebuildObjects) синхронизирует список пропов.
+   */
+  _syncPropBodies(dt) {
+    const sys = this._ensurePropBodies();
+    if (!sys) return;
+    // Статика: солидные НЕ-пропы (у пропов свои тела).
+    let sig = '';
+    const entries = [];
+    const g = getSmoothGrid(this.world);
+    const off = (this.world.w - 1) / 2;
+    const surfaceOf = (x, y) => (g ? (renderedSurfaceY(g, x, y) ?? 0.05) : 0.05);
+    for (let y = 0; y < this.world.h; y++) {
+      for (let x = 0; x < this.world.w; x++) {
+        const t = this.world.get(x, y);
+        if (!t?.tile?.solid || t.destroyed) continue;
+        if (t.oid != null && t.tile?.destructible) continue; // живой проп — у него тело
+        const topM = t.tile?.topM ?? 2.8;
+        sig += `${t.id},${x},${y},${t.elevM || 0};`;
+        const p = this.cellPos(x, y, 0);
+        entries.push({
+          x, y,
+          mx: p.x, mz: p.z,
+          halfX: 0.5, halfZ: 0.5,
+          halfY: Math.max(0.05, topM / 2),
+          topM,
+          surface: surfaceOf(x, y),
+        });
+      }
+    }
+    if (sig !== this._bodiesStaticsSig) {
+      this._bodiesStaticsSig = sig;
+      sys.syncStatics(entries);
+    }
+    sys.syncActors(this._actorProxyList());
+    sys.update(dt);
+    // Осадка: тело тихо лежит в новой клетке → ядро следует за правдой.
+    const settles = sys.consumeSettles();
+    if (settles.length) this.onPropSettle?.(settles);
+    const poses = sys.drainRestPoses();
+    if (poses.length) this.onPropPoses?.(poses); // непрерывные крыши → ядро (этап A)
+    const dposes = this._debris?.drainDebrisPoses?.();
+    if (dposes && dposes.length) this.onDebrisPoses?.(dposes); // сага 1b: диски занятости обломков → ядро
+  }
+
+  /** Прокси-список актёров для мира физики (позы групп рендера). */
+  _actorProxyList() {
+    const list = [];
+    for (const [key, group] of this._actors || []) {
+      if (!key.startsWith('id:')) continue;
+      const id = Number(key.slice(3));
+      if (Number.isFinite(id)) list.push({ id, mx: group.position.x, mz: group.position.z, y: group.position.y });
+    }
+    return list;
+  }
+
+  /** Список пропов для постоянных тел (после _rebuildObjects). */
+  _syncPropBodyList() {
+    const sys = this._ensurePropBodies();
+    if (!sys) return;
+    const list = [];
+    for (const mesh of this._objMeshes.values()) {
+      const oid = mesh.userData?.oid;
+      if (oid == null) continue;
+      if (mesh.userData?.cut) continue; // культя (этап 2) — тело пропа исчезло
+      // Тело пропа — из КАРТОЧКИ сущности (мета ядра); kind — fallback-ключ.
+      const card = mesh.userData.tileMeta?.body || null;
+      list.push({ oid, kind: mesh.userData.obj === 'barrel' ? 'barrel' : 'crate', x: mesh.userData.cellX, y: mesh.userData.cellY, body: card });
+    }
+    sys.syncProps(list, (x, y) => { const p = this.cellPos(x, y, 0); return { mx: p.x, mz: p.z }; });
+  }
+
+  // ---- Перестановка (заклинание «Перестановка»): мышь — горизонталь,
+  // Q/E — высота, сфера достижимости 9 м от точки взятия; отпущенный в
+  // воздухе предмет честно падает (постоянное тело). ----
+
+  /**
+   * Взять предмет (клик по пропу с выбранным заклинанием). pick: {oid, x, y}.
+   * Тело становится кинематическим; возвращает true, если перенос начался.
+   */
+  relocateStart(pick) {
+    if (!pick?.oid || this._relocate) return false;
+    const sys = this._ensurePropBodies();
+    if (!sys) return false;
+    this._syncPropBodyList();
+    const held = sys.hold(pick.oid);
+    if (!held) return false;
+    const w = this.world.w, h = this.world.h;
+    const off = (w - 1) / 2, offY = (h - 1) / 2; // Z-ось — свой офсет (неквадратные карты)
+    this._relocate = {
+      oid: pick.oid,
+      srcFx: held.x / CELL_M + off, srcFy: held.z / CELL_M + offY, srcFz: held.y,
+      h: held.y,
+      aimFx: held.x / CELL_M + off, aimFy: held.z / CELL_M + offY,
+      sx: null, sy: null,
+    };
+    this._relocateEnsureGroup();
+    return true;
+  }
+
+  /** Мышь: горизонталь приземления (луч на горизонтальной плоскости высоты h). */
+  relocateAim(sx, sy) {
+    const r = this._relocate;
+    if (!r) return;
+    r.sx = sx; r.sy = sy;
+    this.raycaster.setFromCamera({ x: (sx / (this.canvas?.clientWidth || 1)) * 2 - 1, y: -(sy / (this.canvas?.clientHeight || 1)) * 2 + 1 }, this.camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -r.h);
+    const hit = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!hit) return;
+    const w = this.world.w, h = this.world.h;
+    r.aimFx = THREE.MathUtils.clamp(hit.x / CELL_M + (w - 1) / 2, -0.5, w - 0.5);
+    r.aimFy = THREE.MathUtils.clamp(hit.z / CELL_M + (h - 1) / 2, -0.5, h - 0.5);
+    this._relocateUpdateGhost();
+  }
+
+  /** Q (ниже) / E (выше): шаг высоты, м; затем повторный луч на новой плоскости. */
+  relocateHeightDelta(d) {
+    const r = this._relocate;
+    if (!r) return;
+    r.h = THREE.MathUtils.clamp(r.h + d, 0.15, 12);
+    if (r.sx != null) this.relocateAim(r.sx, r.sy);
+    else this._relocateUpdateGhost();
+  }
+
+  /** Сфера достижимости: центр — точка взятия; радиус — Range заклинания (9 м). */
+  relocateInfo() {
+    const r = this._relocate;
+    if (!r) return null;
+    const dx = r.aimFx - r.srcFx, dy = r.aimFy - r.srcFy, dz = r.h - r.srcFz;
+    return { dist: Math.hypot(dx, dy, dz), fx: r.aimFx, fy: r.aimFy, h: r.h };
+  }
+
+  /**
+   * Подтверждение (второй клик): точка клампится в сферу 9 м, тело
+   * отпускается — честное падение. Возвращает команду ядру или null.
+   */
+  relocateConfirm(REACH_M = 9) {
+    const r = this._relocate;
+    if (!r) return null;
+    const info = this.relocateInfo();
+    let fx = info.fx, fy = info.fy, fz = r.h;
+    if (info.dist > REACH_M) {
+      const k = REACH_M / info.dist;
+      fx = r.srcFx + (fx - r.srcFx) * k;
+      fy = r.srcFy + (fy - r.srcFy) * k;
+      fz = r.srcFz + (fz - r.srcFz) * k;
+    }
+    const sys = this._propBodies;
+    const off = (this.world.w - 1) / 2, offY = (this.world.h - 1) / 2;
+    sys.release(r.oid, (fx - off) * CELL_M, fz, (fy - offY) * CELL_M);
+    const cmd = {
+      oid: r.oid,
+      fx: Math.round(fx * 1000) / 1000, fy: Math.round(fy * 1000) / 1000, fz: Math.round(fz * 1000) / 1000,
+      sx: Math.round(r.srcFx * 1000) / 1000, sy: Math.round(r.srcFy * 1000) / 1000, sz: Math.round(r.srcFz * 1000) / 1000,
+    };
+    this._relocateClear();
+    return cmd;
+  }
+
+  /** Отказ ядра/отмена: предмет возвращается в точку взятия. */
+  relocateAbort() {
+    const r = this._relocate;
+    if (!r) return;
+    const sys = this._propBodies;
+    const off = (this.world.w - 1) / 2, offY = (this.world.h - 1) / 2;
+    if (sys) {
+      sys.hold(r.oid);
+      sys.release(r.oid, (r.srcFx - off) * CELL_M, r.srcFz, (r.srcFy - offY) * CELL_M);
+    }
+    this._relocateClear();
+  }
+
+  _relocateEnsureGroup() {
+    if (!this._relocateGroup) {
+      const sphere = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 24, 16),
+        new THREE.MeshBasicMaterial({ color: 0x8fd0ff, wireframe: true, transparent: true, opacity: 0.12, depthWrite: false }),
+      );
+      sphere.renderOrder = 9;
+      sphere.raycast = () => {};
+      const ghost = new THREE.Mesh(
+        new THREE.BoxGeometry(0.86, 0.86, 0.86),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false }),
+      );
+      ghost.renderOrder = 9;
+      ghost.raycast = () => {};
+      const group = new THREE.Group();
+      group.add(sphere, ghost);
+      group.visible = false;
+      this.scene.add(group);
+      this._relocateGroup = group;
+    }
+    this._relocateGroup.visible = true;
+    const w = this.world.w, h = this.world.h;
+    const off = (w - 1) / 2;
+    const r = this._relocate;
+    const sphere = this._relocateGroup.children[0];
+    sphere.scale.setScalar(9); // радиус сферы = Range «Перестановки» (9 м)
+    sphere.position.set((r.srcFx - off) * CELL_M, r.srcFz, (r.srcFy - (h - 1) / 2) * CELL_M);
+    this._relocateUpdateGhost();
+  }
+
+  _relocateUpdateGhost() {
+    if (!this._relocateGroup || !this._relocate) return;
+    const w = this.world.w, h = this.world.h;
+    const off = (w - 1) / 2;
+    const r = this._relocate;
+    const info = this.relocateInfo();
+    const ghost = this._relocateGroup.children[1];
+    ghost.position.set((r.aimFx - off) * CELL_M, r.h, (r.aimFy - (h - 1) / 2) * CELL_M);
+    const ok = info.dist <= 9.001;
+    ghost.material.color.set(ok ? 0xffffff : 0xff5a4a);
+    // Призрак поворачивается за телом (куб/бочка — упрощённый куб).
+    const pose = this._propBodies?.pose(r.oid);
+    if (pose?.quat) ghost.quaternion.set(pose.quat.x, pose.quat.y, pose.quat.z, pose.quat.w);
+  }
+
+  _relocateClear() {
+    this._relocate = null;
+    if (this._relocateGroup) this._relocateGroup.visible = false;
   }
 
   _placeObjectMesh(mesh, x, y) {
@@ -2052,6 +2409,8 @@ export class BoardView {
     mesh.userData.cellX = x;
     mesh.userData.cellY = y;
     mesh.userData.oid = isMovableProp(cell) ? cell.oid : null;
+    mesh.userData.cut = !!cell.cut; // машина состояний (этап 2)
+    mesh.userData.tileMeta = cell.tile; // карточка сущности (тело пропа из меты)
   }
 
   _syncPropMeshes() {
@@ -2061,12 +2420,29 @@ export class BoardView {
       const lx = mesh.userData.cellX;
       const ly = mesh.userData.cellY;
       const slide = oid != null ? this._propSlides.get(oid) : null;
+      // «Живые пропы» ч.2: постоянное тело — непрерывная поза из физики
+      // (происхождение меша учтено: ящик — низ, бочка — центр).
+      const pose = oid != null ? this._propBodies?.pose(oid) : null;
+      if (pose) {
+        const q = pose.quat;
+        mesh.quaternion.set(q.x, q.y, q.z, q.w);
+        if (mesh.userData.obj === 'barrel') {
+          mesh.position.set(pose.x, pose.y, pose.z); // origin = центр
+        } else {
+          const off = new THREE.Vector3(0, pose.half, 0).applyQuaternion(mesh.quaternion);
+          mesh.position.set(pose.x - off.x, pose.y - off.y, pose.z - off.z); // origin = низ
+        }
+        continue;
+      }
       const r = slide ? slide.renderPos(lx, ly) : { x: lx, y: ly, hop: 0, spin: 0, rollAxis: null };
       const base = this.cellPos(r.x, r.y, 0);
       mesh.position.x = base.x;
       mesh.position.z = base.z;
       mesh.position.y = (mesh.userData.baseY ?? 0.05) + (r.hop || 0) + (this.world.get(r.x, r.y)?.elevM || 0);
-      if (mesh.userData.obj === 'barrel' && r.rollAxis) {
+      // Полёт пропа (этап 1): честный поворот тела из физики.
+      if (r.quat) {
+        mesh.quaternion.set(r.quat.x, r.quat.y, r.quat.z, r.quat.w);
+      } else if (mesh.userData.obj === 'barrel' && r.rollAxis) {
         const { dx, dy } = r.rollAxis;
         if (dx !== 0) mesh.rotation.z = (r.spin || 0) * (dx > 0 ? 1 : -1);
         else if (dy !== 0) mesh.rotation.x = (r.spin || 0) * (dy > 0 ? -1 : 1);
@@ -2076,6 +2452,70 @@ export class BoardView {
         mesh.rotation.set(0, 0, 0);
       }
     }
+    // Полоски HP пропов: следуют за мешем (в т.ч. полёт по позе физики).
+    // Частичные заглушки view (тесты) могут не иметь _propBars — защита.
+    for (const bar of this._propBars?.values() || []) {
+      const m = bar.userData?.mesh;
+      if (m) bar.position.set(m.position.x, m.position.y + (bar.userData.topOff ?? 1), m.position.z);
+    }
+  }
+
+  /** Полоски HP пропов (решение юзера 2026-11-29): видимы у ПОВРЕЖДЁННЫХ
+   * (hp < maxHp карточки; у культуры maxHp = CutHp), цвет как у актёров.
+   * Unlit (MeshBasicMaterial) — не кастуют тень и не затемняются светом;
+   * castShadow=false явно. Пересчитываются в _rebuildObjects (state-apply
+   * меняет cell.hp/срезает ключ :cut → пересоздание). */
+  _syncPropHpBars() {
+    if (!this.scene || !this.world) return;
+    if (!this._propBars) this._propBars = new Map(); // частичная заглушка view (тесты)
+    if (!this._propBarGroup) {
+      this._propBarGroup = new THREE.Group();
+      this.scene.add(this._propBarGroup);
+    }
+    const wanted = new Map();
+    for (const [key, mesh] of this._objMeshes) {
+      const meta = mesh.userData?.tileMeta;
+      if (!meta?.destructible) continue;
+      const cell = this.world.get(mesh.userData.cellX, mesh.userData.cellY);
+      if (!cell || cell.hp <= 0) continue;
+      const maxHp = Math.max(1, cell.cut ? (meta.cutHp ?? meta.hp ?? 1) : (meta.hp ?? 1));
+      if (cell.hp >= maxHp) continue; // целый проп — полоска не нужна
+      wanted.set(key, { mesh, ratio: Math.max(0.05, cell.hp / maxHp) });
+    }
+    for (const [key, bar] of this._propBars) {
+      if (wanted.has(key)) continue;
+      this._propBarGroup.remove(bar);
+      bar.geometry?.dispose?.();
+      bar.material?.dispose?.();
+      if (bar.userData?.mesh) bar.userData.mesh.userData.hpBar = null;
+      this._propBars.delete(key);
+    }
+    for (const [key, it] of wanted) {
+      let bar = this._propBars.get(key);
+      if (!bar) {
+        bar = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.055, 0.05), new THREE.MeshBasicMaterial({ color: 0x5fd35f }));
+        bar.castShadow = false; // полоска без тени (решение юзера)
+        bar.receiveShadow = false;
+        this._propBarGroup.add(bar);
+        this._propBars.set(key, bar);
+        bar.userData.mesh = it.mesh;
+        it.mesh.userData.hpBar = bar;
+      }
+      bar.visible = this._hpBars !== false;
+      bar.scale.x = it.ratio;
+      bar.material.color.set(it.ratio > 0.4 ? 0x5fd35f : 0xe05a3a);
+      this._placePropBar(bar, it.mesh);
+    }
+  }
+
+  /** Бар над мешем пропа: верх из мировой капсулы меша (честно для культи,
+   * бочки-центра и куста). topOff кешируется, кадр только переносит позицию. */
+  _placePropBar(bar, mesh) {
+    try {
+      const box = new THREE.Box3().setFromObject(mesh);
+      bar.userData.topOff = Math.max(0.3, box.max.y - mesh.position.y) + 0.12;
+    } catch { bar.userData.topOff = 1; }
+    bar.position.set(mesh.position.x, mesh.position.y + bar.userData.topOff, mesh.position.z);
   }
 
   // ---- Объекты поля: текстурные меши с плавной геометрией ----
@@ -2095,6 +2535,16 @@ export class BoardView {
     }
     for (const [key, mesh] of this._objMeshes) {
       if (!wanted.has(key)) {
+        // Полная отвязка: клетка пропа в ядре ПУСТА, пока тело летит («проп в
+        // воздухе») — меш не выбрасывать, рендерит поза тела физики. Когда
+        // осадка якорит клетку и state вернёт тайл (ключ уже другой), старый
+        // меш удаляем — по одному мешу на oid.
+        const keepOid = mesh.userData.oid;
+        if (keepOid != null && this._propBodies?.bodyOf(keepOid)) {
+          let cellBack = false;
+          for (const it of wanted.values()) { if (it.t?.oid === keepOid) { cellBack = true; break; } }
+          if (!cellBack) continue;
+        }
         this._objects.remove(mesh);
         mesh.traverse((o) => {
           if (o.isMesh) {
@@ -2126,12 +2576,26 @@ export class BoardView {
     for (const mesh of this._objMeshes.values()) {
       if (mesh.userData.obj === 'water') this._waterMeshes.push(mesh);
     }
+    this._syncPropBodyList(); // постоянные тела пропов (создать/убрать)
     this._syncPropMeshes();
+    this._syncPropHpBars(); // полоски HP пропов (решение юзера 2026-11-29)
+    // Ховер-перф (#237): живые меши сменились → кэши targets/пика invalidate
+    // (BVH держит только статику slab'ов и не инвалидируется).
+    this._objsVer++;
+    this._pickDirty = true;
   }
 
   _makeObjectMesh(t, x, y) {
     const id = t.tile.id;
     const pos = this.cellPos(x, y, 0);
+    // Карточка сущности (docs/entity-cards.md): модель — хинт из данных
+    // (фабрики остаются в JS); id-цепочка — fallback для тайлов без Model.
+    const model = t.tile.model || '';
+    if (model === 'bush') return this._makeBush(pos, t);
+    if (model === 'crate') return this._makeCrate(pos, t);
+    if (model === 'barrel') return this._makeBarrel(pos, t);
+    if (model === 'crystal') return this._makeCrystal(pos, t);
+    if (model === 'lowWall') return this._makeLowWall(pos, t);
     if (id === TILES.BUSH.id) return this._makeBush(pos, t);
     if (id === TILES.CRATE.id) return this._makeCrate(pos, t);
     if (id === TILES.BARREL.id) return this._makeBarrel(pos, t);
@@ -2183,7 +2647,9 @@ export class BoardView {
 
   // Ящик: скруглённый, чуть ниже исходной высоты.
   _makeCrate(pos, t) {
-    const topM = (t.tile.topM || TILE_TOPS.CRATE) * 0.9;
+    // Машина состояний (этап 2): культя разрезанного ящика — CutTopM.
+    const baseTop = t.cut ? (t.tile.cutTopM ?? (t.tile.topM || TILE_TOPS.CRATE) * 0.5) : (t.tile.topM || TILE_TOPS.CRATE);
+    const topM = baseTop * 0.9;
     const geo = this._makeCrateGeometry(0.86, topM, 0.86, CRATE_MESH_BEVEL_M);
     const wood = this._makeWoodTexture();
     const mat = new THREE.MeshLambertMaterial({
@@ -2318,7 +2784,7 @@ export class BoardView {
 
     const isStone = (x, y) => {
       const t = this.world.get(x, y);
-      return t && !t.destroyed && t.tile === TILES.STONE;
+      return t && !t.destroyed && t.tile?.id === 1; // STONE — CORE-канонический id (Config.cs)
     };
     const corners = new Set([`0,0`, `${w - 1},0`, `0,${h - 1}`, `${w - 1},${h - 1}`]);
     const addDeco = (mesh, x, y, z) => {
@@ -2371,7 +2837,7 @@ export class BoardView {
     const key = `${x},${y}`;
     const f = t?.field;
     const el = f?.el;
-    if (!el || !ELEMENTS[el]) {
+    if (!el || !this._elementSpec(el)) {
       this._fieldColors.delete(key);
       const old = this._markers.get(key);
       if (old) {
@@ -2381,7 +2847,7 @@ export class BoardView {
       }
       return;
     }
-    const spec = ELEMENTS[el];
+    const spec = this._elementSpec(el);
     const kind = f.lava || el === 'lava'
       ? 'lava'
       : (f.obscure ? `cloud:${el}:${f.fireBoost ? 'steam' : 'fog'}` : (f.slow && el === 'earth' ? 'mud' : (el === 'fire' ? 'fire:smoke' : el)));
@@ -2453,7 +2919,7 @@ export class BoardView {
     const puddleGeo = new THREE.PlaneGeometry(0.86, 0.86, 6, 6);
     puddleGeo.rotateX(-Math.PI / 2);
     {
-      const grid = this.world?._smoothGrid;
+      const grid = getSmoothGrid(this.world); // core-aware
       const h0 = (cx != null && cy != null && grid) ? this._makeGroundSampler()(cx, cy) : null;
       const pp = puddleGeo.attributes.position;
       for (let i = 0; i < pp.count; i++) {
@@ -2550,7 +3016,8 @@ export class BoardView {
    * из обсуждения #223: растяжение «холста» на кривизне не растягивает сам
    * круг; ширина полосы постоянна в радиусном пространстве). Деферред-декаль
    * через depth-буфер — задокументированный вариант «на потом» (docs/ideas.md).
-   * depthTest false: маркер виден целиком всегда (директива юзера #221);
+   * Честная окклюзия: depthTest true + polygonOffset — маркер прячется за
+   * персонажем/стеной (отзыв юзера), не цфайтя с поверхностью;
    * цвет через uniform — unlit, стабилен на земле/стенах/объектах (#211).
    */
   _makeTerrainHover() {
@@ -2599,7 +3066,14 @@ export class BoardView {
       },
       vertexShader: shader.vertex,
       fragmentShader: shader.fragment,
-      transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+      // ЧЕСТНАЯ ОККЛЮЗИЯ (отзыв юзера: «ховер виден поверх персонажа»):
+      // depthTest false (m183/#221) рисовал маркер ПОВЕРХ актёров, стен и
+      // рельефа. Теперь маркер честно прячется за персонажем/стеной;
+      // polygonOffset прижимает фрагменты к камере, чтобы маркер,
+      // лежащий ВПЛОТНУЮ на поверхности (фасад, пол), не цфайтил с ней.
+      transparent: true, depthWrite: false, depthTest: true,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+      side: THREE.DoubleSide,
     });
     this._hoverTerrainRingMat = mkMat({ opacity: 0.55, mode: 0 });
     this._hoverTerrainDiscMat = mkMat({ opacity: 0.2, mode: 1 });
@@ -2614,21 +3088,90 @@ export class BoardView {
     return group;
   }
 
+  /**
+   * Кэш целей ховер-рейкастов (#237, п.1): список и Sets собираются ОДИН раз
+   * на версию статики, а не на каждый луч/кадр. includeDecor — пик-путь
+   * (декор стен в списке; у него raycast отключён — поведение 1:1 со старым).
+   */
+  _hoverTargets(includeDecor = false) {
+    // ver числами (без шаблонных строк в горячем пути), decор флагом.
+    const v = (this._slabsVer || 0) * 4 + (this._objsVer || 0) * 2 + (this._decorVer || 0) + (includeDecor ? 0.5 : 0);
+    if (this._hoverTargetsCache && this._hoverTargetsCache.ver === v) return this._hoverTargetsCache;
+    const objs = this._objMeshes ? [...this._objMeshes.values()] : [];
+    const list = [
+      ...(this._slabs || []),
+      ...objs,
+      ...(includeDecor && this._wallDecor ? this._wallDecor.children : []),
+    ];
+    const cache = {
+      ver: v, list,
+      slabSet: new Set(this._slabs || []),
+      objSet: new Set(objs),
+      // Живые цели (объекты + декор): в BVH-дин (пересборка по позициям).
+      dyn: includeDecor ? [...objs, ...(this._wallDecor ? this._wallDecor.children : [])] : objs,
+    };
+    this._hoverTargetsCache = cache;
+    return cache;
+  }
+
+  /**
+   * Позиционный хеш живых целей: телекинез/пуш двигают меши БЕЗ bump
+   * версий — BVH-dyn перестраивается по факту сдвига. Столько мешей
+   * суммируются в одно число (дрейф позиции → другое число).
+   */
+  _dynPosHash(dyn) {
+    let h = 0;
+    for (const m of dyn) h += m.position.x * 7 + m.position.y * 11 + m.position.z * 13;
+    return h;
+  }
+
+  /**
+   * BVH статичных slab'ов (#237, п.2):merged geometry рельефа/стен — сотни
+   * квадов; 700+ лучей ребилда без BVH проходили их весь. Строится один раз
+   * на версию _slabs; движение объектов/декора его не инвалидирует.
+   */
+  _hoverBvhGet() {
+    const ver = this._slabsVer || 0;
+    if (this._hoverBvhCache && this._hoverBvhCache.ver === ver) return this._hoverBvhCache.bvh;
+    this._hoverBvhCache = { ver, bvh: buildRayBvh(this._slabs || []) };
+    return this._hoverBvhCache.bvh;
+  }
+
+  /** BVH живых целей: пересборка при смене версии ИЛИ позиций мешей
+   * (телекинез/пуш двигают без bump). 1–15 мешей — build микросекунды. */
+  _hoverDynBvhGet(dyn) {
+    const ver = (this._objsVer || 0) * 2 + (this._decorVer || 0);
+    const ph = this._dynPosHash(dyn);
+    if (this._hoverDynBvhCache && this._hoverDynBvhCache.ver === ver && this._hoverDynBvhCache.ph === ph) {
+      return this._hoverDynBvhCache.bvh;
+    }
+    this._hoverDynBvhCache = { ver, ph, bvh: buildRayBvh(dyn) };
+    return this._hoverDynBvhCache.bvh;
+  }
+
+  /**
+   * Ближайшее попадание луча: ДВА BVH (статика slab'ов + живые цели) —
+   * перф-аудит #237: Raycaster в перф-пути применяет matrixWorld к вершинам
+   * треугольников на КАЖДЫЙ луч; BVH делает это один раз на build.
+   * Возвращает hit { point, normal (world), object, distance } | null.
+   */
+  _hoverNearest(origin, dir, maxFar, includeDecor = false) {
+    let best = null;
+    const staticHit = this._hoverBvhGet().intersect(origin, dir, maxFar);
+    if (staticHit) best = staticHit;
+    const dyn = this._hoverTargets(includeDecor).dyn;
+    if (dyn.length) {
+      const dynHit = this._hoverDynBvhGet(dyn).intersect(origin, dir, maxFar);
+      if (dynHit && (!best || dynHit.distance < best.distance)) best = dynHit;
+    }
+    return best;
+  }
+
   /** Луч-проба по мешам рельефа/объектов: {point, normal} первого попадания или null. */
   _hoverSurfRay(origin, dir, maxFar) {
-    const targets = [...(this._slabs || []), ...(this._objMeshes ? [...this._objMeshes.values()] : [])];
-    if (!targets.length) return null;
-    if (!this._hoverRay) this._hoverRay = new THREE.Raycaster();
-    const ray = this._hoverRay;
-    ray.set(origin, dir);
-    ray.near = 0;
-    ray.far = maxFar;
-    const hits = ray.intersectObjects(targets, true);
-    if (!hits.length || !hits[0].face) return null;
-    return {
-      point: hits[0].point,
-      normal: hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld),
-    };
+    const hit = this._hoverNearest(origin, dir, maxFar, false);
+    if (!hit) return null;
+    return { point: hit.point, normal: hit.normal };
   }
 
   /**
@@ -2959,7 +3502,7 @@ export class BoardView {
     // Перепад грани под вертикальным центром — для живого отчёта (#215).
     let yMin = null, yMax = null;
     if (this.world && Math.abs(N.y) < 0.55) {
-      const smp = this._makeGroundSampler(null, null, { full: true });
+      const smp = this._makeGroundSampler(null, { full: true });
       const bw = this.world?.w || 1, bh = this.world?.h || 1;
       const toF = (wx, wz) => [wx / TILE + (bw - 1) / 2, wz / TILE + (bh - 1) / 2];
       const hl = Math.hypot(N.x, N.z);
@@ -3011,33 +3554,36 @@ export class BoardView {
    * вертикальная → кружок в плоскости грани. Стены/декор НЕ прозрачны
    * (#218/#219), актёров в целях нет (кольцо на них скрывается).
    */
+  /**
+   * Пик-луч от камеры (#237, п.3): С DIRTY-КЭШОМ. Пик гонялся каждый кадр
+   * даже в покое (указатель и камера неподвижны); теперь считается только
+   * после инвализации — движение указателя (_setRay), камеры (syncCamera:
+   * pos/quaternion/fov), смены статики/объектов/декора или мира. В покое
+   * кадр стоит ноль. Кэш-объект read-only по контракту (мутаций нет).
+   */
   _hoverRayHit() {
-    const targets = [
-      ...(this._slabs || []),
-      ...(this._objMeshes ? [...this._objMeshes.values()] : []),
-      ...(this._wallDecor ? this._wallDecor.children : []),
-    ];
+    if (!this._pickDirty && this._pickCache) return this._pickCache;
+    const targets = this._hoverTargets(true);
     this.raycaster.setFromCamera(this._ndc, this.camera);
-    if (targets.length) {
-      const hits = this.raycaster.intersectObjects(targets, true);
-      const hit = hits.find((h) => h.face?.normal);
-      if (hit) {
-        const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-        // Класс цели: плита рельефа или ОБЪЕКТ (луч бьёт и в детей групп).
-        // Нужно драпу: с земли крышка объекта — не поверхность (грань вертикальна).
-        const slabSet = new Set(this._slabs || []);
-        const objSet = new Set(this._objMeshes ? [...this._objMeshes.values()] : []);
-        let root = hit.object, kind = null;
-        while (root) {
-          if (slabSet.has(root)) { kind = 'slab'; break; }
-          if (objSet.has(root)) { kind = 'obj'; break; }
-          root = root.parent;
-        }
-        return { point: hit.point.clone(), normal: n, mesh: root, kind };
+    let result = null;
+    const hit = this._hoverNearest(this.raycaster.ray.origin, this.raycaster.ray.direction, this.raycaster.far, true);
+    if (hit) {
+      // Класс цели: плита рельефа или ОБЪЕКТ (луч бьёт и в детей групп).
+      // Нужно драпу: с земли крышка объекта — не поверхность (грань вертикальна).
+      let root = hit.object, kind = null;
+      while (root) {
+        if (targets.slabSet.has(root)) { kind = 'slab'; break; }
+        if (targets.objSet.has(root)) { kind = 'obj'; break; }
+        root = root.parent;
       }
+      result = { point: hit.point, normal: hit.normal, mesh: root, kind };
+    } else {
+      const p = this.raycaster.ray.intersectPlane(this._ground, this._hit);
+      result = p ? { point: p.clone(), normal: new THREE.Vector3(0, 1, 0), plane: true } : null;
     }
-    const p = this.raycaster.ray.intersectPlane(this._ground, this._hit);
-    return p ? { point: p.clone(), normal: new THREE.Vector3(0, 1, 0), plane: true } : null;
+    this._pickCache = result;
+    this._pickDirty = false;
+    return result;
   }
 
 
@@ -3064,6 +3610,85 @@ export class BoardView {
     return null;
   }
 
+  /** Живой проп, накрывающий клетку ≥25% (этап A): {oid, roof} | null. */
+  _propCoverAt(x, y) {
+    const bodies = this._propBodies;
+    if (!bodies) return null;
+    let best = null;
+    for (const e of bodies.restingEntries()) {
+      const p = e.body.position;
+      const fx = p.x / CELL_M + (this.world.w - 1) / 2;
+      const fy = p.z / CELL_M + (this.world.h - 1) / 2;
+      const dx = Math.min(fx + e.half, x + 1) - Math.max(fx - e.half, x);
+      if (dx <= 0) continue;
+      const dy = Math.min(fy + e.half, y + 1) - Math.max(fy - e.half, y);
+      if (dy <= 0) continue;
+      if (dx * dy < 0.25) continue;
+      const roof = p.y + e.half;
+      if (!best || roof > best.roof) best = { oid: e.oid, roof };
+    }
+    return best;
+  }
+
+  /** Кадро-трекинг квадов целей, стоящих на живых пропах (полная отвязка:
+   * поза тела — истина, зона не пересобирается при осадке/толчке).
+   * Квад поворачивается ЗА ТЕЛОМ (yaw кватерниона физики; решение юзера
+   * 2026-11-29: квад не должен отличаться углом от пропа, над которым
+   * висит). Поворот в плоскости вокруг ЦЕНТРА ТЕЛА; кувырки тела (pitch/
+   * roll) yaw не трогают — площадка остаётся горизонтальной. */
+  _syncPropQuads() {
+    if (!this._propQuads || !this._propQuads.size) return;
+    for (const [oid, q] of this._propQuads) {
+      const e = this._propBodies?.entryOf(oid);
+      if (!e || !e.body) continue;
+      const b = e.body;
+      const c = this.cellPos(q.x, q.y, 0);
+      const dxF = (b.position.x - c.x) / CELL_M;
+      const dyF = (b.position.z - c.z) / CELL_M;
+      // Крыша из физики (центр тела + полувысота) — и для квада цели, и для
+      // квада накрытой клетки (flatRoof — та же формула).
+      const roof = b.position.y + e.half;
+      // Yaw тела (three-кватернион): atan2(2(wy+xz), 1−2(y²+z²)).
+      const bq = b.quaternion || null;
+      const yaw = bq
+        ? Math.atan2(2 * (bq.w * bq.y + bq.x * bq.z), Math.max(1e-6, 1 - 2 * (bq.y * bq.y + bq.z * bq.z)))
+        : 0;
+      const cos = Math.cos(yaw), sin = Math.sin(yaw);
+      // Точка поля (fx, fy) → смещение от центра тела (метры), поворот в
+      // плоскости (three rotation.y: (x,z) → (cos·x + sin·z, −sin·x + cos·z)),
+      // обратно в мировые или поля-координаты.
+      const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
+      const worldOf = (fx, fy, z) => {
+        const w = this.cellPos(fx, fy, z);
+        const mx = w.x - b.position.x, mz = w.z - b.position.z;
+        return {
+          x: b.position.x + cos * mx + sin * mz,
+          y: w.y,
+          z: b.position.z - sin * mx + cos * mz,
+        };
+      };
+      const fieldOf = (fx, fy) => {
+        const w = worldOf(fx, fy, 0);
+        return [w.x / CELL_M + offX, w.z / CELL_M + offY];
+      };
+      const pos = q.fill?.geometry?.attributes?.position;
+      if (pos) {
+        for (let i = 0; i < q.fieldVerts.length; i++) {
+          const p = q.fieldVerts[i];
+          const v = worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift);
+          pos.setXYZ(i, v.x, v.y, v.z);
+        }
+        pos.needsUpdate = true;
+        q.fill.geometry.computeBoundingSphere();
+      }
+      if (q.ribbon) {
+        const loop = q.baseLoop.map((p) => fieldOf(p[0] + dxF, p[1] + dyF));
+        const geo = this._ribbonGeometry([loop], 0.05, roof + q.fillLift + 0.02);
+        if (geo) { q.ribbon.geometry.dispose?.(); q.ribbon.geometry = geo; }
+      }
+    }
+  }
+
   _clearJumpHighlights() {
     if (!this._moveJumpHl) return;
     for (const mesh of this._moveJumpHl.children) {
@@ -3071,6 +3696,7 @@ export class BoardView {
       if (mesh === this._terrainRibbonMesh) mesh.material?.dispose?.(); // отдельный материал ленты
     }
     this._moveJumpHl.clear();
+    if (this._propQuads) this._propQuads.clear();
     this._terrainRibbonMesh = null;
     this._terrainFillMat?.dispose?.(); // отдельный материал заливки (кэш)
     this._terrainFillMat = null;
@@ -3116,7 +3742,13 @@ export class BoardView {
     const pcPart = pc && pc.size
       ? [...pc.entries()].map(([k, v]) => `${k}:${v.ap.toFixed(2)}:${v.mode?.[0] || 'w'}`).sort().join(';')
       : '';
-    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}#t:${zone?.terrain ? 1 : 0}#w:${walkPart}`;
+    // Версия грида рельефа в ключе: если грид (core/локальный) появился или
+    // сменился ПОСЛЕ первой отрисовки зоны — зона перестроится, а не останется
+    // плоской (снапшот 📋: syncKey не менялся, плоская лента жила вечно).
+    const gridStamp = getSmoothGrid(this.world)
+      ? (this.world?._coreHeightGrid?.ver ?? 'L')
+      : 'n';
+    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}#t:${zone?.terrain ? 1 : 0}#w:${walkPart}#gv:${gridStamp}`;
     this._moveHlSet = new Set(hoverKeys || []); // «курсор внутри зоны хода»
     this._moveJumpKeys = jumpKeys || [];
     this._moveClimbKeys = climbKeys || [];
@@ -3124,6 +3756,7 @@ export class BoardView {
     // Рельефная карта: квад-зона по всем reachable-поверхностям (включая пол).
     this._terrainZone = !!zone?.terrain;
     this._zoneWalkKeys = zone?.walkKeys || null;
+    this._lastZone = zone || null; // диагностика 📋: параметры зоны снапшота
     if (key === this._moveHlKey) return;
     try {
       this._rebuildMoveHighlight(zone, key, jumpKeys, climbKeys);
@@ -3230,6 +3863,150 @@ export class BoardView {
     if (this._debug) this._refreshBuildBadge([]);
   }
 
+  /**
+   * Диагностика зоны хода → снапшот для баг-репорта (кнопка «📋» в топ-баре,
+   * консоль: __divosZoneDebug.copyZoneSnapshot()). ТОЛЬКО данные, без DOM —
+   * буфер обмена и тост в zoneDebug.copyZoneSnapshot. Собирает: параметры
+   * зоны + walkKeys, syncKey, источник сетки рельефа (core/local) и её углы,
+   * сырые петли контура (до сглаживания), итоговую ленту в координатах поля
+   * + её провалы под отрисованную поверхность, статистику заливки (вершины
+   * под поверхностью = «зона ушла под холм»), клетки bbox зоны (тип/elev)
+   * и объекты сцены возле зоны (холм — проп или рельеф?).
+   */
+  _collectZoneDiagnostics() {
+    const w = this.world;
+    if (!w?.tiles) return null;
+    const zone = this._lastZone || null;
+    const walkKeys = this._zoneWalkKeys || zone?.walkKeys || [];
+    const g = getSmoothGrid(w);
+    const core = w._coreHeightGrid || null;
+    const off = (w.w - 1) / 2;
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const fieldX = (mx) => mx / CELL_M + off;
+    const surfAt = (mx, mz) => (g ? renderedSurfaceY(g, fieldX(mx), fieldX(mz)) : null);
+
+    // bbox зоны (для клеток/объектов рядом).
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const k of walkKeys) {
+      const parts = String(k).split(',');
+      const cx = Number(parts[0]), cy = Number(parts[1]);
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+      x0 = Math.min(x0, cx); y0 = Math.min(y0, cy);
+      x1 = Math.max(x1, cx); y1 = Math.max(y1, cy);
+    }
+    const pad = 2;
+    const inBbox = (x, y) => Number.isFinite(x0) && x >= x0 - pad && x <= x1 + pad && y >= y0 - pad && y <= y1 + pad;
+
+    // Сырые петли контура (ДО сглаживания) — те же входы, что у рендера.
+    let loopsRaw = null;
+    try {
+      loopsRaw = this._terrainWalkLoops(walkKeys).slice(0, 3).map((l) =>
+        l.slice(0, 512).map(([px, py]) => [r3(px), r3(py)]));
+    } catch { loopsRaw = null; }
+
+    // Лента: координаты поля + провалы под отрисованную поверхность.
+    const ribbonPts = [];
+    let ribbonUnder = 0;
+    let ribbonWorst = 0;
+    const rb = this._terrainRibbonMesh;
+    if (rb?.geometry?.attributes?.position) {
+      const pos = rb.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const mx = pos.getX(i), my = pos.getY(i), mz = pos.getZ(i);
+        const s = surfAt(mx, mz);
+        if (s != null && s - my > 0.02) {
+          ribbonUnder++;
+          ribbonWorst = Math.max(ribbonWorst, s - my);
+        }
+        if (i % 2 === 0) ribbonPts.push([r3(fieldX(mx)), r3(fieldX(mz)), r3(my), s != null ? r3(s) : null]);
+      }
+    }
+
+    // Заливка (все меши группы зоны, кроме ленты): провалы под поверхность —
+    // «зона ушла под холм» видна здесь как under > 0.
+    const fill = { meshes: 0, verts: 0, yMin: null, yMax: null, under: 0, worstUnder: 0, underSamples: [] };
+    for (const ch of this._moveJumpHl.children) {
+      if (ch === rb || !ch.isMesh || !ch.geometry?.attributes?.position) continue;
+      const pos = ch.geometry.attributes.position;
+      fill.meshes++;
+      for (let i = 0; i < pos.count; i++) {
+        const mx = pos.getX(i), my = pos.getY(i), mz = pos.getZ(i);
+        fill.verts++;
+        if (fill.yMin == null || my < fill.yMin) fill.yMin = r3(my);
+        if (fill.yMax == null || my > fill.yMax) fill.yMax = r3(my);
+        const s = surfAt(mx, mz);
+        if (s != null && s - my > 0.02) {
+          fill.under++;
+          fill.worstUnder = Math.max(fill.worstUnder, r3(s - my));
+          if (fill.underSamples.length < 40) fill.underSamples.push([r3(fieldX(mx)), r3(fieldX(mz)), r3(my), r3(s)]);
+        }
+      }
+    }
+
+    // Клетки bbox зоны: тип плитки + elevM (холм в ДАННЫХ рельефа?).
+    const cells = [];
+    if (Number.isFinite(x0)) {
+      for (let y = Math.max(0, y0 - pad); y <= Math.min(w.h - 1, y1 + pad); y++) {
+        for (let x = Math.max(0, x0 - pad); x <= Math.min(w.w - 1, x1 + pad); x++) {
+          const t = w.get(x, y);
+          if (!t) continue;
+          const e = t.elevM || 0;
+          const inside = x >= x0 && x <= x1 && y >= y0 && y <= y1;
+          if (e > 0 || inside) cells.push(`${x},${y}:${t.tile?.id ?? '?'}${e ? `:${r3(e)}` : ''}`);
+        }
+      }
+    }
+
+    // Объекты сцены возле зоны (холм-проп? ящики? малые стены?).
+    const objects = [];
+    for (const mesh of this._objMeshes.values()) {
+      const ux = mesh.userData?.cellX;
+      const uy = mesh.userData?.cellY;
+      if (ux == null || !inBbox(ux, uy)) continue;
+      mesh.geometry?.computeBoundingSphere?.();
+      objects.push({
+        obj: mesh.userData?.obj ?? null,
+        x: ux, y: uy,
+        oid: mesh.userData?.oid ?? null,
+        r: r3(mesh.geometry?.boundingSphere?.radius || 0),
+      });
+    }
+
+    const pc = this._movePlatformCosts;
+    return {
+      ts: Date.now(),
+      build: Ragdoll.build || null,
+      coreBuild: (typeof window !== 'undefined' && window.__divos?.coreBuild) || null,
+      world: { w: w.w, h: w.h },
+      zone: zone ? {
+        type: zone.type ?? null,
+        terrain: !!zone.terrain,
+        ruleCore: !!zone.ruleCore,
+        cx: zone.cx ?? null, cy: zone.cy ?? null, r: zone.r ?? null,
+        loopsSnapshot: zone.loops?.length ?? null,
+        walkCount: walkKeys.length,
+        walkKeys: walkKeys.slice().sort(),
+        jumpCount: (this._moveJumpKeys || []).length,
+        climbCount: (this._moveClimbKeys || []).length,
+        platformCosts: pc && pc.size
+          ? [...pc.entries()].map(([k, v]) => `${k}:${v.ap?.toFixed?.(2) ?? v.ap}:${v.mode?.[0] || 'w'}`)
+          : [],
+      } : null,
+      syncKey: this._moveHlKey || null,
+      grid: {
+        src: core?.data?.length ? 'core' : (g ? 'local' : 'none'),
+        coreVer: core?.ver ?? null,
+        gw: g?.w ?? 0, gh: g?.h ?? 0,
+        corners: g ? Array.from(g.g, (v) => r3(v)) : null,
+      },
+      outline: { loopsRaw, ribbonPts, ribbonUnder, ribbonWorstUnder: r3(ribbonWorst) },
+      fill,
+      cells,
+      objects,
+      terrainZone: !!this._terrainZone,
+    };
+  }
+
   _clearWalkZoneFill() {
     const old = this._moveWalkFill;
     if (old) {
@@ -3325,30 +4102,35 @@ export class BoardView {
     }
     if (signed < 0) contour.reverse();
     const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+    let fill = null;
+    const fieldVerts = [];
     if (tris.length) {
       const fpos = [];
       for (let ti = 0; ti < tris.length; ti++) {
         for (const idx of tris[ti]) {
           const p = contour[idx];
+          fieldVerts.push([p.x, p.y]);
           const c = this.cellPos(p.x, p.y, liftY);
           fpos.push(c.x, c.y, c.z);
         }
       }
       const fillGeo = new THREE.BufferGeometry();
       fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
-      const fill = new THREE.Mesh(fillGeo, tierMats.fill);
+      fill = new THREE.Mesh(fillGeo, tierMats.fill);
       fill.renderOrder = 6;
       fill.raycast = () => {};
       parent.add(fill);
     }
     const ribbonLift = liftY + 0.02;
     const ribbonGeo = this._ribbonGeometry([loop], 0.05, ribbonLift);
+    let ribbon = null;
     if (ribbonGeo) {
-      const ribbon = new THREE.Mesh(ribbonGeo, tierMats.line);
+      ribbon = new THREE.Mesh(ribbonGeo, tierMats.line);
       ribbon.renderOrder = 8;
       ribbon.raycast = () => {};
       parent.add(ribbon);
     }
+    return { fill, ribbon, fieldVerts }; // fieldVerts — для кадро-трекинга квадов на живых пропах
   }
 
   /**
@@ -3397,7 +4179,22 @@ export class BoardView {
       // без квада: зеркала воды/нефти на своей высоте, квад под ними тонет
       // (достижимость показывают контур зоны / конверт прыжка).
       if (cell && liquidKindAt(cell)) continue;
-      if (cell && !cell.tile?.solid && this.world._smoothGrid) {
+      // Накрытая живым пропом клетка: квад НА ЕГО КРЫШЕ и кадро-трекинг за
+      // телом (этап A: ходьба по всему ящику — зона уже считает крышу).
+      const cover = this._propCoverAt(x, y);
+      if (cover) {
+        const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
+        const loopFull = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
+        const m = this._addBoardZoneHighlight(loopFull, cover.roof + fillLift, this._moveJumpHl, tier);
+        if (m) {
+          this._propQuads.set(cover.oid, {
+            fill: m.fill, ribbon: m.ribbon, fieldVerts: m.fieldVerts,
+            baseLoop: loopFull, x, y, fillLift, flatRoof: true,
+          });
+        }
+        continue;
+      }
+      if (cell && !cell.tile?.solid && getSmoothGrid(this.world)) { // core-aware
         const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
         this._addTerrainFlushQuad(x, y, fillLift, tierMats.fill);
         continue;
@@ -3406,8 +4203,19 @@ export class BoardView {
       const surfaceY = platformSurfaceM(tile) + cellElev; // крыша НА рельефе
       const liftY = surfaceY + fillLift;
       const loop = platformLoop(x, y, spec);
-      this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, tier);
+      // Полная отвязка пропов: квад цели на ЖИВОМ пропе едет за телом КАЖДЫЙ
+      // кадр (осадка/толчок двигают ящик — зона не пересобирается, статичный
+      // квад отрывался). Регистрация в _propQuads, позиции — _syncPropQuads.
+      const liveProp = cell?.oid != null ? this._propBodies?.entryOf(cell.oid) : null;
+      const meshes = this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, tier);
+      if (liveProp && meshes) {
+        this._propQuads.set(cell.oid, {
+          fill: meshes.fill, ribbon: meshes.ribbon, fieldVerts: meshes.fieldVerts,
+          baseLoop: loop, x, y, fillLift,
+        });
+      }
     }
+    this._syncPropQuads(); // мгновенная посадка квадов на живые пропы (без мигания)
   }
 
   /**
@@ -3419,7 +4227,7 @@ export class BoardView {
   _addTerrainWalkFill(walkKeys, fillLift = 0.03) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
-    const groundAt = this._makeGroundSampler(new Set(walkKeys), this._zoneHeightRange(walkKeys));
+    const groundAt = this._makeGroundSampler(new Set(walkKeys));
     const liftAt = (px, py) => groundAt(px, py) + fillLift;
     // Внешние петли не лежат внутри других; петли внутри — их дырки.
     // Тест по ВЕРШИНЕ петли (центроид кольцеобразного контура попадает
@@ -3717,6 +4525,17 @@ export class BoardView {
     this._applyShadowFlags();
     try { localStorage.setItem('divosSunShadows', this.sunShadows ? '1' : '0'); } catch { /* storage может быть закрыт */ }
   }
+
+  /** Хоткей H (решение юзера 2026-11-29): полоски HP актёров и пропов
+   * вкл/выкл. Persist — divosHpBars ('0' = выключены). */
+  setHpBars(on) {
+    this._hpBars = !!on;
+    for (const group of this._actors?.values() || []) if (group.userData?.hp) group.userData.hp.visible = this._hpBars;
+    for (const bar of this._propBars?.values() || []) bar.visible = this._hpBars;
+    try { localStorage.setItem('divosHpBars', this._hpBars ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+  }
+
+  toggleHpBars() { this.setHpBars(!this._hpBars); return this._hpBars; }
 
   /**
    * Тумблер админки: подсветка зоны доходимости (лента + заливка + площадки
@@ -4024,24 +4843,10 @@ export class BoardView {
    * Белая лента по СГЛАЖЕННОМУ контуру walk-области (плавная дуга, как
    * кольцо зоны на «Поляне»); высоты — по отрисованной поверхности.
    */
-  /** Диапазон высот зоны по центрам её клеток (для клампа края блоба). */
-  _zoneHeightRange(walkKeys) {
-    const groundAt = this._makeGroundSampler();
-    let min = Infinity, max = -Infinity;
-    for (const key of walkKeys) {
-      const [sx, sy] = key.split(',');
-      const hgt = groundAt(Number(sx), Number(sy));
-      if (!Number.isFinite(hgt)) continue;
-      min = Math.min(min, hgt);
-      max = Math.max(max, hgt);
-    }
-    return Number.isFinite(min) ? { min, max } : null;
-  }
-
   _addTerrainWalkOutline(walkKeys, fillLift = 0.012) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
-    const groundAt = this._makeGroundSampler(new Set(walkKeys), this._zoneHeightRange(walkKeys));
+    const groundAt = this._makeGroundSampler(new Set(walkKeys));
     const liftAt = (px, py) => {
       const h = groundAt(px, py) + fillLift + 0.108;
       return Number.isFinite(h) ? h : FLOOR_TOP_M + 0.108;
@@ -4066,7 +4871,7 @@ export class BoardView {
 
   /** Квад пола вровень со сглаженной поверхностью рельефа (склоны — наклонные). */
   _addTerrainFlushQuad(x, y, lift, material, renderOrder = 7) {
-    const grid = this.world._smoothGrid;
+    const grid = getSmoothGrid(this.world); // core-aware
     if (!grid || !material) return;
     const c = this.cellPos(x, y, 0);
     const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
@@ -4296,25 +5101,43 @@ export class BoardView {
           this._updateHoverRing(hit);
         }
       }
-      const hcell = hit ? this.worldToCell(hit.point.x, hit.point.z) : null;
+      // Клетки грани: точка фасада лежит РОВНО на границе клеток — round по
+      // ней флуктуировал с точностью BVH (±1e-4) → мерцание белый/серый
+      // вдоль одной стены. faceCells разрешает ОБЕ стороны детерминированно:
+      // front — основание (валидность = зона хода клетки перед стеной),
+      // back — тело (цель прыжка/лазания). Горизонтальные грани — как было.
+      const fc = hit ? faceCells({
+        px: hit.point.x, pz: hit.point.z,
+        ny: hit.normal.y, nx: hit.normal.x, nz: hit.normal.z,
+        toCell: (x, z) => this.worldToCell(x, z),
+      }) : null;
+      let hcell = fc ? fc.point : null;
+      const hcellBack = fc ? fc.back : null;
+      // Фасад СПЛОШНОЙ НЕРАЗРУШИМОЙ плиты (каменная стена) — основание
+      // (front): герой ходит к подножию. Ящики/бочки/невысокие стены
+      // (destructible) — прыгаемые/ломаемые цели: клетка точки, как раньше;
+      // юбки холмов (не solid) — тоже.
+      if (hit && !fc.horizontal) {
+        const bt = this._tileAtCell(hcellBack.x, hcellBack.y);
+        if (bt?.solid && !bt.destructible) hcell = fc.front;
+      }
       this._hoverSurfInfo = hit ? {
         mode: hit.normal.y >= 0.55 ? 'поверхность' : 'грань',
         point: hit.point, normal: hit.normal,
         cell: hcell,
+        bodyCell: hcellBack,
         tile: hcell ? (this._tileAtCell(hcell.x, hcell.y)?.name || '—') : '—',
         plane: !!hit.plane,
         center: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.center : this._hoverRingInfo?.center) ?? null,
         yMin: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMin : this._hoverRingInfo?.yMin) ?? null,
         yMax: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMax : this._hoverRingInfo?.yMax) ?? null,
       } : { mode: actorHover ? 'актор' : 'нет' };
-      // Цвет ТОЛЬКО по клетке под указателем (#224, п.2): белый в зоне
-      // доходимости/прыжка, СЕРЫЙ вне. Запрет «вертикаль → всегда серый»
-      // снят: прыжок на ящик и будущий подъём по вертикалям (climb-зоны,
-      // «липкие перчатки») дают белый на гранях без правок цвета.
       // Цвет БЕЛЫЙ/СЕРЫЙ. SHELL (#224, дев-фидбек 87): маркер рисуется
-      // ВСЕГДА (и вне зоны доходимости — серым); валидность — по клетке
-      // земли ПОД ТОЧКОЙ ПОВЕРХНОСТИ (hcell): вертикальная грань наследует
-      // клетку, на которой стоит её объект/стена, а не клетку луча.
+      // ВСЕГДА (и вне зоны доходимости — серым). Фасад стены раскрашивается
+      // по клетке ОСНОВАНИЯ (hcell = front): герой ходит к подножию, поэтому
+      // цвет = «дойти до основания стены здесь можно» (отзыв юзера: вдоль
+      // доходимой стены ховер обязан быть одного цвета). Прыжок/лазание
+      // проверяются ещё и по клетке тела (back: верх стены/объекта).
       let hcol = this._hoverValid === false ? 0x9aa0a8 : 0xffffff;
       if (this._hoverShellMode && hit && hcell) {
         const zk2 = state.moveZone;
@@ -4323,10 +5146,13 @@ export class BoardView {
         const occ2 = (state.actors || []).some((a) =>
           (!heroA2 || a !== heroA2) && a.x === hcell.x && a.y === hcell.y);
         const key2 = `${hcell.x},${hcell.y}`;
+        const keyB = hcellBack ? `${hcellBack.x},${hcellBack.y}` : key2;
         let sv = own2
           || (!occ2 && !!zk2 && typeof zk2.contains === 'function' && zk2.contains(hcell.x, hcell.y))
           || (this._moveJumpKeys || []).includes(key2)
-          || (this._moveClimbKeys || []).includes(key2);
+          || (this._moveClimbKeys || []).includes(key2)
+          || (this._moveJumpKeys || []).includes(keyB)
+          || (this._moveClimbKeys || []).includes(keyB);
         if (occ2 && !own2) sv = false;
         if (state.targeting) sv = true;
         hcol = sv ? 0xffffff : 0x9aa0a8;
@@ -4346,7 +5172,18 @@ export class BoardView {
     this._syncActors(state.actors || [], time, state.flashes || [], state.dt);
     const heroProbe = (state.actors || []).find((a) => a.isPlayer);
     this._heroProbePos = heroProbe ? this.cellPos(heroProbe.x, heroProbe.y, 0.3) : null;
+    // «Живые пропы» ч.2: постоянные тела — шаг мира, статика, прокси актёров,
+    // осадка (клетка следует за физикой), затем _syncPropMeshes возьмёт позы.
+    if (this._propBodies || (this.world?.w && this._objMeshes.size)) {
+      try {
+        this._syncPropBodies(state.dt || 0.016);
+        if (this._relocate) this._relocateUpdateGhost();
+      } catch (err) {
+        console.error('prop bodies:', err);
+      }
+    }
     this._syncPropMeshes();
+    this._syncPropQuads(); // квады целей на живых пропах — за телом
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
@@ -4377,58 +5214,22 @@ export class BoardView {
    *  поставит группу после ragdoll, поэтому возврат из физики в rest
    *  не даёт рывка. Отличается от `cellPos(renderPos())`, пока идёт
    *  интерполяция шага (первые MOVE_MS_PER_CELL мс). */
-  /**
-   * Стояночный офсет модели (визуальный): детерминированный сдвиг от центра
-   * клетки, свой у каждого актёра (хеш по id). Логика занятости клеток не
-   * меняется — глаз перестаёт видеть решётку из ровных центров. Радиус
-   * ограничен, чтобы модель не «въезжала» в соседние клетки визуально.
-   */
-  _actorVisualOffset(a) {
-    const s = String(a.id ?? `${a.x},${a.y},${a.name}`);
-    let h = 2166136261;
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    const u1 = ((h >>> 0) % 1000) / 1000;
-    const u2 = ((Math.imul(h ^ 0x9e3779b9, 2654435761) >>> 0) % 1000) / 1000;
-    let ang = u1 * Math.PI * 2;
-    const rad = 0.10 + u2 * 0.14; // 0.10–0.24 м
-    // Враг в соседней клетке с героем не встаёт в трети, обращённые к герою:
-    // направление офсета — в полуплоскость «от героя» (±55° от вектора прочь).
-    const hero = this._heroSpot;
-    if (hero && !a.isPlayer) {
-      const dx = hero.x - a.x, dy = hero.y - a.y;
-      if (Math.max(Math.abs(dx), Math.abs(dy)) <= 1) {
-        ang = Math.atan2(a.y - hero.y, a.x - hero.x) + (u1 - 0.5) * (110 * Math.PI / 180);
-      }
-    }
-    return new THREE.Vector3(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
-  }
-
   _actorRestPos(a) {
-    // Rest для ragdoll включает стояночный офсет: возврат из физики попадает
-    // ровно в ту же точку, куда обычная синхронизация ставит группу — стык без рывка.
-    // Уровень 2 (микро-сетка): rest — логическая точка посадки слэма (payload.to,
-    // дробные метры). Не центр якорной клетки (рывок ⅓ м на стыке) и не renderPos:
+    // Rest для ragdoll: логическая точка посадки слэма (payload.to, дробные
+    // метры). Не центр якорной клетки (рывок ⅓ м на стыке) и не renderPos:
     // в первый кадр слэма путь только начался, renderPos ≈ from — тела получили
     // rest = from, кламп пускал их на ±0.25 м и весь перелёт ломался.
+    // Стояночный офсет УДАЛЁН (отзыв юзера): сдвиг моделей от центра клетки
+    // был нужен, когда акторы умели стоять только в центре (микрогрида не
+    // было); теперь посадка непрерывная — офсет лишь уводил акторов с
+    // фактической позиции (заметнее всего на объектах: сдвиг с центра ящика).
     const pl = a.anim?.ragdoll;
     const rp = (pl && pl.to) ? pl.to : (a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 });
     const lift = actorFootY(this.world, a, { x: a.x, y: a.y, z: a.z || 0 }, true);
-    return this.cellPos(rp.x, rp.y, lift).add(this._actorVisualOffset(a));
+    return this.cellPos(rp.x, rp.y, lift);
   }
 
   _syncActors(actors, time, flashes, dt = 0.016) {
-    // Стоянка героя (дробная) для офсетов врагов: враги держатся подальше
-    // от героя (см. _actorVisualOffset).
-    const heroA = actors.find((x) => x.isPlayer);
-    if (heroA) {
-      const hrp = heroA.renderPos?.() || { x: heroA.x, y: heroA.y };
-      this._heroSpot = { x: hrp.x, y: hrp.y };
-    } else {
-      this._heroSpot = null;
-    }
     // Ragdoll-модуль: шаг физики раз в кадр (ленивая инициализация).
     if (!this._ragdoll) {
       Ragdoll.init({
@@ -4443,6 +5244,25 @@ export class BoardView {
     } catch (err) {
       console.error(err);
       this._ragdoll.clearAll();
+    }
+    // Свободный мир ч.1: обломки (физика + синк мешей; статика — по сигнатуре мира).
+    if (this._debris) {
+      try {
+        this._debris.update(dt, this.world, {
+          tileTop: (t) => (t.tile?.topM != null ? t.tile.topM : (t.tile?.solid ? 2.8 : 0.05)),
+          cellCenter: (x, y) => { const p = this.cellPos(x, y, 0); return { mx: p.x, mz: p.z }; },
+          // Сглаженная поверхность (renderedSurfaceY — та же функция, что у
+          // рендера и стопов): обломки лежат на ВИДИМОМ рельефе, не на ступенях.
+          surfaceAt: (mx, mz) => {
+            const g = getSmoothGrid(this.world);
+            if (!g) return null;
+            return renderedSurfaceY(g, mx + (this.world.w - 1) / 2, mz + (this.world.h - 1) / 2);
+          },
+        });
+      } catch (err) {
+        console.error(err);
+        this._debris.clear();
+      }
     }
 
     const alive = new Set();
@@ -4527,14 +5347,9 @@ export class BoardView {
       // Выпад при атаке / отскок при уроне — локально по Z (вперёд модели).
       const lunge = act * 0.28;
       const recoil = hurtAmt * 0.12;
-      const vOff = this._actorVisualOffset(a); // стояночный офсет (визуальный)
-      // Офсет может смениться (враг «отсаживается» от подошедшего героя) —
-      // сглаживаем, чтобы модель не телепортировалась.
-      const uv = group.userData;
-      if (uv.vOffX == null) { uv.vOffX = vOff.x; uv.vOffZ = vOff.z; }
-      uv.vOffX += (vOff.x - uv.vOffX) * 0.18;
-      uv.vOffZ += (vOff.z - uv.vOffZ) * 0.18;
-      group.position.set(p.x + uv.vOffX, p.y, p.z + uv.vOffZ);
+      // Стояночный офсет удалён (отзыв юзера): микрогрид сажает акторов
+      // непрерывно, офсет только уводил модель с фактической позиции.
+      group.position.set(p.x, p.y, p.z);
       group.translateZ(lunge - recoil);
       if (group.userData.torso) {
         group.userData.torso.position.y = (group.userData.hipY ?? 0) + bob;
@@ -4792,9 +5607,12 @@ export class BoardView {
 
     const hp = new THREE.Mesh(
       new THREE.BoxGeometry(ACTOR_RIG_REF_M * 0.26, ACTOR_RIG_REF_M * 0.035, ACTOR_RIG_REF_M * 0.045),
-      new THREE.MeshLambertMaterial({ color: 0x5fd35f }),
+      // Unlit (Basic): полоска не отбрасывает тень (_applyShadowFlags пропускает
+      // isMeshBasicMaterial) и не затемняется светом (решение юзера 2026-11-29).
+      new THREE.MeshBasicMaterial({ color: 0x5fd35f }),
     );
     hp.position.y = barY;
+    hp.visible = this._hpBars !== false; // хоткей H
     group.add(hp);
     const ring = new THREE.Mesh(
       this._geos.ring,
@@ -4890,9 +5708,11 @@ export class BoardView {
   _attachActorBasics(group, a, body, headY, barY) {
     const hp = new THREE.Mesh(
       new THREE.BoxGeometry(ACTOR_RIG_REF_M * 0.26, ACTOR_RIG_REF_M * 0.035, ACTOR_RIG_REF_M * 0.045),
-      new THREE.MeshLambertMaterial({ color: 0x5fd35f }),
+      // Unlit (Basic): не кастует тень и не затемняется (см. heroGltf-ветку).
+      new THREE.MeshBasicMaterial({ color: 0x5fd35f }),
     );
     hp.position.y = barY;
+    hp.visible = this._hpBars !== false; // хоткей H
     group.add(hp);
     const ring = new THREE.Mesh(
       this._geos.ring,
@@ -5120,9 +5940,43 @@ export class BoardView {
     return group;
   }
 
+  /** Разрез пропа (этап 2): ВЕРХНЯЯ половина улетает обломками от верха культи. */
+  _spawnCutDebris(x, y, topM) {
+    if (!this._debris) {
+      this._debris = new DebrisSystem();
+      this._debris.attach(this.scene);
+    }
+    const p = this.cellPos(x, y, 0);
+    const g = getSmoothGrid(this.world);
+    const baseY = g ? (renderedSurfaceY(g, x, y) ?? 0.05) : 0.05;
+    this._debris.spawnBurst(p.x, p.z, baseY + topM, { count: 10, power: 0.8 });
+  }
+
+  /** Обломки взрыва бочки (свободные тела, cannon-es). */
+  _spawnExplosionDebris(x, y) {
+    if (!this._debris) {
+      this._debris = new DebrisSystem();
+      this._debris.attach(this.scene);
+    }
+    const p = this.cellPos(x, y, 0);
+    // База снопа — сглаженная поверхность в клетке взрыва (рельеф), не плоскость.
+    const g = getSmoothGrid(this.world);
+    const baseY = g ? (renderedSurfaceY(g, x, y) ?? 0.05) : 0.05;
+    this._debris.spawnBurst(p.x, p.z, baseY + 0.5, { count: 16 });
+  }
+
   _syncFx(state, time) {
     this._clearFx();
     for (const e of state.effects || []) {
+      // Свободный мир ч.1: boom с seq = факт взрыва бочки → сноп обломков.
+      if (e.seq && !this._debrisSeenSeq) { this._debrisSeenSeq = new Set(); }
+      if (e.seq && !this._debrisSeenSeq.has(e.seq)) {
+        this._debrisSeenSeq.add(e.seq);
+        try {
+          if (e.kind === 'cut') this._spawnCutDebris(e.x, e.y, e.topM || 0.4); // этап 2
+          else this._spawnExplosionDebris(e.x, e.y);
+        } catch (err) { console.error(err); }
+      }
       if (e.kind === 'burst' || e.kind === 'boom') {
         const mesh = new THREE.Mesh(
           this._geos.sphere,
@@ -5242,7 +6096,7 @@ export class BoardView {
       keep.add(id);
       let sprite = this._floats.get(id);
       if (!sprite || sprite.userData.text !== f.text) {
-        sprite = this._textSprite(f.text, ELEMENTS[f.el]?.color || '#ffffff');
+        sprite = this._textSprite(f.text, this._elementSpec(f.el)?.color || '#ffffff');
         sprite.userData.text = f.text;
         this.scene.add(sprite);
         this._floats.set(id, sprite);

@@ -35,6 +35,25 @@ const tests = [
   'test/hover3.test.mjs',
   'test/hover4.test.mjs',
   'test/hover5.test.mjs',
+  'test/hover6.test.mjs',
+  'test/debris.test.mjs',
+  // Сага «Свободный мир»: контракты инфраструктуры (факты, сетка высот).
+  'test/free_world_infra.test.mjs',
+  // Сага «Свободный мир», этап 1: диагностика зоны + 3D-полёт пропов.
+  'test/zone_dump.test.mjs',
+  'test/prop_bodies.test.mjs',
+  'test/prop_relocate_chain.test.mjs',
+  'test/prop_nonsquare.test.mjs',
+  'test/prop_quads.test.mjs',
+  'test/entity_cards.test.mjs',
+  'test/debris_poses.test.mjs',
+  'test/cut_prop.test.mjs',
+  'test/hp_bars.test.mjs',
+  'test/meta_parity.test.mjs',
+  'test/import_lint.test.mjs',
+  'test/c2_meta_only.test.mjs',
+  // CI-вертикаль: boot-контракт моста для tools/ci/boot-probe.mjs.
+  'test/boot_contract.test.mjs',
 ];
 
 let failed = 0;

@@ -75,6 +75,52 @@ jobs:
           ./tools/ci/pages-assemble.sh "." "/DivOS/csharp/" "$BUILD_LABEL" "$MERGE_PR"
           ./tools/ci/merge-preview-trees.sh
 
+      # ---- Гейт прод-артефакта: boot-probe на СОБРАННОМ дереве ----
+      # Тот же URL, что увидит пользователь: /DivOS/csharp/ (рабочее дерево
+      # отдаётся как /DivOS/). Красный probe = ни pages-site, ни Pages.
+      # Playwright ставится в $RUNNER_TEMP — в артефакт/pages-site не попадает.
+      - name: CI-инструменты boot-probe (playwright)
+        id: citools
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ci-tools"
+          mkdir -p "$dir"
+          cp tools/ci/package.json tools/ci/package-lock.json "$dir/"
+          npm ci --prefix "$dir" --no-audit --no-fund
+          echo "DIVOS_CI_TOOLS=$dir" >> "$GITHUB_ENV"
+          echo "pw=$(node -p "require('$dir/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Кеш браузеров Playwright
+        id: pwcache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.citools.outputs.pw }}
+
+      - name: Chromium для boot-probe
+        run: |
+          set -euo pipefail
+          pw="$DIVOS_CI_TOOLS/node_modules/.bin/playwright"
+          if [ "${{ steps.pwcache.outputs.cache-hit }}" = "true" ]; then
+            "$pw" install-deps chromium
+          else
+            "$pw" install --with-deps chromium
+          fi
+
+      - name: Boot-probe прод-артефакта (/DivOS/csharp/)
+        run: >-
+          node tools/ci/boot-probe.mjs --root "$GITHUB_WORKSPACE" --mount-as DivOS
+          --path /DivOS/csharp/ --size-dir "$GITHUB_WORKSPACE/csharp" --label pages-prod
+
+      - name: Boot-probe artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-probe-${{ github.run_id }}
+          path: ${{ runner.temp }}/boot-probe
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Push ветки pages-site
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

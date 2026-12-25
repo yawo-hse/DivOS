@@ -51,6 +51,50 @@ export function acceptsPropHoverFace(ny, horiz) {
 }
 
 /**
+ * Клетки вертикальной грани (фасад стены/объекта). Точка попадания луча
+ * лежит РОВНО на границе клеток — Math.round по ней флуктуировал с
+ * точностью BVH (±1e-4), что давало мерцание белый/серый вдоль одной
+ * стены. Разрешаем ОБЕ стороны детерминированно:
+ * - front — клетка, куда смотрит грань (основание стены: герой встаёт
+ *   здесь, валидность = зона хода этой клетки);
+ * - back — клетка тела грани (стена/объект: цель прыжка/лазания).
+ * Горизонтальные грани: front = back = клетка точки (как раньше).
+ */
+export function faceCells({ px, pz, ny, nx = 0, nz = 0, toCell }) {
+  const c = toCell(px, pz);
+  if (ny >= 0.55) return { front: c, back: c, point: c, horizontal: true };
+  const hl = Math.hypot(nx, nz);
+  if (hl < 1e-4) return { front: c, back: c, point: c, horizontal: false };
+  const hx = nx / hl, hz = nz / hl;
+  return {
+    front: toCell(px + hx * 0.15, pz + hz * 0.15),
+    back: toCell(px - hx * 0.02, pz - hz * 0.02),
+    point: c,
+    horizontal: false,
+  };
+}
+
+/**
+ * Основание стены: фасад (дробная точка fx,fy в клеточных координатах,
+ * горизонтальная нормаль nx,nz) → клетка ПЕРЕД стеной и точка у подножия,
+ * клампнутая внутрь клетки (не на границе). Клик в фасад = «идти к стене»:
+ * микро-сетка сажает героя вплотную к подножию.
+ */
+export function wallFoot({ fx, fy, nx = 0, nz = 0, cellAt }) {
+  const hl = Math.hypot(nx, nz);
+  if (!Number.isFinite(hl) || hl < 1e-4 || !Number.isFinite(fx) || !Number.isFinite(fy)) return null;
+  const hx = nx / hl, hz = nz / hl;
+  const px = fx + hx * 0.18, py = fy + hz * 0.18;
+  const c = cellAt(px, py);
+  if (!c) return null;
+  return {
+    x: c.x, y: c.y,
+    fx: Math.max(c.x - 0.45, Math.min(c.x + 0.45, px)),
+    fy: Math.max(c.y - 0.45, Math.min(c.y + 0.45, py)),
+  };
+}
+
+/**
  * Кольцо hover на прыжок/лазанье при наведении на меш, даже если снап в центре
  * не проходит zone.contains.
  */

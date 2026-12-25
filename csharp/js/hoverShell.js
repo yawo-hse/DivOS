@@ -38,7 +38,15 @@ const CAM_SHIFT = 0.05;          // сдвиг камеры → ребилд, м
 const GRAZE = 0.45;              // |n·view| ниже → поверхностный проход
 const SURF_LIFT = 2.5;           // старт поверхностного луча над плоскостью (крыши/заслоны)
 const MAX_RAYS = 700;            // лимит лучей ЭКРАННОГО прохода (приёмка)
-const MAX_RAYS_TOTAL = 1300;     // абсолютный кап с гибридом (страховка «()»)
+const MAX_RAYS_TOTAL = 1500;     // честный максимум: 676 экран + 400 сурфас + 400 видимость (п.5 аудита)
+// РАДИАЛЬНЫЙ ПРОХОД (дев-фидбек 89: «идеально круглое кольцо без пикселей»):
+// горизонтальные поверхности (пол/склоны/крыши) строятся КАК У МАРША —
+// кольца × N_A направлений, полоса = SDF по радиусу в шейдере (кромка —
+// точные дуги, не хорды квадрата сетки). Лучи честные (_hoverSurfRay).
+const N_A = 72;                  // направлений по азимуту (= марш)
+const RADIAL_RINGS = [0.21, 0.35, 0.39, 0.43, 0.57]; // кольца (= марш #223)
+const RADIAL_MIN_UP = 0.55;      // |n.y| ниже → экран/поверхностный проход
+const RADIAL_RAYS_CAP = 750;     // 360 down + 360 видимость — контракт теста «пол»
 
 const smoothstep = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -57,11 +65,15 @@ export class HoverShell {
     this._band = new Float32Array(this._maxVerts);
     this._fill = new Float32Array(this._maxVerts);
     this._alpha = new Float32Array(this._maxVerts);
+    // Радиус вершины (радиальный проход) или −1 (экранный/поверхностный —
+    // поля уже посчитаны). По vR шейдер рисует полосу SDF-ом — точные дуги.
+    this._r = new Float32Array(this._maxVerts).fill(-1);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this._pos, 3));
     geo.setAttribute('aBand', new THREE.BufferAttribute(this._band, 1));
     geo.setAttribute('aFill', new THREE.BufferAttribute(this._fill, 1));
     geo.setAttribute('aAlpha', new THREE.BufferAttribute(this._alpha, 1));
+    geo.setAttribute('aR', new THREE.BufferAttribute(this._r, 1));
     geo.setIndex(new THREE.BufferAttribute(new Uint16Array(this._maxVerts * 9), 1));
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
     // Premultiplied-over: белый = ЧИСТЫЙ белый на любом фоне (урок 88:
@@ -76,11 +88,13 @@ export class HoverShell {
         attribute float aBand;
         attribute float aFill;
         attribute float aAlpha;
+        attribute float aR;
         varying float vB;
         varying float vF;
         varying float vA;
+        varying float vR;
         void main() {
-          vB = aBand; vF = aFill; vA = aAlpha;
+          vB = aBand; vF = aFill; vA = aAlpha; vR = aR;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }`,
       fragmentShader: `
@@ -89,13 +103,32 @@ export class HoverShell {
         varying float vB;
         varying float vF;
         varying float vA;
+        varying float vR;
+        // Радиальный проход (vR >= 0): полоса = SDF по РАДИУСУ — идеально
+        // круглые кромки (интерполированный радиус между спицами ≈ точный,
+        // 72 направления дают провисание хорды < 0.5 мм на r=0.43).
+        const float R_IN = ${(R_IN).toFixed(4)};
+        const float R_OUT = ${(R_OUT).toFixed(4)};
+        const float AA = ${(AA).toFixed(4)};
+        const float F0 = ${(FILL_FADE0).toFixed(4)};
+        const float F1 = ${(FILL_FADE1).toFixed(4)};
         void main() {
-          float a = uOpacity * vA * max(vB, vF * 0.6);
+          float band = vB;
+          float fill = vF;
+          if (vR >= 0.0) {
+            band = smoothstep(R_IN - AA, R_IN + AA, vR) * (1.0 - smoothstep(R_OUT - AA, R_OUT + AA, vR));
+            fill = 1.0 - smoothstep(F0, F1, vR);
+          }
+          float a = uOpacity * vA * max(band, fill * 0.6);
           if (a < 0.004) discard;
           gl_FragColor = vec4(uColor * a, a);
         }`,
       transparent: true,
-      depthTest: false, // маркер поверх сцены (традиция марша)
+      // Честная окклюзия (отзыв юзера: «ховер виден поверх персонажа»):
+      // маркер прячется за актёрами/стенами; polygonOffset против цфайта
+      // с поверхностью, на которую лента легла ВПЛОТНУЮ (фасад, пол).
+      depthTest: true,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
       depthWrite: false,
       blending: THREE.CustomBlending,
       blendEquation: THREE.AddEquation,
@@ -157,6 +190,7 @@ export class HoverShell {
       this._band[vn] = h.gBand;
       this._fill[vn] = h.gFill;
       this._alpha[vn] = h.fade;
+      this._r[vn] = (h.r != null) ? h.r : -1;
       vn++;
     }
     return { vmap, vn };
@@ -239,6 +273,102 @@ export class HoverShell {
   }
 
   /**
+   * РАДИАЛЬНЫЙ ПРОХОД (дев-фидбек 89): кольца × N_A направлений, КАК У
+   * ЛЕГАСИ-МАРША — поэтому круг идеально круглый. Каждая вершина решается
+   * ЛУЧОМ ИЗ КАМЕРЫ через проекцию цели («на поверхности под своей
+   * направляющей», метод марша): на плоском полу луч точно попадает в цель
+   * (vR = r, круг точен), на фасадах/склонах вершина честно садится на
+   * фактическую поверхность — переходы «перелазит». Честная видимость
+   * ПО ПОСТРОЕНИЮ: первое попадание камерного луча = видимое (отдельные
+   * occ-лучи не нужны). Полоса = SDF по aRadius в шейдере (точные дуги).
+   * Guards: d3 отрывается от кольца (дыра/далёкая поверхность) или перепад
+   * высоты больше радиуса (крыша стены) → вершина пропускается.
+   */
+  _radialGrid(cam, c, nS) {
+    const bv = this.bv;
+    const rings = RADIAL_RINGS;
+    const na = N_A;
+    const hits = new Array(rings.length * na).fill(null);
+    const ray = new THREE.Ray();
+    const pt = new THREE.Vector3();
+    const UP = new THREE.Vector3(0, 1, 0);
+    const v = new THREE.Vector3();
+    const camDist = cam.position.distanceTo(c);
+    let rays = 0;
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i];
+      for (let j = 0; j < na; j++) {
+        const a = (j / na) * Math.PI * 2;
+        // Цель — точка горизонтальной плоскости вокруг курсора.
+        const tx = c.x + Math.cos(a) * r;
+        const tz = c.z + Math.sin(a) * r;
+        v.set(tx, c.y, tz).project(cam);
+        v.set(v.x, v.y, 0.5).unproject(cam);
+        const dir = v.sub(cam.position).normalize();
+        const far = camDist + r + 1.2;
+        let h = bv._hoverSurfRay(cam.position, dir, far);
+        rays++;
+        if (!h && bv._ground) {
+          // Паритет с экранного прохода: за краем доски — плоскость земли.
+          ray.set(cam.position, dir);
+          if (ray.intersectPlane(bv._ground, pt)) {
+            h = { point: pt.clone(), normal: UP.clone(), plane: true };
+          }
+        }
+        if (!h) continue;
+        const p = h.point;
+        const d3 = p.distanceTo(c);
+        // Кольцо обязано сесть РЯДОМ с целью (дыра под целью → дальний пол
+        // за ней не рисуется вместо неё); склоны: d3 до ~r/cos(45°).
+        if (d3 > r + 0.4 || d3 < Math.max(0.05, r - 0.4)) continue;
+        // Крыша стены рядом с полом: перепад высоты больше радиуса — не наша
+        // поверхность (забегание на вертикаль запрещено).
+        if (Math.abs(p.y - c.y) > r + 0.05) continue;
+        const viewDir = p.clone().sub(cam.position).normalize();
+        const fields = this._fields(d3, h.normal, viewDir);
+        if (fields.gBand < 0.004 && fields.gFill < 0.004) continue;
+        hits[i * na + j] = { p: p.clone(), n: h.normal.clone(), gBand: fields.gBand, gFill: fields.gFill, fade: fields.fade, d: d3, r: d3 };
+      }
+    }
+    return { hits, rings: rings.length, na, rays };
+  }
+
+  /** Вершины радиального грида (кольца × азимут). */
+  _radialToVerts(rad, offset) {
+    let vn = offset;
+    const vmap = new Int32Array(rad.rings * rad.na).fill(-1);
+    for (let q = 0; q < rad.rings * rad.na; q++) {
+      const h = rad.hits[q];
+      if (!h) continue;
+      vmap[q] = vn;
+      this._pos[vn * 3] = h.p.x;
+      this._pos[vn * 3 + 1] = h.p.y;
+      this._pos[vn * 3 + 2] = h.p.z;
+      this._band[vn] = h.gBand;
+      this._fill[vn] = h.gFill;
+      this._alpha[vn] = h.fade;
+      this._r[vn] = h.r;
+      vn++;
+    }
+    return { vmap, vn };
+  }
+
+  /** Треугольники радиального грида: квад = 2 триса, азимут замкнут. */
+  _radialToIdx(vmap, rings, na, idxArr) {
+    for (let i = 0; i + 1 < rings; i++) {
+      for (let j = 0; j < na; j++) {
+        const j2 = (j + 1) % na;
+        const a = vmap[i * na + j];
+        const b = vmap[i * na + j2];
+        const c2 = vmap[(i + 1) * na + j];
+        const d = vmap[(i + 1) * na + j2];
+        if (a >= 0 && c2 >= 0 && d >= 0) idxArr.push(a, c2, d);
+        if (a >= 0 && d >= 0 && b >= 0) idxArr.push(a, d, b);
+      }
+    }
+  }
+
+  /**
    * ПОВЕРХНОСТНЫЙ ПРОХОД: сетка K2×K2 в касательной плоскости грани, лучи
    * вдоль −n. Старт С ВЫСОТОЙ SURF_LIFT над плоскостью: вертикальный луч
    * честно застревает в ЗАСЛОНАХ (стена/ящик накрывают пол — точки «под
@@ -272,6 +402,9 @@ export class HoverShell {
         const p = h.point;
         const toP = p.clone().sub(cam.position);
         const distP = toP.length();
+        // Перф-аудит (#237, п.5): луч видимости СЧИТАЕТСЯ в rays — иначе
+        // заявленный кап занижен (реальный ребилд ≈ 676+400+400 лучей).
+        rays++;
         const occ = bv._hoverSurfRay(cam.position, toP.normalize(), distP);
         if (occ && occ.point.distanceTo(p) > 0.05) continue;
         const viewDir = toP.normalize();
@@ -321,8 +454,59 @@ export class HoverShell {
     let vertTotal = 0;
     let rays = 0;
     let hybrid = false;
+    let mode = 'shell';
 
-    // Проход 1: экран (всегда).
+    // РАДИАЛЬНЫЙ ПРОХОД (89): почти горизонтальные поверхности (пол, склоны,
+    // крыши) — кольца×направления как у легаси, SDF-полоса по радиусу в
+    // шейдере → идеально круглый маркер без «квадратизации» сетки.
+    if (nS.y >= RADIAL_MIN_UP) {
+      mode = 'radial';
+      const rad = this._radialGrid(cam, c, nS);
+      rays += rad.rays;
+      const s1 = this._radialToVerts(rad, 0);
+      this._radialToIdx(s1.vmap, rad.rings, rad.na, idxArr);
+      vertTotal = s1.vn;
+      const grid = [];
+      for (const h of rad.hits) if (h) grid.push(h);
+      let bandPts = 0, fillPts = 0, yMin = 1e9, yMax = -1e9;
+      for (const h of grid) {
+        if (h.gBand > 0.004) { bandPts++; yMin = Math.min(yMin, h.p.y); yMax = Math.max(yMax, h.p.y); }
+        if (h.gFill > 0.004) fillPts++;
+      }
+      if (bandPts >= 8) {
+        // Нормальный радиальный след — ранняя отдача (ниже — фолбэк).
+        this.grid = grid;
+        idxAttr.array.set(idxArr);
+        idxAttr.needsUpdate = true;
+        geo.setDrawRange(0, idxArr.length);
+        geo.attributes.position.needsUpdate = true;
+        geo.attributes.aBand.needsUpdate = true;
+        geo.attributes.aFill.needsUpdate = true;
+        geo.attributes.aAlpha.needsUpdate = true;
+        geo.attributes.aR.needsUpdate = true;
+        this.mesh.visible = idxArr.length >= 3;
+        this.info = {
+          mode,
+          surfacePass: false,
+          center: [c.x, c.y, c.z],
+          yMin: grid.length ? Math.max(0, yMin) : null,
+          yMax: grid.length ? yMax : null,
+          splats: grid.length,
+          bandSplats: bandPts,
+          fillSplats: fillPts,
+          verts: vertTotal,
+          tris: idxArr.length / 3,
+          rays,
+          rayLimit: MAX_RAYS,
+          rayLimitTotal: MAX_RAYS_TOTAL,
+        };
+        return this.info;
+      }
+      // Фолбэк (89): радиальный след пуст → экранный/поверхностный проход.
+      mode = 'shell';
+    }
+
+    // Проход 1: экран (вертикальные/наклонные грани).
     const scr = this._screenGrid(cam, c, nS);
     rays += scr.rays;
     const s1 = this._gridToVerts(scr.hits, scr.kk, 0);
@@ -349,6 +533,7 @@ export class HoverShell {
     geo.attributes.aBand.needsUpdate = true;
     geo.attributes.aFill.needsUpdate = true;
     geo.attributes.aAlpha.needsUpdate = true;
+    geo.attributes.aR.needsUpdate = true;
     this.mesh.visible = idxArr.length >= 3;
 
     // Метрики: объединённое облако точек полосы/заливки.
@@ -366,7 +551,7 @@ export class HoverShell {
     }
     this.grid = grid;
     this.info = {
-      mode: 'shell',
+      mode,
       surfacePass: hybrid,
       center: [c.x, c.y, c.z],
       yMin: grid.length ? Math.max(0, yMin) : null,
@@ -386,5 +571,6 @@ export class HoverShell {
 
 export const HOVER_SHELL_PARAMS = {
   K, K2, R_IN, R_OUT, AA, FILL_FADE0, FILL_FADE1, REBUILD_SHIFT, GRAZE,
-  SURF_LIFT, MAX_RAYS, MAX_RAYS_TOTAL,
+  SURF_LIFT, MAX_RAYS, MAX_RAYS_TOTAL, N_A, RADIAL_RINGS, RADIAL_MIN_UP,
+  RADIAL_RAYS_CAP,
 };

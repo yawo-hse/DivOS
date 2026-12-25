@@ -80,6 +80,57 @@ export function smoothSurfaceY(grid, x, y) {
 }
 
 /**
+ * ЕДИНЫЙ ВЛАДЕЛЕЦ сглаженной сетки мира (ч.4 саги «Свободный мир» —
+ * переезд из визуального слоя view3d в общий модуль): строит и кеширует
+ * сетку на world (world._smoothGrid), валидирует по сигнатуре elevM всех
+ * клеток. Все потребители поверхности — рендер (view3d), стопы
+ * (actorFootY), обломки (debris.surfaceAt), ховер — читают ОДНУ
+ * поверхность; C#-зеркало (DivOS.Core/Surface.cs) держит те же golden-значения.
+ * null — рельефа нет (плоский мир: плоскость FLOOR_TOP).
+ */
+export function getSmoothGrid(world) {
+  // Инфраструктура саги: сетка углов из ЯДРА (снапшот, Surface.CornerHeight —
+  // golden-контракт с cornerHeights). Приоритет: физика/рендер живут на
+  // данных ядра — двойное зеркало алгоритма исчезает (дрейф при тюнинге
+  // terrainSmooth больше не требует двойных коммитов золотых значений).
+  // Fallback — локальный расчёт (pure-JS режим без Core).
+  const core = world?._coreHeightGrid;
+  if (core?.data?.length) {
+    if (world._coreGridVer === core.ver && world._coreSmoothGrid) return world._coreSmoothGrid;
+    const gw = core.w, gh = core.h;
+    // Формат как у cornerHeights: ПЛОСКИЙ массив, index = cy*(gw)+cx.
+    const g = new Array(gw * gh);
+    for (let i = 0; i < g.length; i++) g[i] = core.data[i];
+    world._coreGridVer = core.ver;
+    world._coreSmoothGrid = { g, w: gw - 1, h: gh - 1 };
+    return world._coreSmoothGrid;
+  }
+  // Явно выставленная сетка сильнее отсутствия tiles (миры-стабы тестов,
+  // ручные подставы): уважаем её, иначе потребители getSmoothGrid теряли бы
+  // рельеф, заданный напрямую.
+  if (!world || !world.tiles) return world?._smoothGrid ?? null;
+  const w = world.w, h = world.h;
+  let sig = `${w}|${h}`;
+  let any = false;
+  for (const row of world.tiles) {
+    for (const t of row) {
+      const e = t?.elevM || 0;
+      sig += `|${e}`;
+      if (e > 0) any = true;
+    }
+  }
+  if (world._smoothGridSig === sig) return world._smoothGrid;
+  world._smoothGridSig = sig;
+  if (!any) {
+    world._smoothGrid = null;
+    return null;
+  }
+  const elevAt = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? 0 : (world.get(x, y)?.elevM || 0);
+  world._smoothGrid = { g: cornerHeights(w, h, elevAt), w, h };
+  return world._smoothGrid;
+}
+
+/**
  * Высота ОТРИСОВАННОГО пола: пол рендерится двумя треугольниками с
  * диагональю D(0,1)–B(1,0) (как в _rebuildSlabs), а не идеальной билинейной
  * поверхностью. На изгибе диагонали разница до |hA+hC−hB−hD|/4 (~7.5 см на

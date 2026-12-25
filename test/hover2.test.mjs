@@ -256,20 +256,142 @@ console.log('17) ЕДИНЫЙ ХОВЕР ОТ УКАЗАТЕЛЯ: ближайш
   // а дети оставались скрытыми. Видимость управляется ТОЛЬКО группой.
   check('маркер: ДЕТИ видимы (скрытие только группой — регресс #220)',
     b2._hoverTerrainRing.visible === true && b2._hoverTerrainDisc.visible === true);
-  check('маркер: depthTest false у кольца и диска — виден даже «в толще» (просьба юзера)',
-    b2._hoverTerrainRingMat.depthTest === false && b2._hoverTerrainDiscMat.depthTest === false
+  // Отзыв юзера (после m183): «ховер виден поверх персонажа» — маркер
+  // обязан честно прятаться за актёрами/стенами. polygonOffset против
+  // цфайта с поверхностью, на которую маркер лег вплотную.
+  check('маркер: depthTest true у кольца и диска — окклюзия персонажем/стеной (отзыв юзера)',
+    b2._hoverTerrainRingMat.depthTest === true && b2._hoverTerrainDiscMat.depthTest === true
     && b2._hoverTerrainRingMat.side === THREE.DoubleSide);
+  check('маркер: polygonOffset против цфайта с поверхностью',
+    b2._hoverTerrainRingMat.polygonOffset === true && b2._hoverTerrainRingMat.polygonOffsetFactor < 0
+    && b2._hoverTerrainRingMat.polygonOffsetUnits < 0);
 
   // ── 11. Материалы unlit (кольцо не может стать чёрным от освещения) ──
-  check('материалы ховера: SDF-шейдер (unlit через uniform), depthTest false',
+  check('материалы ховера: SDF-шейдер (unlit через uniform), честная окклюзия',
     bv._hoverTerrainRingMat?.isShaderMaterial && bv._hoverTerrainDiscMat?.isShaderMaterial
-    && bv._hoverTerrainRingMat.depthTest === false && bv._hoverTerrainDiscMat.depthTest === false
+    && bv._hoverTerrainRingMat.depthTest === true && bv._hoverTerrainDiscMat.depthTest === true
     && bv._hoverTerrainRingMat.uniforms.uInner.value === 0.35
     && bv._hoverTerrainRingMat.uniforms.uOuter.value === 0.43);
   // Геометрия декалей не отсекается фрустумом по устаревшей сфере (маркер
   // виден целиком всегда) — _setHoverGeometry ставит frustumCulled=false.
   check('маркер: frustumCulled=false после построения геометрии',
     bv._hoverTerrainRing.frustumCulled === false && bv._hoverTerrainDisc.frustumCulled === false);
+}
+
+// ── 12. SHELL-цвет на фасаде стены: детерминированный (без мерцания белый/серый) ──
+// Отзыв юзера: провод мышью вдоль одной стены давал белый в одних точках и
+// серый в других — точка фасада лежит ровно на границе клеток, Math.round
+// флёпал с точностью BVH. Теперь грань резолвится в две клетки (front —
+// основание, валидность ходьбы; back — тело, прыжок/лазание) детерминированно.
+{
+  // Второй стенд, чтобы не портить режим первого (там shell выключен).
+  const b3 = Object.create(BoardView.prototype);
+  b3.world = world;
+  b3.mode = 'tactical';
+  b3.board = new THREE.Group();
+  b3.scene = new THREE.Group();
+  b3._slabs = []; b3._tileOf = new Map();
+  b3._wallDecor = new THREE.Group();
+  b3._objects = new THREE.Group(); b3._objMeshes = new Map();
+  b3._liquids = new THREE.Group(); b3._liquidMeshes = []; b3._waterMeshes = []; b3._liquidKey = '';
+  b3._slabKey = null;
+  b3._propSlides = new Map();
+  b3._fieldColors = new Map(); b3._fieldMeshes = new Map(); b3._markers = new Map();
+  b3._textures = {};
+  b3._geos = { sphere: new THREE.SphereGeometry(0.3, 8, 6), cylinder: new THREE.CylinderGeometry(0.3, 0.3, 1, 8) };
+  b3._makeTerrainTexture = () => null; b3._makeStoneTexture = () => null;
+  b3._makeWoodTexture = () => null; b3._makeFoliageTexture = () => null;
+  b3._makeWaterTexture = () => null; b3._makeOilTexture = () => null;
+  b3._makeBarrelMaterial = () => new THREE.MeshLambertMaterial();
+  b3._makeCrystalMaterial = () => new THREE.MeshLambertMaterial();
+  b3._makeOilMaterial = () => new THREE.MeshLambertMaterial();
+  b3._makeIceMaterial = () => new THREE.MeshLambertMaterial();
+  b3._rebuildSlabs();
+  b3.raycaster = new THREE.Raycaster();
+  b3._hoverRay = new THREE.Raycaster();
+  b3._ndc = new THREE.Vector2(0, 0);
+  b3.w = 800; b3.h = 600;
+  b3.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  b3._ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.05);
+  b3._hit = new THREE.Vector3();
+  const stubInst = { material: { color: { set() {} } }, instanceMatrix: { needsUpdate: false }, count: 0 };
+  b3._moveInst = stubInst; b3._spellInst = stubInst; b3._aoeInst = stubInst;
+  b3._syncActors = () => {}; b3._syncPropMeshes = () => {}; b3._syncFx = () => {};
+  b3._syncLabel = () => {}; b3._applyShadowFlags = () => {};
+  b3._objMeshes.forEach((m) => m.updateMatrixWorld?.(true));
+  b3._slabs.forEach((m) => m.updateMatrixWorld?.(true));
+  b3._wallDecor.updateMatrixWorld(true);
+  b3._hover = new THREE.Group();
+  b3._hoverTerrain = b3._makeTerrainHover();
+  b3.scene.add(b3._hoverTerrain);
+  b3._hoverRingKey = null;
+  // SHELL-режим: заглушка ловит цвет.
+  b3._hoverShellMode = true;
+  let shellColor = null;
+  b3._hoverShell = { update() {}, hide() {}, info: null, setColor(c) { shellColor = c; } };
+
+  const state3 = {
+    time: 0, dt: 0.016, weather: 'clear', actors: [], flashes: [],
+    moveZone: null, moveHoverKeys: [], moveJumpKeys: [], moveClimbKeys: [],
+    externalZone: false, spellTiles: [], aoeTiles: [], label: null, targeting: false,
+  };
+  const aim3 = (wx, wy, wz) => {
+    b3.camera.position.set(0, 7, 8);
+    b3.camera.lookAt(wx, wy, wz);
+    b3.camera.updateMatrixWorld();
+    b3._ndc.set(0, 0);
+  };
+  const frame3 = (hover) => { state3.hover = hover; b3.sync(state3); };
+  const facePoints = [];
+  // Провод вдоль ОДНОГО фасада (стена (0,6), грань x=-9): пять высот.
+  // aim z=-0.15 → hit z≈-0.63 — внутри клетки ряда 6, не на рёбрах стен.
+  // hit x = -9.0000 ровно на границе клеток — та самая линия флёпа round.
+  for (const wy of [0.7, 1.1, 1.5, 1.9, 2.3]) {
+    aim3(-8.5, wy, -0.15);
+    frame3({ x: 0, y: 6, fx: 0, fy: 6 });
+    if (b3._hoverSurfInfo?.mode === 'грань') facePoints.push({ wy, cell: b3._hoverSurfInfo.cell, gray: b3._hoverSurfInfo.gray });
+  }
+  check('shell: провод по фасаду попал в грань на всех высотах', facePoints.length === 5,
+    `n=${facePoints.length}`);
+  const cellsSet = new Set(facePoints.map((p) => `${p.cell?.x},${p.cell?.y}`));
+  check('shell: клетка основания вдоль фасада ОДНА (без флёпа round)',
+    cellsSet.size === 1, `cells=[${[...cellsSet].join(';')}]`);
+  // Зона, содержащая основание (герой доходит до подножия всей стены) → белый ВЕЗДЕ.
+  state3.moveZone = { contains: () => true };
+  const graysTrue = [];
+  for (const wy of [0.7, 1.1, 1.5, 1.9, 2.3]) {
+    aim3(-8.5, wy, -0.15);
+    frame3({ x: 0, y: 6, fx: 0, fy: 6 });
+    graysTrue.push(b3._hoverSurfInfo?.gray);
+  }
+  check('shell: доходимая стена — белый на ВСЕЙ высоте (не мерцает)',
+    graysTrue.length === 5 && graysTrue.every((g) => g === false), `grays=${graysTrue}`);
+  // Зона пустая (основание недостижимо) и стенка не climb/jump → серый ВЕЗДЕ.
+  state3.moveZone = { contains: () => false };
+  state3.moveJumpKeys = []; state3.moveClimbKeys = [];
+  const graysFalse = [];
+  for (const wy of [0.7, 1.1, 1.5, 1.9, 2.3]) {
+    aim3(-8.5, wy, -0.15);
+    frame3({ x: 0, y: 6, fx: 0, fy: 6 });
+    graysFalse.push(b3._hoverSurfInfo?.gray);
+  }
+  check('shell: недоходимая стена — серый по всему фасаду',
+    graysFalse.length === 5 && graysFalse.every((g) => g === true), `grays=${graysFalse}`);
+  // Лазание: клетка ТЕЛА стены в climbKeys → белый, хотя зона пустая.
+  const bodyKey = `${b3._hoverSurfInfo?.bodyCell?.x},${b3._hoverSurfInfo?.bodyCell?.y}`;
+  state3.moveClimbKeys = [bodyKey];
+  aim3(-8.5, 1.5, -0.15);
+  frame3({ x: 0, y: 6, fx: 0, fy: 6 });
+  check('shell: climb-стена (клетка тела в climbKeys) — белый',
+    b3._hoverSurfInfo?.gray === false, `bodyKey=${bodyKey} gray=${b3._hoverSurfInfo?.gray}`);
+  // Враг у подножия (в клетке основания) → серый: точка занята.
+  const frontCell = b3._hoverSurfInfo?.cell;
+  state3.moveClimbKeys = [];
+  state3.actors = [{ isPlayer: false, x: frontCell?.x, y: frontCell?.y }];
+  aim3(-8.5, 1.5, -0.15);
+  frame3({ x: 0, y: 6, fx: 0, fy: 6 });
+  check('shell: враг в клетке основания — серый',
+    b3._hoverSurfInfo?.gray === true, `gray=${b3._hoverSurfInfo?.gray}`);
 }
 
 console.log(failed ? `\n✖ ЕДИНЫЙ ХОВЕР: ПРОВАЛЕНО ${failed}` : '\nТЕСТ 17 ЕДИНЫЙ ХОВЕР ПРОЙДЕН ✔');

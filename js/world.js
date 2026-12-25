@@ -15,6 +15,8 @@ export function meshTop(t) {
   if (!t || t.destroyed) return FLOOR_TOP_M;
   const tile = t.tile;
   if (!tile) return FLOOR_TOP_M;
+  // Машина состояний (этап 2): культя разрезанного пропа — высота CutTopM.
+  if (t.cut && tile.cutTopM != null) return tile.cutTopM;
   if (tile.topM != null) return tile.topM;
   if (tile.solid) return STONE_TOP_M;
   return FLOOR_TOP_M;
@@ -41,7 +43,7 @@ export function groundLevel(t) {
 export function groundOccupant(t) {
   if (!t || t.destroyed) return { kind: 'ground' };
   const tile = t.tile;
-  if (!tile || tile === TILES.FLOOR) return { kind: 'ground' };
+  if (!tile || tile.id === 0) return { kind: 'ground' }; // FLOOR — CORE-канонический id
   if (tile.solid) return { kind: 'object', tile };
   return { kind: 'entity', tile };
 }
@@ -52,8 +54,8 @@ export function walkRibbonHeight(t) {
   if (!t || t.destroyed) return FLOOR_TOP_M + elev;
   const tile = t.tile;
   if (!tile) return FLOOR_TOP_M + elev;
-  if (tile === TILES.BRIDGE) return elev + (tile.topM ?? TILE_TOPS.BRIDGE);
-  if (tile === TILES.STONE && tile.solid) {
+  if (tile.id === 8) return elev + (tile.topM ?? TILE_TOPS.BRIDGE); // BRIDGE — CORE-канонический id
+  if (tile.id === 1 && tile.solid) { // STONE — CORE-канонический id
     return elev + (tile.standM != null ? tile.standM : FLOOR_TOP_M + 0.12);
   }
   return FLOOR_TOP_M + elev;
@@ -70,21 +72,12 @@ export const HOVER_RING_ABOVE_GROUND_M = 0.1;
 
 export function platformSurfaceM(tile) {
   if (!tile) return FLOOR_TOP_M;
-  const id = tile.id;
-  if (id === TILES.CRATE.id) {
-    return FLOOR_TOP_M + (tile.topM ?? TILE_TOPS.CRATE) * 0.9 + CRATE_MESH_BEVEL_M;
-  }
-  if (id === TILES.BARREL.id) {
-    return FLOOR_TOP_M + (tile.topM ?? TILE_TOPS.BARREL);
-  }
-  if (id === TILES.CRYSTAL.id) {
-    return tile.standM ?? tile.topM ?? TILE_TOPS.CRYSTAL;
-  }
-  if (id === TILES.STONE.id) {
-    return tile.standM ?? tile.topM ?? TILE_TOPS.STONE;
-  }
+  // Фаза B (PR-B): данные несут РЕЗУЛЬТАТ — спец-формулы вычислены при
+  // регистрации карточки (tile.platformM: CRATE/BARREL из меты ядра);
+  // носитель имён сущностей не знает, только generic-цепочка.
+  if (tile.platformM != null) return tile.platformM;
   if (tile.standM != null) return tile.standM;
-  if (tile.topM != null) return tile.topM;
+  if (tile.topM != null && tile.topM > 0) return tile.topM;
   return FLOOR_TOP_M;
 }
 
@@ -121,6 +114,11 @@ export class World {
     this.wind = { ...WIND_DIRS[0] };
     this.weather = 'clear'; this.nextWeather = 'rain';
     this._nextPropId = 1;
+    // Сага «Свободный мир» ч.1: факты взрывов (одноразовые события).
+    // Потребитель — ui (boom-эффект с seq) → view3d (спавн обломков).
+    // Правила взрыва (урон, нефть) остаются клеточными.
+    this.explosions = [];
+    this._explosionSeq = 0;
     this.load(map);
   }
 
@@ -312,6 +310,8 @@ export class World {
   }
 
   _explode(x, y) {
+    // Факт взрыва для свободных сущностей (обломки) — см. docs/free-world.md.
+    this.explosions.push({ x, y, seq: ++this._explosionSeq });
     const blast = this.tilesInRadius(x, y, 1);
     for (const t of blast) {
       for (const a of this.actorsAt(t.x, t.y)) {
