@@ -1,4 +1,4 @@
-// Старт Blazor: bridge → ui.js → view3d.js → world.js. Падает при отсутствии экспорта
+// Старт Blazor: bridge → ui.js → view3d.js → boardGeom.js (раньше world.js). Падает при отсутствии экспорта
 // (типичный кейс: новый import в view3d, закэшированный world.js в браузере + забытый экспорт).
 import { readFileSync } from 'fs';
 import { pathToFileURL } from 'url';
@@ -25,14 +25,17 @@ function parseNamedImports(source, importerDir) {
   return out;
 }
 
-console.log('1) view3d → world: экспорты существуют');
+console.log('1) ui/view3d/hoverPick → world/boardGeom: экспорты существуют');
 {
-  const view3d = readFileSync('js/view3d.js', 'utf8');
-  const worldMod = await import(pathToFileURL('js/world.js').href);
-  for (const { names, path } of parseNamedImports(view3d, 'js')) {
-    if (!path.endsWith('/world.js')) continue;
-    for (const n of names) {
-      check(`world.${n}`, worldMod[n] !== undefined);
+  // PR5: геометрия клетки живого графа — js/boardGeom.js (world.js реэкспортирует).
+  for (const importer of ['js/view3d.js', 'js/ui.js', 'js/hoverPick.js']) {
+    const src = readFileSync(importer, 'utf8');
+    for (const { names, path } of parseNamedImports(src, 'js')) {
+      if (!path.endsWith('/world.js') && !path.endsWith('/boardGeom.js')) continue;
+      const mod = await import(pathToFileURL(path).href);
+      for (const n of names) {
+        check(`${importer}: ${path.split('/').pop()}.${n}`, mod[n] !== undefined);
+      }
     }
   }
 }

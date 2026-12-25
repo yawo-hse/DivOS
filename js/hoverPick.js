@@ -3,7 +3,7 @@
 // Чистый модуль — тестируется без THREE.
 // =============================================================
 
-import { boardCellAt } from './world.js';
+import { boardCellAt } from './boardGeom.js';
 import { CELL_M } from './scale.js';
 
 /** Дробные координаты поля из точки мира (XZ), как view3d.pickPoint. */

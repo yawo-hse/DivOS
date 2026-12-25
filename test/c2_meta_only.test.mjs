@@ -38,7 +38,7 @@ function check(name, cond, extra) {
 }
 
 // ---- Динамика: живой граф под заглушками ----
-const { groundOccupant, walkRibbonHeight, platformSurfaceM } = await import('../js/world.js');
+const { groundOccupant, walkRibbonHeight, platformSurfaceM } = await import('../js/boardGeom.js'); // живой граф (PR5)
 const { BoardView } = await import('../js/view3d.js');
 const { isSceneObject, isMovableProp } = await import('../js/props.js');
 const { footHoleSpec, platformSpecForTile, tileId } = await import('../js/propFootprint.js');

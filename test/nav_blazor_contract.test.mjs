@@ -1,5 +1,6 @@
 // Регрессия: Blazor — единственный игровой клиент; зона только Core + zoneOutline.
-import { readFileSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
+import path from 'path';
 
 let failed = 0;
 function check(name, cond) {
@@ -26,12 +27,54 @@ check('нет legacy-smooth в логах', !view3d.includes('legacy-smooth+0.5'
 console.log('3) ui не строит зону через world.moveZone');
 check('highlightMove без world.moveZone', !/highlightMove[\s\S]*world\.moveZone/.test(ui));
 
-console.log('4) ShadowWorld.moveZone — deprecated stub');
-check('moveZone помечен deprecated', /@deprecated[\s\S]*moveZone/.test(bridge));
+console.log('4) нет теневого moveZone (PR5)');
+const shadowCls = bridge.slice(bridge.indexOf('class ShadowWorld'), bridge.indexOf('// ---- Callbacks для ui.js'));
+check('ShadowWorld найден', shadowCls.length > 100);
+check('у ShadowWorld нет moveZone()', !/^\s*moveZone\s*\(/m.test(shadowCls));
+check('у ShadowWorld нет jumpTargets()/lineTiles()', !/^\s*(jumpTargets|lineTiles)\s*\(/m.test(shadowCls));
 check('нет reachableMeters в ShadowWorld', !/reachableMeters\s*\(/.test(bridge));
+check('bridge не зовёт .moveZone(', !/\.moveZone\s*\(/.test(bridge));
+const hm = ui.slice(ui.indexOf('  highlightMove(actor) {'), ui.indexOf('  // Якорная клетка актёра'))
+  .replace(/\/\/.*$/gm, ''); // только код, без комментариев
+check('highlightMove найден', hm.length > 50);
+check('highlightMove ничего не считает (нет jumpTargets/canEnter/JUMP_REACH/world.)',
+  !/jumpTargets|canEnter|JUMP_REACH|this\.world\./.test(hm));
 
 console.log('5) bridge: externalZone до refresh');
 check('willUseCoreMoveZone', /willUseCoreMoveZone/.test(bridge));
+check('willUseCoreMoveZone покрывает zoneOnObject',
+  /willUseCoreMoveZone\s*=[^;]*zoneOnObject/.test(bridge));
+
+console.log('6) живой граф bridge не грузит замороженное JS-ядро');
+{
+  const FROZEN = ['js/world.js', 'js/combat.js', 'js/actors.js', 'js/physics.js', 'js/dm.js'];
+  const seen = new Set();
+  const queue = [];
+  const add = (from, spec) => {
+    if (!spec.startsWith('.')) return;
+    const f = path.normalize(path.join(path.dirname(from), spec.replace(/\?.*$/, '')));
+    if (!seen.has(f)) { seen.add(f); queue.push(f); }
+  };
+  // bridge тянет ../js/… с корня сайта — резолвим как будто он лежит в site/x/
+  const imp = /(?:import|export)\s[^'";]*?from\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g;
+  for (const m of bridge.matchAll(imp)) add('x/bridge.js', m[1] || m[2]);
+  while (queue.length) {
+    const f = queue.shift();
+    if (!existsSync(f)) continue;
+    for (const m of readFileSync(f, 'utf8').matchAll(imp)) add(f, m[1] || m[2]);
+  }
+  check(`граф собран (${seen.size} модулей)`, seen.has('js/ui.js') && seen.has('js/view3d.js') && seen.has('js/boardGeom.js'));
+  for (const fz of FROZEN) check(`нет ${fz} в живом графе`, !seen.has(fz));
+}
+
+console.log('7) boardGeom.js — единый источник геометрии (world.js реэкспортирует)');
+{
+  const geom = await import('../js/boardGeom.js');
+  const world = await import('../js/world.js');
+  const names = Object.keys(geom);
+  check('boardGeom экспортирует геометрию', names.includes('boardCellAt') && names.includes('platformSurfaceM') && names.length >= 10);
+  for (const n of names) check(`world.${n} === boardGeom.${n}`, world[n] === geom[n]);
+}
 
 if (failed) {
   console.error(`\nПАЛО ${failed}`);

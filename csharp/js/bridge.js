@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=m268';
+import { UI } from '../js/ui.js?v=m272';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m268';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m268';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m272';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m272';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 
@@ -196,16 +196,8 @@ class ShadowWorld {
     return this.actors.slice();
   }
 
-  /**
-   * @deprecated Зона хода только из DivOS.Core (state → bridge). Не дублировать JS-reach.
-   */
-  moveZone() {
-    if (!ShadowWorld._moveZoneDeprecatedWarned) {
-      ShadowWorld._moveZoneDeprecatedWarned = true;
-      console.warn('ShadowWorld.moveZone устарел: зона приходит из Core через bridge.state().');
-    }
-    return null;
-  }
+  // Зоны хода у ShadowWorld НЕТ (PR5): зона только из DivOS.Core
+  // (state → DTO → js/zoneOutline.js). Не добавлять JS-reach/moveZone.
 }
 
 // ---- Callbacks для ui.js -----------------------------------
@@ -878,8 +870,10 @@ function applyStateInner(s) {
   for (const pc of s.propCmds || []) ui.view?.startPropPush?.(pc);
   // До refresh(): иначе highlightMove() рисует замороженный JS-путь (cells,
   // +0.5) и перезатирает зону до прихода Core за тем же applyState.
+  // zoneOnObject — тоже зона ядра (PlatformZone): без него refresh() шёл в
+  // локальный highlightMove (теперь он ничего не считает — PR5).
   const willUseCoreMoveZone = !!(s.canMove && s.heroId && !s.selectedSpell
-    && (s.jumpMode || s.moveZoneType));
+    && (s.jumpMode || s.moveZoneType || s.zoneOnObject));
   if (willUseCoreMoveZone) ui._externalZone = true;
   else if (!s.selectedSpell) ui._externalZone = false;
   ui.refresh();
