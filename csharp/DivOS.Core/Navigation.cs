@@ -324,6 +324,45 @@ namespace DivOS.Core
         public static double ClimbDomainMax(Actor self) =>
             Combat.HasStickyGloves(self) ? World.CLIMB_GLOVES_MAX_TOP_M : World.CLIMB_NO_GLOVES_MAX_TOP_M;
 
+        /// <summary>
+        /// PR4: точка одного хода ИИ к цели (tfx, tfy) — по ТОЙ ЖЕ зоне, что у
+        /// героя: бюджет MovePerAp метров, узлы Дейкстры, посадка — CanLand
+        /// (LandingRules). Клетку другого актёра не занимаем (клеточная
+        /// эксклюзивность ИИ, как у прежнего StepTowards).
+        /// stopCheb > 0 (Reach дальнобойного): если есть узлы, откуда цель в
+        /// Chebyshev ≤ stopCheb, — из них берётся самый дешёвый по пути (не
+        /// лезть в упор); иначе — ближайший к цели (евклид), при равенстве —
+        /// дешевле. Ход только если приближает хотя бы на minGain метров.
+        /// null — хода нет (тупик, уже вплотную, всё занято).
+        /// </summary>
+        public static (double Fx, double Fy)? PickMoveToward(World world, Actor self, double tfx, double tfy, int stopCheb = 0, double minGain = 0.05)
+        {
+            var (sx, sy) = self.StandingBoard();
+            var zone = world.MoveZoneMicro(sx, sy, self.MovePerAp, self, withLoops: false);
+            int tcx = (int)Math.Floor(tfx), tcy = (int)Math.Floor(tfy);
+            double cur = Math.Sqrt((sx - tfx) * (sx - tfx) + (sy - tfy) * (sy - tfy));
+            (double Fx, double Fy)? bestReach = null, bestNear = null;
+            double reachCost = double.MaxValue, nearD = cur - minGain, nearCost = double.MaxValue;
+            foreach (var kv in zone.Cost)
+            {
+                var (px, py) = zone.NodeBoard(kv.Key);
+                double d = Math.Sqrt((px - tfx) * (px - tfx) + (py - tfy) * (py - tfy));
+                if (d > cur - minGain + 1e-9) continue; // не приближает
+                int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
+                bool inReach = stopCheb > 0 && Math.Max(Math.Abs(cx - tcx), Math.Abs(cy - tcy)) <= stopCheb;
+                bool better = inReach
+                    ? kv.Value < reachCost - 1e-9
+                    : d < nearD - 1e-9 || (Math.Abs(d - nearD) <= 1e-9 && kv.Value < nearCost);
+                if (!better) continue;
+                var occ = world.ActorAt(cx, cy);
+                if (occ != null && !ReferenceEquals(occ, self)) continue;
+                if (!zone.CanLand(px, py, world, self)) continue;
+                if (inReach) { reachCost = kv.Value; bestReach = (px, py); }
+                else { nearD = d; nearCost = kv.Value; bestNear = (px, py); }
+            }
+            return bestReach ?? bestNear;
+        }
+
         /// <summary>Зона хода по метрам пути от точки стояния.
         /// withLoops=false — без полигона (быстрая валидация клика).
         /// disc=null — дискретизация мира (World.NavDisc).</summary>

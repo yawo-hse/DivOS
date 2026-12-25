@@ -430,13 +430,10 @@ public class Combat
         if (d <= actor.Reach) { SuppressTurnEnd = true; DoAttack(actor, target); SuppressTurnEnd = false; await Wait(Scale.MOVE_MS_PER_CELL); }
         else
         {
-            var step = StepTowards(actor, target);
-            if (step != null)
+            if (AiMoveToward(actor, target, out int moveMs))
             {
-                var path = World.FindPath(actor.X, actor.Y, step.X, step.Y, actor);
-                actor.MoveTo(step.X, step.Y, World, path);
                 AddLog($"{actor.Name} движется к врагу", "move");
-                await Wait(Scale.MOVE_MS_PER_CELL); actor.Ap -= 1;
+                await Wait(moveMs); actor.Ap -= 1;
                 if (Dist(actor, target) <= actor.Reach && actor.Ap > 0) { SuppressTurnEnd = true; DoAttack(actor, target); SuppressTurnEnd = false; await Wait(Scale.MOVE_MS_PER_CELL); }
             }
         }
@@ -490,15 +487,14 @@ public class Combat
             actor.Ap -= 1; await Wait(260); ResolveDeaths(actor);
             if (target.IsPlayer && target.IsDead) { Over = true; return; }
         }
-        if (actor.Ap > 0)
+        // PR4: ход — микро-шаг по зоне (бюджет MovePerAp, как у героя). Уже в
+        // Reach — не ходим (раньше StepTowards упирался в занятую клетку цели).
+        if (actor.Ap > 0 && !target.IsDead && Dist(actor, target) > actor.Reach)
         {
-            var step = StepTowards(actor, target);
-            if (step != null)
+            if (AiMoveToward(actor, target, out int moveMs))
             {
-                var path = World.FindPath(actor.X, actor.Y, step.X, step.Y, actor);
-                actor.MoveTo(step.X, step.Y, World, path);
                 AddLog($"{actor.Name} приближается", "move");
-                await Wait(Scale.MOVE_MS_PER_CELL); actor.Ap -= 1;
+                await Wait(moveMs); actor.Ap -= 1;
             }
         }
     }
@@ -545,6 +541,31 @@ public class Combat
     bool InLine(Actor a, Cell t, int maxLen) { var tiles = World.LineTiles(a.X, a.Y, t.X, t.Y); return tiles.Count <= maxLen + 1 && tiles.Any(x => x.X == t.X && x.Y == t.Y); }
     double AngleBetween(Actor a, Cell t) { int dx = t.X - a.X, dy = t.Y - a.Y; double deg = (Math.Atan2(dx, -dy) * 180 / Math.PI + 360) % 360; if (deg > 180) deg -= 360; return deg; }
 
+    /// <summary>
+    /// PR4: один ход ИИ к цели — Navigation.PickMoveToward (зона героя,
+    /// бюджет MovePerAp метров, посадка CanLand), дальнобойные — до Reach.
+    /// Клеточный путь — только маршрут анимации (как у героя в DoMove).
+    /// Эффект поля клетки не применяется — паритет с прежним шагом ИИ.
+    /// </summary>
+    bool AiMoveToward(Actor actor, Actor target, out int animMs)
+    {
+        animMs = 0;
+        var pick = Navigation.PickMoveToward(World, actor, target.PosFx, target.PosFy,
+            stopCheb: actor.Reach > 1 ? actor.Reach : 0);
+        if (pick == null) return false;
+        var (px, py) = pick.Value;
+        int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
+        var (mx, my) = MicroGrid.ClampMicroInCell(cx, cy, px, py);
+        var path = (cx != actor.X || cy != actor.Y) ? World.FindPath(actor.X, actor.Y, cx, cy, actor) : null;
+        double fx0 = actor.PosFx, fy0 = actor.PosFy;
+        actor.MoveToMicro(mx, my, World, path);
+        if (actor.PosFx == fx0 && actor.PosFy == fy0) return false; // охрана ядра отказала
+        animMs = Math.Max(Scale.MOVE_MS_PER_CELL, ((path?.Count ?? 2) - 1) * Scale.MOVE_MS_PER_CELL);
+        return true;
+    }
+
+    /// <summary>Прежний клеточный шаг ИИ (1 клетка). С PR4 ИИ его не зовёт —
+    /// оставлен для совместимости API/тестов.</summary>
     public Point StepTowards(Actor actor, Actor target)
     {
         var path = World.FindPath(actor.X, actor.Y, target.X, target.Y, actor);

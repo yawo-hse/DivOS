@@ -31,6 +31,7 @@
 | Можно ли встать на клетку, как стареет поле, распространение | `World.cs` — `CanEnter`, `FindPath`, `PropagateFields`, `TickFields` |
 | Урон, стан, комбо на одной клетке, слэм | `Physics.cs` — `ApplySpellToTile`, `ResolveCombo`, `ResolveSlam` |
 | Можно ли сесть пешком в точку `(fx, fy)` (зона хода, тело актёра, Z-домен, обломки) и текст отказа | `LandingRules.cs` — `Check` → `LandReject`, `BodyFree` (тот же инвариант в ядре `Actor.CommitBoard`), `Toast`; `MicroZone.CanLand` — обёртка |
+| Куда ИИ (враг/союзник) шагает за 1 AP | `Navigation.PickMoveToward` (зона героя, бюджет `MovePerAp`, `CanLand`; дальнобойные — до `Reach`), вызов — `Combat.AiMoveToward` в `AiAct`/`AllyTurn` |
 | Клик, атака, шаг, каст, ход ИИ, смерть, зона хода | `Combat.cs` — `HandleClick`, `ClickMoveOrAttack`, `DoAttack`, `DoMove`, `DoJump`, `DoClimb`, `CastSpell`, `AllyTurn`, `EnemyTurn`, `AiAct` |
 | Цифлы HP/AP, очередь раунда, спавн, снапшоты, god-режим | `GameLoop.cs` — `StartGame`, `EndPlayerTurnAsync`, `HandleClick`, `CaptureSnapshot`, `GodRewind` |
 | Подсветка, вспышки, клавиши, UI-тосты | `js/ui.js` (Blazor UI вызывает через bridge) |
