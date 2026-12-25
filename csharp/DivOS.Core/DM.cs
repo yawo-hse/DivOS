@@ -258,7 +258,10 @@ public class DM
                     if (s != null && actor.KnowsSpell(act.Spell))
                     {
                         Combat.SuppressTurnEnd = true;
-                        Combat.CastSpell(actor, s, (int)Math.Floor(act.X ?? 0), (int)Math.Floor(act.Y ?? 0));
+                        // PR10: каст от дробной точки DM (клетка — с центром в целой точке,
+                        // как у клика героя), а не от угла floor-клетки.
+                        double px = act.X ?? actor.X, py = act.Y ?? actor.Y;
+                        Combat.CastSpell(actor, s, (int)Math.Floor(px + 0.5), (int)Math.Floor(py + 0.5), px, py);
                         Combat.SuppressTurnEnd = false;
                         ok = true;
                     }

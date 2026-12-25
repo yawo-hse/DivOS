@@ -80,12 +80,14 @@ public class CastPlan
 /// disk — шар радиуса R м (3D) вокруг точки удара (X0, Y0, Z0);
 /// strip — полоса полуширины R м от кастера (X0, Y0) до конца луча (X1, Y1);
 /// ray — траектория снаряда-линии от кастера до точки попадания (R = 0,
-/// цель — клетка попадания).
+/// цель — тело, остановившее полёт: Struck).
 /// </summary>
 public class SpellGeo
 {
     public string Kind;
     public double X0, Y0, Z0, X1, Y1, Z1, R;
+    /// <summary>PR10: ray — тело, остановившее снаряд (null — преграда/долетел).</summary>
+    public Actor Struck;
 }
 public class SpellApplyResult { public Combo Combo; public List<ComboHit> Damage = new(); public bool Slammed; public List<(Actor actor, string status)> Statuses = new(); public bool BrokenTile; public (string el, bool refreshed, bool created) Field; public List<Actor> Pushed = new(); public object PushedTile; }
 /// <summary>Факт взрыва для свободных сущностей (обломки): координата + монотонный seq.</summary>

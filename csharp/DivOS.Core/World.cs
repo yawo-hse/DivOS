@@ -694,9 +694,12 @@ public class World
     /// <summary>
     /// PR9: параметр t ∈ [0, 1] входа отрезка (x0,y0)→(x1,y1) в квадрат
     /// клетки (cx, cy) = [c − 0.5, c + 0.5]²; null — отрезок клетку не задевает.
+    /// shrink > 0 сжимает квадрат (PR10: касание угла/ребра снаряд не
+    /// останавливает — диагональ проходит между клетками, как Брезенхэм).
     /// </summary>
-    public static double? SegmentCellEntry(double x0, double y0, double x1, double y1, int cx, int cy)
+    public static double? SegmentCellEntry(double x0, double y0, double x1, double y1, int cx, int cy, double shrink = 0)
     {
+        double hw = 0.5 - shrink;
         double t0 = 0, t1 = 1;
         bool Slab(double p, double d, double lo, double hi)
         {
@@ -706,8 +709,8 @@ public class World
             t0 = Math.Max(t0, a); t1 = Math.Min(t1, b);
             return t0 <= t1;
         }
-        if (!Slab(x0, x1 - x0, cx - 0.5, cx + 0.5)) return null;
-        if (!Slab(y0, y1 - y0, cy - 0.5, cy + 0.5)) return null;
+        if (!Slab(x0, x1 - x0, cx - hw, cx + hw)) return null;
+        if (!Slab(y0, y1 - y0, cy - hw, cy + hw)) return null;
         return t0;
     }
 

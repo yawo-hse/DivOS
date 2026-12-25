@@ -329,17 +329,16 @@ namespace DivOS.Core
         /// героя: бюджет MovePerAp метров, узлы Дейкстры, посадка — CanLand
         /// (LandingRules). Клетку другого актёра не занимаем (клеточная
         /// эксклюзивность ИИ, как у прежнего StepTowards).
-        /// stopCheb > 0 (Reach дальнобойного): если есть узлы, откуда цель в
-        /// Chebyshev ≤ stopCheb, — из них берётся самый дешёвый по пути (не
+        /// stopM > 0 (Reach дальнобойного, МЕТРЫ — PR10): если есть узлы, откуда
+        /// до точки цели не дальше stopM (евклид), — из них самый дешёвый по пути (не
         /// лезть в упор); иначе — ближайший к цели (евклид), при равенстве —
         /// дешевле. Ход только если приближает хотя бы на minGain метров.
         /// null — хода нет (тупик, уже вплотную, всё занято).
         /// </summary>
-        public static (double Fx, double Fy)? PickMoveToward(World world, Actor self, double tfx, double tfy, int stopCheb = 0, double minGain = 0.05)
+        public static (double Fx, double Fy)? PickMoveToward(World world, Actor self, double tfx, double tfy, double stopM = 0, double minGain = 0.05)
         {
             var (sx, sy) = self.StandingBoard();
             var zone = world.MoveZoneMicro(sx, sy, self.MovePerAp, self, withLoops: false);
-            int tcx = (int)Math.Floor(tfx), tcy = (int)Math.Floor(tfy);
             double cur = Math.Sqrt((sx - tfx) * (sx - tfx) + (sy - tfy) * (sy - tfy));
             (double Fx, double Fy)? bestReach = null, bestNear = null;
             double reachCost = double.MaxValue, nearD = cur - minGain, nearCost = double.MaxValue;
@@ -349,7 +348,7 @@ namespace DivOS.Core
                 double d = Math.Sqrt((px - tfx) * (px - tfx) + (py - tfy) * (py - tfy));
                 if (d > cur - minGain + 1e-9) continue; // не приближает
                 int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
-                bool inReach = stopCheb > 0 && Math.Max(Math.Abs(cx - tcx), Math.Abs(cy - tcy)) <= stopCheb;
+                bool inReach = stopM > 0 && d <= stopM + 1e-9;
                 bool better = inReach
                     ? kv.Value < reachCost - 1e-9
                     : d < nearD - 1e-9 || (Math.Abs(d - nearD) <= 1e-9 && kv.Value < nearCost);

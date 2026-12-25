@@ -39,6 +39,27 @@ public sealed class UiInterop : IUi
         Fire("fx", fx);
     }
 
+    /// <summary>PR10: снаряд летит от точки стояния кастера (на его высоте) в
+    /// точку удара Geo; взрыв/луч — там же, на рельефе (а не в центрах клеток).</summary>
+    public void CastEffectPlan(Actor actor, Spell spell, CastPlan plan)
+    {
+        var g = plan?.Geo;
+        if (actor == null || spell == null || g == null) { if (plan != null) CastEffect(actor, spell, plan.ImpactX, plan.ImpactY, plan.Shape); return; }
+        string color = ElementColor(spell.Element);
+        const double ChestM = 1.1, BurstM = 0.4, BeamM = 0.9;
+        double tx = g.Kind == "disk" ? g.X0 : g.X1, ty = g.Kind == "disk" ? g.Y0 : g.Y1, tz = g.Kind == "disk" ? g.Z0 : g.Z1;
+        var (sx, sy) = actor.StandingBoard();
+        double sz = actor.World?.SpellZOf(actor) ?? 0;
+        if (spell.Delivery == "projectile")
+        {
+            Fire("shot", new ShotDto { FromX = sx, FromY = sy, FromZ = sz + ChestM, ToX = tx, ToY = ty, ToZ = tz + (g.Kind == "disk" ? BurstM : ChestM), Color = color, El = spell.Element, Radius = g.Kind == "disk" ? g.R : 0 });
+            return;
+        }
+        if (g.Kind == "strip")
+        { Fire("fx", new FxDto { Kind = "beam", X = sx, Y = sy, Z = sz + BeamM, Tx = tx, Ty = ty, Tz = tz + BeamM, Color = color, Radius = 1, El = spell.Element }); return; }
+        Fire("fx", new FxDto { Kind = "burst", X = tx, Y = ty, Z = tz + BurstM, Tx = tx, Ty = ty, Color = color, Radius = g.R, El = spell.Element });
+    }
+
     public void OnActorDeath(Actor actor) { if (actor == null) return; Fire("fx", new FxDto { Kind = "death", X = actor.X, Y = actor.Y, Color = actor.Color ?? "#fff" }); }
 
     // Сетка высот: последняя сигнатура/версия (грид едет только при смене рельефа).
