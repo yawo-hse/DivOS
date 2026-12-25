@@ -191,7 +191,7 @@ export const TILES = {
 // заполняются только пропуски.
 const TILE_CORE_DEFAULTS = {
   solid: false, jumpable: false, destructible: false, flammable: false, explodes: false, meltable: false,
-  hp: 0, element: null, standM: null,
+  hp: 0, element: null, standM: null, movable: false,
   model: '', footShape: null,
   footR: 0.5, footHalfW: 0.5, footHalfH: 0.5, footCornerR: 0.05,
   platformShape: null, platformR: 0.41, platformHalfW: 0.41, platformHalfH: 0.41, platformCornerR: 0.05,

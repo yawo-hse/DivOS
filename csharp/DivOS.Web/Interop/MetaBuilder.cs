@@ -53,7 +53,7 @@ public static class MetaBuilder
 
     /// <summary>Поля ядра, ОСТАЮЩИЕСЯ в ядре (denylist с комментарием):
     /// их нет в JS-рантайме, и parity их не проверяет.</summary>
-    public static readonly string[] TileDeny = System.Array.Empty<string>(); // все поля карточки — данные для носителей JS
+    public static readonly string[] TileDeny = { "Body" }; // вложенное тело мапится отдельно — TileBodyFields → PropBodyDto
     public static readonly string[] TileBodyDeny = System.Array.Empty<string>();
     public static readonly string[] SpellDeny =
     {
