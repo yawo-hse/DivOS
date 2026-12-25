@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-121';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-122';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-121';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-122';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-121';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-121';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './world.js?v=dev-fast-122';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-122';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-121';
+} from './hoverPick.js?v=dev-fast-122';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-121';
+} from './terrainSmooth.js?v=dev-fast-122';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -494,6 +494,13 @@ export class BoardView {
     if (!el) return null;
     return this.world?.meta?.elements?.[el] || ELEMENTS[el] || null;
   }
+
+  /** Карточка из МЕТЫ по каноническому id (фаза B, C2): палитра/текстуры —
+   * данные карточки; null — меты нет (ранние кадры) → fallback TILES
+   * (parity-фикстура ≡ мета). id — CORE-канонические константы (Config.cs). */
+  _metaTile(id) { return this.world?.meta?.tiles?.[String(id)] || null; }
+  _floorColor() { return this._metaTile(0)?.color || TILES.FLOOR.color; }
+  _stoneColor() { return this._metaTile(1)?.color || TILES.STONE.color; }
 
   setWorld(world) {
     this.world = world;
@@ -1644,12 +1651,13 @@ export class BoardView {
     // Объектные клетки (куст, ящик, бочка, кристалл, вода, нефть) рисуются
     // как ровное основание — сам объект выставляется отдельной сеткой.
     const elev = t?.elevM || 0;
-    if (t && (isSceneObject(t) || t.id === TILES.WATER.id || t.id === TILES.OIL.id)) {
+    if (t && (isSceneObject(t) || LIQUID_KINDS.includes(t.tile?.element))) {
       // Объекты/жидкости стоят НА рельефе: основание = пол + ElevM.
-      return { h: FLOOR_TOP_M + elev, color: TILES.FLOOR.color, key: `${FLOOR_TOP_M + elev}|${TILES.FLOOR.color}` };
+      const fc = this._floorColor();
+      return { h: FLOOR_TOP_M + elev, color: fc, key: `${FLOOR_TOP_M + elev}|${fc}` };
     }
     const h = tileHeight(t) + elev;
-    const color = t?.destroyed ? TILES.FLOOR.color : (t?.tile?.color || '#5d6b47');
+    const color = t?.destroyed ? this._floorColor() : (t?.tile?.color || '#5d6b47');
     return { h, color, key: `${h}|${color}` };
   }
 
@@ -1666,7 +1674,7 @@ export class BoardView {
     if (!this.world || x < 0 || y < 0 || x >= w || y >= h) return false;
     const t = this.world.get(x, y);
     if (!t || t.tile?.solid) return false;
-    if (this._cellSig(x, y).color !== TILES.FLOOR.color) return false;
+    if (this._cellSig(x, y).color !== this._floorColor()) return false;
     const elevAt = (gx, gy) => {
       if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
       return this.world.get(gx, gy)?.elevM || 0;
@@ -1869,7 +1877,7 @@ export class BoardView {
         const c = this.cellPos(x, y, 0);
         const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
         const y1 = sig.h;
-        const ground = sig.color === TILES.FLOOR.color && terrainTex;
+        const ground = sig.color === this._floorColor() && terrainTex;
         const uvScale = 0.42;
         const uvRect = ground
           ? { u0: x0 * uvScale, v0: z1 * uvScale, u1: x1 * uvScale, v1: z0 * uvScale }
@@ -1881,10 +1889,11 @@ export class BoardView {
         // драп-кольцо видят землю ПОД стеной, как под ящиком/бочкой.
         const cellT = this.world.get(x, y);
         if (cellT?.tile?.solid && !isSceneObject(cellT)) {
-          let gF = groups.get(TILES.FLOOR.color);
+          const fc = this._floorColor();
+          let gF = groups.get(fc);
           if (!gF) {
             gF = { pos: [], nrm: [], uv: [], idx: [] };
-            groups.set(TILES.FLOOR.color, gF);
+            groups.set(fc, gF);
           }
           const bh = FLOOR_TOP_M + (cellT.elevM || 0);
           const gUv = terrainTex
@@ -1952,10 +1961,10 @@ export class BoardView {
       geo.setIndex(g.idx);
       geo.computeBoundingSphere();
       const matOpts = { color: hexColor(color) };
-      if (color === TILES.FLOOR.color && terrainTex) {
+      if (color === this._floorColor() && terrainTex) {
         matOpts.map = terrainTex;
         matOpts.color = new THREE.Color('#ffffff');
-      } else if (color === TILES.STONE.color && stoneTex) {
+      } else if (color === this._stoneColor() && stoneTex) {
         matOpts.map = stoneTex;
         matOpts.color = new THREE.Color('#ffffff');
       }
@@ -2775,7 +2784,7 @@ export class BoardView {
 
     const isStone = (x, y) => {
       const t = this.world.get(x, y);
-      return t && !t.destroyed && t.tile === TILES.STONE;
+      return t && !t.destroyed && t.tile?.id === 1; // STONE — CORE-канонический id (Config.cs)
     };
     const corners = new Set([`0,0`, `${w - 1},0`, `0,${h - 1}`, `${w - 1},${h - 1}`]);
     const addDeco = (mesh, x, y, z) => {
