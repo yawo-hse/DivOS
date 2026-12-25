@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-136';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-137';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-136';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-137';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-136';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-136';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-137';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-137';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-136';
+} from './hoverPick.js?v=dev-fast-137';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-136';
+} from './terrainSmooth.js?v=dev-fast-137';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -44,7 +44,8 @@ import {
 import { pathLooksLikeJump } from './jumpReach.js';
 import { HoverShell } from './hoverShell.js';
 import { buildZoneOutline } from './zoneOutline.js';
-import { castZoneLoops, spellGeoAxis, spellGeoLoops, spellZ } from './castZone.js';
+import { castZoneLoops, relocateFloorLoops, relocateRingRadius, spellGeoAxis, spellGeoLoops, spellZ } from './castZone.js';
+import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush, zoneDebugDisplayLines } from './zoneDebug.js';
 
 const TILE = CELL_M;
@@ -2350,12 +2351,9 @@ export class BoardView {
 
   _relocateEnsureGroup() {
     if (!this._relocateGroup) {
-      const sphere = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 24, 16),
-        new THREE.MeshBasicMaterial({ color: 0x8fd0ff, wireframe: true, transparent: true, opacity: 0.12, depthWrite: false }),
-      );
-      sphere.renderOrder = 9;
-      sphere.raycast = () => {};
+      // PR11: вместо wireframe-сферы — контур сферы 9 м у пола (по рельефу)
+      // и кольцо сечения на высоте призрака (children[0] — группа лент).
+      const sphere = new THREE.Group();
       const ghost = new THREE.Mesh(
         new THREE.BoxGeometry(0.86, 0.86, 0.86),
         new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false }),
@@ -2372,9 +2370,22 @@ export class BoardView {
     const w = this.world.w, h = this.world.h;
     const off = (w - 1) / 2;
     const r = this._relocate;
-    const sphere = this._relocateGroup.children[0];
-    sphere.scale.setScalar(9); // радиус сферы = Range «Перестановки» (9 м)
-    sphere.position.set((r.srcFx - off) * CELL_M, r.srcFz, (r.srcFy - (h - 1) / 2) * CELL_M);
+    // Контур у пола: точки рельефа в 9 м (3D) от точки взятия — та же формула,
+    // что у зоны каста (js/castZone.js); строится раз на взятие.
+    const floor = this._relocateGroup.children[0];
+    floor.children.slice().forEach((m) => { floor.remove(m); m.geometry?.dispose?.(); m.material?.dispose?.(); });
+    const grid = getSmoothGrid(this.world);
+    const loops = relocateFloorLoops({ fx: r.srcFx, fy: r.srcFy, fz: r.srcFz }, w, h, grid);
+    if (loops.length) {
+      const m = new THREE.Mesh(
+        this._ribbonGeometry(loops, 0.045, (px, py) => spellZ(grid, px, py) + 0.08),
+        new THREE.MeshBasicMaterial({ color: 0x8fd0ff, transparent: true, opacity: 0.85, depthWrite: false }),
+      );
+      m.renderOrder = 9;
+      m.raycast = () => {};
+      floor.add(m);
+    }
+    this._relocateRingKey = '';
     this._relocateUpdateGhost();
   }
 
@@ -2388,9 +2399,32 @@ export class BoardView {
     ghost.position.set((r.aimFx - off) * CELL_M, r.h, (r.aimFy - (h - 1) / 2) * CELL_M);
     const ok = info.dist <= 9.001;
     ghost.material.color.set(ok ? 0xffffff : 0xff5a4a);
+    this._relocateSyncRing(r);
     // Призрак поворачивается за телом (куб/бочка — упрощённый куб).
     const pose = this._propBodies?.pose(r.oid);
     if (pose?.quat) ghost.quaternion.set(pose.quat.x, pose.quat.y, pose.quat.z, pose.quat.w);
+  }
+
+  /** Кольцо сечения сферы 9 м на высоте призрака (где он может висеть на этой высоте). */
+  _relocateSyncRing(r) {
+    const rad = relocateRingRadius({ fz: r.srcFz }, r.h);
+    const key = `${rad.toFixed(3)}|${r.h.toFixed(3)}`;
+    if (key === this._relocateRingKey) return;
+    this._relocateRingKey = key;
+    const group = this._relocateGroup;
+    if (this._relocateRing) { group.remove(this._relocateRing); this._relocateRing.geometry.dispose(); this._relocateRing.material.dispose(); this._relocateRing = null; }
+    if (!(rad > 0.05)) return;
+    const w = this.world.w, h = this.world.h;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(Math.max(0, rad - 0.03), rad + 0.03, 96),
+      new THREE.MeshBasicMaterial({ color: 0x8fd0ff, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set((r.srcFx - (w - 1) / 2) * CELL_M, r.h, (r.srcFy - (h - 1) / 2) * CELL_M);
+    ring.renderOrder = 9;
+    ring.raycast = () => {};
+    group.add(ring);
+    this._relocateRing = ring;
   }
 
   _relocateClear() {
@@ -4031,29 +4065,15 @@ export class BoardView {
   _rebuildWalkZoneFill(loops) {
     this._clearWalkZoneFill();
     if (!loops?.length || !this._moveWalkFillMat) return;
-    let outer = loops[0];
-    let best = this._ringArea(outer);
-    for (const lp of loops) {
-      const a = this._ringArea(lp);
-      if (a > best) { best = a; outer = lp; }
-    }
-    if (outer.length < 3) return;
-    const contour = outer.map((p) => new THREE.Vector2(p[0], p[1]));
-    let signed = 0;
-    for (let i = 0; i < contour.length; i++) {
-      const a = contour[i];
-      const b = contour[(i + 1) % contour.length];
-      signed += a.x * b.y - b.x * a.y;
-    }
-    if (signed < 0) contour.reverse();
-    const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+    // UI-001: ВСЕ петли контура — внешние области со своими дырками (кольца
+    // врагов, вырезы препятствий внутри зоны), а не только самая большая.
+    const tris = triangulateFill(loops);
     if (!tris.length) return;
     const lift = FLOOR_TOP_M + 0.11;
     const pos = [];
-    for (let t = 0; t < tris.length; t++) {
-      for (const idx of tris[t]) {
-        const p = contour[idx];
-        const c = this.cellPos(p.x, p.y, lift);
+    for (const tri of tris) {
+      for (const p of tri) {
+        const c = this.cellPos(p[0], p[1], lift);
         pos.push(c.x, c.y, c.z);
       }
     }
