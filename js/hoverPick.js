@@ -22,32 +22,60 @@ export function entityPickKinds() {
   return ['actor', 'prop', 'wall', 'slab'];
 }
 
+/**
+ * HOVER-005: слаб СПЛОШНОГО тайла (стена, невысокая стена — разрушаемая
+ * тоже) останавливает луч указателя любой гранью. Прозрачны только юбки
+ * рельефа несплошных клеток (round-trip кликов по углам карты).
+ */
+export function slabStopsPointer(tile) {
+  return !!tile?.solid;
+}
+
+/** Фасад сплошного тайла (вертикальная грань). Разрушаемость не важна:
+ *  невысокая стена так же непрозрачна, как камень (HOVER-005). */
+function isWallFace(tile, ny, horiz) {
+  return !!tile?.solid && ny > -0.05 && ny < 0.55 && horiz >= 0.35;
+}
+
 /** Поверхность плиты/стены годится для прицела (верх или фасад стены). */
 export function acceptsSlabHoverFace(ny, horiz, tile) {
   if (!tile) return false;
   const topFace = ny >= 0.35;
-  const wallFace = !!tile.solid && !tile.destructible
-    && ny > -0.05 && ny < 0.55 && horiz >= 0.35;
-  return topFace || wallFace;
+  return topFace || isWallFace(tile, ny, horiz);
 }
 
 export function slabPickMeta(tile, ny, horiz) {
   const topFace = ny >= 0.35;
-  const wallFace = !!tile?.solid && !tile?.destructible
-    && ny > -0.05 && ny < 0.55 && horiz >= 0.35;
+  const wallFace = isWallFace(tile, ny, horiz);
   let kind = 'slab';
   if (wallFace && !(tile.jumpable && topFace)) kind = 'wall';
   const pickDirect = !!(tile && (
     (tile.jumpable && topFace)
-    || (tile.solid && !tile.destructible && wallFace)
+    || wallFace
     || (tile.solid && !tile.destructible && topFace && tile.topM > 0.5)
   ));
   return { kind, pickDirect };
 }
 
-/** Бочка/ящик: не отбрасывать боковые попадания при виде из-за спины (крутые ракурсы). */
+/**
+ * Меш пропа/объекта непрозрачен для указателя (HOVER-005): боковая грань
+ * ящика/бочки/невысокой стены останавливает луч. Раньше чисто боковые грани
+ * (ny < 0.1, horiz ≥ 0.88) отбрасывались — луч уходил к врагу/полу ЗА ним.
+ * Отбрасываются только грани, смотрящие вниз (днище — снизу не видно).
+ */
 export function acceptsPropHoverFace(ny, horiz) {
-  return ny >= 0.1 || horiz < 0.88;
+  return ny > -0.5 || horiz > 0.5;
+}
+
+/**
+ * Что значит попадание в меш объекта клетки: статичная сплошная постройка
+ * (невысокая стена — не подвижная и не площадка прыжка) фасадом = «стена»
+ * (клик — к подножию, как у камня); верх и любые грани пропов — «проп».
+ */
+export function propHitMeta(tile, ny, horiz) {
+  const structure = !!tile?.solid && !tile.movable && !tile.jumpable;
+  if (structure && isWallFace(tile, ny, horiz)) return { kind: 'wall', pickDirect: true };
+  return { kind: 'prop', pickDirect: true };
 }
 
 /**

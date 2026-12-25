@@ -26,7 +26,7 @@ import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurface
 import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=m193';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
-  faceCells, jumpHoverFromDirectPick, slabPickMeta,
+  faceCells, jumpHoverFromDirectPick, propHitMeta, slabPickMeta, slabStopsPointer,
 } from './hoverPick.js?v=m193';
 import { buildRayBvh } from './rayBvh.js';
 import {
@@ -1408,7 +1408,8 @@ export class BoardView {
         hit.point.z - n.z * 0.01,
       );
       const tile = this._tileAtCell(cell.x, cell.y);
-      if (tile?.solid && !tile.destructible) {
+      // HOVER-005: любая сплошная клетка (и невысокая разрушаемая стена).
+      if (slabStopsPointer(tile)) {
         hit.point.addScaledVector(n, -0.01); // внутрь стены → её клетка
         return hit;
       }
@@ -1518,14 +1519,19 @@ export class BoardView {
         }
         if (root.kind === 'prop') {
           if (!acceptsPropHoverFace(ny, horiz)) continue;
+          // HOVER-005: меш непрозрачен; фасад статичной постройки (невысокая
+          // стена) — «стена» с нормалью (клик → подножие), иначе проп.
+          const px = root.root.userData.cellX, py = root.root.userData.cellY;
+          const meta = propHitMeta(this._tileAtCell(px, py), ny, horiz);
           return {
-            x: root.root.userData.cellX,
-            y: root.root.userData.cellY,
+            x: px,
+            y: py,
             fx,
             fy,
-            kind: 'prop',
+            ...(meta.kind === 'wall' ? { nx: n.x, nz: n.z } : {}),
+            kind: meta.kind,
             oid: root.root.userData.oid ?? null,
-            pickDirect: true,
+            pickDirect: meta.pickDirect,
           };
         }
         const fc = faceCells({
