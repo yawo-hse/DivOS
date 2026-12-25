@@ -291,16 +291,23 @@
    - фаза 2 карточек: config.js → мета-рантайм (39 BARREL/CRATE-ссылок
      в js — fallback), SurfaceM-формулы в карточку, CanClimb в карточку,
      props.js MOVABLE_PROP_IDS;
-   - view3d — экстракция модулей (параллельная линия, гасит конфликты
-     саги). Сделано: mixin-модули `view3dTextures.js` (10 процедурных
-     текстур), `view3dDebugReports.js` (отчёты теней/ховера, просмотрщик
-     глубины), `view3dZoneDiagnostics.js` (снапшот 📋); 6367 → ~5576 строк.
+   - view3d — экстракция модулей ✅ (2026-12-25, два PR: #286 и следующий).
+     `view3d.js` 6367 → 901 строка: ядро BoardView (конструктор, setWorld,
+     sync, renderFrame, сеттеры) + 15 mixin-модулей `js/view3d*.js`:
+     Camera, Hover (пик, кольцо, подпись), Terrain (плиты, жидкости, стены),
+     Props, Relocate, Fields, Zones (зона хода), CastZone, Shadows, Actors,
+     ActorModels, Fx, Textures, DebugReports, ZoneDiagnostics; общие хелперы
+     (`TILE`, `tileHeight`, `actorFootY`, `hexColor`) — `view3dShared.js`.
+     Перенос дословный (мультимножество строк кода до/после совпадает),
+     eslint no-undef по семейству — 0 ошибок.
      Схема: `export const xMethods = {…}` + `Object.assign(BoardView.prototype,
      xMethods)` в конце view3d.js; импорты общих модулей — с тем же `?v=`.
-     Страж — `test/view3d_split.test.mjs` (храповик ≤ 5600 строк — снижать
-     при каждом выносе). Следующие кандидаты: актёры (`_syncActors`,
-     `_make*Actor`, glTF-анимации, ~700 строк), эффекты (`_syncFx`,
-     floats), зона хода (`_rebuildMoveHighlight`, заливки, ленты).
+     Страж — `test/view3d_split.test.mjs`: модули находятся сами, метод
+     определён ровно в одном месте (класс/модуль/модуль), один `?v=` на путь
+     по всему семейству, храповики: ядро ≤ 1000, модуль ≤ 900 строк.
+     Source-контракты тестов читают всё семейство (`test/view3d_source.mjs`),
+     иначе отрицательные проверки («нет legacy X») проходили бы впустую.
+     Следующий кандидат при росте: `_updateHoverRing` (325 строк) в Hover.
 2f. **Этап 2, PR 1: LOS-сервис v1** (2026-12-24, юзер: «LOS первым PR,
    разрезы вторым; триггер разреза — добой уроном»). Семантика ЗАЖАТА ДО
    КОДА (замечание к этапу 2 выполнено) — csharp/DivOS.Core/Los.cs:

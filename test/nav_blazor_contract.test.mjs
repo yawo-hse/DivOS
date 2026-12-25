@@ -1,6 +1,7 @@
 // Регрессия: Blazor — единственный игровой клиент; зона только Core + zoneOutline.
 import { readFileSync, existsSync } from 'fs';
 import path from 'path';
+import { view3dSource } from './view3d_source.mjs';
 
 let failed = 0;
 function check(name, cond) {
@@ -9,7 +10,7 @@ function check(name, cond) {
 }
 
 const bridge = readFileSync('csharp/DivOS.Web/wwwroot/js/bridge.js', 'utf8');
-const view3d = readFileSync('js/view3d.js', 'utf8');
+const view3d = view3dSource();
 const ui = readFileSync('js/ui.js', 'utf8');
 
 console.log('1) main.js не входит в клиент');

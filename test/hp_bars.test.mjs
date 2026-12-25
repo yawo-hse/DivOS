@@ -8,6 +8,7 @@
 // =============================================================
 import { readFileSync } from 'fs';
 import { TILES } from '../js/config.js';
+import { view3dSource } from './view3d_source.mjs';
 
 let failed = 0;
 function check(name, cond) {
@@ -26,7 +27,7 @@ check('культя: lowWall cutHp 25', TILES.LOW_WALL?.cutHp === 25);
 
 console.log('Т2) view3d: полоски пропов');
 {
-  const src = readFileSync('js/view3d.js', 'utf8');
+  const src = view3dSource();
   check('_syncPropHpBars существует', src.includes('_syncPropHpBars()'));
   check('вызов из _rebuildObjects', /this\._syncPropHpBars\(\);/.test(src));
   check('unlit-материал полоски (Basic — без тени)', src.includes("new THREE.MeshBasicMaterial({ color: 0x5fd35f })"));
@@ -39,7 +40,7 @@ console.log('Т2) view3d: полоски пропов');
 
 console.log('Т3) полоски актёров без тени (unlit)');
 {
-  const src = readFileSync('js/view3d.js', 'utf8');
+  const src = view3dSource();
   const lambertBars = (src.match(/MeshLambertMaterial\(\{ color: 0x5fd35f \}\)/g) || []).length;
   check('полоска актёра больше не Lambert (0 вхождений)', lambertBars === 0);
   check('hp.visible по флагу при создании', (src.match(/hp\.visible = this\._hpBars !== false/g) || []).length === 2);
