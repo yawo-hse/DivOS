@@ -38,6 +38,8 @@ const tests = [
   'test/zone_fill.test.mjs',
   // Повторный init моста: dispose прошлой сессии, слушатели на сигнале.
   'test/session_lifecycle.test.mjs',
+  // Подпись над курсором: холст по тексту + перенос, без обрезки.
+  'test/label_layout.test.mjs',
   'test/hover_pick.test.mjs',
   'test/hover2.test.mjs',
   'test/hover3.test.mjs',
