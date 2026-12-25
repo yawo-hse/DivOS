@@ -163,3 +163,16 @@ reflection — не ключевой критерий (в Release обрезка
   пользователя), размер publish и `_framework`.
 - Локально: `cd tools/ci && npm ci && npx playwright install chromium`,
   затем `node tools/ci/boot-probe.mjs --root <wwwroot> --path / --label local`.
+
+### Visual-diff-probe (PR-B, только workflow_dispatch)
+
+`tools/ci/visual-diff-probe.mjs` (boot из `boot-probe.mjs`). **Без эталонных
+PNG**: кадры одного прогона сравниваются между собой, шум анимаций
+калибруется двумя кадрами одного состояния. Проверки: anti-black (весь
+кадр), зона хода ON→OFF→ON через чекбокс админки `#tuneZoneHighlight`
+(факт `view.zoneHighlight` читается из состояния), hover ON/OFF у героя.
+Порог оверлея = max(MIN 1%, 4 × шум) по доле пикселей ROI с
+max|ΔRGB| > 12. Запуск: `gh workflow run ci-csharp.yml --ref dev` (шаги
+в джобе ci-csharp, срабатывают только при dispatch). Кадры и diff — артефакт
+`visual-probe-<run_id>`; метрики — summary + `::notice`. Гейт deploy и
+статичный golden стартового кадра — бэклаг, после стабильных dispatch.

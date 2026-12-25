@@ -365,7 +365,10 @@ const esc = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(
 export function ghError(title, body) {
   console.error(`::error title=${esc(title).replace(/[:,]/g, ' ')}::${esc(String(body).slice(0, 3500))}`);
 }
-function summary(md) {
+export function ghNotice(title, body) {
+  console.log(`::notice title=${esc(title).replace(/[:,]/g, ' ')}::${esc(String(body).slice(0, 3500))}`);
+}
+export function summary(md) {
   const f = process.env.GITHUB_STEP_SUMMARY;
   if (f) { try { appendFileSync(f, md + '\n'); } catch { /* нет summary — не важно */ } }
   console.log(md);
@@ -466,6 +469,16 @@ export async function runProbe(o) {
       `| попыток | ${tries} · всего ${((Date.now() - t0) / 1000).toFixed(1)} с |`,
       '',
     ].join('\n'));
+    // Компактная телеметрия ещё и аннотацией: её видно в UI рана и через
+    // API (check-runs/annotations), даже когда логи/summary недоступны.
+    ghNotice(`Boot-probe ${o.label} telemetry`, [
+      `до старт-экрана ${res.boot.msToStartScreen} мс`,
+      `до BOOTED ${res.boot.msToBooted} мс`,
+      `fps ${res.perf.fps} (SwiftShader)`,
+      `tiles ${res.facts.metaTiles}/${goldenTiles}`,
+      `publish ${mb(size.bytes)} (_framework ${mb(size.framework)}, файлов ${size.files})`,
+      `попыток ${tries}`,
+    ].join(' · '));
     return 0;
   } catch (e) {
     const title = `Boot-probe ${o.label}: ${e.kind || 'error'}`;
