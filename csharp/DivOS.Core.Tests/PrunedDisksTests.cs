@@ -74,24 +74,6 @@ namespace DivOS.Core.Tests
             return res;
         }
 
-        /// <summary>Прежний (ошибочный) алгоритм — только для замера «до».</summary>
-        private static List<(double X, double Y, double R)> OldPrune(List<(double X, double Y, double R)> d)
-        {
-            var res = new List<(double X, double Y, double R)>();
-            for (int i = 0; i < d.Count; i++)
-            {
-                bool red = false;
-                for (int j = 0; j < d.Count && !red; j++)
-                {
-                    if (j == i) continue;
-                    double dist = Math.Sqrt((d[i].X - d[j].X) * (d[i].X - d[j].X) + (d[i].Y - d[j].Y) * (d[i].Y - d[j].Y));
-                    if (dist + d[j].R >= d[i].R - 1e-9 && (d[j].R > d[i].R + 1e-9 || j < i)) red = true;
-                }
-                if (!red) res.Add(d[i]);
-            }
-            return res;
-        }
-
         private static IEnumerable<(double X, double Y)> Samples(Navigation.MicroZone z)
         {
             // центры ВСЕХ дисков (внутри полного объединения с запасом R > 0)
@@ -160,23 +142,30 @@ namespace DivOS.Core.Tests
         }
 
         [Fact]
-        public void PrunedDisks_PayloadReport()
+        public void PrunedDisks_Payload_StaysSmall()
         {
-            // Замер payload DTO (MoveZoneDisks, camelCase как JSInterop):
-            // полный набор / прореженный. Числа уходят в описание PR.
+            // Замер payload DTO MoveZoneDisks (camelCase как JSInterop), CI 2026-12-25,
+            // диски шт./байт JSON — полный / прежний (ошибочный) / исправленный:
+            //   open  b=1,2,4      1/24B      1/24B  1/24B   (circle-зона)
+            //   wall  b=1         52/2173B    1/24B 20/461B
+            //   wall  b=2        115/5812B    1/24B 12/277B
+            //   wall  b=4        377/20973B   1/24B  1/24B
+            //   crate b=1         53/2196B    1/24B 21/484B
+            //   crate b=2        129/6648B    1/24B 13/300B
+            //   crate b=4        433/24060B   1/24B  1/24B
+            // При обычном бюджете героя (4 м) payload не изменился; при малом
+            // (slow) — +≤0.5 КБ: это прыжковые диски, которые правило разрешает.
             var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
             int Bytes(List<(double X, double Y, double R)> d) =>
                 JsonSerializer.Serialize(d.Select(x => new { x = x.X, y = x.Y, r = x.R }), web).Length;
-            var rows = new List<string>();
             foreach (var (name, map, foe) in new[] { ("open", Open14(), false), ("wall", Wall14(), true), ("crate", CrateAt(8, 7), false) })
                 foreach (var b in new[] { 1.0, 2.0, 4.0 })
                 {
                     var z = Zone(map, b, foe);
                     var p = z.PrunedDisks();
-                    var o = OldPrune(z.Disks);
-                    rows.Add($"{name} b={b}: full {z.Disks.Count}/{Bytes(z.Disks)}B old {o.Count}/{Bytes(o)}B new {p.Count}/{Bytes(p)}B");
+                    Assert.True(Bytes(p) <= 1024, $"{name} b={b}: прореженные диски {p.Count} шт./{Bytes(p)} B > 1 КБ");
+                    if (b >= 4.0) Assert.True(p.Count == 1, $"{name} b={b}: при обычном бюджете — один стартовый диск, а {p.Count}");
                 }
-            Assert.Fail("PAYLOAD R = " + string.Join(" | ", rows));
         }
     }
 }
