@@ -203,6 +203,71 @@ public class DM
         return ScriptedRound(hero, playerText);
     }
 
+    // ---- Режиссёр встречи (контентный контур, Director.cs) ----
+    /// <summary>Потрачено бюджета подкреплений в текущем бою (Content.ThreatOf).</summary>
+    public int ReinforceSpent;
+    /// <summary>Пощада встречи уже использована.</summary>
+    public bool MercyUsed;
+
+    public void ResetEncounterState() { ReinforceSpent = 0; MercyUsed = false; }
+
+    public DirectorContext BuildDirectorContext(Actor hero, EncounterDef enc, string playerText = null)
+    {
+        return new DirectorContext
+        {
+            Turn = Combat?.Turn ?? 0,
+            HeroHp = hero?.Hp ?? 0, HeroMaxHp = hero?.MaxHp ?? 0, HeroLevel = hero?.Level ?? 1,
+            EnemiesAlive = World?.AllActors().Count(a => !a.IsPlayer && !a.IsAlly) ?? 0,
+            Weather = World?.Weather, PlayerText = playerText, Encounter = enc,
+            ReinforceSpent = ReinforceSpent, MercyUsed = MercyUsed,
+        };
+    }
+
+    /// <summary>
+    /// Раунд через режиссёра: предложение (скрипт/LLM) применяет ядро.
+    /// Подкрепления режутся остатком бюджета встречи и учитываются по факту
+    /// появления; несуществующее существо не появляется и бюджет не тратит.
+    /// Пощада засчитывается только если встреча её разрешает.
+    /// </summary>
+    public async Task<RoundResult> RunDirectorRound(IDirector director, Actor hero, EncounterDef enc, string playerText = null)
+    {
+        var ctx = BuildDirectorContext(hero, enc, playerText);
+        var plan = await director.PlanRoundAsync(ctx) ?? new ParsedResponse { Event = new DMEvent { Type = "none" } };
+        string source = director is FallbackDirector f ? f.LastSource : director.Source;
+        Status = source == "llm" ? "online" : "offline";
+        Ui?.SetDMStatus(source == "llm" ? "online" : "scripted");
+        if (!string.IsNullOrEmpty(plan.Narration)) Combat.AddLog($"Мастер: {plan.Narration}", "dm");
+
+        var ev = plan.Event;
+        if (ev?.Type == "spawn")
+        {
+            int threat = Content.ThreatOf(ev.Creature);
+            if (threat > 0)
+            {
+                int left = enc != null ? Math.Max(0, enc.ReinforceBudget - ReinforceSpent) : int.MaxValue;
+                int count = Math.Min(ev.Count ?? 1, left / threat);
+                if (count > 0)
+                {
+                    int before = World.AllActors().Count;
+                    await ApplyEvent(new DMEvent { Type = "spawn", Creature = ev.Creature, Count = count }, hero);
+                    ReinforceSpent += Math.Max(0, World.AllActors().Count - before) * threat;
+                }
+            }
+        }
+        else if (ev?.Type == "heal")
+        {
+            if (enc == null || (enc.Mercy && !MercyUsed)) { await ApplyEvent(ev, hero); MercyUsed = true; }
+        }
+        else await ApplyEvent(ev, hero);
+
+        int executed = await ApplyActions(plan.Actions, hero);
+        return new RoundResult
+        {
+            Narration = plan.Narration, Source = source, Executed = executed,
+            Skipped = (plan.Actions?.Count ?? 0) - executed, Voice = PickVoice(plan),
+        };
+    }
+
     public async Task<int> ApplyActions(List<DMAction> actions, Actor hero)
     {
         var all = World.AllActors().Where(a => !a.IsPlayer && !a.IsAlly).ToList();

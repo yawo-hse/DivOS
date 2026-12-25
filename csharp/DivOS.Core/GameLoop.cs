@@ -90,7 +90,26 @@ public class GameLoop
     /// <summary>Мирный режим (карта «Холмы»): без врагов, победа не засчитывается.</summary>
     public bool Peaceful { get; private set; }
 
+    /// <summary>Текущая встреча (карточка Content.ENCOUNTERS); null — мирная карта или редактор.</summary>
+    public EncounterDef Encounter { get; private set; }
+
     public void StartGame(string heroClass, GameOptions opts = null, string mapId = null)
+    {
+        StartCore(heroClass, opts, mapId, Content.ENCOUNTERS[Content.DefaultEncounterId], null);
+    }
+
+    /// <summary>
+    /// Запуск встречи кампании (заготовка саги «Кампания»): карта и враги из
+    /// карточки, герой — с перенесённым прогрессом (уровень, заклинания,
+    /// предметы, перки, HP). Раунды пока ведёт прежний мастер (DM.RunRound).
+    /// </summary>
+    public void StartEncounter(EncounterDef encounter, HeroProgress progress, GameOptions opts = null)
+    {
+        if (encounter == null) throw new ArgumentNullException(nameof(encounter));
+        StartCore(progress?.HeroClass ?? HeroClass ?? "warrior", opts, encounter.MapId, encounter, progress);
+    }
+
+    private void StartCore(string heroClass, GameOptions opts, string mapId, EncounterDef encounter, HeroProgress progress)
     {
         Options = opts ?? new GameOptions();
         HeroClass = heroClass;
@@ -103,23 +122,24 @@ public class GameLoop
         int sx = mapDef?.SpawnX ?? 10, sy = mapDef?.SpawnY ?? 12;
         if (!World.CanWalk(sx, sy) || World.ActorAt(sx, sy) != null) { sx = 10; sy = 12; }
         Hero = ActorFactory.CreateHero(heroClass, sx, sy);
+        progress?.ApplyTo(Hero);
         Hero.Ap = PlayerAp; Hero.World = World;
         if (Options.StickyGloves) Hero.Items["stickyGloves"] = 1;
         World.AddActor(Hero);
+        Encounter = Peaceful ? null : encounter;
+        Dm.ResetEncounterState();
         if (Peaceful) { Ui.AddDMMessage("Мирный полигон «Холмы»: врагов нет, можно исследовать рельеф. Раунды идут по «Завершить ход».", "script"); }
-        var spawns = new (string Tpl, int X, int Y)[] {
-            ("goblin", 2, 3), ("goblin", 5, 3), ("archer", 16, 3),
-            ("slime", 7, 9), ("brute", 16, 10), ("mage_foe", 14, 6),
-        };
-        foreach (var s in Peaceful ? Array.Empty<(string Tpl, int X, int Y)>() : spawns)
+        // Спавны — из карточки встречи (стартовая: Content starter_skirmish,
+        // бывший хардкод). HpMul/DmgMul карточки = 1 → арифметика прежняя.
+        foreach (var s in Encounter?.Spawns ?? new List<SpawnDef>())
         {
             if (World.CanWalk(s.X, s.Y) && World.ActorAt(s.X, s.Y) == null)
             {
-                var c = ActorFactory.CreateCreature(s.Tpl, s.X, s.Y);
+                var c = ActorFactory.CreateCreature(s.Template, s.X, s.Y);
                 c.World = World;
-                c.MaxHp = (int)Math.Round(c.MaxHp * Options.EnemyHpMul, MidpointRounding.AwayFromZero);
+                c.MaxHp = (int)Math.Round(c.MaxHp * s.HpMul * Options.EnemyHpMul, MidpointRounding.AwayFromZero);
                 c.Hp = c.MaxHp;
-                c.Attack = (int)Math.Round(c.Attack * Options.EnemyDmgMul, MidpointRounding.AwayFromZero);
+                c.Attack = (int)Math.Round(c.Attack * s.DmgMul * Options.EnemyDmgMul, MidpointRounding.AwayFromZero);
                 World.AddActor(c);
             }
         }
@@ -127,7 +147,7 @@ public class GameLoop
         Dm.SetConfig(Options.DmConfig()); Dm.Status = Options.LlmEnabled ? "thinking" : "scripted";
         Ui.SetDMStatus(Dm.Status);
         if (!Options.LlmEnabled) Ui.AddDMMessage("Встроенный мастер ведёт игру. Локальный LLM можно подключить в настройках.", "script");
-        Ui.AddDMMessage("Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.", "script");
+        Ui.AddDMMessage(Encounter?.Intro ?? "Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.", "script");
         Audio.Voice("intro");
         SyncUi();
         CaptureSnapshot();
@@ -142,6 +162,7 @@ public class GameLoop
     {
         Options = opts ?? new GameOptions();
         HeroClass = heroClass;
+        Encounter = null; Dm.ResetEncounterState();
         World = new World(map.ToMapRows());
         Combat.World = World; Dm.World = World;
         Combat.Turn = 0; Combat.Over = false; Combat.Outcome = null; Combat.Log.Clear();
