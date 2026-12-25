@@ -182,26 +182,3 @@ jobs:
           path: ${{ runner.temp }}/boot-probe
           if-no-files-found: ignore
           retention-days: 7
-
-      # !!! ВРЕМЕННО: контрольный эксперимент приёмки boot-probe (откатывается) !!!
-      - name: EXPERIMENT boot-probe должен краснеть
-        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
-        run: |
-          set -uo pipefail
-          src=/tmp/divos-wasm/wwwroot
-          mk() { rm -rf "/tmp/exp-$1"; cp -a "$src" "/tmp/exp-$1"; echo "/tmp/exp-$1"; }
-          d=$(mk ghost-js);   : > "$d/js/ui.js"
-          d=$(mk ghost-wasm); f=$(find "$d/_framework" -name 'DivOS.Core*.wasm' | head -1); : > "$f"
-          d=$(mk wrong-base); sed -i 's|<base href="/" />|<base href="/wrong/" />|' "$d/index.html"; grep -c 'href="/wrong/"' "$d/index.html"
-          d=$(mk throw-boot); sed -i "s|^export function init(containerId, dotnetRef) {|&\n  throw new Error('probe-experiment: throw in bridge boot path');|" "$d/js/bridge.js"; grep -c probe-experiment "$d/js/bridge.js"
-          bad=0
-          for e in ghost-js ghost-wasm wrong-base throw-boot; do
-            t0=$(date +%s)
-            if node tools/ci/boot-probe.mjs --root "/tmp/exp-$e" --path / --label "EXP-$e" --no-retry; then
-              echo "::error title=EXPERIMENT $e::probe ЗЕЛЁНЫЙ на сломанном артефакте"; bad=1
-            else
-              echo "EXPERIMENT $e: probe красный за $(( $(date +%s) - t0 )) с ✔"
-              echo "::notice title=EXPERIMENT $e::probe красный за $(( $(date +%s) - t0 )) с"
-            fi
-          done
-          exit $bad
