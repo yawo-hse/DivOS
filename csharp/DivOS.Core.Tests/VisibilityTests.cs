@@ -1,8 +1,8 @@
 // =============================================================
 // Видимость тела и дым (сага «Видимость и укрытия», PR A; Visibility.cs).
-// Карта 16×14: рамка STONE, блокеры в ряду y=7. Позиции — центры клеток
-// (x.5): сетка видимости как у Los/GroundZ (клетка c = [c, c+1)).
-// Стрелок — маг (глаза 1.62) в (3.5, 7.5), цель в (10.5, 7.5).
+// Карта 16×14: рамка STONE, блокеры в ряду y=7. Позиции — центры тайлов
+// (целые): сетка видимости визуальная (тайл c = [c−½, c+½), как меш).
+// Стрелок — маг (глаза 1.62) в (3, 7), цель в (10, 7).
 // =============================================================
 using System;
 using System.Linq;
@@ -28,7 +28,7 @@ public class VisibilityTests
 
     static Actor At(World w, double fx, double fy, string tmpl = "mage")
     {
-        int x = (int)Math.Floor(fx), y = (int)Math.Floor(fy);
+        int x = World.CellOfBoard(fx), y = World.CellOfBoard(fy);
         var a = tmpl == "mage" ? ActorFactory.CreateHero(tmpl, x, y) : ActorFactory.CreateCreature(tmpl, x, y);
         a.World = w;
         w.AddActor(a);
@@ -39,8 +39,8 @@ public class VisibilityTests
     static (World W, Actor Shooter, Actor Target) Scene(string targetTmpl, params (int X, char C)[] blockers)
     {
         var w = new World(MapWith(blockers));
-        var s = At(w, 3.5, 7.5);
-        var t = At(w, 10.5, 7.5, targetTmpl);
+        var s = At(w, 3.0, 7.0);
+        var t = At(w, 10.0, 7.0, targetTmpl);
         return (w, s, t);
     }
 
@@ -92,10 +92,10 @@ public class VisibilityTests
         // С крыши ящика (глаза 0.83 + 1.62) поверх ящика у цели — видно больше, чем с пола.
         var rowsFloor = MapWith((9, 'c'));
         var wf = new World(rowsFloor);
-        var sf = At(wf, 3.5, 7.5); var tf = At(wf, 10.5, 7.5, "goblin");
+        var sf = At(wf, 3.0, 7.0); var tf = At(wf, 10.0, 7.0, "goblin");
         var floor = Visibility.Body(wf, sf, tf).V;
         var wr = new World(MapWith((3, 'c'), (9, 'c')));
-        var sr = At(wr, 3.5, 7.5); var tr = At(wr, 10.5, 7.5, "goblin");
+        var sr = At(wr, 3.0, 7.0); var tr = At(wr, 10.0, 7.0, "goblin");
         Assert.True(sr.Z > 0.5, $"стрелок на ящике, Z={sr.Z}");
         var roof = Visibility.Body(wr, sr, tr).V;
         Assert.True(roof > floor, $"с крыши {roof} > с пола {floor}");
@@ -105,7 +105,7 @@ public class VisibilityTests
     public void Actor_In_Between_Occludes_And_Is_Recorded_As_Blocker()
     {
         var (w, s, t) = Scene("goblin");
-        var brute = At(w, 7.5, 7.5, "brute");
+        var brute = At(w, 7.0, 7.0, "brute");
         var v = Visibility.Body(w, s, t);
         Assert.Equal(0.0, v.V, 12);
         Assert.All(v.Rays, r => { Assert.Equal(RayBlock.Actor, r.Block); Assert.Same(brute, r.Blocker); });
@@ -118,7 +118,7 @@ public class VisibilityTests
     {
         // Сбоку от линии: заслоняет только часть лучей.
         var (w, s, t) = Scene("goblin");
-        At(w, 9.5, 7.5 + 0.45, "goblin");
+        At(w, 9.0, 7.0 + 0.45, "goblin");
         var v = Visibility.Body(w, s, t);
         Assert.InRange(v.V, 0.05, 0.95);
         Assert.Contains(v.Rays, r => r.Block == RayBlock.Actor);
@@ -167,9 +167,9 @@ public class VisibilityTests
     {
         var w = new World(MapWith());
         Smoke(w, 6, 7);
-        var high = Visibility.Ray(w, 3.5, 7.5, Visibility.SmokeTopM + 0.5, 10.5, 7.5, Visibility.SmokeTopM + 0.5, null, null);
+        var high = Visibility.Ray(w, 3.0, 7.0, Visibility.SmokeTopM + 0.5, 10.0, 7.0, Visibility.SmokeTopM + 0.5, null, null);
         Assert.Equal(1.0, high.Transmit, 12);
-        var low = Visibility.Ray(w, 3.5, 7.5, 1.0, 10.5, 7.5, 1.0, null, null);
+        var low = Visibility.Ray(w, 3.0, 7.0, 1.0, 10.0, 7.0, 1.0, null, null);
         Assert.True(low.Transmit < 0.2);
     }
 
@@ -190,16 +190,16 @@ public class VisibilityTests
     public void Explosion_Point_Behind_Wall_Does_Not_See_Target()
     {
         var (w, _, t) = Scene("goblin", (8, '#'));
-        Assert.Equal(0.0, Visibility.BodyFrom(w, 6.5, 7.5, 0.5, t).V, 12);
-        Assert.True(Visibility.BodyFrom(w, 9.5, 7.5, 0.5, t).V > 0.9);
+        Assert.Equal(0.0, Visibility.BodyFrom(w, 6.0, 7.0, 0.5, t).V, 12);
+        Assert.True(Visibility.BodyFrom(w, 9.0, 7.0, 0.5, t).V > 0.9);
     }
 
     [Fact]
     public void Ground_Point_Behind_Crate_Hidden_Far_Point_Visible()
     {
         var (w, s, _) = Scene("goblin", (9, 'c'));
-        Assert.Equal(RayBlock.Terrain, Visibility.Point(w, s, 10.2, 7.5, 0.0).Block); // пол вплотную за ящиком
-        Assert.Equal(RayBlock.None, Visibility.Point(w, s, 7.5, 7.5, 0.0).Block);     // пол перед ящиком
+        Assert.Equal(RayBlock.Terrain, Visibility.Point(w, s, 9.7, 7.0, 0.0).Block); // пол вплотную за ящиком
+        Assert.Equal(RayBlock.None, Visibility.Point(w, s, 7.0, 7.0, 0.0).Block);     // пол перед ящиком
     }
 
     [Fact]
