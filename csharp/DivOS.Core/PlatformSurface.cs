@@ -7,17 +7,14 @@ namespace DivOS.Core
     /// </summary>
     public static class PlatformSurface
     {
+        /// <summary>Данные несут РЕЗУЛЬТАТ (фаза B, PR-B): носитель имён
+        /// сущностей не знает — спец-формулы вычислены при регистрации
+        /// карточки (TileDef.PlatformM: CRATE/BARREL, см. Config.cs), здесь
+        /// только generic-цепочка.</summary>
         public static double SurfaceM(TileDef tile)
         {
             if (tile == null) return Scale.FLOOR_TOP_M;
-            if (tile.Id == TILES["CRATE"].Id)
-                return Scale.FLOOR_TOP_M + (tile.TopM != 0 ? tile.TopM : Scale.TILE_TOPS["CRATE"]) * 0.9 + Scale.CRATE_MESH_BEVEL_M;
-            if (tile.Id == TILES["BARREL"].Id)
-                return Scale.FLOOR_TOP_M + (tile.TopM != 0 ? tile.TopM : Scale.TILE_TOPS["BARREL"]);
-            if (tile.Id == TILES["CRYSTAL"].Id)
-                return tile.StandM ?? (tile.TopM != 0 ? tile.TopM : Scale.TILE_TOPS["CRYSTAL"]);
-            if (tile.Id == TILES["STONE"].Id)
-                return tile.StandM ?? (tile.TopM != 0 ? tile.TopM : Scale.TILE_TOPS["STONE"]);
+            if (tile.PlatformM != null) return tile.PlatformM.Value;
             if (tile.StandM != null) return tile.StandM.Value;
             if (tile.TopM != 0) return tile.TopM;
             return Scale.FLOOR_TOP_M;

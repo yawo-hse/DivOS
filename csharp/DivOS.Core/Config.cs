@@ -166,12 +166,17 @@ public static class Config
         ["STONE"]   = new() { Id = 1, Name = "Камень",   Color = "#6b6f78", TopM = Scale.TILE_TOPS["STONE"],   Solid = true,
             FootShape = "roundRect", FootHalfW = 0.48, FootHalfH = 0.48, FootCornerR = 0.03, PlatformShape = "roundRect", PlatformHalfW = 0.44, PlatformHalfH = 0.44, PlatformCornerR = 0.02 },
         ["WATER"]   = new() { Id = 2, Name = "Вода",     Color = "#1c5fa8", TopM = Scale.TILE_TOPS["WATER"],   Solid = false, Element = "water" },
-        ["OIL"]     = new() { Id = 3, Name = "Нефть",    Color = "#33333c", TopM = Scale.TILE_TOPS["OIL"],     Solid = false, Element = "oil"   },
+        ["OIL"]     = new() { Id = 3, Name = "Нефть",    Color = "#33333c", TopM = Scale.TILE_TOPS["OIL"],     Solid = false, Element = "oil", Fuel = true   },
         ["CRATE"]   = new() { Id = 4, Name = "Ящик",     Color = "#a9793f", TopM = Scale.TILE_TOPS["CRATE"],  StandM = Scale.TILE_STAND["CRATE"],  Solid = true, Jumpable = true, Destructible = true, Hp = 30, Flammable = true, Element = null,
+            // Формула крыши (вычислена при регистрации, данные несут результат):
+            // FLOOR + TopM*0.9 (меш ящика 90% клеточной высоты) + скос геометрии.
+            PlatformM = Scale.FLOOR_TOP_M + Scale.TILE_TOPS["CRATE"] * 0.9 + Scale.CRATE_MESH_BEVEL_M,
             Model = "crate", Movable = true, FootShape = "roundRect", FootHalfW = 0.43, FootHalfH = 0.43, FootCornerR = 0.04, PlatformShape = "roundRect", PlatformHalfW = 0.43, PlatformHalfH = 0.43, PlatformCornerR = 0.05, StaticHalfX = 0.43, StaticHalfY = 0.4, StaticHalfZ = 0.43, Body = new() { Shape = "box", Half = 0.4, Mass = 40, FlightImpact = "damp" }, CutTopM = 0.4, CutHp = 15 },
         ["BARREL"]  = new() { Id = 5, Name = "Бочка",    Color = "#7a5230", TopM = Scale.TILE_TOPS["BARREL"], StandM = Scale.TILE_STAND["BARREL"], Solid = true, Jumpable = true, Destructible = true, Hp = 20, Flammable = true, Element = "oil", Explodes = true,
+            // Формула крыши: FLOOR + полная высота меша бочки.
+            PlatformM = Scale.FLOOR_TOP_M + Scale.TILE_TOPS["BARREL"],
             Model = "barrel", Movable = true, FootShape = "circle", FootR = 0.38, PlatformShape = "circle", PlatformR = 0.34, StaticHalfX = 0.36, StaticHalfY = 0.525, StaticHalfZ = 0.36, Body = new() { Shape = "sphere", Half = 0.38, Mass = 60, FlightImpact = "bounce" } },
-        ["BUSH"]    = new() { Id = 6, Name = "Куст",     Color = "#3c5a2a", TopM = Scale.TILE_TOPS["BUSH"],   Solid = false, Destructible = true, Hp = 12, Flammable = true, Element = null, Model = "bush" },
+        ["BUSH"]    = new() { Id = 6, Name = "Куст",     Color = "#3c5a2a", TopM = Scale.TILE_TOPS["BUSH"],   Solid = false, Destructible = true, Hp = 12, Flammable = true, Element = null, Model = "bush", Fuel = true },
         ["ICE"]     = new() { Id = 7, Name = "Лед",      Color = "#bfe8ff", TopM = Scale.TILE_TOPS["ICE"],     Solid = false, Meltable = true, Element = "ice" },
         ["BRIDGE"]  = new() { Id = 8, Name = "Мост",     Color = "#8a6a3a", TopM = Scale.TILE_TOPS["BRIDGE"], StandM = Scale.TILE_STAND["BRIDGE"], Solid = false, Destructible = true, Hp = 40, Element = null },
         ["CRYSTAL"] = new() { Id = 9, Name = "Кристалл", Color = "#7a5cc4", TopM = Scale.TILE_TOPS["CRYSTAL"], StandM = Scale.TILE_STAND["CRYSTAL"], Solid = true, Jumpable = true, Element = "arcane",
@@ -419,6 +424,15 @@ public class TileDef
 
     /// <summary>Hp культи после разреза; null — половина Hp.</summary>
     public int? CutHp;
+
+    /// <summary>Данные несут РЕЗУЛЬТАТ (фаза B, PR-B): высота «крыши» для
+    /// подсветки прыжка/лазания; null — generic (StandM ?? TopM ?? пол).
+    /// Формула живёт комментарием у карточки в Config и вычислена ОДИН РАЗ
+    /// при регистрации. Носитель PlatformSurface.SurfaceM имён не знает.</summary>
+    public double? PlatformM;
+
+    /// <summary>Горячая засуха (weather drought) поджигает топливо; false — не топливо.</summary>
+    public bool Fuel;
     /// <summary>Живое тело физики (подвижные пропы): Shape "box"|"sphere", Half (м), Mass (кг), FlightImpact "bounce"|"damp".</summary>
     public PropBodyCard Body;
 }

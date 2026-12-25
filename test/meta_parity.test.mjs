@@ -32,7 +32,7 @@ function compareFields(label, fixtureObj, configObj, fields) {
 }
 
 const SPELL_FIELDS = ['id', 'name', 'desc', 'element', 'shape', 'delivery', 'ap', 'mp', 'range', 'radius', 'length', 'angle'];
-const TILE_FIELDS = ['id', 'name', 'color', 'solid', 'topM', 'standM', 'jumpable', 'destructible', 'hp', 'flammable', 'explodes', 'meltable', 'element', 'model', 'movable', 'footShape', 'footR', 'footHalfW', 'footHalfH', 'footCornerR', 'platformShape', 'platformR', 'platformHalfW', 'platformHalfH', 'platformCornerR', 'staticHalfX', 'staticHalfY', 'staticHalfZ', 'cutTopM', 'cutHp'];
+const TILE_FIELDS = ['id', 'name', 'color', 'solid', 'topM', 'standM', 'jumpable', 'destructible', 'hp', 'flammable', 'explodes', 'meltable', 'element', 'model', 'movable', 'footShape', 'footR', 'footHalfW', 'footHalfH', 'footCornerR', 'platformShape', 'platformR', 'platformHalfW', 'platformHalfH', 'platformCornerR', 'staticHalfX', 'staticHalfY', 'staticHalfZ', 'cutTopM', 'cutHp', 'platformM', 'fuel'];
 const BODY_FIELDS = ['shape', 'half', 'mass', 'flightImpact'];
 
 console.log('1) класс героя');
