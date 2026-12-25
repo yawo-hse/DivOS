@@ -457,7 +457,10 @@ namespace DivOS.Core
                         }
                         continue;
                     }
-                    holes.Add(ZoneHole.ForCell(t, bx, by, enemy, false));
+                    // UI-001: враг — дырка-диск в ТОЧКЕ тела (World.PointOccupiedAt
+                    // запрещает посадку именно там), а не в центре его клетки.
+                    bool hostile = enemy && (self == null || !occ.IsFriendlyTo(self));
+                    holes.Add(hostile ? ZoneHole.Circle(occ.PosFx, occ.PosFy, World.PointOccR) : ZoneHole.ForCell(t, bx, by, enemy, false));
                     if (eu <= budget + 1.2) circle = false;
                 }
             }
