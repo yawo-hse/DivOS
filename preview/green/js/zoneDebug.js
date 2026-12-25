@@ -166,5 +166,17 @@ export function installZoneDebugGlobal() {
     },
   };
   window.__divosZoneDebug = api;
-  if (window.__divos) window.__divos.zoneDebug = api;
+  // Хэндл моста отдаёт zoneDebug ГЕТТЕРОМ (→ window.__divosZoneDebug), а при
+  // повторном init (новый запуск уровня) он уже существует: присваивание
+  // getter-only/замороженному свойству в strict-модуле бросало TypeError и
+  // роняло запуск («Attempted to assign to readonly property»). Пишем, только
+  // если свойство действительно записываемо.
+  const d = window.__divos;
+  if (d && typeof d === 'object') {
+    const desc = Object.getOwnPropertyDescriptor(d, 'zoneDebug');
+    const writable = desc ? (desc.writable === true || typeof desc.set === 'function') : Object.isExtensible(d);
+    if (writable) {
+      try { d.zoneDebug = api; } catch { /* хэндл только для чтения — api доступен через window.__divosZoneDebug */ }
+    }
+  }
 }

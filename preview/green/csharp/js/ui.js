@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt } from './boardGeom.js?v=dev-green-137';
-import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-green-137';
-import { BoardView } from './view3d.js?v=dev-green-137';
+import { boardCellAt } from './boardGeom.js?v=dev-green-138';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-green-138';
+import { BoardView } from './view3d.js?v=dev-green-138';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -178,6 +178,14 @@ export class UI {
     requestAnimationFrame(loop);
   }
 
+  /** Конец сессии: цикл стоп, глобальные слушатели сняты, вид освобождён. Идемпотентно. */
+  dispose() {
+    this.running = false;
+    try { this._ac?.abort(); } catch { /* */ }
+    this._ac = null;
+    try { this.view?.dispose?.(); } catch (err) { console.error(err); }
+  }
+
   update(dt) {
     // Свободный мир ч.1: факты взрывов мира → boom-эффекты с seq.
     // view3d по seq спавнит обломки (без seq — обычный бум, без обломков).
@@ -309,6 +317,10 @@ export class UI {
   }
 
   bind() {
+    // Глобальные слушатели — на сигнале сессии: dispose() снимает их все
+    // (повторный init моста не копит хоткеи/колесо/resize прошлого UI).
+    this._ac ??= new AbortController();
+    const sig = this._ac.signal;
     const rectOf = (e) => { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     this.canvas.addEventListener('mousemove', (e) => {
       const { x: sx, y: sy } = rectOf(e);
@@ -338,7 +350,7 @@ export class UI {
       if (e.button !== 2 && e.button !== 1) return;
       this.dragging = false; this._panStart = null; this.dragMode = null;
       if (this.canvas) this.canvas.style.cursor = '';
-    });
+    }, { signal: sig });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     this.canvas.addEventListener('click', (e) => {
       if (e.button !== 0) return;
@@ -385,19 +397,19 @@ export class UI {
       else if (e.code === 'KeyR') { this.resetCamera(); }
       // Хоткей H: полоски HP актёров и пропов вкл/выкл (решение юзера).
       else if (!e.repeat && e.code === 'KeyH') { e.preventDefault(); this.toggleHpBars(); }
-    });
+    }, { signal: sig });
     document.getElementById('btnRotL')?.addEventListener('click', () => this.rotateBy(-1));
     document.getElementById('btnRotR')?.addEventListener('click', () => this.rotateBy(1));
     document.getElementById('btnCamMode')?.addEventListener('click', () => this.cycleCamMode());
-    window.addEventListener('keyup', (e) => { this._keys.delete(e.code); });
+    window.addEventListener('keyup', (e) => { this._keys.delete(e.code); }, { signal: sig });
     // Залипшие клавиши: Cmd+Tab/переключение окна на macOS теряет keyup —
     // нажатая W оставалась в _keys навсегда (W/S взаимно гасились → «W/S
     // не работает», A/D шли по диагонали с постоянной вертикалью).
-    window.addEventListener('blur', () => this._keys.clear());
+    window.addEventListener('blur', () => this._keys.clear(), { signal: sig });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') this._keys.clear();
-    });
-    window.addEventListener('resize', () => { this.resize(); });
+    }, { signal: sig });
+    window.addEventListener('resize', () => { this.resize(); }, { signal: sig });
   }
 
   toast(msg) { const el = this.els.toast; if (!el) return; el.textContent = msg; el.classList.add('show'); clearTimeout(this._toastTimer); this._toastTimer = setTimeout(() => el.classList.remove('show'), 1800); }
