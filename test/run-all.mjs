@@ -30,6 +30,8 @@ const tests = [
   'test/zone_shapes.test.mjs',
   'test/terrain_smooth.test.mjs',
   'test/zone_visual_contract.test.mjs',
+  // PR3: превью заклинаний = вердикт ядра (PreviewCast / PlanCast).
+  'test/spell_preview_contract.test.mjs',
   'test/hover_pick.test.mjs',
   'test/hover2.test.mjs',
   'test/hover3.test.mjs',

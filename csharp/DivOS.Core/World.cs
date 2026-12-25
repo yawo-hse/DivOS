@@ -650,6 +650,82 @@ public class World
         return result;
     }
 
+    // ---- PR3: честные формы от дробных точек поля ----
+    // Клетка точки поля: центры клеток — целые координаты, клетка c
+    // покрывает [c−½, c+½) (как boardCellAt в JS: Math.round).
+    public static int CellOfBoard(double p) { return (int)Math.Floor(p + 0.5); }
+
+    static bool IsWhole(double v) { return Math.Abs(v - Math.Round(v)) < 1e-9; }
+
+    // Клетки отрезка от точки (x0,y0) до точки (x1,y1): DDA — по одной
+    // клетке на единицу главной оси, 8-связно, первая клетка — клетка
+    // начала, последняя — клетка конца. Целые концы (центры клеток) —
+    // ровно старый Брезенхэм LineTiles (целочисленный клик не меняется).
+    public List<Cell> LineTilesFromBoard(double x0, double y0, double x1, double y1)
+    {
+        if (IsWhole(x0) && IsWhole(y0) && IsWhole(x1) && IsWhole(y1))
+            return LineTiles((int)Math.Round(x0), (int)Math.Round(y0), (int)Math.Round(x1), (int)Math.Round(y1));
+        var result = new List<Cell>();
+        double dx = x1 - x0, dy = y1 - y0;
+        int n = (int)Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy)) - 1e-9);
+        if (n < 1) n = 1;
+        if (n > 400) n = 400;
+        int px = int.MinValue, py = int.MinValue;
+        for (int i = 0; i <= n; i++)
+        {
+            double t = (double)i / n;
+            int cx = CellOfBoard(x0 + dx * t), cy = CellOfBoard(y0 + dy * t);
+            if (cx == px && cy == py) continue;
+            px = cx; py = cy;
+            var c = Get(cx, cy); if (c != null) result.Add(c);
+        }
+        return result;
+    }
+
+    // Честный конус от точки (ox,oy) в сторону точки (ax,ay): все клетки
+    // в Chebyshev 1..range от клетки начала, чей центр лежит в секторе
+    // angleDeg вокруг направления прицела; прямая видимость — как у лучей
+    // ConeTiles: непробиваемая стена закрывает клетки за собой (сама
+    // стена в конус входит). Направление — непрерывное (не 8 румбов).
+    // Нулевой прицел (точка в точке начала) — старый ConeTiles по fallbackDir.
+    public List<Cell> ConeTilesFromBoard(double ox, double oy, double ax, double ay, int angleDeg, int range, int fallbackDir)
+    {
+        double vx = ax - ox, vy = ay - oy;
+        int ocx = CellOfBoard(ox), ocy = CellOfBoard(oy);
+        if (vx * vx + vy * vy < 1e-12) return ConeTiles(ocx, ocy, fallbackDir, angleDeg, range);
+        double aim = Math.Atan2(vy, vx);
+        double half = angleDeg / 2.0;
+        var result = new List<Cell>();
+        for (int y = ocy - range; y <= ocy + range; y++)
+            for (int x = ocx - range; x <= ocx + range; x++)
+            {
+                int cheb = Math.Max(Math.Abs(x - ocx), Math.Abs(y - ocy));
+                if (cheb < 1 || cheb > range) continue;
+                var t = Get(x, y); if (t == null) continue;
+                double ang = Math.Atan2(y - oy, x - ox) - aim;
+                while (ang > Math.PI) ang -= 2 * Math.PI;
+                while (ang < -Math.PI) ang += 2 * Math.PI;
+                if (Math.Abs(ang) * 180 / Math.PI > half + 1e-9) continue;
+                if (!ConeSees(ox, oy, x, y)) continue;
+                result.Add(t);
+            }
+        return result;
+    }
+
+    // Видимость клетки из точки: ни одна промежуточная клетка отрезка
+    // (кроме клетки начала и самой цели) — не непробиваемая стена.
+    bool ConeSees(double ox, double oy, int x, int y)
+    {
+        var line = LineTilesFromBoard(ox, oy, x, y);
+        int ocx = CellOfBoard(ox), ocy = CellOfBoard(oy);
+        foreach (var c in line)
+        {
+            if ((c.X == ocx && c.Y == ocy) || (c.X == x && c.Y == y)) continue;
+            if (IsSolid(c.X, c.Y) && c.Tile?.Destructible != true) return false;
+        }
+        return true;
+    }
+
     public double Dist(int ax, int ay, int bx, int by) { return Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)); }
 
     // Зона хода в метрах пути (2.2): Дейкстра, вес ребра = евклид между

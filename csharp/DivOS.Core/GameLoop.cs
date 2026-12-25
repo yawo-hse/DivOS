@@ -193,6 +193,13 @@ public class GameLoop
         finally { SyncUi(); }
     }
 
+    // PR3: превью клика заклинанием (то же, что сделает HandleClick).
+    public CastPlan PreviewSpellClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
+    {
+        if (_roundRunning) return new CastPlan { ImpactX = x, ImpactY = y, Reason = "Ход противника" };
+        return Combat.PreviewSpellClick(x, y, fx, fy);
+    }
+
     public void ToggleSpell(string id) { if (_roundRunning || Combat.Over) return; if (Combat.SelectedSpell == id) Combat.CancelSpell(); else Combat.SelectSpell(id); SyncUi(); }
     public void ToggleJump() { if (_roundRunning || Combat.Over) return; if (Combat.JumpMode) Combat.CancelJump(); else Combat.SelectJump(); SyncUi(); }
     public void CancelSpell() { if (_roundRunning) return; Combat.CancelSpell(); Combat.CancelJump(); SyncUi(); }

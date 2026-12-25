@@ -120,6 +120,19 @@ public class CollisionDto
 }
 public class TileRefDto { public int X { get; set; } public int Y { get; set; } }
 
+/// <summary>PR3: превью клика заклинанием из ядра (Combat.PlanCast — тот же
+/// расчёт, что исполнит клик). Tiles — клетки эффекта, Path — форма
+/// (траектория/линия), Impact — клетка попадания, HitNames — кого заденет.</summary>
+public class CastPreviewDto
+{
+    public bool Ok { get; set; }
+    public string Reason { get; set; }
+    public List<TileRefDto> Tiles { get; set; } = new();
+    public List<TileRefDto> Path { get; set; } = new();
+    public TileRefDto Impact { get; set; }
+    public List<string> HitNames { get; set; } = new();
+}
+
 public class GameStateDto
 {
     public int W { get; set; } public int H { get; set; } public int Turn { get; set; } public bool CanMove { get; set; } public bool Over { get; set; } public string Outcome { get; set; }
@@ -157,7 +170,6 @@ public class GameStateDto
     public int HeightGridH { get; set; }
     public List<TileRefDto> MoveTiles { get; set; } = new();
     public List<TileRefDto> SpellTiles { get; set; } = new();
-    public Dictionary<string, List<TileRefDto>> ShapePreview { get; set; } = new();
 
     // Зона хода уровня 3.0: в снапшот едут ДИСКИ и ДЫРКИ (тот же источник,
     // что у правила CanLand в Core); контур клиент строит сам

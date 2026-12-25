@@ -53,6 +53,23 @@ public class KnockbackResult
 public class ComboHit { public Actor Actor; public int Dmg; public string El; public bool Slam; public string Status; public bool Chain; }
 public class ComboResolveResult { public Combo Combo; public List<ComboHit> Hits; public List<Cell> Zone; public bool Slammed; }
 public class CastResult { public int TotalDmg; public Combo Combo; public bool Slammed; }
+
+/// <summary>
+/// PR3: план каста — ЕДИНЫЙ расчёт для каста и превью (правило = визуал).
+/// Ok/Reason — допустимость (тост каста = подпись превью); Shape — форма
+/// (ShapeTiles: путь линии/снаряда, зона, конус); Area — клетки, которые
+/// реально получат эффект (взрыв у препятствия, первая цель ножа);
+/// Impact — клетка попадания (куда летит снаряд/луч); Hits — живые
+/// актёры в Area (кроме кастующего).
+/// </summary>
+public class CastPlan
+{
+    public bool Ok; public string Reason;
+    public List<Cell> Shape = new List<Cell>();
+    public List<Cell> Area = new List<Cell>();
+    public int ImpactX, ImpactY;
+    public List<Actor> Hits = new List<Actor>();
+}
 public class SpellApplyResult { public Combo Combo; public List<ComboHit> Damage = new(); public bool Slammed; public List<(Actor actor, string status)> Statuses = new(); public bool BrokenTile; public (string el, bool refreshed, bool created) Field; public List<Actor> Pushed = new(); public object PushedTile; }
 /// <summary>Факт взрыва для свободных сущностей (обломки): координата + монотонный seq.</summary>
 public sealed class ExplosionFact
