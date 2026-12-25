@@ -91,12 +91,18 @@ public class MetaGoldenTests
         AssertClassified(typeof(PropBodyCard), MetaBuilder.TileBodyFields, MetaBuilder.TileBodyDeny);
         AssertClassified(typeof(Spell), MetaBuilder.SpellFields, MetaBuilder.SpellDeny);
         AssertClassified(typeof(Element), MetaBuilder.ElementFields, MetaBuilder.ElementDeny);
+        AssertClassified(typeof(Combo), MetaBuilder.ComboFields, MetaBuilder.ComboDeny);
+        AssertClassified(typeof(ComboDmg), MetaBuilder.ComboDmgFields, MetaBuilder.ComboDeny);
+        AssertClassified(typeof(StatusDef), MetaBuilder.StatusFields, MetaBuilder.StatusDeny);
         // Имена в белых списках обязаны существовать и на DTO (Copy и так
         // бросает, но здесь — быстрее и понятнее).
         AssertDtoHasProps(typeof(TileMetaDto), MetaBuilder.TileFields);
         AssertDtoHasProps(typeof(PropBodyDto), MetaBuilder.TileBodyFields);
         AssertDtoHasProps(typeof(SpellDto), MetaBuilder.SpellFields);
         AssertDtoHasProps(typeof(ElementDto), MetaBuilder.ElementFields);
+        AssertDtoHasProps(typeof(ComboDto), MetaBuilder.ComboFields);
+        AssertDtoHasProps(typeof(ComboDmgDto), MetaBuilder.ComboDmgFields);
+        AssertDtoHasProps(typeof(StatusDto), MetaBuilder.StatusFields);
     }
 
     static void AssertClassified(Type core, string[] white, string[] deny)

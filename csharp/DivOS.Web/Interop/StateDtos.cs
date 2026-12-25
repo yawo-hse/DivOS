@@ -190,7 +190,30 @@ public class ZoneHoleDto
 public class ZonePointDto { public double X { get; set; } public double Y { get; set; } }
 public class ZoneDiskDto { public double X { get; set; } public double Y { get; set; } public double R { get; set; } }
 
-public class MetaDto { public string ClassName { get; set; } public Dictionary<string, SpellDto> Spells { get; set; } = new(); public Dictionary<string, ElementDto> Elements { get; set; } = new(); public Dictionary<int, TileMetaDto> Tiles { get; set; } = new(); }
+public class MetaDto { public string ClassName { get; set; } public Dictionary<string, SpellDto> Spells { get; set; } = new(); public Dictionary<string, ElementDto> Elements { get; set; } = new(); public Dictionary<int, TileMetaDto> Tiles { get; set; } = new(); public Dictionary<string, ComboDto> Combos { get; set; } = new(); public Dictionary<string, StatusDto> Statuses { get; set; } = new(); }
+
+// Фаза B (PR-D): комбо-цепочки стихий и статусы — ПРАВИЛА ядра, но их
+// параметры едут в мету (parity-канал golden-meta.json ↔ config.js): JS-ядро
+// (headless) исполняет те же числа из фикстуры.
+public class ComboDmgDto { public string El { get; set; } public double Mul { get; set; } }
+public class ComboDto
+{
+    public string Name { get; set; } public string Color { get; set; }
+    public string Field { get; set; }
+    public ComboDmgDto Dmg { get; set; }
+    public int Aoe { get; set; } public int Chain { get; set; }
+    public List<string> Statuses { get; set; }
+    public bool Obscure { get; set; } public bool FireBoost { get; set; } public bool Slow { get; set; }
+    public double Freeze { get; set; } public string Dot { get; set; }
+    public bool Explode { get; set; } public bool Push { get; set; } public bool Lava { get; set; }
+    public string Desc { get; set; }
+}
+public class StatusDto
+{
+    public string Name { get; set; } public string Color { get; set; }
+    public bool Tick { get; set; } public double Dmg { get; set; } public string El { get; set; }
+    public bool Skip { get; set; } public string Mod { get; set; }
+}
 
 // ---- Одноразовые события (мгновенный пуш в JS) ----
 

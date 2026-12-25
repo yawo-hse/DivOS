@@ -52,6 +52,21 @@ public static class MetaBuilder
     /// float-логов ui.js). Правил у стихий нет.</summary>
     public static readonly string[] ElementFields = { "Color", "Glow", "Name" };
 
+    /// <summary>Combo → ComboDto: ВСЕ параметры комбо — правило целиком
+    /// (JS-ядро headless исполняет те же числа из parity-фикстуры).</summary>
+    public static readonly string[] ComboFields =
+    {
+        "Name", "Color", "Field", "Aoe", "Chain", "Statuses", "Obscure", "FireBoost", "Slow",
+        "Freeze", "Dot", "Explode", "Push", "Lava", "Desc",
+    };
+    public static readonly string[] ComboDmgFields = { "El", "Mul" };
+    public static readonly string[] ComboDeny = { "Dmg" }; // вложенный урон мапится отдельно — ComboDmgFields → ComboDmgDto
+
+    /// <summary>StatusDef → StatusDto: имя/цвет (рендер) + tick/dmg/el/skip/mod
+    /// (правила JS-ядра — parity-фикстура).</summary>
+    public static readonly string[] StatusFields = { "Name", "Color", "Tick", "Dmg", "El", "Skip", "Mod" };
+    public static readonly string[] StatusDeny = System.Array.Empty<string>();
+
     /// <summary>Поля ядра, ОСТАЮЩИЕСЯ в ядре (denylist с комментарием):
     /// их нет в JS-рантайме, и parity их не проверяет.</summary>
     public static readonly string[] TileDeny = { "Body" }; // вложенное тело мапится отдельно — TileBodyFields → PropBodyDto
@@ -97,6 +112,24 @@ public static class MetaBuilder
             var dto = new ElementDto();
             Copy(kv.Value, dto, ElementFields);
             meta.Elements[kv.Key] = dto;
+        }
+        foreach (var kv in Config.COMBOS)
+        {
+            var dto = new ComboDto();
+            Copy(kv.Value, dto, ComboFields);
+            if (kv.Value.Dmg != null)
+            {
+                var dd = new ComboDmgDto();
+                Copy(kv.Value.Dmg, dd, ComboDmgFields);
+                dto.Dmg = dd;
+            }
+            meta.Combos[kv.Key] = dto;
+        }
+        foreach (var kv in Config.STATUSES)
+        {
+            var dto = new StatusDto();
+            Copy(kv.Value, dto, StatusFields);
+            meta.Statuses[kv.Key] = dto;
         }
         foreach (var kv in Config.TILES)
         {
