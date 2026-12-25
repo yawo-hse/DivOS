@@ -69,6 +69,23 @@ public class CastPlan
     public List<Cell> Area = new List<Cell>();
     public int ImpactX, ImpactY;
     public List<Actor> Hits = new List<Actor>();
+    /// <summary>PR9: честная геометрия эффекта вне клеток (null — клеточная форма).</summary>
+    public SpellGeo Geo;
+    /// <summary>PR9: Hits решены геометрией (шар/полоса), не клетками.</summary>
+    public bool HitsByGeo;
+}
+/// <summary>
+/// PR9: геометрия заклинания в координатах поля (м, CELL_M = 1). По ней
+/// решается, кого задело (Combat.GeoHits), и её же рисует превью.
+/// disk — шар радиуса R м (3D) вокруг точки удара (X0, Y0, Z0);
+/// strip — полоса полуширины R м от кастера (X0, Y0) до конца луча (X1, Y1);
+/// ray — траектория снаряда-линии от кастера до точки попадания (R = 0,
+/// цель — клетка попадания).
+/// </summary>
+public class SpellGeo
+{
+    public string Kind;
+    public double X0, Y0, Z0, X1, Y1, Z1, R;
 }
 public class SpellApplyResult { public Combo Combo; public List<ComboHit> Damage = new(); public bool Slammed; public List<(Actor actor, string status)> Statuses = new(); public bool BrokenTile; public (string el, bool refreshed, bool created) Field; public List<Actor> Pushed = new(); public object PushedTile; }
 /// <summary>Факт взрыва для свободных сущностей (обломки): координата + монотонный seq.</summary>

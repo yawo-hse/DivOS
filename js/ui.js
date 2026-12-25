@@ -17,7 +17,7 @@ export class UI {
     this.dpr = Math.min((globalThis.window && window.devicePixelRatio) || 1, 2);
     this.w = canvas?.clientWidth || 800; this.h = canvas?.clientHeight || 600;
     this.hover = null; this.targeting = null; this.aimLabel = ''; this.aimOk = null; this.castZone = null;
-    this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
+    this.moveTiles = []; this.spellTiles = []; this.aoeTiles = []; this.aimGeo = null;
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
     this.effects = []; this.floats = []; this.comboFlash = []; this.animSpeed = 1;
     this._floatSeq = 0; this.time = 0;
@@ -130,7 +130,7 @@ export class UI {
     // UI сам зону и прыжковые клетки не считает (PR5 «JS tail»: никакого
     // теневого moveZone/jumpTargets по JS-миру) — без DTO подсветки нет.
     if (this._externalZone) return;
-    this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
+    this.moveTiles = []; this.spellTiles = []; this.aoeTiles = []; this.aimGeo = null;
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
   }
 
@@ -147,7 +147,7 @@ export class UI {
     if (!this.targeting && actor) this.highlightMove(actor);
     if (actor) this.renderSpells(actor);
   }
-  clearTargeting() { this.targeting = null; this.spellTiles = []; this.refresh(); }
+  clearTargeting() { this.targeting = null; this.spellTiles = []; this.aimGeo = null; this.refresh(); }
 
   floatDamage(actor, dmg, el) { this.floats.push({ id: ++this._floatSeq, x: actor.x, y: actor.y, rise: 0.15, text: String(dmg), el: el || 'physical', life: 1 }); }
   flashActor(actor, el) { this.effects.push({ kind: 'flash', actor, x: actor.x, y: actor.y, el: el || 'physical', life: 1 }); }
@@ -234,6 +234,8 @@ export class UI {
       aoeColor: this.targeting && this.aimOk === false ? '#ff4d4d' : null,
       // Зона каста (круг дальности в метрах) — из снимка ядра.
       castZone: this.targeting ? (this.castZone || null) : null,
+      // Честная зона эффекта под курсором (шар/полоса/траектория) — из PreviewCast.
+      aimGeo: this.targeting ? (this.aimGeo || null) : null,
       actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
       comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),
       label: this.hover
@@ -282,15 +284,22 @@ export class UI {
   // никого не заденет) цветом стихии + «✔ имя → цели»; нет — красная
   // клетка + «✖ причина» (тост, который дал бы клик).
   updateAim() {
-    this.aoeTiles = []; this.aimLabel = ''; this.aimOk = null;
+    this.aoeTiles = []; this.aimGeo = null; this.aimLabel = ''; this.aimOk = null;
     const spell = this.targeting;
     if (!spell || !this.hover || !this.world) return;
     const p = this.cb.previewCast?.(this.hover.x, this.hover.y, this.hover.fx, this.hover.fy);
     if (!p) return;
     this.aimOk = !!p.ok;
     if (p.ok) {
-      const area = (p.tiles && p.tiles.length) ? p.tiles : (p.path || []);
-      this.aoeTiles = area.map((t) => ({ x: t.x, y: t.y }));
+      // PR9: шар взрыва / полоса луча / траектория снаряда — честная
+      // геометрия ядра (p.geo: по ней же решено, кого задело), не клетки.
+      const g = p.geo;
+      if (g && (g.kind === 'disk' || g.kind === 'strip' || g.kind === 'ray')) {
+        this.aimGeo = { kind: g.kind, x0: g.x0, y0: g.y0, z0: g.z0, x1: g.x1, y1: g.y1, z1: g.z1, r: g.r };
+      } else {
+        const area = (p.tiles && p.tiles.length) ? p.tiles : (p.path || []);
+        this.aoeTiles = area.map((t) => ({ x: t.x, y: t.y }));
+      }
       const hits = (p.hitNames || []).slice(0, 3).join(', ');
       this.aimLabel = `✔ ${spell.name || ''}${hits ? ` → ${hits}` : ''}`.trim();
     } else {

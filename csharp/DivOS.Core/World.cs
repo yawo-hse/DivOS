@@ -691,6 +691,52 @@ public class World
         return result;
     }
 
+    /// <summary>
+    /// PR9: параметр t ∈ [0, 1] входа отрезка (x0,y0)→(x1,y1) в квадрат
+    /// клетки (cx, cy) = [c − 0.5, c + 0.5]²; null — отрезок клетку не задевает.
+    /// </summary>
+    public static double? SegmentCellEntry(double x0, double y0, double x1, double y1, int cx, int cy)
+    {
+        double t0 = 0, t1 = 1;
+        bool Slab(double p, double d, double lo, double hi)
+        {
+            if (Math.Abs(d) < 1e-12) return p >= lo && p <= hi;
+            double a = (lo - p) / d, b = (hi - p) / d;
+            if (a > b) { var tmp = a; a = b; b = tmp; }
+            t0 = Math.Max(t0, a); t1 = Math.Min(t1, b);
+            return t0 <= t1;
+        }
+        if (!Slab(x0, x1 - x0, cx - 0.5, cx + 0.5)) return null;
+        if (!Slab(y0, y1 - y0, cy - 0.5, cy + 0.5)) return null;
+        return t0;
+    }
+
+    /// <summary>
+    /// PR9: конец луча длиной len м (3D по рельефу) из (ax, ay, az) в сторону
+    /// (px, py): сама точка, если она ближе len, иначе первая точка отрезка,
+    /// где дистанция достигает len (шаг 0.05 м + бисекция).
+    /// </summary>
+    public (double X, double Y) SpellRayEnd(double ax, double ay, double az, double px, double py, double len)
+    {
+        double dx = px - ax, dy = py - ay, l2 = Math.Sqrt(dx * dx + dy * dy);
+        if (l2 < 1e-12) return (px, py);
+        int n = Math.Max(1, (int)Math.Ceiling(l2 / 0.05));
+        double prev = 0;
+        for (int i = 1; i <= n; i++)
+        {
+            double t = (double)i / n;
+            if (SpellDist(ax, ay, az, ax + dx * t, ay + dy * t) <= len + 1e-9) { prev = t; continue; }
+            double lo = prev, hi = t;
+            for (int k = 0; k < 40; k++)
+            {
+                double mid = (lo + hi) / 2;
+                if (SpellDist(ax, ay, az, ax + dx * mid, ay + dy * mid) <= len + 1e-9) lo = mid; else hi = mid;
+            }
+            return (ax + dx * lo, ay + dy * lo);
+        }
+        return (px, py);
+    }
+
     // ---- PR3: честные формы от дробных точек поля ----
     // Клетка точки поля: центры клеток — целые координаты, клетка c
     // покрывает [c−½, c+½) (как boardCellAt в JS: Math.round).

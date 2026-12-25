@@ -235,7 +235,8 @@ public static class Physics
         var world = ctx.World;
         string el = spell.Element;
         var result = new SpellApplyResult();
-        bool allowCombo = opts.AllowCombo;
+        bool allowCombo = opts.AllowCombo && !opts.ActorsOnly;
+        IEnumerable<Actor> victims = opts.Actors ?? (IEnumerable<Actor>)world.ActorsAt(tile.X, tile.Y);
         bool boost = field?.FireBoost == true && el == "fire";
         if (allowCombo && !boost && field != null && !string.IsNullOrEmpty(field.El) && !string.IsNullOrEmpty(el) && field.El != el)
         {
@@ -247,7 +248,7 @@ public static class Physics
         {
             double baseDmg = spell.Power * power * mul;
             bool isOrigin(Actor a) => ctx.Origin != null && a.X == ctx.Origin.X && a.Y == ctx.Origin.Y;
-            foreach (var a in world.ActorsAt(tile.X, tile.Y))
+            foreach (var a in victims.ToList())
             {
                 if (a.IsDead || isOrigin(a)) continue;
                 int dmg = ComputeDamage(baseDmg, el, a, 1);
@@ -256,6 +257,7 @@ public static class Physics
                 if (spell.Statuses != null) foreach (var s in spell.Statuses) { if (s == "freeze" && Random.Shared.NextDouble() > 0.45) continue; ApplyStatus(a, s, 1, 2); result.Statuses.Add((a, s)); }
             }
         }
+        if (opts.ActorsOnly) { if (spell.Push) PushVictims(ctx, spell, tile, victims, result); return result; }
         if (spell.Power > 0 && tile.Tile?.Destructible == true) { bool broken = world.DamageTile(tile.X, tile.Y, (int)Math.Round(spell.Power * power * mul * 0.8, MidpointRounding.AwayFromZero)); if (broken) result.BrokenTile = true; }
         if (spell.LeavesField != null)
         {
@@ -265,22 +267,36 @@ public static class Physics
         }
         if (spell.Push)
         {
-            bool isOrigin(Actor a) => ctx.Origin != null && a.X == ctx.Origin.X && a.Y == ctx.Origin.Y;
-            var (dx, dy) = PushDirection(ctx, tile);
+            var (dx, dy) = PushVictims(ctx, spell, tile, victims, result);
             int steps = spell.PushForce != 0 ? spell.PushForce : 1;
-            foreach (var a in world.ActorsAt(tile.X, tile.Y))
-            {
-                if (a.IsDead || isOrigin(a)) continue;
-                var kr = a.KnockbackResult(dx, dy, steps);
-                if (kr.Moved) result.Pushed.Add(a);
-                var hits = ResolveSlam(ctx, a, kr);
-                if (hits.Count > 0) { result.Slammed = true; foreach (var h in hits) if (h.Actor != null) result.Damage.Add(h); }
-            }
             if (tile.Tile?.Solid == true && tile.Tile?.Destructible == true) { var moved = world.PushDestructible(tile.X, tile.Y, dx, dy, steps); if (moved != null) result.PushedTile = moved; }
         }
         return result;
     }
+
+    private static (int dx, int dy) PushVictims(SpellCtx ctx, Spell spell, Cell tile, IEnumerable<Actor> victims, SpellApplyResult result)
+    {
+        bool isOrigin(Actor a) => ctx.Origin != null && a.X == ctx.Origin.X && a.Y == ctx.Origin.Y;
+        var (dx, dy) = PushDirection(ctx, tile);
+        int steps = spell.PushForce != 0 ? spell.PushForce : 1;
+        foreach (var a in victims.ToList())
+        {
+            if (a.IsDead || isOrigin(a)) continue;
+            var kr = a.KnockbackResult(dx, dy, steps);
+            if (kr.Moved) result.Pushed.Add(a);
+            var hits = ResolveSlam(ctx, a, kr);
+            if (hits.Count > 0) { result.Slammed = true; foreach (var h in hits) if (h.Actor != null) result.Damage.Add(h); }
+        }
+        return (dx, dy);
+    }
 }
 
-public class SpellApplyOpts { public bool AllowCombo = true; }
+public class SpellApplyOpts
+{
+    public bool AllowCombo = true;
+    /// <summary>PR9: кого бьёт клетка (геометрия заклинания); null — всех на клетке.</summary>
+    public List<Actor> Actors;
+    /// <summary>PR9: только актёры (без комбинации, поля, урона и толчка предмета клетки).</summary>
+    public bool ActorsOnly;
+}
 }

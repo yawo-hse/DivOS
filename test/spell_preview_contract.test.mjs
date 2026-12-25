@@ -39,7 +39,8 @@ console.log('3) Game.razor / ядро');
   check('[JSInvokable] PreviewCast', /\[JSInvokable\]\s*public CastPreviewDto\? PreviewCast\(int x, int y, double fx, double fy\)/.test(razor));
   const combat = readFileSync(new URL('../csharp/DivOS.Core/Combat.cs', import.meta.url), 'utf8');
   check('CastSpell идёт через PlanCast', /var plan = PlanCast\(actor, spell, tx, ty, fx, fy\);/.test(combat));
-  check('эффект каста = Area плана', /ApplyShape\(actor, spell, plan\.Area, "player"\)/.test(combat));
+  // PR9: + цели плана, если их решила геометрия (шар/луч).
+  check('эффект каста = Area плана (+ цели плана)', /ApplyShape\(actor, spell, plan\.Area, "player", plan\.HitsByGeo \? plan\.Hits : null\)/.test(combat));
 }
 
 console.log('4) UI.updateAim: вердикт ядра → клетки, подпись, цвет');
@@ -70,8 +71,15 @@ console.log('4) UI.updateAim: вердикт ядра → клетки, подп
   u.updateAim();
   check('никого не заденет — траектория', u.aoeTiles.length === 2 && u.aimLabel === '✔ Огненный шар');
 
+  // PR9: геометрия ядра (шар/полоса/траектория) — рисуется она, не клетки.
+  answer = { ok: true, tiles: [{ x: 9, y: 7 }], path: [], hitNames: ['Гоблин'], geo: { kind: 'disk', x0: 9.4, y0: 6.6, z0: 0.05, x1: 0, y1: 0, z1: 0, r: 2 } };
+  u.updateAim();
+  check('шар: aimGeo из ядра, клеток нет', u.aoeTiles.length === 0 && u.aimGeo?.kind === 'disk' && u.aimGeo.x0 === 9.4 && u.aimGeo.r === 2);
+  check('шар: подпись с целями', u.aimLabel === '✔ Огненный шар → Гоблин');
+
   answer = { ok: false, reason: 'Вне дальности (6)', tiles: [], path: [] };
   u.updateAim();
+  check('недопустимо — aimGeo сброшен', u.aimGeo === null);
   check('недопустимо — клетка курсора', u.aoeTiles.length === 1 && u.aoeTiles[0].x === 9 && u.aoeTiles[0].y === 7);
   check('подпись «✖ причина»', u.aimLabel === '✖ Вне дальности (6)');
   check('aimOk=false', u.aimOk === false);

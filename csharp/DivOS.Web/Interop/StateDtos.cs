@@ -132,6 +132,21 @@ public class CastPreviewDto
     public List<TileRefDto> Path { get; set; } = new();
     public TileRefDto Impact { get; set; }
     public List<string> HitNames { get; set; } = new();
+    /// <summary>PR9: честная геометрия эффекта (шар/полоса/траектория); null — клеточная форма.</summary>
+    public SpellGeoDto Geo { get; set; }
+}
+
+/// <summary>PR9: Combat SpellGeo — kind disk|strip|ray, точки в координатах поля, высоты, R м.</summary>
+public class SpellGeoDto
+{
+    public string Kind { get; set; }
+    public double X0 { get; set; }
+    public double Y0 { get; set; }
+    public double Z0 { get; set; }
+    public double X1 { get; set; }
+    public double Y1 { get; set; }
+    public double Z1 { get; set; }
+    public double R { get; set; }
 }
 
 public class GameStateDto

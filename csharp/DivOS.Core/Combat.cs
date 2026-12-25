@@ -331,8 +331,12 @@ public class Combat
             return plan;
         }
         plan.Shape = ShapeTiles(actor, spell, tx, ty, fx, fy).Where(t => t != null).ToList();
-        plan.Area = ResolveArea(actor, spell, plan.Shape, tx, ty, fx, fy, out int ix, out int iy);
-        plan.ImpactX = ix; plan.ImpactY = iy;
+        plan.Area = ResolveArea(actor, spell, plan.Shape, tx, ty, fx, fy, out int ix, out int iy, out var geo);
+        plan.ImpactX = ix; plan.ImpactY = iy; plan.Geo = geo;
+        // PR9: шар и луч задевают по геометрии (точка стояния в шаре/полосе),
+        // остальное — по клеткам эффекта.
+        var geoHits = GeoHits(actor, geo);
+        if (geoHits != null) { plan.Hits = geoHits; plan.HitsByGeo = true; return plan; }
         var seen = new HashSet<int>();
         foreach (var t in plan.Area)
             foreach (var a in World.ActorsAt(t.X, t.Y))
@@ -387,7 +391,7 @@ public class Combat
             }
             if (spell.Element == "air") { var wind = World.SetWindFromCast(actor.X, actor.Y, tx, ty); AddLog($"Ветер сменился: {wind.Name} {wind.Arrow}", "effect"); }
             // Эффект — ровно клетки плана (их же показало превью).
-            var applied = ApplyShape(actor, spell, plan.Area, "player");
+            var applied = ApplyShape(actor, spell, plan.Area, "player", plan.HitsByGeo ? plan.Hits : null);
             // Снаряд летит в клетку попадания плана (стена/цель на пути), а не в клик.
             TryCastEffect(actor, spell, plan.ImpactX, plan.ImpactY, plan.Shape); ResolveDeaths(actor);
             AddLog(spell.Power > 0 ? $"{actor.Name} применяет {spell.Name}{(applied.TotalDmg > 0 ? $" ({applied.TotalDmg})" : "")}" : $"{actor.Name} применяет {spell.Name}", "spell");
@@ -407,8 +411,9 @@ public class Combat
 
     public CastResult DeliverProjectile(Actor actor, Spell spell, List<Cell> tiles, string who, int tx = -1, int ty = -1, double fx = double.NaN, double fy = double.NaN)
     {
-        var area = ResolveArea(actor, spell, tiles, tx, ty, fx, fy, out _, out _);
-        return area.Count > 0 ? ApplyShape(actor, spell, area, who) : new CastResult { TotalDmg = 0 };
+        var area = ResolveArea(actor, spell, tiles, tx, ty, fx, fy, out _, out _, out var geo);
+        var hits = GeoHits(actor, geo);
+        return area.Count > 0 || (hits?.Count ?? 0) > 0 ? ApplyShape(actor, spell, area, who, hits) : new CastResult { TotalDmg = 0 };
     }
 
     /// <summary>
@@ -420,30 +425,55 @@ public class Combat
     /// тайлах формы. impactX/Y — клетка попадания (куда летит визуал).
     /// </summary>
     public List<Cell> ResolveArea(Actor actor, Spell spell, List<Cell> tiles, int tx, int ty, double fx, double fy, out int impactX, out int impactY)
+        => ResolveArea(actor, spell, tiles, tx, ty, fx, fy, out impactX, out impactY, out _);
+
+    /// <summary>
+    /// PR9: то же + честная геометрия эффекта (geo): шар зоны — вокруг ТОЧКИ
+    /// удара (клик или вход траектории в клетку-преграду), луч — полоса от
+    /// кастера до конца (Length м в 3D или вход в завесу), снаряд-линия —
+    /// траектория до входа в клетку попадания. Клетки (результат) — поля и
+    /// предметы; кого задело — Combat.GeoHits по geo.
+    /// </summary>
+    public List<Cell> ResolveArea(Actor actor, Spell spell, List<Cell> tiles, int tx, int ty, double fx, double fy, out int impactX, out int impactY, out SpellGeo geo)
     {
+        geo = null;
         if (tx < 0) { tx = actor.X; ty = actor.Y; }
         impactX = tx; impactY = ty;
         tiles = (tiles ?? new List<Cell>()).Where(t => t != null).ToList();
+        bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
+        var (ax, ay) = actor.StandingBoard();
+        double az = World.SpellZOf(actor);
+        double px = frac ? ClampToCell(fx, tx) : tx, py = frac ? ClampToCell(fy, ty) : ty;
+        double radius = spell.Radius != 0 ? spell.Radius : 1;
+        double length = spell.Length != 0 ? spell.Length : 99;
         if (spell.Delivery != "projectile")
         {
+            if (spell.Shape == "zone") geo = DiskGeo(px, py, radius);
             if (spell.Shape != "line") return tiles;
             // Луч: завеса (без PierceObscure) обрывает его — ApplyShape не
-            // тронет клетки с завесы и дальше; луч рисуется до конца формы.
+            // тронет клетки с завесы и дальше; полоса — до входа в завесу.
+            var (ex, ey) = World.SpellRayEnd(ax, ay, az, px, py, length);
             var beam = new List<Cell>();
             foreach (var t in tiles)
             {
-                if (t.Field?.Obscure == true && !spell.PierceObscure) { impactX = t.X; impactY = t.Y; return beam; }
+                if (t.Field?.Obscure == true && !spell.PierceObscure)
+                {
+                    impactX = t.X; impactY = t.Y;
+                    var te = World.SegmentCellEntry(ax, ay, ex, ey, t.X, t.Y);
+                    if (te != null) { ex = ax + (ex - ax) * te.Value; ey = ay + (ey - ay) * te.Value; }
+                    geo = StripGeo(ax, ay, az, ex, ey);
+                    return beam;
+                }
                 beam.Add(t);
             }
             if (beam.Count > 0) { impactX = beam[beam.Count - 1].X; impactY = beam[beam.Count - 1].Y; }
+            geo = StripGeo(ax, ay, az, ex, ey);
             return beam;
         }
         if (spell.Shape == "zone")
         {
-            bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
-            var (ax, ay) = actor.StandingBoard();
             var path = frac
-                ? World.LineTilesFromBoard(ax, ay, ClampToCell(fx, tx), ClampToCell(fy, ty))
+                ? World.LineTilesFromBoard(ax, ay, px, py)
                 : World.LineTiles(actor.X, actor.Y, tx, ty);
             foreach (var t in path)
             {
@@ -452,18 +482,75 @@ public class Combat
                 {
                     impactX = t.X; impactY = t.Y;
                     if (t.X == tx && t.Y == ty) break; // удар в саму клетку каста — зона от точки каста
-                    return ShapeTiles(actor, spell, t.X, t.Y).Where(c => c != null).ToList();
+                    // Взрыв — в точке, где траектория входит в клетку-преграду.
+                    var te = World.SegmentCellEntry(ax, ay, px, py, t.X, t.Y);
+                    double ix = te != null ? ax + (px - ax) * te.Value : t.X, iy = te != null ? ay + (py - ay) * te.Value : t.Y;
+                    geo = DiskGeo(ix, iy, radius);
+                    return World.TilesInSpellRadius(ix, iy, radius);
                 }
             }
             if (World.Get(tx, ty) == null) return new List<Cell>();
-            return frac ? ShapeTiles(actor, spell, tx, ty, fx, fy).Where(c => c != null).ToList()
-                        : ShapeTiles(actor, spell, tx, ty).Where(c => c != null).ToList();
+            geo = DiskGeo(px, py, radius);
+            return World.TilesInSpellRadius(px, py, radius);
         }
+        var (lx, ly) = World.SpellRayEnd(ax, ay, az, px, py, length);
         var line = tiles.Where(t => t.X != actor.X || t.Y != actor.Y).ToList();
         foreach (var t in line)
-            if (BlocksProjectile(actor, spell, t)) { impactX = t.X; impactY = t.Y; return new List<Cell> { t }; }
+            if (BlocksProjectile(actor, spell, t))
+            {
+                impactX = t.X; impactY = t.Y;
+                var te = World.SegmentCellEntry(ax, ay, lx, ly, t.X, t.Y);
+                double hx = te != null ? ax + (lx - ax) * te.Value : t.X, hy = te != null ? ay + (ly - ay) * te.Value : t.Y;
+                geo = RayGeo(ax, ay, az, hx, hy);
+                return new List<Cell> { t };
+            }
         if (line.Count > 0) { impactX = line[line.Count - 1].X; impactY = line[line.Count - 1].Y; }
+        geo = RayGeo(ax, ay, az, lx, ly);
         return new List<Cell>();
+    }
+
+    /// <summary>PR9: полуширина луча-полосы, м (ширина 1 м = клетка).</summary>
+    public const double LineHalfWidthM = 0.5;
+
+    SpellGeo DiskGeo(double x, double y, double r) => new SpellGeo { Kind = "disk", X0 = x, Y0 = y, Z0 = World.SpellZ(x, y), R = r };
+    SpellGeo StripGeo(double ax, double ay, double az, double ex, double ey) => new SpellGeo { Kind = "strip", X0 = ax, Y0 = ay, Z0 = az, X1 = ex, Y1 = ey, Z1 = World.SpellZ(ex, ey), R = LineHalfWidthM };
+    SpellGeo RayGeo(double ax, double ay, double az, double ex, double ey) => new SpellGeo { Kind = "ray", X0 = ax, Y0 = ay, Z0 = az, X1 = ex, Y1 = ey, Z1 = World.SpellZ(ex, ey) };
+
+    /// <summary>
+    /// PR9: кого задевает геометрия (по точке стояния актёра, не по клетке):
+    /// disk — дистанция 3D от точки удара до актёра (высота — World.SpellZOf)
+    /// ≤ R; strip — проекция на луч в (0, длина], поперёк ≤ R (м). null —
+    /// геометрия не решает (ray и клеточные формы: цели — по клеткам).
+    /// </summary>
+    public List<Actor> GeoHits(Actor caster, SpellGeo geo)
+    {
+        if (geo == null || (geo.Kind != "disk" && geo.Kind != "strip")) return null;
+        var res = new List<Actor>();
+        foreach (var a in World.AllActors())
+        {
+            if (a == caster || a.IsDead) continue;
+            if (GeoContains(geo, a)) res.Add(a);
+        }
+        return res;
+    }
+
+    public bool GeoContains(SpellGeo geo, Actor a)
+    {
+        var (x, y) = a.StandingBoard();
+        if (geo.Kind == "disk")
+        {
+            double dz = World.SpellZOf(a) - geo.Z0;
+            return Math.Sqrt((x - geo.X0) * (x - geo.X0) + (y - geo.Y0) * (y - geo.Y0) + dz * dz) * Scale.CELL_M <= geo.R + 1e-9;
+        }
+        if (geo.Kind == "strip")
+        {
+            double vx = geo.X1 - geo.X0, vy = geo.Y1 - geo.Y0, len = Math.Sqrt(vx * vx + vy * vy);
+            if (len < 1e-9) return false;
+            double ux = vx / len, uy = vy / len, rx = x - geo.X0, ry = y - geo.Y0;
+            double along = rx * ux + ry * uy, across = Math.Abs(rx * uy - ry * ux);
+            return along > 1e-9 && along <= len + 1e-9 && across <= geo.R + 1e-9;
+        }
+        return false;
     }
 
     bool BlocksProjectile(Actor actor, Spell spell, Cell t)
@@ -604,15 +691,16 @@ public class Combat
                 var aim = PickSpellTarget(actor, target, spell);
                 if (aim != null)
                 {
-                    var shape = ShapeTiles(actor, spell, aim.X, aim.Y).Where(t => t != null).ToList();
-                    bool hitsOwn = shape.Any(t => World.ActorsAt(t.X, t.Y).Any(a => a != actor && a.IsFriendlyTo(actor)));
+                    // PR9: тот же план, что у героя (PlanCast): цели — по геометрии.
+                    var plan = PlanCast(actor, spell, aim.X, aim.Y);
+                    if (!plan.Ok) continue;
+                    bool hitsOwn = plan.Hits.Any(a => a != actor && a.IsFriendlyTo(actor));
                     if (hitsOwn) continue;
                     int x = aim.X, y = aim.Y;
                     actor.Mp -= spell.Mp; actor.Facing = actor.FacingTo(x, y);
                     SuppressTurnEnd = true;
-                    var tiles = ShapeTiles(actor, spell, x, y);
-                    DeliverSpell(actor, spell, tiles, "enemy", x, y);
-                    Ui?.CastEffect(actor, spell, x, y, tiles);
+                    ApplyShape(actor, spell, plan.Area, "enemy", plan.HitsByGeo ? plan.Hits : null);
+                    Ui?.CastEffect(actor, spell, plan.ImpactX, plan.ImpactY, plan.Shape);
                     AddLog($"{actor.Name} колдует {spell.Name}", "spell");
                     SuppressTurnEnd = false; actor.Ap -= spell.Ap;
                     await Wait(340); ResolveDeaths(actor); break;
@@ -643,20 +731,50 @@ public class Combat
 
     public Point PickSpellTarget(Actor actor, Actor player, Spell spell) { return new Point(player.X, player.Y); }
 
-    public CastResult ApplyShape(Actor actor, Spell spell, List<Cell> tiles, string who = "player")
+    /// <param name="hits">PR9: кого задело по геометрии (Combat.GeoHits).
+    /// null — прежнее правило: все на клетках эффекта. Иначе урон/статусы/
+    /// толчок получают только они: на своей клетке эффекта — вместе с ней,
+    /// вне клеток эффекта — отдельно (без поля и комбинаций).</param>
+    public CastResult ApplyShape(Actor actor, Spell spell, List<Cell> tiles, string who = "player", List<Actor> hits = null)
     {
         int totalDmg = 0; Combo combo = null; bool comboUsed = false; bool slammed = false;
-        foreach (var t in tiles)
+        tiles = (tiles ?? new List<Cell>()).ToList();
+        Dictionary<Cell, List<Actor>> byTile = null; var loose = new List<Actor>();
+        if (hits != null)
         {
-            if (t == null) continue;
-            if (spell.Shape == "line" && t.Field?.Obscure == true && !spell.PierceObscure) break;
-            var res = Physics.ApplySpellToTile(new SpellCtx { World = World, Combat = this, Origin = new Point(actor.X, actor.Y), OriginFacing = actor.Facing }, spell, t, t.Field, spell.Power, new SpellApplyOpts { AllowCombo = !comboUsed });
-            if (res.Combo != null && !comboUsed) { comboUsed = true; combo = res.Combo; AddLog(who == "enemy" ? $"{actor.Name} вызывает комбинацию: {res.Combo.Name}" : $"Комбинация: {res.Combo.Name}", "combo"); Ui?.FlashCombo(t.X, t.Y, res.Combo.Color); Audio?.Sfx(res.Combo.Explode ? "explosion" : "combo"); Audio?.Voice(res.Combo.Explode ? "explosion" : "combo"); }
+            byTile = new Dictionary<Cell, List<Actor>>();
+            var set = new HashSet<Cell>(tiles.Where(t => t != null));
+            foreach (var a in hits)
+            {
+                var c = World.Get(a.X, a.Y);
+                if (c != null && set.Contains(c)) { if (!byTile.TryGetValue(c, out var l)) byTile[c] = l = new List<Actor>(); l.Add(a); }
+                else loose.Add(a);
+            }
+        }
+        var ctx = new SpellCtx { World = World, Combat = this, Origin = new Point(actor.X, actor.Y), OriginFacing = actor.Facing };
+        void Collect(SpellApplyResult res)
+        {
             totalDmg += res.Damage.Sum(h => h.Dmg);
             foreach (var hit in res.Damage) Ui?.FloatDamage(hit.Actor, hit.Dmg, hit.El);
             foreach (var s in res.Statuses) Ui?.FlashStatus(s.actor, s.status);
             if (res.Slammed) slammed = true;
+        }
+        foreach (var t in tiles)
+        {
+            if (t == null) continue;
+            if (spell.Shape == "line" && t.Field?.Obscure == true && !spell.PierceObscure) break;
+            List<Actor> only = byTile == null ? null : (byTile.TryGetValue(t, out var l) ? l : new List<Actor>());
+            var res = Physics.ApplySpellToTile(ctx, spell, t, t.Field, spell.Power, new SpellApplyOpts { AllowCombo = !comboUsed, Actors = only });
+            if (res.Combo != null && !comboUsed) { comboUsed = true; combo = res.Combo; AddLog(who == "enemy" ? $"{actor.Name} вызывает комбинацию: {res.Combo.Name}" : $"Комбинация: {res.Combo.Name}", "combo"); Ui?.FlashCombo(t.X, t.Y, res.Combo.Color); Audio?.Sfx(res.Combo.Explode ? "explosion" : "combo"); Audio?.Voice(res.Combo.Explode ? "explosion" : "combo"); }
+            Collect(res);
             t.Flash = 1;
+        }
+        // Задетые геометрией, но стоящие вне клеток эффекта: только урон/статусы/толчок.
+        foreach (var a in loose)
+        {
+            if (a.IsDead) continue;
+            var c = World.Get(a.X, a.Y); if (c == null) continue;
+            Collect(Physics.ApplySpellToTile(ctx, spell, c, c.Field, spell.Power, new SpellApplyOpts { AllowCombo = false, Actors = new List<Actor> { a }, ActorsOnly = true }));
         }
         return new CastResult { TotalDmg = totalDmg, Combo = combo, Slammed = slammed };
     }
