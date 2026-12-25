@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-137';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-138';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-137';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-138';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-137';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-137';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-138';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-138';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-137';
+} from './hoverPick.js?v=dev-fast-138';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-137';
+} from './terrainSmooth.js?v=dev-fast-138';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -357,12 +357,30 @@ export class BoardView {
     this._debug = false;
     this._debugLow = new Map();
     try { this._debug = localStorage.getItem('divosDebug') === '1'; } catch { /* storage может быть закрыт */ }
+    this._ac ??= new AbortController();
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'F8') return;
       e.preventDefault();
       this.setDebug(!this._debug);
-    });
+    }, { signal: this._ac.signal }); // dispose() снимает: иначе 2-я сессия = F8 ×2
     this._refreshBuildBadge([]);
+  }
+
+  /**
+   * Конец сессии (повторный init моста): F8-слушатель снят, бейдж сборки
+   * убран (не дублируется), WebGL-контекст освобождён (лимит контекстов
+   * браузера). Идемпотентно.
+   */
+  dispose() {
+    try { this._ac?.abort(); } catch { /* */ }
+    this._ac = null;
+    this._debugBadge?.remove?.();
+    this._debugBadge = null;
+    const r = this.renderer;
+    this.renderer = null;
+    if (r) {
+      try { r.setAnimationLoop?.(null); r.dispose?.(); r.forceContextLoss?.(); } catch { /* контекст уже потерян */ }
+    }
   }
 
   setDebug(on) {

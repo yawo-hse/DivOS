@@ -8,18 +8,21 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-137';
+import { UI } from '../js/ui.js?v=dev-fast-138';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-137';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-137';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-138';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-138';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 
 let ui = null;
+// Сигнал игровой сессии: модуль живёт всю вкладку, а init() зовётся на КАЖДЫЙ
+// запуск уровня — глобальные слушатели прошлой сессии снимаются abort().
+let sessionAc = null;
 let audio = null;
 let dotnet = null;
 /** Корневой DOM игры (#gameRoot); нужен в state() вне init(). */
@@ -293,6 +296,13 @@ export function init(containerId, dotnetRef) {
   dotnet = dotnetRef;
   const host = document.getElementById(containerId);
   if (!host) throw new Error(`Нет контейнера #${containerId}`);
+  // Повторный запуск (стартовый экран → уровень, «Заново»): гасим прошлую
+  // сессию — rAF-цикл старого UI, его слушатели window, F8/бейдж, WebGL.
+  try { ui?.dispose?.(); } catch (err) { console.error('[DivOS] dispose прошлой сессии:', err); }
+  ui = null;
+  sessionAc?.abort();
+  sessionAc = new AbortController();
+  const sessionSig = sessionAc.signal;
   gameHost = host;
   host.innerHTML = `
     <div class="dgame">
@@ -444,8 +454,8 @@ export function init(containerId, dotnetRef) {
 
   // Звук требует жеста пользователя (как в js/main.js).
   const unlock = () => audio.unlock();
-  document.addEventListener('pointerdown', unlock);
-  document.addEventListener('keydown', unlock);
+  document.addEventListener('pointerdown', unlock, { signal: sessionSig });
+  document.addEventListener('keydown', unlock, { signal: sessionSig });
 
   // Кнопки и ввод мастера
   host.querySelector('#btnJump').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleJump'));
@@ -628,7 +638,7 @@ export function init(containerId, dotnetRef) {
     if (n >= 1 && n <= 9 && heroShadow?.spells?.[n - 1]) {
       dotnet.invokeMethodAsync('OnSpell', heroShadow.spells[n - 1]);
     }
-  });
+  }, { signal: sessionSig });
 }
 
 // ---- Метаданные (один раз после init) -----------------------
