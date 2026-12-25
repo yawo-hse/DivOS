@@ -5,18 +5,17 @@
 import { TILES } from './config.js';
 import { MOVE_MS_PER_CELL } from './scale.js';
 
-/** Типы, которые могут «отлетать» при телекинезе (отдельные 3D-меши с oid). */
-export const MOVABLE_PROP_IDS = new Set([TILES.CRATE.id, TILES.BARREL.id]);
-
 /** Клетки с отдельной 3D-декорацией (основание — ровный пол). */
 export const SCENE_OBJECT_IDS = new Set([
   TILES.BUSH.id, TILES.CRATE.id, TILES.BARREL.id,
   TILES.CRYSTAL.id,
 ]);
 
+/** Подвижный проп — признак КАРТОЧКИ (tile.movable из меты ядра; фаза B,
+ * PR-B: носитель не знает имён сущностей, MOVABLE_PROP_IDS удалён). */
 export function isMovableProp(cell) {
   if (!cell || cell.destroyed) return false;
-  return MOVABLE_PROP_IDS.has(cell.id);
+  return cell.tile?.movable === true;
 }
 
 export function isSceneObject(cell) {

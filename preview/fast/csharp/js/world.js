@@ -72,21 +72,12 @@ export const HOVER_RING_ABOVE_GROUND_M = 0.1;
 
 export function platformSurfaceM(tile) {
   if (!tile) return FLOOR_TOP_M;
-  const id = tile.id;
-  if (id === TILES.CRATE.id) {
-    return FLOOR_TOP_M + (tile.topM ?? TILE_TOPS.CRATE) * 0.9 + CRATE_MESH_BEVEL_M;
-  }
-  if (id === TILES.BARREL.id) {
-    return FLOOR_TOP_M + (tile.topM ?? TILE_TOPS.BARREL);
-  }
-  if (id === TILES.CRYSTAL.id) {
-    return tile.standM ?? tile.topM ?? TILE_TOPS.CRYSTAL;
-  }
-  if (id === TILES.STONE.id) {
-    return tile.standM ?? tile.topM ?? TILE_TOPS.STONE;
-  }
+  // Фаза B (PR-B): данные несут РЕЗУЛЬТАТ — спец-формулы вычислены при
+  // регистрации карточки (tile.platformM: CRATE/BARREL из меты ядра);
+  // носитель имён сущностей не знает, только generic-цепочка.
+  if (tile.platformM != null) return tile.platformM;
   if (tile.standM != null) return tile.standM;
-  if (tile.topM != null) return tile.topM;
+  if (tile.topM != null && tile.topM > 0) return tile.topM;
   return FLOOR_TOP_M;
 }
 
