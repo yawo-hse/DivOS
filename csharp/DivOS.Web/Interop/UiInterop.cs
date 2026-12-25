@@ -252,6 +252,8 @@ public sealed class UiInterop : IUi
         foreach (var c in plan.Area) if (c != null) dto.Tiles.Add(new TileRefDto { X = c.X, Y = c.Y });
         foreach (var c in plan.Shape) if (c != null) dto.Path.Add(new TileRefDto { X = c.X, Y = c.Y });
         foreach (var a in plan.Hits) dto.HitNames.Add(a.Name ?? a.Template ?? "?");
+        var g = plan.Geo;
+        if (g != null) dto.Geo = new SpellGeoDto { Kind = g.Kind, X0 = g.X0, Y0 = g.Y0, Z0 = g.Z0, X1 = g.X1, Y1 = g.Y1, Z1 = g.Z1, R = g.R };
         return dto;
     }
 

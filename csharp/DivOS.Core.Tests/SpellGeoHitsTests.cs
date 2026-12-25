@@ -88,5 +88,64 @@ namespace DivOS.Core.Tests
             Assert.Contains(near, plan.Hits);
             Assert.DoesNotContain(far, plan.Hits);
         }
+
+        // ---- геометрия плана (её рисует превью: js/castZone.js spellGeoLoops) ----
+
+        [Fact]
+        public void Geo_DiskAtClickPoint()
+        {
+            var (_, hero, c, _) = SpellShapeTests.Scene();
+            var plan = c.PlanCast(hero, SPELLS["fireball"], 10, 6, 10.2, 5.9);
+            Assert.True(plan.HitsByGeo);
+            Assert.Equal("disk", plan.Geo.Kind);
+            Assert.Equal(10.2, plan.Geo.X0, 9);
+            Assert.Equal(5.9, plan.Geo.Y0, 9);
+            Assert.Equal(2.0, plan.Geo.R, 9);
+            Assert.Equal(Surface.FloorTopM, plan.Geo.Z0, 9);
+        }
+
+        [Fact]
+        public void Fireball_BlockedByWall_ExplodesAtEntryPoint()
+        {
+            var (_, hero, c, _) = SpellShapeTests.Scene((8, 6));
+            var plan = c.PlanCast(hero, SPELLS["fireball"], 10, 6, 10.0, 6.0);
+            Assert.True(plan.Ok, plan.Reason);
+            Assert.Equal(8, plan.ImpactX);
+            Assert.Equal("disk", plan.Geo.Kind);
+            Assert.Equal(7.5, plan.Geo.X0, 6); // вход траектории в клетку стены
+            Assert.Equal(6.0, plan.Geo.Y0, 6);
+        }
+
+        [Fact]
+        public void Beam_GeoStrip_ToLength()
+        {
+            var (_, hero, c, _) = SpellShapeTests.Scene();
+            var plan = c.PlanCast(hero, SPELLS["iceSpear"], 11, 6, 11.0, 6.0);
+            Assert.Equal("strip", plan.Geo.Kind);
+            Assert.Equal(6.0, plan.Geo.X0, 6);
+            Assert.Equal(10.0, plan.Geo.X1, 3); // Length 4 м по ровному полу
+            Assert.Equal(6.0, plan.Geo.Y1, 6);
+            Assert.Equal(Combat.LineHalfWidthM, plan.Geo.R, 9);
+        }
+
+        [Fact]
+        public void Knife_GeoRay_EndsAtTargetCellEntry()
+        {
+            var (w, hero, c, _) = SpellShapeTests.Scene();
+            var foe = Foe(w, 9.0, 6.0);
+            var plan = c.PlanCast(hero, SPELLS["throwingKnife"], 11, 6, 11.0, 6.0);
+            Assert.False(plan.HitsByGeo);
+            Assert.Equal("ray", plan.Geo.Kind);
+            Assert.Equal(8.5, plan.Geo.X1, 6);
+            Assert.Contains(foe, plan.Hits);
+        }
+
+        [Fact]
+        public void SegmentCellEntry_Basics()
+        {
+            Assert.Equal(0.375, World.SegmentCellEntry(6, 6, 10, 6, 8, 6).Value, 9);
+            Assert.Equal(0.0, World.SegmentCellEntry(6, 6, 10, 6, 6, 6).Value, 9);
+            Assert.Null(World.SegmentCellEntry(6, 6, 10, 6, 8, 8));
+        }
     }
 }

@@ -13,6 +13,9 @@
 // (без бинаризации/blur: поле гладкое, интерполяция точная), обрезка картой
 // входит в поле — прямые кромки.
 //
+// PR9: тем же полем рисуется честная зона эффекта (шар взрыва, полоса
+// луча) — spellGeoField/spellGeoLoops, геометрия из Combat.PlanCast.
+//
 // Модуль ЧИСТЫЙ (без THREE/DOM) — тестируется в Node.
 // =============================================================
 
@@ -49,10 +52,66 @@ export function castZoneField(zone, grid, w, h, px, py) {
  */
 export function castZoneLoops(zone, w, h, grid = null, step = CAST_STEP) {
   if (!zone || !(zone.r > 0) || !Number.isFinite(zone.cx) || !Number.isFinite(zone.cy)) return [];
-  const minX = Math.max(-0.5, zone.cx - zone.r) - 2 * step;
-  const minY = Math.max(-0.5, zone.cy - zone.r) - 2 * step;
-  const maxX = Math.min(w - 0.5, zone.cx + zone.r) + 2 * step;
-  const maxY = Math.min(h - 0.5, zone.cy + zone.r) + 2 * step;
+  return fieldLoops(
+    (x, y) => castZoneField(zone, grid, w, h, x, y),
+    [zone.cx - zone.r, zone.cy - zone.r, zone.cx + zone.r, zone.cy + zone.r], w, h, step,
+  );
+}
+
+// ---- PR9: честная геометрия эффекта (Combat.PlanCast → SpellGeo) ----
+// disk  — шар R м (3D) вокруг точки удара (x0, y0, z0): то же поле, что зона каста;
+// strip — полоса полуширины r от кастера (x0, y0) до конца луча (x1, y1):
+//         проекция на луч в (0, длина], поперёк ≤ r (Combat.GeoContains);
+// ray   — траектория снаряда-линии (контура нет, только линия).
+
+/** Поле геометрии: > 0 — точка внутри (и на карте). */
+export function spellGeoField(geo, grid, w, h, px, py) {
+  const edge = Math.min(px + 0.5, w - 0.5 - px, py + 0.5, h - 0.5 - py);
+  if (geo.kind === 'disk') {
+    return Math.min(geo.r - spellDist(grid, geo.x0, geo.y0, geo.z0 ?? FLOOR_Z, px, py), edge);
+  }
+  if (geo.kind === 'strip') {
+    const vx = geo.x1 - geo.x0, vy = geo.y1 - geo.y0, len = Math.hypot(vx, vy);
+    if (!(len > 1e-9)) return -1;
+    const ux = vx / len, uy = vy / len, rx = px - geo.x0, ry = py - geo.y0;
+    const along = rx * ux + ry * uy, across = Math.abs(rx * uy - ry * ux);
+    return Math.min(geo.r - across, along, len - along, edge);
+  }
+  return -1;
+}
+
+/** Контур геометрии (disk/strip) — замкнутые петли; ray — []. */
+export function spellGeoLoops(geo, w, h, grid = null, step = CAST_STEP) {
+  if (!geo || (geo.kind !== 'disk' && geo.kind !== 'strip') || !(geo.r > 0)) return [];
+  const r = geo.r;
+  const xs = geo.kind === 'disk' ? [geo.x0] : [geo.x0, geo.x1];
+  const ys = geo.kind === 'disk' ? [geo.y0] : [geo.y0, geo.y1];
+  return fieldLoops(
+    (x, y) => spellGeoField(geo, grid, w, h, x, y),
+    [Math.min(...xs) - r, Math.min(...ys) - r, Math.max(...xs) + r, Math.max(...ys) + r], w, h, step,
+  );
+}
+
+/** Ось луча/траектории (strip, ray): открытая ломаная с шагом ≤ step. */
+export function spellGeoAxis(geo, step = 0.1) {
+  if (!geo || (geo.kind !== 'strip' && geo.kind !== 'ray')) return [];
+  const dx = geo.x1 - geo.x0, dy = geo.y1 - geo.y0, len = Math.hypot(dx, dy);
+  if (!(len > 1e-6)) return [];
+  const n = Math.max(1, Math.ceil(len / step));
+  const pts = [];
+  for (let i = 0; i <= n; i++) pts.push([geo.x0 + dx * i / n, geo.y0 + dy * i / n]);
+  return pts;
+}
+
+/**
+ * Marching squares по непрерывному полю f (> 0 — внутри) в рамке bbox
+ * [minX, minY, maxX, maxY] ∩ карта; петли [[x, y], ...].
+ */
+export function fieldLoops(f, bbox, w, h, step = CAST_STEP) {
+  const minX = Math.max(-0.5, bbox[0]) - 2 * step;
+  const minY = Math.max(-0.5, bbox[1]) - 2 * step;
+  const maxX = Math.min(w - 0.5, bbox[2]) + 2 * step;
+  const maxY = Math.min(h - 0.5, bbox[3]) + 2 * step;
   if (maxX <= minX || maxY <= minY) return [];
   const nx = Math.ceil((maxX - minX) / step) + 1;
   const ny = Math.ceil((maxY - minY) / step) + 1;
@@ -62,7 +121,7 @@ export function castZoneLoops(zone, w, h, grid = null, step = CAST_STEP) {
   let any = false;
   for (let j = 0; j < ny; j++) {
     for (let i = 0; i < nx; i++) {
-      const v = castZoneField(zone, grid, w, h, X(i), Y(j));
+      const v = f(X(i), Y(j));
       F[j * nx + i] = v;
       if (v > 0) any = true;
     }
