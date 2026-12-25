@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-138';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-139';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-138';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-fast-139';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-138';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-138';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-139';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-139';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-fast-138';
+} from './hoverPick.js?v=dev-fast-139';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-138';
+} from './terrainSmooth.js?v=dev-fast-139';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -46,6 +46,7 @@ import { HoverShell } from './hoverShell.js';
 import { buildZoneOutline } from './zoneOutline.js';
 import { castZoneLoops, relocateFloorLoops, relocateRingRadius, spellGeoAxis, spellGeoLoops, spellZ } from './castZone.js';
 import { triangulateFill } from './zoneFill.js';
+import { layoutLabel } from './labelLayout.js';
 import { zoneDebugPush, zoneDebugDisplayLines } from './zoneDebug.js';
 
 const TILE = CELL_M;
@@ -6250,25 +6251,39 @@ export class BoardView {
     this._floats.clear();
   }
 
-  _textSprite(text, color) {
-    // Шире холст, чтобы длинные строки типа "Земля · Огонь" не обрезались.
+  /**
+   * Текстовый спрайт без горизонтальной обрезки: холст по ширине текста
+   * (js/labelLayout.js), длинные строки переносятся по « · », « → », «, ».
+   * Раньше холст был фиксированные 256 px — длинные подписи резались.
+   * Плотность пикселей (px на метр по X/Y) — как была: короткие подписи
+   * выглядят прежне. Нижняя строка — в точке спрайта, лишние растут вверх.
+   */
+  _textSprite(text, color, { maxW = Infinity, unitX = 256 / 0.9, unitY = 84 / 0.45 } = {}) {
+    const FONT = 'bold 36px sans-serif';
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 84;
     const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, 256, 84);
-    ctx.font = 'bold 36px sans-serif';
+    ctx.font = FONT;
+    const L = layoutLabel(text, (s) => ctx.measureText(s).width, { maxW, pad: 12, lineH: 44, padY: 20 });
+    canvas.width = Math.min(4096, Math.max(2, L.width));
+    canvas.height = Math.max(2, L.height);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = FONT; // смена размера холста сбрасывает состояние контекста
     ctx.textAlign = 'center';
     ctx.lineWidth = 6;
     ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-    ctx.strokeText(text, 128, 42);
     ctx.fillStyle = color;
-    ctx.fillText(text, 128, 42);
+    L.lines.forEach((line, i) => {
+      const y = L.padY + i * L.lineH + 22; // базовая линия, как прежние 42 px при одной строке
+      ctx.strokeText(line, canvas.width / 2, y);
+      ctx.fillText(line, canvas.width / 2, y);
+    });
     const tex = new THREE.CanvasTexture(canvas);
+    tex.minFilter = THREE.LinearFilter; // NPOT-ширина: без мип-карт
+    tex.generateMipmaps = false;
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
     const sprite = new THREE.Sprite(mat);
-    // Масштаб пополам по ширине, чтобы на экране оставался прежний размер, но текст влез.
-    sprite.scale.set(0.9, 0.45, 1);
+    sprite.scale.set(canvas.width / unitX, canvas.height / unitY, 1);
+    sprite.center.set(0.5, (L.padY + L.lineH / 2) / canvas.height); // нижняя строка — в точке
     return sprite;
   }
 
@@ -6283,9 +6298,10 @@ export class BoardView {
         this._label.material.map?.dispose();
         this._label.material.dispose();
       }
-      this._label = this._textSprite(text, '#ffffff');
+      // Подпись курсора: прежняя плотность (1.6×0.5 м на 256×84 px), ширина —
+      // по тексту, перенос строк шире ~6 м (960 px), без обрезки по бокам.
+      this._label = this._textSprite(text, '#ffffff', { maxW: 960, unitX: 256 / 1.6, unitY: 84 / 0.5 });
       this._label.userData.text = text;
-      this._label.scale.set(1.6, 0.5, 1);
       this._label.renderOrder = 10;
       this.scene.add(this._label);
     }
