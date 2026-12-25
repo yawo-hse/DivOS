@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-132';
+import { Ragdoll } from './ragdoll.js?v=dev-green-133';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-132';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-133';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-132';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-132';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-133';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-133';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-132';
+} from './hoverPick.js?v=dev-green-133';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-132';
+} from './terrainSmooth.js?v=dev-green-133';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -44,6 +44,7 @@ import {
 import { pathLooksLikeJump } from './jumpReach.js';
 import { HoverShell } from './hoverShell.js';
 import { buildZoneOutline } from './zoneOutline.js';
+import { castZoneLoops } from './castZone.js';
 import { zoneDebugPush, zoneDebugDisplayLines } from './zoneDebug.js';
 
 const TILE = CELL_M;
@@ -4942,6 +4943,38 @@ export class BoardView {
 
 
 
+  /**
+   * Зона каста: лента по кругу дальности заклинания (Range м от точки
+   * стояния — правило Combat.PlanCast), обрезанному картой. Цвет — стихия.
+   * Лента лежит у пола (как контур зоны хода) и честно заслоняется стенами.
+   */
+  _syncCastZone(zone, color) {
+    const w = this.world?.w || 0, h = this.world?.h || 0;
+    const key = zone ? `${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r},${color},${w},${h}` : '';
+    if (key === this._castZoneKey) return;
+    this._castZoneKey = key;
+    if (this._castZoneMesh) {
+      this.scene.remove(this._castZoneMesh);
+      this._castZoneMesh.geometry.dispose();
+      this._castZoneMesh.material.dispose();
+      this._castZoneMesh = null;
+    }
+    const loops = castZoneLoops(zone, w, h);
+    if (!loops.length) return;
+    const liftAt = (px, py) => {
+      const t = this.world.get(Math.round(px), Math.round(py));
+      return FLOOR_TOP_M + (t?.elevM || 0) + 0.1;
+    };
+    const mesh = new THREE.Mesh(
+      this._ribbonGeometry(loops, 0.045, liftAt),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false }),
+    );
+    mesh.renderOrder = 6;
+    mesh.raycast = () => {};
+    this.scene.add(mesh);
+    this._castZoneMesh = mesh;
+  }
+
   _paintInstances(inst, cells, yLift, colorHex) {
     const use = Math.min(cells.length, 400);
     if (colorHex) inst.material.color.set(colorHex);
@@ -5018,6 +5051,8 @@ export class BoardView {
       externalZone: !!state.externalZone,
     });
     this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
+    try { this._syncCastZone(state.castZone, state.aimColor || '#ffffff'); }
+    catch (e) { console.warn('castZone', e); }
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aoeColor || state.aimColor || '#ffb347');
 
     const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;

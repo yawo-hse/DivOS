@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-green-132';
+import { UI } from '../js/ui.js?v=dev-green-133';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-132';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-132';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-133';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-133';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 
@@ -880,7 +880,10 @@ function applyStateInner(s) {
   shadowWorld.wind = { dx: s.wind[0], dy: s.wind[1], name: WIND_NAMES[wk] || 'Восток', arrow: WIND_ARROWS[wk] || '→' };
 
   ui.targeting = s.selectedSpell ? (mirror.spells[s.selectedSpell] || null) : null;
-  ui.spellTiles = (s.spellTiles || []).map((t) => ({ x: t.x, y: t.y }));
+  // Зона каста: круг дальности (м) из ядра (Combat.CastZone); клеточной
+  // подсветки дальности больше нет — контур рисует view3d (js/castZone.js).
+  ui.spellTiles = [];
+  ui.castZone = s.castZone ? { cx: s.castZone.cx, cy: s.castZone.cy, r: s.castZone.r } : null;
   ui.aoeTiles = [];
   // Превью под курсором пересчитать по новому снимку (PreviewCast).
   if (s.selectedSpell) ui.updateAim?.();
