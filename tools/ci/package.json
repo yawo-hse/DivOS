@@ -1,0 +1,9 @@
+{
+  "name": "divos-ci-tools",
+  "private": true,
+  "description": "Только CI-инструменты (boot-probe). Игра эти пакеты НЕ грузит; в артефакт Pages не попадают (ставятся в $RUNNER_TEMP).",
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.66.1"
+  }
+}

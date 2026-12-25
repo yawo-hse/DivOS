@@ -15,8 +15,12 @@ cd "$ROOT"
 
 mkdir -p "$TREE_ROOT"
 
-dotnet publish csharp/DivOS.Web/DivOS.Web.csproj -c Release -o /tmp/divos-wasm \
-  -p:InformationalVersion="0.1.0+${BUILD_LABEL}"
+# PAGES_ASSEMBLE_SKIP_PUBLISH=1 — переиспользовать уже готовый /tmp/divos-wasm
+# (ci-csharp: эмуляция дерева Pages для boot-probe без второго publish).
+if [ "${PAGES_ASSEMBLE_SKIP_PUBLISH:-0}" != "1" ]; then
+  dotnet publish csharp/DivOS.Web/DivOS.Web.csproj -c Release -o /tmp/divos-wasm \
+    -p:InformationalVersion="0.1.0+${BUILD_LABEL}"
+fi
 
 wasm_root=/tmp/divos-wasm/wwwroot
 test -f "$wasm_root/index.html"
