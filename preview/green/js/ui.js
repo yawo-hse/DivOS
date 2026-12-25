@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt } from './boardGeom.js?v=dev-green-131';
-import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-green-131';
-import { BoardView } from './view3d.js?v=dev-green-131';
+import { boardCellAt } from './boardGeom.js?v=dev-green-132';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-green-132';
+import { BoardView } from './view3d.js?v=dev-green-132';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -16,7 +16,7 @@ export class UI {
     this.camX = 0; this.camY = 0;
     this.dpr = Math.min((globalThis.window && window.devicePixelRatio) || 1, 2);
     this.w = canvas?.clientWidth || 800; this.h = canvas?.clientHeight || 600;
-    this.hover = null; this.targeting = null;
+    this.hover = null; this.targeting = null; this.aimLabel = ''; this.aimOk = null;
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
     this.effects = []; this.floats = []; this.comboFlash = []; this.animSpeed = 1;
@@ -138,30 +138,9 @@ export class UI {
   // Blazor-тени — дробные координаты покоя + целые cellX/cellY.
   anchorOf(actor) { if (!actor) return { x: 0, y: 0 }; return { x: actor.cellX ?? actor.x, y: actor.cellY ?? actor.y }; }
 
-  setTargeting(spell) {
-    this.targeting = spell; this.moveTiles = []; this.spellTiles = []; this.aoeTiles = []; this.moveZone = null; this.moveHoverKeys = [];
-    const actor = this.cb.getPlayer();
-    if (!spell || !actor) { this.refresh(); return; }
-    const range = spell.range ?? 4;
-    const anc = this.anchorOf(actor);
-    for (let y = 0; y < this.world.h; y++) {
-      for (let x = 0; x < this.world.w; x++) {
-        const t = this.world.get(x, y);
-        if (!t) continue;
-        const d = Math.max(Math.abs(x - anc.x), Math.abs(y - anc.y));
-        if (d === 0 && spell.shape !== 'self') continue;
-        if (d > range) continue;
-        if (spell.shape === 'self') { if (d === 0) this.spellTiles.push(t); continue; }
-        if (spell.shape === 'point' || spell.shape === 'zone') { this.spellTiles.push(t); continue; }
-        if (spell.shape === 'line') { if (this.inLine(actor, t, spell.length ?? 99)) this.spellTiles.push(t); }
-        else if (spell.shape === 'cone') { const ang = this.angleBetween(actor, t); if (Math.abs(ang) <= (spell.angle ?? 90) / 2) this.spellTiles.push(t); }
-      }
-    }
-    this.refresh();
-  }
-
-  inLine(a, t, maxLen) { const anc = this.anchorOf(a); const tiles = this.world.lineTiles(anc.x, anc.y, t.x, t.y); return tiles.length <= maxLen + 1 && tiles.some((x) => x.x === t.x && x.y === t.y); }
-  angleBetween(a, t) { const anc = this.anchorOf(a); const dx = t.x - anc.x, dy = t.y - anc.y; let deg = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360; if (deg > 180) deg -= 360; return deg; }
+  // PR3: JS-расчёт подсветки/форм заклинаний (setTargeting, inLine,
+  // angleBetween) удалён — дальность (spellTiles) и форма под курсором
+  // приходят только из ядра (снимок + PreviewCast). Своих правил UI не держит.
 
   refresh() {
     const actor = this.cb.getPlayer?.();
@@ -251,10 +230,13 @@ export class UI {
       moveZone: this.moveZone, moveHoverKeys: this.moveHoverKeys, moveJumpKeys: this.moveJumpKeys,
       moveClimbKeys: this.moveClimbKeys, externalZone: !!this._externalZone,
       aimColor: this.targeting ? this.targetingColor() : '#ffffff', hover: this.hover,
+      // Недопустимый каст под курсором — красная клетка (вердикт ядра).
+      aoeColor: this.targeting && this.aimOk === false ? '#ff4d4d' : null,
       actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
       comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),
       label: this.hover
-        ? hoverLabelText({ world: this.world, hover: this.hover, cellLabel: (c) => this.cellLabel(c) })
+        ? [hoverLabelText({ world: this.world, hover: this.hover, cellLabel: (c) => this.cellLabel(c) }),
+          this.targeting ? this.aimLabel : ''].filter(Boolean).join(' · ')
         : '',
     });
   }
@@ -292,17 +274,27 @@ export class UI {
     el.title = `${cur.desc} Ветер: ${world.wind?.name || 'Восток'}. Далее: ${next.name}.`;
   }
 
+  // PR3: превью каста под курсором — вердикт ЯДРА (cb.previewCast →
+  // PreviewCast → Combat.PlanCast, тот же расчёт, что исполнит клик с теми
+  // же x, y, fx, fy). Допустимо — клетки эффекта (или траектория, если
+  // никого не заденет) цветом стихии + «✔ имя → цели»; нет — красная
+  // клетка + «✖ причина» (тост, который дал бы клик).
   updateAim() {
-    this.aoeTiles = [];
+    this.aoeTiles = []; this.aimLabel = ''; this.aimOk = null;
     const spell = this.targeting;
-    const actor = this.cb.getPlayer?.();
-    if (!spell || !actor || !this.hover || !this.world) return;
-    const anc = this.anchorOf(actor);
-    const d = Math.max(Math.abs(this.hover.x - anc.x), Math.abs(this.hover.y - anc.y));
-    if (d > (spell.range ?? 99)) return;
-    if (d === 0 && spell.shape !== 'self') return;
-    // Уровень 2: прицел — в точку внутри клетки, не только в центр.
-    this.aoeTiles = this.cb.previewTiles?.(this.hover.x, this.hover.y, this.hover.fx, this.hover.fy) || [];
+    if (!spell || !this.hover || !this.world) return;
+    const p = this.cb.previewCast?.(this.hover.x, this.hover.y, this.hover.fx, this.hover.fy);
+    if (!p) return;
+    this.aimOk = !!p.ok;
+    if (p.ok) {
+      const area = (p.tiles && p.tiles.length) ? p.tiles : (p.path || []);
+      this.aoeTiles = area.map((t) => ({ x: t.x, y: t.y }));
+      const hits = (p.hitNames || []).slice(0, 3).join(', ');
+      this.aimLabel = `✔ ${spell.name || ''}${hits ? ` → ${hits}` : ''}`.trim();
+    } else {
+      this.aoeTiles = [{ x: this.hover.x, y: this.hover.y }];
+      this.aimLabel = `✖ ${p.reason || 'Нельзя'}`;
+    }
   }
 
   bind() {
