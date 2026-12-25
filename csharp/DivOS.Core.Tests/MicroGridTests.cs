@@ -53,9 +53,12 @@ public class MicroGridTests
     {
         Assert.Equal(2, CellOfMicro(7));
         Assert.Equal(2, CellOfMicro(8));
-        // Визуально-верно (2.1): клетка = floor(board); узел 9 стоит в board 8/3 → клетка 2.
-        Assert.Equal(2, CellOfMicro(9));
-        Assert.Equal(2, CellOfMicro(9.4)); // непрерывная позиция в той же клетке
+        // Единая сетка (2026-12-25): клетка = round(board) — тайл [c−½, c+½), там меш.
+        // Узлы 3c..3c+2 (c−⅓, c, c+⅓) — клетка c; узел 9 (board 8/3) — клетка 3.
+        Assert.Equal(2, CellOfMicro(6));
+        Assert.Equal(3, CellOfMicro(9));
+        Assert.Equal(2, CellOfMicro(8.4)); // board 2.47 — ещё тайл 2
+        Assert.Equal(3, CellOfMicro(8.6)); // board 2.53 — уже тайл 3
         Assert.Equal(-1, CellOfMicro(-1));
     }
 
@@ -318,8 +321,10 @@ public class MicroGridTests
         var r = gob.KnockbackResult(1, 0, 2);
         Assert.Equal("wall", r.BlockedBy);
         Assert.Equal(6, gob.X);                        // якорная клетка не сменилась
-        Assert.True(Near(r.To.X, 6 + 2.0 / 3.0));       // прижат к границе стены (⅓ м от неё)
-        Assert.True(Near(r.Steps, 2.0 / 3.0));          // полёт ⅔ м внутри клетки
+        // Единая сетка: меш стены 7 = [6.5, 7.5) — последний микро-узел тайла 6
+        // перед ней 6⅓ (до floor-сетки было 6⅔ — центр тела внутри меша стены).
+        Assert.True(Near(r.To.X, 6 + 1.0 / 3.0));
+        Assert.True(Near(r.Steps, 1.0 / 3.0));
         Assert.Equal(2, r.Impact);                      // импульс не сожжён — тюнинг прежний
     }
 
@@ -328,8 +333,8 @@ public class MicroGridTests
     {
         var (_, gob) = MakeKbWorld(3, 5, new[] { (6, 5) });
         var r = gob.KnockbackResult(1, 0, 3);
-        Assert.True(Near(r.To.X, 5 + 2.0 / 3.0));       // прижат к стене на 5⅔ м
-        Assert.True(Near(r.Steps, 8.0 / 3.0));
+        Assert.True(Near(r.To.X, 5 + 1.0 / 3.0));       // прижат к стене (меш [5.5, 6.5)) на 5⅓ м — единая сетка
+        Assert.True(Near(r.Steps, 7.0 / 3.0));
         Assert.Equal(1, r.Impact);                      // как старое remaining
     }
 
@@ -449,15 +454,15 @@ public class MicroGridTests
         var world = new World(new string[] { "....", "....", "....", "...." });
         var hero = world.AddActor(ActorFactory.CreateHero("warrior", 1, 1));
         hero.World = world;
-        hero.SetPos(1.35, 1.72, world);
+        hero.SetPos(1.35, 1.42, world); // тайл 1 = [0.5, 1.5) — единая сетка
         Assert.Equal(1.35, hero.PosFx);
-        Assert.Equal(1.72, hero.PosFy);
+        Assert.Equal(1.42, hero.PosFy);
         Assert.Equal(1, hero.X);
         Assert.Equal(1, hero.Y);
         Assert.True(Near(hero.Mx, MicroGrid.MicroFromBoard(1.35)));
         hero.X = 3;
         Assert.Equal(3, hero.PosFx);
-        Assert.Equal(1.72, hero.PosFy);
+        Assert.Equal(1.42, hero.PosFy);
         Assert.True(Near(hero.Mx, 3 * MICRO + 1));
     }
 
@@ -466,14 +471,15 @@ public class MicroGridTests
     [Fact]
     public void ClampMicroInCell_ContinuousLanding()
     {
-        var c = ClampMicroInCell(5, 5, 5.3, 5.8);
-        Assert.True(Near(c.Mx, 5.3 * 3 + 1) && Near(c.My, 5.8 * 3 + 1)); // точка как есть
+        // Единая сетка: тайл 5 = [4.5, 5.5).
+        var c = ClampMicroInCell(5, 5, 5.3, 4.7);
+        Assert.True(Near(c.Mx, 5.3 * 3 + 1) && Near(c.My, 4.7 * 3 + 1)); // точка как есть
         var center = ClampMicroInCell(5, 5, 5, 5);
         Assert.True(Near(center.Mx, 16) && Near(center.My, 16));         // центр точный
-        var w = ClampMicroInCell(5, 5, 4.2, 4.7); // за западной/северной границей
-        Assert.True(w.Mx > 16 && w.Mx < 16.01 && CellOfMicro(w.Mx) == 5 && CellOfMicro(w.My) == 5);
+        var w = ClampMicroInCell(5, 5, 4.2, 4.3); // за западной/северной границей
+        Assert.True(w.Mx > 14.5 && w.Mx < 14.51 && CellOfMicro(w.Mx) == 5 && CellOfMicro(w.My) == 5);
         var e = ClampMicroInCell(5, 5, 6.5, 6.5); // глубоко за СВ границей
-        Assert.True(e.Mx > 18.99 && e.Mx < 19 && CellOfMicro(e.Mx) == 5 && CellOfMicro(e.My) == 5);
+        Assert.True(e.Mx > 17.49 && e.Mx < 17.5 && CellOfMicro(e.Mx) == 5 && CellOfMicro(e.My) == 5);
     }
 
     [Fact]

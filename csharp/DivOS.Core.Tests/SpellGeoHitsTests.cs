@@ -27,7 +27,7 @@ namespace DivOS.Core.Tests
     {
         static Actor Foe(World w, double fx, double fy)
         {
-            var a = w.AddActor(ActorFactory.CreateCreature("goblin", (int)Math.Floor(fx), (int)Math.Floor(fy), new CreatureOpts { Team = "enemy" }));
+            var a = w.AddActor(ActorFactory.CreateCreature("goblin", World.CellOfBoard(fx), World.CellOfBoard(fy), new CreatureOpts { Team = "enemy" }));
             a.World = w;
             a.SetPos(fx, fy, w);
             Assert.Equal(fx, a.StandingBoard().Fx, 6);
@@ -81,8 +81,9 @@ namespace DivOS.Core.Tests
         {
             var (w, hero, c, _) = SpellShapeTests.Scene();
             var ice = SPELLS["iceSpear"]; // Length 4
-            var near = Foe(w, 9.7, 6.2);  // 3.7 м по оси
-            var far = Foe(w, 10.3, 6.2);  // 4.3 м — за концом луча
+            // Единая сетка: тайлы [c−½, c+½) — near (тайл 9) и far (тайл 11) в разных клетках.
+            var near = Foe(w, 9.45, 6.2);  // 3.45 м по оси
+            var far = Foe(w, 10.6, 6.2);   // 4.6 м — за концом луча
             var plan = c.PlanCast(hero, ice, 11, 6, 11.0, 6.0);
             Assert.True(plan.Ok, plan.Reason);
             Assert.Contains(near, plan.Hits);
