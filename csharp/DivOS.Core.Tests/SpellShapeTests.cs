@@ -109,7 +109,7 @@ namespace DivOS.Core.Tests
             Assert.Equal(5, fw.Range); Assert.Equal(4, fw.Length);
             c.CastSpell(hero, fw, 11, 6);
             var cast = Assert.Single(ui.Casts);
-            Assert.Equal((9, 6), (cast.X, cast.Y)); // Take(Length=4): (6..9, 6)
+            Assert.Equal((10, 6), (cast.X, cast.Y)); // Length 4 м: центры (6..10, 6)
         }
 
         [Fact]

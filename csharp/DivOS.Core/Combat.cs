@@ -341,29 +341,31 @@ public class Combat
     }
 
     /// <summary>
-    /// Дистанция каста, м (по полю, CELL_M = 1): от точки стояния кастера до
-    /// дробной точки клика, клампнутой в кликнутую клетку; без точки (NaN,
-    /// ИИ) — до центра клетки. Высоту не учитывает (как и зона хода).
+    /// Дистанция каста, м (3D, CELL_M = 1): от точки стояния кастера на его
+    /// высоте (World.SpellZOf) до дробной точки клика, клампнутой в кликнутую
+    /// клетку, на отрисованном рельефе (World.SpellZ); без точки (NaN, ИИ) —
+    /// до центра клетки.
     /// </summary>
     public double CastDistM(Actor actor, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
     {
         bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
         double px = frac ? ClampToCell(fx, tx) : tx, py = frac ? ClampToCell(fy, ty) : ty;
         var (ax, ay) = actor.StandingBoard();
-        return Math.Sqrt((px - ax) * (px - ax) + (py - ay) * (py - ay)) * Scale.CELL_M;
+        return World.SpellDist(ax, ay, World.SpellZOf(actor), px, py);
     }
 
     /// <summary>
-    /// Зона каста (правило дальности = визуал): круг радиуса Range м вокруг
-    /// точки стояния. null — у заклинания своя схема дальности
+    /// Зона каста (правило дальности = визуал): точки рельефа не дальше
+    /// Range м (3D) от кастера на высоте Z — на ровном поле круг; клиент
+    /// строит контур по той же поверхности (js/castZone.js). null — у заклинания своя схема дальности
     /// («Перестановка» — сфера 9 м от предмета; «self» — только своя клетка).
     /// </summary>
-    public (double Cx, double Cy, double R)? CastZone(Actor actor, Spell spell)
+    public (double Cx, double Cy, double R, double Z)? CastZone(Actor actor, Spell spell)
     {
         if (actor == null || spell == null) return null;
         if (spell.Shape == "relocate" || spell.Shape == "self") return null;
         var (ax, ay) = actor.StandingBoard();
-        return (ax, ay, spell.Range);
+        return (ax, ay, spell.Range, World.SpellZOf(actor));
     }
 
     public void CastSpell(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
@@ -480,7 +482,7 @@ public class Combat
     // внутри клетки, а не от центра. PR3: line и cone — от точки стояния
     // кастующего к точке клика (World.LineTilesFromBoard/ConeTilesFromBoard);
     // point — кликнутая клетка; zone — радиус от точки. Без точки (NaN) —
-    // старое клеточное поведение.
+    // от центра клетки. Длина линии и радиус зоны — метры в 3D по рельефу.
     public List<Cell> ShapeTiles(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
     {
         bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
@@ -491,16 +493,19 @@ public class Combat
         {
             case "self": return new List<Cell> { World.Get(actor.X, actor.Y) };
             case "point": return new List<Cell> { World.Get(tx, ty) };
-            case "zone": return World.TilesInRadiusAt(pfx, pfy, spell.Radius != 0 ? spell.Radius : 1);
+            // Радиус — метры (3D по рельефу): центр клетки ≤ Radius м от точки удара.
+            case "zone": return World.TilesInSpellRadius(pfx, pfy, spell.Radius != 0 ? spell.Radius : 1);
             case "line":
             {
+                // Длина — метры (3D): клетки по порядку, пока центр ≤ Length м от кастера.
                 var line = frac ? World.LineTilesFromBoard(ax, ay, pfx, pfy) : World.LineTiles(actor.X, actor.Y, tx, ty);
-                return line.Take(spell.Length != 0 ? spell.Length : 99).ToList();
+                double len = spell.Length != 0 ? spell.Length : 99, az = World.SpellZOf(actor);
+                return line.TakeWhile(c => c == null || World.SpellDist(ax, ay, az, c.X, c.Y) <= len + 1e-9).ToList();
             }
             case "cone":
             {
                 int ang = spell.Angle != 0 ? spell.Angle : 90, rng = spell.Range != 0 ? spell.Range : 4;
-                return frac ? World.ConeTilesFromBoard(ax, ay, pfx, pfy, ang, rng, actor.FacingTo(tx, ty))
+                return frac ? World.ConeTilesFromBoard(ax, ay, pfx, pfy, ang, rng, actor.FacingTo(tx, ty), World.SpellZOf(actor))
                             : World.ConeTiles(actor.X, actor.Y, actor.FacingTo(tx, ty), ang, rng);
             }
             default: return new List<Cell> { World.Get(tx, ty) };

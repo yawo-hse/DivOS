@@ -650,6 +650,47 @@ public class World
         return result;
     }
 
+    // ---- Высота и метры для заклинаний (2026-12-25) ----
+    // Высота точки поля для заклинаний — ОТРИСОВАННЫЙ рельеф (Surface.HeightAt,
+    // зеркало JS renderedSurfaceY по сетке ядра; golden SurfaceTests): правило
+    // дальности рисуется контуром по тому же рельефу (js/castZone.js).
+    public double SpellZ(double px, double py) { return Surface.HeightAt(this, px, py) ?? Surface.FloorTopM; }
+
+    // Высота кастера: рельеф под точкой стояния + подъём над клеткой (крыша
+    // ящика/камня: Z − ElevM клетки; на полу 0).
+    public double SpellZOf(Actor a)
+    {
+        var (fx, fy) = a.StandingBoard();
+        var c = Get(a.X, a.Y);
+        double lift = Math.Max(0, a.Z - (c?.ElevM ?? 0));
+        return SpellZ(fx, fy) + lift;
+    }
+
+    // Дистанция заклинания, м: из точки (ax, ay) на высоте az до точки
+    // (bx, by) на рельефе — евклид в 3D.
+    public double SpellDist(double ax, double ay, double az, double bx, double by)
+    {
+        double dz = SpellZ(bx, by) - az;
+        return Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay) + dz * dz) * Scale.CELL_M;
+    }
+
+    // Клетки зоны заклинания: центр клетки не дальше r метров (3D, по рельефу)
+    // от точки удара (px, py) на рельефе — диск, а не квадрат Chebyshev.
+    public List<Cell> TilesInSpellRadius(double px, double py, double r)
+    {
+        var result = new List<Cell>();
+        double pz = SpellZ(px, py);
+        int x0 = (int)Math.Floor(px - r), x1 = (int)Math.Ceiling(px + r);
+        int y0 = (int)Math.Floor(py - r), y1 = (int)Math.Ceiling(py + r);
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
+        {
+            var t = Get(x, y); if (t == null) continue;
+            if (SpellDist(px, py, pz, x, y) > r + 1e-9) continue;
+            result.Add(t);
+        }
+        return result;
+    }
+
     // ---- PR3: честные формы от дробных точек поля ----
     // Клетка точки поля: центры клеток — целые координаты, клетка c
     // покрывает [c−½, c+½) (как boardCellAt в JS: Math.round).
@@ -683,13 +724,14 @@ public class World
     }
 
     // Честный конус от точки (ox,oy) в сторону точки (ax,ay): все клетки
-    // в range метрах от точки начала (кроме своей), чей центр лежит в секторе
+    // в range метрах (3D, по рельефу) от точки начала (кроме своей), чей центр лежит в секторе
     // angleDeg вокруг направления прицела; прямая видимость — как у лучей
     // ConeTiles: непробиваемая стена закрывает клетки за собой (сама
     // стена в конус входит). Направление — непрерывное (не 8 румбов).
     // Нулевой прицел (точка в точке начала) — старый ConeTiles по fallbackDir.
-    public List<Cell> ConeTilesFromBoard(double ox, double oy, double ax, double ay, int angleDeg, int range, int fallbackDir)
+    public List<Cell> ConeTilesFromBoard(double ox, double oy, double ax, double ay, int angleDeg, int range, int fallbackDir, double oz = double.NaN)
     {
+        if (double.IsNaN(oz)) oz = SpellZ(ox, oy);
         double vx = ax - ox, vy = ay - oy;
         int ocx = CellOfBoard(ox), ocy = CellOfBoard(oy);
         if (vx * vx + vy * vy < 1e-12) return ConeTiles(ocx, ocy, fallbackDir, angleDeg, range);
@@ -702,7 +744,7 @@ public class World
                 // Дальность конуса — в метрах (как дальность каста): центр
                 // клетки не дальше range от точки начала; своя клетка — нет.
                 if (x == ocx && y == ocy) continue;
-                if (Math.Sqrt((x - ox) * (x - ox) + (y - oy) * (y - oy)) > range + 1e-9) continue;
+                if (SpellDist(ox, oy, oz, x, y) > range + 1e-9) continue;
                 var t = Get(x, y); if (t == null) continue;
                 double ang = Math.Atan2(y - oy, x - ox) - aim;
                 while (ang > Math.PI) ang -= 2 * Math.PI;

@@ -119,7 +119,7 @@ public class CollisionDto
     public int AppliedDamage { get; set; }
 }
 public class TileRefDto { public int X { get; set; } public int Y { get; set; } }
-public class CastZoneDto { public double Cx { get; set; } public double Cy { get; set; } public double R { get; set; } }
+public class CastZoneDto { public double Cx { get; set; } public double Cy { get; set; } public double R { get; set; } public double Z { get; set; } }
 
 /// <summary>PR3: превью клика заклинанием из ядра (Combat.PlanCast — тот же
 /// расчёт, что исполнит клик). Tiles — клетки эффекта, Path — форма
