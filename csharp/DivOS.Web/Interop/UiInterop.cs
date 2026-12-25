@@ -224,16 +224,16 @@ public sealed class UiInterop : IUi
             }
         }
 
-        // Прицеливание: подсветка = клетки, где каст допустим (PlanCast).
-        // Форма/цели под курсором — НЕ таблицей по центрам клеток, а живым
-        // запросом PreviewCast от дробной точки (PR3: превью = каст).
+        // Прицеливание: зона каста — круг дальности в метрах (Combat.CastZone,
+        // то же правило, что в PlanCast); клиент рисует контур (js/castZone.js).
+        // Форма/цели под курсором — живым запросом PreviewCast (превью = каст).
         var spell = game.Combat.SelectedSpell != null && SPELLS.TryGetValue(game.Combat.SelectedSpell, out var s) ? s : null;
         // Радиус/дальность заклинания центрируются на управляемом (override) или герое.
         var spactor = game.ControlledActor ?? game.Hero;
         if (spell != null && spactor != null)
         {
-            var rangeTiles = game.Combat.SpellRangeTiles(spactor, spell);
-            foreach (var t in rangeTiles) state.SpellTiles.Add(new TileRefDto { X = t.X, Y = t.Y });
+            var cz = game.Combat.CastZone(spactor, spell);
+            if (cz != null) state.CastZone = new CastZoneDto { Cx = cz.Value.Cx, Cy = cz.Value.Cy, R = cz.Value.R };
         }
 
         return state;

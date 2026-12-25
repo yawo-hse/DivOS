@@ -312,9 +312,10 @@ public class Combat
         var plan = new CastPlan { ImpactX = tx, ImpactY = ty };
         if (actor == null || spell == null || World == null) { plan.Reason = "Нет цели"; return plan; }
         if (World.Get(tx, ty) == null) { plan.Reason = "Вне поля"; return plan; }
-        int d = Dist(actor, tx, ty);
-        if (d > spell.Range) { plan.Reason = $"Вне дальности ({spell.Range})"; return plan; }
-        if (spell.Shape == "self" && d != 0) { plan.Reason = "Только на себя"; return plan; }
+        // Дальность в МЕТРАХ: евклид от точки стояния до точки клика (круг —
+        // его рисует зона каста, CastZone). Клетка кастера — для «self».
+        if (CastDistM(actor, tx, ty, fx, fy) > spell.Range + 1e-9) { plan.Reason = $"Вне дальности ({spell.Range} м)"; return plan; }
+        if (spell.Shape == "self" && Dist(actor, tx, ty) != 0) { plan.Reason = "Только на себя"; return plan; }
         if (spell.Summon != null)
         {
             if (!World.CanWalk(tx, ty) || World.ActorAt(tx, ty) != null) { plan.Reason = "Клетка занята или недоступна"; return plan; }
@@ -337,6 +338,32 @@ public class Combat
             foreach (var a in World.ActorsAt(t.X, t.Y))
                 if (a != actor && !a.IsDead && seen.Add(a.Id)) plan.Hits.Add(a);
         return plan;
+    }
+
+    /// <summary>
+    /// Дистанция каста, м (по полю, CELL_M = 1): от точки стояния кастера до
+    /// дробной точки клика, клампнутой в кликнутую клетку; без точки (NaN,
+    /// ИИ) — до центра клетки. Высоту не учитывает (как и зона хода).
+    /// </summary>
+    public double CastDistM(Actor actor, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
+    {
+        bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
+        double px = frac ? ClampToCell(fx, tx) : tx, py = frac ? ClampToCell(fy, ty) : ty;
+        var (ax, ay) = actor.StandingBoard();
+        return Math.Sqrt((px - ax) * (px - ax) + (py - ay) * (py - ay)) * Scale.CELL_M;
+    }
+
+    /// <summary>
+    /// Зона каста (правило дальности = визуал): круг радиуса Range м вокруг
+    /// точки стояния. null — у заклинания своя схема дальности
+    /// («Перестановка» — сфера 9 м от предмета; «self» — только своя клетка).
+    /// </summary>
+    public (double Cx, double Cy, double R)? CastZone(Actor actor, Spell spell)
+    {
+        if (actor == null || spell == null) return null;
+        if (spell.Shape == "relocate" || spell.Shape == "self") return null;
+        var (ax, ay) = actor.StandingBoard();
+        return (ax, ay, spell.Range);
     }
 
     public void CastSpell(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
@@ -566,7 +593,8 @@ public class Combat
         {
             var spell = SPELLS.GetValueOrDefault(sid);
             if (spell == null || actor.Mp < spell.Mp) continue;
-            if (d <= spell.Range && spell.Shape != "self")
+            // Дальность — в метрах, как у героя (PlanCast): до центра клетки цели.
+            if (spell.Shape != "self" && CastDistM(actor, target.X, target.Y) <= spell.Range + 1e-9)
             {
                 var aim = PickSpellTarget(actor, target, spell);
                 if (aim != null)

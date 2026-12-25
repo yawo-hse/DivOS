@@ -29,6 +29,7 @@ namespace DivOS.Core.Tests
             Assert.True(c.PlanCast(hero, fb, 10, 10, 10.0, 10.0).Ok);   // 5.66 м
             var far = c.PlanCast(hero, fb, 11, 11, 11.0, 11.0);          // 7.07 м (Chebyshev 5)
             Assert.False(far.Ok);
+            Assert.Equal("Вне дальности (6 м)", far.Reason);
         }
 
         [Fact]
@@ -58,6 +59,19 @@ namespace DivOS.Core.Tests
             Assert.True(Has(tiles, 10, 10), "5.66 м по диагонали");
             Assert.False(Has(tiles, 11, 10), "6.4 м — вне");
             Assert.False(Has(tiles, 11, 11), "7.07 м — вне (Chebyshev 5)");
+        }
+
+        [Fact]
+        public void CastZone_IsDiskAtStandingPoint()
+        {
+            var (w, hero, c, _) = SpellShapeTests.Scene();
+            hero.SetBoardPos(6.3, 6.4, w);
+            var z = c.CastZone(hero, SPELLS["fireball"]);
+            Assert.NotNull(z);
+            Assert.Equal(6.3, z.Value.Cx, 6);
+            Assert.Equal(6.4, z.Value.Cy, 6);
+            Assert.Equal(6.0, z.Value.R, 6);
+            Assert.Null(c.CastZone(hero, SPELLS["relocate"])); // своя сфера 9 м от предмета
         }
 
         private sealed class FastCombat : Combat

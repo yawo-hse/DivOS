@@ -32,6 +32,8 @@ const tests = [
   'test/zone_visual_contract.test.mjs',
   // PR3: превью заклинаний = вердикт ядра (PreviewCast / PlanCast).
   'test/spell_preview_contract.test.mjs',
+  // Дальность заклинаний в метрах: контур зоны каста.
+  'test/cast_zone.test.mjs',
   'test/hover_pick.test.mjs',
   'test/hover2.test.mjs',
   'test/hover3.test.mjs',

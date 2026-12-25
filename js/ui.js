@@ -16,7 +16,7 @@ export class UI {
     this.camX = 0; this.camY = 0;
     this.dpr = Math.min((globalThis.window && window.devicePixelRatio) || 1, 2);
     this.w = canvas?.clientWidth || 800; this.h = canvas?.clientHeight || 600;
-    this.hover = null; this.targeting = null; this.aimLabel = ''; this.aimOk = null;
+    this.hover = null; this.targeting = null; this.aimLabel = ''; this.aimOk = null; this.castZone = null;
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
     this.effects = []; this.floats = []; this.comboFlash = []; this.animSpeed = 1;
@@ -139,7 +139,7 @@ export class UI {
   anchorOf(actor) { if (!actor) return { x: 0, y: 0 }; return { x: actor.cellX ?? actor.x, y: actor.cellY ?? actor.y }; }
 
   // PR3: JS-расчёт подсветки/форм заклинаний (setTargeting, inLine,
-  // angleBetween) удалён — дальность (spellTiles) и форма под курсором
+  // angleBetween) удалён — дальность (castZone) и форма под курсором
   // приходят только из ядра (снимок + PreviewCast). Своих правил UI не держит.
 
   refresh() {
@@ -232,6 +232,8 @@ export class UI {
       aimColor: this.targeting ? this.targetingColor() : '#ffffff', hover: this.hover,
       // Недопустимый каст под курсором — красная клетка (вердикт ядра).
       aoeColor: this.targeting && this.aimOk === false ? '#ff4d4d' : null,
+      // Зона каста (круг дальности в метрах) — из снимка ядра.
+      castZone: this.targeting ? (this.castZone || null) : null,
       actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
       comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),
       label: this.hover

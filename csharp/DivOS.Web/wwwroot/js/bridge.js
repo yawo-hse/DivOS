@@ -880,7 +880,10 @@ function applyStateInner(s) {
   shadowWorld.wind = { dx: s.wind[0], dy: s.wind[1], name: WIND_NAMES[wk] || 'Восток', arrow: WIND_ARROWS[wk] || '→' };
 
   ui.targeting = s.selectedSpell ? (mirror.spells[s.selectedSpell] || null) : null;
-  ui.spellTiles = (s.spellTiles || []).map((t) => ({ x: t.x, y: t.y }));
+  // Зона каста: круг дальности (м) из ядра (Combat.CastZone); клеточной
+  // подсветки дальности больше нет — контур рисует view3d (js/castZone.js).
+  ui.spellTiles = [];
+  ui.castZone = s.castZone ? { cx: s.castZone.cx, cy: s.castZone.cy, r: s.castZone.r } : null;
   ui.aoeTiles = [];
   // Превью под курсором пересчитать по новому снимку (PreviewCast).
   if (s.selectedSpell) ui.updateAim?.();
