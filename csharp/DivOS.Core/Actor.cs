@@ -254,7 +254,8 @@ public class Actor
         // «своих» для полей/АоЕ). Охрана на самом низком уровне — шаг,
         // knockback, слэм и посадка из Combat проходят здесь; валидные вызовы
         // не меняются, нарушение — тихий no-op.
-        if (world != null && world.PointOccupied(nfx, nfy, toZ, this)) return;
+        // toZ = GroundZ(nfx, nfy) — та же формулировка, что LandingRules.BodyFree.
+        if (world != null && !LandingRules.BodyFree(world, nfx, nfy, this)) return;
         if (nfx != _fx || nfy != _fy)
         {
             var route = (path != null && path.Count >= 2)

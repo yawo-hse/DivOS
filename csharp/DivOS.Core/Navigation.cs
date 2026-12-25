@@ -111,7 +111,7 @@ namespace DivOS.Core
                 if (!ownCell && world.PropBodyBlocksPoint(bx, by)) return false;
                 if (!ownCell && !world.CanStand(cx, cy, self)) return false;
                 if (world.DebrisBlocks(bx, by, world.GroundZ(bx, by))) return false; // сага 1b: крупный обломок
-                if (world.PointOccupied(bx, by, world.GroundZ(bx, by), self)) return false;
+                if (!LandingRules.BodyFree(world, bx, by, self)) return false;
                 return true;
             }
         }
@@ -208,17 +208,8 @@ namespace DivOS.Core
             /// </summary>
             public bool CanLand(double px, double py, World world, Actor self)
             {
-                if (!PointInZone(px, py)) return false;
-                if (world == null) return true;
-                int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
-                if (world.Get(cx, cy) == null) return false;
-                if (world.PropBodyBlocksPoint(px, py)) return false;
-                if (!world.CanStand(cx, cy, self)) return false;
-                double myZ = world.GroundZ(self.PosFx, self.PosFy);
-                if (Math.Abs(world.GroundZ(px, py) - myZ) > ClimbDomainMax(self) + 1e-6) return false;
-                if (world.DebrisBlocks(px, py, world.GroundZ(px, py))) return false; // сага 1b: крупный обломок
-                if (world.PointOccupied(px, py, world.GroundZ(px, py), self)) return false;
-                return true;
+                // Условия и причина отказа — LandingRules.Check (единая точка).
+                return LandingRules.Check(this, px, py, world, self) == LandReject.Ok;
             }
 
             /// <summary>

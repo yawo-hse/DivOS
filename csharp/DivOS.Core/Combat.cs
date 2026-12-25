@@ -110,8 +110,9 @@ public class Combat
         actor.EnsureMicroAnchor();
         var (sbx, sby) = actor.StandingBoard();
         var zone = World.MoveZoneMicro(sbx, sby, actor.MovePerAp, actor, withLoops: false);
-        if (zone.CanLand(pfx, pfy, World, actor)) DoMove(actor, x, y, fx, fy);
-        else Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Слишком далеко");
+        // Причина отказа — из того же правила (LandingRules): клик в тело врага
+        // в соседней клетке — «занято», а не «далеко»; другой уровень — подсказка.
+        if (LandingRules.TryLandToast(World, actor, pfx, pfy, zone, Ui)) DoMove(actor, x, y, fx, fy);
     }
 
     /// <summary>Клик на карте с рельефом: PlatformZone решает действие —
@@ -193,7 +194,7 @@ public class Combat
         {
             // Микро-сдвиг внутри своей клетки: без пути, стоимость — те же 1 AP.
             // Эффект поля не применяется: актёр не входил в новую клетку.
-            if (mx == actor.Mx && my == actor.My) { Ui?.Toast("Уже на этом месте"); return; }
+            if (mx == actor.Mx && my == actor.My) { Ui?.Toast(LandingRules.Toast(LandReject.SamePoint)); return; }
             actor.MoveToMicro(mx, my, World, null);
             SpendAp(actor, 1);
             AddLog($"{actor.Name} меняет позицию", "move");
@@ -201,14 +202,17 @@ public class Combat
             return;
         }
         // Охрана посадки (шаг 0 плана; этап B — точечная): тело другого актёра
-        // — отказ (враг: диск 0.35 на его высоте, союзник: клетка). Kernel-guard
-        // в MoveToMicro остаётся страховкой для всех остальных вызовов.
+        // — отказ (враг: диск 0.35 на его высоте, союзник: клетка). DoMove —
+        // публичный вход и без зоны (ИИ, тесты, сдвиг в своей клетке), поэтому
+        // проверка тела остаётся здесь (клик уже прошёл её в LandingRules.Check;
+        // повтор идемпотентен). Kernel-guard в MoveToMicro — страховка для
+        // всех остальных вызовов; формулировка одна — LandingRules.BodyFree.
         double lfx = MicroGrid.BoardFromMicro(mx), lfy = MicroGrid.BoardFromMicro(my);
-        if (World.PointOccupied(lfx, lfy, World.GroundZ(lfx, lfy), actor)) { Ui?.Toast("Клетка занята"); return; }
+        if (!LandingRules.BodyFree(World, lfx, lfy, actor)) { Ui?.Toast(LandingRules.Toast(LandReject.Occupied)); return; }
         // Клеточный путь — только маршрут анимации: единственное правило
         // посадки = CanLand в ClickMoveOrAttack (шаг 1 плана).
         var path = World.FindPath(actor.X, actor.Y, x, y, actor);
-        if (path == null || path.Count < 2) { Ui?.Toast("Нет пути"); return; }
+        if (path == null || path.Count < 2) { Ui?.Toast(LandingRules.Toast(LandReject.NoPath)); return; }
         actor.MoveToMicro(mx, my, World, path);
         SpendAp(actor, 1);
         AddLog($"{actor.Name} перемещается", "move");
