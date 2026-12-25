@@ -43,7 +43,7 @@ export function groundLevel(t) {
 export function groundOccupant(t) {
   if (!t || t.destroyed) return { kind: 'ground' };
   const tile = t.tile;
-  if (!tile || tile === TILES.FLOOR) return { kind: 'ground' };
+  if (!tile || tile.id === 0) return { kind: 'ground' }; // FLOOR — CORE-канонический id
   if (tile.solid) return { kind: 'object', tile };
   return { kind: 'entity', tile };
 }
@@ -54,8 +54,8 @@ export function walkRibbonHeight(t) {
   if (!t || t.destroyed) return FLOOR_TOP_M + elev;
   const tile = t.tile;
   if (!tile) return FLOOR_TOP_M + elev;
-  if (tile === TILES.BRIDGE) return elev + (tile.topM ?? TILE_TOPS.BRIDGE);
-  if (tile === TILES.STONE && tile.solid) {
+  if (tile.id === 8) return elev + (tile.topM ?? TILE_TOPS.BRIDGE); // BRIDGE — CORE-канонический id
+  if (tile.id === 1 && tile.solid) { // STONE — CORE-канонический id
     return elev + (tile.standM != null ? tile.standM : FLOOR_TOP_M + 0.12);
   }
   return FLOOR_TOP_M + elev;
