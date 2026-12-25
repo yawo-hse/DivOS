@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-116';
+import { UI } from '../js/ui.js?v=dev-fast-117';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-116';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-116';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-117';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-117';
 
 let ui = null;
 let audio = null;
@@ -211,7 +211,7 @@ class ShadowWorld {
 const cb = {
   getPlayer: () => heroShadow,
   canMove: () => mirror.canMove,
-  onClick: (x, y, fx, fy) => {
+  onClick: (x, y, fx, fy, shift) => {
     // God-панель: активный режим перехватывает клик (спавн по клетке,
     // убрать/управлять — по врагу в клетке), обычный ход не выполняется.
     if (adminMode) {
@@ -226,7 +226,7 @@ const cb = {
         : dotnet?.invokeMethodAsync('GodControlEnemy', foe.id);
     }
     return dotnet?.invokeMethodAsync('OnClick', x, y,
-      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y);
+      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y, !!shift);
   },
   onSpell: (id) => dotnet?.invokeMethodAsync('OnSpell', id),
   // Перестановка (живые пропы ч.2): вердикт ядра; отказ — предмет вернётся.

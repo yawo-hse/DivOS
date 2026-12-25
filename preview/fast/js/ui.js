@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt, JUMP_REACH } from './world.js?v=dev-fast-116';
-import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-fast-116';
-import { BoardView } from './view3d.js?v=dev-fast-116';
+import { boardCellAt, JUMP_REACH } from './world.js?v=dev-fast-117';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-fast-117';
+import { BoardView } from './view3d.js?v=dev-fast-117';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -383,8 +383,9 @@ export class UI {
         this.cb.cancelSpell?.();
         return;
       }
-      // Уровень 2: клик несёт и точку внутри клетки (fx, fy).
-      if (g) this.cb.onClick(g.x, g.y, g.fx, g.fy);
+      // Уровень 2: клик несёт и точку внутри клетки (fx, fy); shift —
+      // удар по пропу в упор (решение юзера 2026-11-29).
+      if (g) this.cb.onClick(g.x, g.y, g.fx, g.fy, e.shiftKey);
     });
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -407,6 +408,8 @@ export class UI {
       else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) { e.preventDefault(); this.rotateBy(e.code === 'KeyE' ? 1 : -1); }
       else if (!e.repeat && e.code === 'KeyV') { e.preventDefault(); this.cycleCamMode(); }
       else if (e.code === 'KeyR') { this.resetCamera(); }
+      // Хоткей H: полоски HP актёров и пропов вкл/выкл (решение юзера).
+      else if (!e.repeat && e.code === 'KeyH') { e.preventDefault(); this.toggleHpBars(); }
     });
     document.getElementById('btnRotL')?.addEventListener('click', () => this.rotateBy(-1));
     document.getElementById('btnRotR')?.addEventListener('click', () => this.rotateBy(1));
@@ -423,6 +426,10 @@ export class UI {
   }
 
   toast(msg) { const el = this.els.toast; if (!el) return; el.textContent = msg; el.classList.add('show'); clearTimeout(this._toastTimer); this._toastTimer = setTimeout(() => el.classList.remove('show'), 1800); }
+  toggleHpBars() {
+    const on = this.view?.toggleHpBars?.();
+    this.toast(on ? 'Полоски HP: вкл (H)' : 'Полоски HP: выкл');
+  }
   renderLog() {
     const el = this.els.log; if (!el) return;
     const pose = this.view?.poseLog || [];
