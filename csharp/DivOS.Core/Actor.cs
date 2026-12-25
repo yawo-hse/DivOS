@@ -281,8 +281,12 @@ public class Actor
             {
                 var p = route[i];
                 bool last = i == route.Count - 1;
-                double fx = last ? nfx : p.X;
-                double fy = last ? nfy : p.Y;
+                // Старт маршрута — ТЕКУЩАЯ точка актёра, а не центр клетки: в
+                // единой сетке центр клетки (X, Y) может лежать вне тела пропа,
+                // на котором стоит актёр (Z первой точки «проваливался» на пол).
+                bool first = i == 0;
+                double fx = last ? nfx : first ? _fx : p.X;
+                double fy = last ? nfy : first ? _fy : p.Y;
                 // Этап B (Z-путь): высота КАЖДОЙ точки маршрута — из ТОЧКИ
                 // (GroundZ), а не FootLift клетки: на крыше пропа путь идёт
                 // по крыше (0.85), а не по клеточной крыше (0.83) — герой не
