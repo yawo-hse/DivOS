@@ -67,8 +67,17 @@
    в метрах от дробной точки каста; `ShapeTiles` → микро-вариант в Core.
 3. **ИИ врагов — на метры** (после п.2): EnemyTurn идёт по микро-Дейкстре,
    тратит AP так же, как герой.
-4. **Хвост:** убрать из `bridge.js`/JS-ядра всё, что дублирует Core
-   (ShadowWorld.moveZone/reachableMeters и т.п.) по мере покрытия.
+4. **Хвост: ВЫПОЛНЕНО (PR5, 2026-12-25).** Зона в Blazor — только DTO ядра
+   + `js/zoneOutline.js`: `UI.highlightMove` ничего не считает (нет
+   `jumpTargets`/`canEnter` по JS-миру), у `ShadowWorld` нет `moveZone`,
+   `willUseCoreMoveZone` покрывает и `zoneOnObject`. Геометрия клетки живого
+   графа вынесена дословно в `js/boardGeom.js` (world.js её реэкспортирует,
+   API прежний) — живой граф bridge не грузит `world.js`/`physics.js`/
+   `combat.js`/`actors.js`. Контракт: `test/nav_blazor_contract.test.mjs`
+   §4–7 (нет теневого moveZone, граф импортов, тождество реэкспорта).
+   Осталось за PR3: локальный `UI.setTargeting` (формы заклинаний по
+   JS-миру) — в Blazor не вызывается, судьба зависит от решения по
+   предпросмотру формы.
 
 ---
 
@@ -176,3 +185,20 @@ max|ΔRGB| > 12. Запуск: `gh workflow run ci-csharp.yml --ref dev` (шаг
 в джобе ci-csharp, срабатывают только при dispatch). Кадры и diff — артефакт
 `visual-probe-<run_id>`; метрики — summary + `::notice`. Гейт deploy и
 статичный golden стартового кадра — бэклаг, после стабильных dispatch.
+
+### Метрики сборки и загрузки (замеры CI)
+
+SwiftShader-раннер CI, не GPU пользователя: fps — ориентир, не бюджет.
+
+| Замер | Значение | Источник |
+|---|---|---|
+| До стартового экрана | 0.40–0.78 с | 6 dispatch visual-probe (PR-B) |
+| До `__DIVOS_BOOTED` | 1.99–3.22 с | там же |
+| Тайлы меты (`__DIVOS_META_TILES`) | 12 / 12 | там же |
+| fps rAF за 2 с | 2.2–3.7 | там же |
+| Размер publish | 19.0 МБ | там же |
+| Оверлей зоны хода (доля ROI) | 51.64–51.69 %, шум 0.41–0.45 % | там же |
+| Оверлей hover | 6.80 % | там же |
+| Прод m268: старт / BOOTED | 449 мс / 2323 мс, 12/12, 19.0 МБ | deploy 51780377941 |
+| Payload `MoveZoneDisks`, бюджет 4 м | 1 диск / 24 B (полный набор 377–433 / 21–24 КБ) | `PrunedDisksTests` (#270) |
+| Payload `MoveZoneDisks`, бюджет 1–2 м | 12–21 диск / ≤ 0.5 КБ | там же |

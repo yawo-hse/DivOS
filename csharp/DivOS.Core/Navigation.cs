@@ -111,7 +111,7 @@ namespace DivOS.Core
                 if (!ownCell && world.PropBodyBlocksPoint(bx, by)) return false;
                 if (!ownCell && !world.CanStand(cx, cy, self)) return false;
                 if (world.DebrisBlocks(bx, by, world.GroundZ(bx, by))) return false; // сага 1b: крупный обломок
-                if (world.PointOccupied(bx, by, world.GroundZ(bx, by), self)) return false;
+                if (!LandingRules.BodyFree(world, bx, by, self)) return false;
                 return true;
             }
         }
@@ -208,47 +208,47 @@ namespace DivOS.Core
             /// </summary>
             public bool CanLand(double px, double py, World world, Actor self)
             {
-                if (!PointInZone(px, py)) return false;
-                if (world == null) return true;
-                int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
-                if (world.Get(cx, cy) == null) return false;
-                if (world.PropBodyBlocksPoint(px, py)) return false;
-                if (!world.CanStand(cx, cy, self)) return false;
-                double myZ = world.GroundZ(self.PosFx, self.PosFy);
-                if (Math.Abs(world.GroundZ(px, py) - myZ) > ClimbDomainMax(self) + 1e-6) return false;
-                if (world.DebrisBlocks(px, py, world.GroundZ(px, py))) return false; // сага 1b: крупный обломок
-                if (world.PointOccupied(px, py, world.GroundZ(px, py), self)) return false;
-                return true;
+                // Условия и причина отказа — LandingRules.Check (единая точка).
+                return LandingRules.Check(this, px, py, world, self) == LandReject.Ok;
             }
 
             /// <summary>
             /// Диски без полностью покрытых другими (объединение РАВНО полному
-            /// набору: удалённый диск ⊆ оставшегося/покрытого — транзитивно).
-            /// Для DTO и клиентского контура (js/zoneOutline.js): срезает payload
-            /// и работу клиентского растра в разы — внутренние диски зоны
-            /// составляют большинство. Правило FieldAllows продолжает считать
-            /// по полному набору; на прореженном объединение то же.
-            /// При равных дисках сохраняется один (первый по индексу) — иначе
-            /// взаимное покрытие удалило бы оба.
+            /// набору). Вложенность di ⊆ dj ⇔ |ci − cj| + Ri ≤ Rj — только такой
+            /// диск лишний. (До 2026-12 условие было «dj больше» — терялись
+            /// меньшие диски ВНЕ большего: прыжковые диски при малом бюджете,
+            /// статус «slow» — правило их разрешало, контур клиента — нет.)
+            /// Для DTO и клиентского контура (js/zoneOutline.js): внутренние
+            /// диски зоны — большинство, payload и растр клиента меньше в разы.
+            /// FieldAllows считает по полному набору; объединение то же.
+            /// Порядок: по убыванию R (равные — по индексу); диск сверяется
+            /// только с уже оставленными — вложенность транзитивна, а равные
+            /// диски сохраняются один раз (первый по индексу). Результат — в
+            /// исходном порядке индексов.
             /// </summary>
             List<(double X, double Y, double R)> _pruned;
             public List<(double X, double Y, double R)> PrunedDisks()
             {
                 if (_pruned != null) return _pruned;
-                var result = new List<(double X, double Y, double R)>();
-                for (int i = 0; i < Disks.Count; i++)
+                var order = new List<int>(Disks.Count);
+                for (int i = 0; i < Disks.Count; i++) order.Add(i);
+                order.Sort((a, b) => { int c = Disks[b].R.CompareTo(Disks[a].R); return c != 0 ? c : a.CompareTo(b); });
+                var kept = new List<int>();
+                foreach (int i in order)
                 {
                     var di = Disks[i];
-                    bool redundant = false;
-                    for (int j = 0; j < Disks.Count && !redundant; j++)
+                    bool covered = false;
+                    foreach (int j in kept)
                     {
-                        if (j == i) continue;
                         var dj = Disks[j];
                         double dist = Math.Sqrt((di.X - dj.X) * (di.X - dj.X) + (di.Y - dj.Y) * (di.Y - dj.Y));
-                        if (dist + dj.R >= di.R - 1e-9 && (dj.R > di.R + 1e-9 || j < i)) redundant = true;
+                        if (dist + di.R <= dj.R + 1e-9) { covered = true; break; }
                     }
-                    if (!redundant) result.Add(di);
+                    if (!covered) kept.Add(i);
                 }
+                kept.Sort();
+                var result = new List<(double X, double Y, double R)>(kept.Count);
+                foreach (int i in kept) result.Add(Disks[i]);
                 _pruned = result;
                 return result;
             }
