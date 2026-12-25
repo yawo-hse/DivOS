@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt, JUMP_REACH } from './world.js?v=dev-fast-119';
-import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-fast-119';
-import { BoardView } from './view3d.js?v=dev-fast-119';
+import { boardCellAt, JUMP_REACH } from './world.js?v=dev-fast-120';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-fast-120';
+import { BoardView } from './view3d.js?v=dev-fast-120';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -209,7 +209,9 @@ export class UI {
   castEffect(actor, spell, tx, ty) {
     if (spell.delivery === 'projectile') return;
     const el = spell.element;
-    const color = ELEMENTS[el]?.color || '#fff';
+    // Мета-first (фаза B, PR-C); ELEMENTS — ЯВНЫЙ fallback для headless
+    // (тесты без моста) и кадров до первой меты. Parity гарантирует равенство.
+    const color = this.cb.elementSpec?.(el)?.color || ELEMENTS[el]?.color || '#fff';
     if (spell.shape === 'line') { this.effects.push({ kind: 'beam', x: actor.x, y: actor.y, tx, ty, color, life: 1, el }); }
     else { this.effects.push({ kind: 'burst', x: tx, y: ty, color, life: 1, radius: spell.shape === 'zone' ? (spell.radius ?? 2) : 1, el }); }
   }
@@ -294,7 +296,7 @@ export class UI {
     for (let y = 0; y < this.world.h; y++) for (let x = 0; x < this.world.w; x++) this.view._ensureTile(x, y, false);
   }
 
-  targetingColor() { const el = this.targeting?.element; return ELEMENTS[el]?.glow || '#ffffff'; }
+  targetingColor() { const el = this.targeting?.element; return this.cb.elementSpec?.(el)?.glow || ELEMENTS[el]?.glow || '#ffffff'; }
 
   cellLabel(t) {
     const parts = [];
@@ -305,7 +307,7 @@ export class UI {
       else if (f.obscure && f.fireBoost) parts.push('Пар');
       else if (f.obscure && f.el === 'water') parts.push('Туман');
       else if (f.slow && f.el === 'earth') parts.push('Грязь');
-      else parts.push(ELEMENTS[f.el]?.name || f.el);
+      else parts.push(this.cb.elementSpec?.(f.el)?.name || ELEMENTS[f.el]?.name || f.el);
     }
     return parts.join(' · ');
   }

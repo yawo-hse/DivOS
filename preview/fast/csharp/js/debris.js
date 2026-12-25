@@ -34,6 +34,8 @@ export function propStaticHalf(t) {
     if (t.cut && c.cutTopM != null && c.topM) r.y *= c.cutTopM / c.topM;
     return r;
   }
+  // ЯВНЫЙ fallback (фаза B, PR-C): статик-силуэт — данные карточки
+  // (staticHalf*); ветки ниже — для тайлов без карточки (headless).
   const id = c?.id;
   if (id === TILES.CRATE.id) return { x: 0.43, y: 0.4, z: 0.43 };   // 0.86×0.8
   if (id === TILES.BARREL.id) return { x: 0.36, y: 0.525, z: 0.36 }; // r0.38 → бокс
