@@ -2,7 +2,7 @@
 // DivOS — конфигурация игровой системы
 // Элементы, комбинации стихий, заклинания, типы ходов, существа
 // =============================================================
-import { ACTOR_HEIGHT, TILE_STAND, TILE_TOPS } from './scale.js';
+import { ACTOR_HEIGHT, TILE_STAND, TILE_TOPS, FLOOR_TOP_M, CRATE_MESH_BEVEL_M } from './scale.js';
 
 // ---- Размер карты и изометрия -------------------------------
 export const MAP_W = 20;
@@ -166,16 +166,20 @@ export const TILES = {
   STONE:  { id: 1, name: 'Камень',   color: '#6b6f78', topM: TILE_TOPS.STONE,   solid: true,
     footShape: 'roundRect', footHalfW: 0.48, footHalfH: 0.48, footCornerR: 0.03, platformShape: 'roundRect', platformHalfW: 0.44, platformHalfH: 0.44, platformCornerR: 0.02 },
   WATER:  { id: 2, name: 'Вода',     color: '#1c5fa8', topM: TILE_TOPS.WATER,   solid: false, element: 'water' },
-  OIL:    { id: 3, name: 'Нефть',    color: '#33333c', topM: TILE_TOPS.OIL,     solid: false, element: 'oil'   },
+  OIL:    { id: 3, name: 'Нефть',    color: '#33333c', topM: TILE_TOPS.OIL,     solid: false, element: 'oil', fuel: true   },
   // Карточка сущности (docs/entity-cards.md): пер-типное поведение — данные.
   // Золотые значения прежних if-таблиц (footprint/debris/bodySpec) перенесены
   // сюда; рантайм в игре получает их из меты ЯДРА (TileMetaDto), config.js —
   // базовая копия для headless-режима.
   CRATE:  { id: 4, name: 'Ящик',     color: '#a9793f', topM: TILE_TOPS.CRATE,  standM: TILE_STAND.CRATE,  solid: true, jumpable: true, destructible: true, hp: 30, flammable: true, element: null,
+    // Формула крыши (вычислена при регистрации; см. Config.cs CRATE):
+    platformM: FLOOR_TOP_M + TILE_TOPS.CRATE * 0.9 + CRATE_MESH_BEVEL_M,
     model: 'crate', movable: true, footShape: 'roundRect', footHalfW: 0.43, footHalfH: 0.43, footCornerR: 0.04, platformShape: 'roundRect', platformHalfW: 0.43, platformHalfH: 0.43, platformCornerR: 0.05, staticHalfX: 0.43, staticHalfY: 0.4, staticHalfZ: 0.43, body: { shape: 'box', half: 0.4, mass: 40, flightImpact: 'damp' }, cutTopM: 0.4, cutHp: 15 },
   BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', topM: TILE_TOPS.BARREL, standM: TILE_STAND.BARREL, solid: true, jumpable: true, destructible: true, hp: 20, flammable: true, element: 'oil', explodes: true,
+    // Формула крыши: полная высота меша над полом.
+    platformM: FLOOR_TOP_M + TILE_TOPS.BARREL,
     model: 'barrel', movable: true, footShape: 'circle', footR: 0.38, platformShape: 'circle', platformR: 0.34, staticHalfX: 0.36, staticHalfY: 0.525, staticHalfZ: 0.36, body: { shape: 'sphere', half: 0.38, mass: 60, flightImpact: 'bounce' } },
-  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', topM: TILE_TOPS.BUSH,   solid: false, destructible: true, hp: 12, flammable: true, element: null, model: 'bush' },
+  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', topM: TILE_TOPS.BUSH,   solid: false, destructible: true, hp: 12, flammable: true, element: null, model: 'bush', fuel: true },
   ICE:    { id: 7, name: 'Лед',      color: '#bfe8ff', topM: TILE_TOPS.ICE,     solid: false, meltable: true, element: 'ice' },
   BRIDGE: { id: 8, name: 'Мост',     color: '#8a6a3a', topM: TILE_TOPS.BRIDGE, standM: TILE_STAND.BRIDGE, solid: false, destructible: true, hp: 40, element: null },
   CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', topM: TILE_TOPS.CRYSTAL, standM: TILE_STAND.CRYSTAL, solid: true, jumpable: true, element: 'arcane',
@@ -191,7 +195,7 @@ export const TILES = {
 // заполняются только пропуски.
 const TILE_CORE_DEFAULTS = {
   solid: false, jumpable: false, destructible: false, flammable: false, explodes: false, meltable: false,
-  hp: 0, element: null, standM: null, movable: false,
+  hp: 0, element: null, standM: null, movable: false, platformM: null, fuel: false,
   model: '', footShape: null,
   footR: 0.5, footHalfW: 0.5, footHalfH: 0.5, footCornerR: 0.05,
   platformShape: null, platformR: 0.41, platformHalfW: 0.41, platformHalfH: 0.41, platformCornerR: 0.05,
