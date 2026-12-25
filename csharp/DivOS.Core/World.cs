@@ -15,7 +15,8 @@ public class World
     public int W;
     public int H;
     public List<List<Cell>> Tiles = new();
-    public List<Actor> Actors = new();
+    /// <summary>Актёры мира (ActorList: мутации двигают эпоху занятости).</summary>
+    public ActorList Actors = new();
     public List<object> Effects = new();
     public WindDir Wind;
     public string Weather = "clear";
@@ -169,8 +170,103 @@ public class World
     /// с создания мира — каждый вызов сейчас линейный перебор Actors. Поведение
     /// не меняет; baseline для индекса занятости (ScaleBaselineTests).</summary>
     public long DiagActorAtCalls;
-    public Actor ActorAt(int x, int y) { DiagActorAtCalls++; foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) return a; return null; }
-    public List<Actor> ActorsAt(int x, int y) { DiagActorAtCalls++; var result = new List<Actor>(); foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) result.Add(a); return result; }
+    /// <summary>Диагностика: перестроек индекса занятости с создания мира.</summary>
+    public long DiagOccupancyRebuilds;
+
+    /// <summary>Первый живой актёр клетки в порядке Actors (ленивый индекс, Occupancy.cs).</summary>
+    public Actor ActorAt(int x, int y)
+    {
+        DiagActorAtCalls++;
+        Actor r;
+        if (x < 0 || y < 0 || x >= W || y >= H) r = ActorAtScan(x, y); // вне карты — редкость, перебор
+        else
+        {
+            EnsureOccupancy();
+            var l = _occ[y * W + x];
+            r = l != null && l.Count > 0 ? l[0] : null;
+        }
+        if (VerifyOccupancyIndex) VerifyOccupancy(x, y, r);
+        return r;
+    }
+
+    /// <summary>Все живые актёры клетки в порядке Actors (копия списка).</summary>
+    public List<Actor> ActorsAt(int x, int y)
+    {
+        DiagActorAtCalls++;
+        List<Actor> result;
+        if (x < 0 || y < 0 || x >= W || y >= H) result = ActorsAtScan(x, y);
+        else
+        {
+            EnsureOccupancy();
+            var l = _occ[y * W + x];
+            result = l != null ? new List<Actor>(l) : new List<Actor>();
+        }
+        if (VerifyOccupancyIndex)
+        {
+            var s = ActorsAtScan(x, y);
+            bool same = s.Count == result.Count;
+            for (int i = 0; same && i < s.Count; i++) same = ReferenceEquals(s[i], result[i]);
+            if (!same) OccupancyMismatch($"ActorsAt({x},{y}): индекс {result.Count}, перебор {s.Count}");
+        }
+        return result;
+    }
+
+    /// <summary>Эталон (прежний алгоритм): линейный перебор. Для сверки и тестов.</summary>
+    public Actor ActorAtScan(int x, int y) { foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) return a; return null; }
+    public List<Actor> ActorsAtScan(int x, int y) { var result = new List<Actor>(); foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) result.Add(a); return result; }
+
+    /// <summary>Сверять каждый ответ индекса с перебором (xUnit включает на весь прогон).
+    /// Расхождение — исключение (и счётчик: исключение могли проглотить).</summary>
+    public static bool VerifyOccupancyIndex;
+    static long _occMismatches;
+    public static long OccupancyMismatches => System.Threading.Interlocked.Read(ref _occMismatches);
+
+    List<Actor>[] _occ;
+    readonly List<int> _occUsed = new List<int>();
+    long _occEpoch = -1;
+    int _occCount = -1, _occW = -1, _occH = -1;
+
+    void EnsureOccupancy()
+    {
+        long ep = OccupancyEpoch.Value;
+        if (_occ != null && ep == _occEpoch && Actors.Count == _occCount && _occW == W && _occH == H) return;
+        if (_occ == null || _occW != W || _occH != H)
+        {
+            _occ = new List<Actor>[W * H];
+            _occUsed.Clear();
+            _occW = W; _occH = H;
+        }
+        else
+        {
+            foreach (int i in _occUsed) _occ[i].Clear();
+            _occUsed.Clear();
+        }
+        foreach (var a in Actors)
+        {
+            if (a == null || a.IsDead) continue;
+            int x = a.X, y = a.Y;
+            if (x < 0 || y < 0 || x >= W || y >= H) continue;
+            int i = y * W + x;
+            var l = _occ[i];
+            if (l == null) _occ[i] = l = new List<Actor>(2);
+            if (l.Count == 0) _occUsed.Add(i);
+            l.Add(a);
+        }
+        _occEpoch = ep; _occCount = Actors.Count;
+        DiagOccupancyRebuilds++;
+    }
+
+    void VerifyOccupancy(int x, int y, Actor r)
+    {
+        var s = ActorAtScan(x, y);
+        if (!ReferenceEquals(s, r)) OccupancyMismatch($"ActorAt({x},{y}): индекс {r?.Name ?? "null"}#{r?.Id}, перебор {s?.Name ?? "null"}#{s?.Id}");
+    }
+
+    static void OccupancyMismatch(string msg)
+    {
+        System.Threading.Interlocked.Increment(ref _occMismatches);
+        throw new InvalidOperationException("Индекс занятости разошёлся с перебором: " + msg);
+    }
     public List<Actor> AllActors() { var result = new List<Actor>(); foreach (var a in Actors) if (!a.IsDead) result.Add(a); return result; }
 
     public Actor NearestActor(int x, int y, Func<Actor, bool> filter, int maxR = 12)

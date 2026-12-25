@@ -6,7 +6,10 @@
 //  • снимок: ВСЕ клетки только в первом (полном) пуше — W×H, растёт с картой;
 //    установившийся пуш без изменений — 0 клеток (delta cells, CellDeltaTests);
 //  • зона хода от карты НЕ зависит (узлы Дейкстры/диски/дырки окном бюджета);
-//  • ActorAt — линейный перебор, вызовов на одно построение зоны — сотни.
+//  • ActorAt: вызовов на построение зоны — сотни; с #291 — ленивый индекс
+//    (occRebuilds — перестройки за построение; эпоха глобальная, параллельные
+//    тесты добавляют шум — только отчёт). Время включает сверку индекса с
+//    перебором (VerifyOccupancyIndex в xUnit).
 // Цифры: ITestOutputHelper, строки ::notice и таблица в $GITHUB_STEP_SUMMARY
 // (сводка рана CI). Снимок сериализуется как JSInterop Blazor (camelCase).
 // =============================================================
@@ -31,11 +34,11 @@ public class ScaleBaselineTests
     {
         public string Name; public int W, H, Enemies;
         public int Cells, SnapBytes, CellsBytes, ZoneBytes, SteadyCells, SteadySnapBytes;
-        public int Nodes, Disks, Holes; public long ActorAtCalls;
+        public int Nodes, Disks, Holes; public long ActorAtCalls, Rebuilds;
         public double BuildMs, ZoneMs;
         public override string ToString() =>
             $"{Name} {W}x{H} enemies={Enemies}: cells={Cells} snap={SnapBytes}B cellsJson={CellsBytes}B steadyCells={SteadyCells} steadySnap={SteadySnapBytes}B zoneJson={ZoneBytes}B " +
-            $"nodes={Nodes} disks={Disks} holes={Holes} actorAt/zone={ActorAtCalls} buildState≈{BuildMs:F1}ms zone≈{ZoneMs:F1}ms";
+            $"nodes={Nodes} disks={Disks} holes={Holes} actorAt/zone={ActorAtCalls} occRebuilds={Rebuilds} buildState≈{BuildMs:F1}ms zone≈{ZoneMs:F1}ms";
     }
 
     /// <summary>Синтетическая карта: рамка стен, пол, опционально стена-отрезок
@@ -72,7 +75,7 @@ public class ScaleBaselineTests
         var zoneDto = new { state.MoveZoneDisks, state.MoveZoneHoles, state.MoveZoneLandingPads, state.PlatformCells, state.MoveTiles };
 
         world.BumpNavVersion(); // кэш зоны пуст — честное построение
-        long before = world.DiagActorAtCalls;
+        long before = world.DiagActorAtCalls, rb = world.DiagOccupancyRebuilds;
         var zsw = Stopwatch.StartNew();
         var (hbx, hby) = hero.StandingBoard();
         var zone = world.MoveZoneMicro(hbx, hby, hero.MovePerAp, hero, withLoops: false);
@@ -89,6 +92,7 @@ public class ScaleBaselineTests
             ZoneBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(zoneDto, Js)),
             Nodes = zone.Cost.Count, Disks = zone.PrunedDisks().Count, Holes = zone.Holes.Count,
             ActorAtCalls = world.DiagActorAtCalls - before,
+            Rebuilds = world.DiagOccupancyRebuilds - rb,
             BuildMs = sw.Elapsed.TotalMilliseconds / reps, ZoneMs = zsw.Elapsed.TotalMilliseconds,
         };
     }

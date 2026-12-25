@@ -28,13 +28,22 @@ public class Actor
     public double PosFx => _fx;
     public double PosFy => _fy;
 
+    /// <summary>ЕДИНСТВЕННАЯ запись позиции: смена клетки двигает эпоху
+    /// занятости (ленивый индекс World.ActorAt, Occupancy.cs).</summary>
+    void SetPosRaw(double fx, double fy)
+    {
+        int ox = (int)Math.Floor(_fx), oy = (int)Math.Floor(_fy);
+        _fx = fx; _fy = fy;
+        if ((int)Math.Floor(_fx) != ox || (int)Math.Floor(_fy) != oy) OccupancyEpoch.Touch();
+    }
+
     public int X
     {
         get => (int)Math.Floor(_fx);
         set
         {
             if (value == X) return;
-            _fx = value;
+            SetPosRaw(value, _fy);
             World?.BumpNavVersion();
         }
     }
@@ -45,7 +54,7 @@ public class Actor
         set
         {
             if (value == Y) return;
-            _fy = value;
+            SetPosRaw(_fx, value);
             World?.BumpNavVersion();
         }
     }
@@ -65,9 +74,9 @@ public class Actor
     /// клетке; иначе центр клетки (старый EnsureMicroAnchor).</summary>
     public void RestoreBoard(int cellX, int cellY, double mx, double my)
     {
-        _fx = MicroGrid.BoardFromMicro(mx);
-        _fy = MicroGrid.BoardFromMicro(my);
-        if (X != cellX || Y != cellY) { _fx = cellX; _fy = cellY; }
+        double fx = MicroGrid.BoardFromMicro(mx), fy = MicroGrid.BoardFromMicro(my);
+        if ((int)Math.Floor(fx) != cellX || (int)Math.Floor(fy) != cellY) { fx = cellX; fy = cellY; }
+        SetPosRaw(fx, fy);
     }
     public bool IsPlayer;
     public string Team;
@@ -86,7 +95,10 @@ public class Actor
     public Dictionary<string, int> Items;
     public List<string> Spells;
     public Dictionary<string, StatusInstance> Statuses;
-    public bool IsDead; public int Facing; public double Z; public double? HeightM;
+    /// <summary>Мёртв (смена двигает эпоху занятости — ActorAt видит только живых).</summary>
+    public bool IsDead { get => _isDead; set { if (_isDead == value) return; _isDead = value; OccupancyEpoch.Touch(); } }
+    bool _isDead;
+    public int Facing; public double Z; public double? HeightM;
     public Dictionary<string, double> Vulnerability = new();
     public Dictionary<string, double> Resistance = new();
     public CreatureTemplate TemplateData;
@@ -117,6 +129,7 @@ public class Actor
         // центрирует (микро-ходьбы по верхам нет).
         _fx = opts.X;
         _fy = opts.Y;
+        OccupancyEpoch.Touch(); // новый актёр (в список мира попадёт отдельно — тоже Touch)
         IsPlayer = opts.IsPlayer;
         Team = opts.Team ?? (IsPlayer ? "player" : "enemy");
         IsAlly = opts.IsAlly || (Team == "player" && !IsPlayer);
@@ -278,7 +291,7 @@ public class Actor
             PlayMove(points);
             Facing = FacingTo(x, y);
         }
-        _fx = nfx; _fy = nfy; Z = toZ;
+        SetPosRaw(nfx, nfy); Z = toZ;
         MoveStamp++;
         Anim["act"] = 1;
         // Позиция изменилась → зона хода (и кеш зон мира) больше не действительна:
@@ -309,8 +322,7 @@ public class Actor
         Facing = FacingTo(cellX, cellY);
         // Посадка в точку (клик, зажатый в клетку) — как шаг на земле; без
         // точки — центр клетки (см. DoJump), раньше был угол (cellX).
-        _fx = landFx;
-        _fy = landFy;
+        SetPosRaw(landFx, landFy);
         Z = landZ;
         MoveStamp++;
         Anim["act"] = 1;
