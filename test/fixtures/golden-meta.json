@@ -285,43 +285,53 @@
   "elements": {
     "fire": {
       "color": "#ff6a2b",
-      "glow": "#ffb347"
+      "glow": "#ffb347",
+      "name": "Огонь"
     },
     "water": {
       "color": "#2f8fff",
-      "glow": "#8fd0ff"
+      "glow": "#8fd0ff",
+      "name": "Вода"
     },
     "electricity": {
       "color": "#ffe45e",
-      "glow": "#fff7b0"
+      "glow": "#fff7b0",
+      "name": "Эл."
     },
     "earth": {
       "color": "#c08a4a",
-      "glow": "#e0bd86"
+      "glow": "#e0bd86",
+      "name": "Земля"
     },
     "air": {
       "color": "#9fe8ff",
-      "glow": "#d9f7ff"
+      "glow": "#d9f7ff",
+      "name": "Воздух"
     },
     "poison": {
       "color": "#7ee063",
-      "glow": "#c2ff9c"
+      "glow": "#c2ff9c",
+      "name": "Яд"
     },
     "oil": {
       "color": "#4a4a55",
-      "glow": "#7a7a88"
+      "glow": "#7a7a88",
+      "name": "Нефть"
     },
     "ice": {
       "color": "#a9e4ff",
-      "glow": "#e6f8ff"
+      "glow": "#e6f8ff",
+      "name": "Лед"
     },
     "arcane": {
       "color": "#c46bff",
-      "glow": "#e8b3ff"
+      "glow": "#e8b3ff",
+      "name": "Магия"
     },
     "lava": {
       "color": "#ff4518",
-      "glow": "#ff944d"
+      "glow": "#ff944d",
+      "name": "Лава"
     }
   },
   "tiles": {

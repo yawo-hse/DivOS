@@ -48,8 +48,9 @@ public static class MetaBuilder
         "Id", "Name", "Desc", "Element", "Shape", "Delivery", "Ap", "Mp", "Range", "Radius", "Length", "Angle",
     };
 
-    /// <summary>Element → ElementDto: цвета стихий.</summary>
-    public static readonly string[] ElementFields = { "Color", "Glow" };
+    /// <summary>Element → ElementDto: цвета и заголовок стихии (рендер-текст
+    /// float-логов ui.js). Правил у стихий нет.</summary>
+    public static readonly string[] ElementFields = { "Color", "Glow", "Name" };
 
     /// <summary>Поля ядра, ОСТАЮЩИЕСЯ в ядре (denylist с комментарием):
     /// их нет в JS-рантайме, и parity их не проверяет.</summary>
@@ -60,7 +61,7 @@ public static class MetaBuilder
         "Power", "LeavesField", "FieldTurns", "Statuses", "Push", "PushForce",
         "Summon", "Chain", "Dot", "Slow", "Obscure", "PierceObscure", // правила ядра — не рендер
     };
-    public static readonly string[] ElementDeny = { "Id", "Name" }; // ключ словаря и русский заголовок
+    public static readonly string[] ElementDeny = { "Id" }; // ключ словаря Elements — не данные
 
     static object ReadMember(object src, string name)
     {

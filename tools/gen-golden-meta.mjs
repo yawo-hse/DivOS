@@ -34,7 +34,7 @@ for (const [key, s] of Object.entries(SPELLS)) {
 }
 
 for (const [key, e] of Object.entries(ELEMENTS)) {
-  meta.elements[key] = { color: e.color ?? null, glow: e.glow ?? null };
+  meta.elements[key] = { color: e.color ?? null, glow: e.glow ?? null, name: e.name ?? null };
 }
 
 for (const card of Object.values(TILES)) {

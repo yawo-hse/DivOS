@@ -487,6 +487,14 @@ export class BoardView {
     this.syncCamera();
   }
 
+  /** Спека стихии: МЕТА мира (world.meta.elements — фаза B, PR-C) первична;
+   * ELEMENTS — ЯВНЫЙ fallback для headless-тестов и кадров до первой меты
+   * (parity гарантирует равенство меты и fallback-копии). */
+  _elementSpec(el) {
+    if (!el) return null;
+    return this.world?.meta?.elements?.[el] || ELEMENTS[el] || null;
+  }
+
   setWorld(world) {
     this.world = world;
     this._clearBoard();
@@ -2820,7 +2828,7 @@ export class BoardView {
     const key = `${x},${y}`;
     const f = t?.field;
     const el = f?.el;
-    if (!el || !ELEMENTS[el]) {
+    if (!el || !this._elementSpec(el)) {
       this._fieldColors.delete(key);
       const old = this._markers.get(key);
       if (old) {
@@ -2830,7 +2838,7 @@ export class BoardView {
       }
       return;
     }
-    const spec = ELEMENTS[el];
+    const spec = this._elementSpec(el);
     const kind = f.lava || el === 'lava'
       ? 'lava'
       : (f.obscure ? `cloud:${el}:${f.fireBoost ? 'steam' : 'fog'}` : (f.slow && el === 'earth' ? 'mud' : (el === 'fire' ? 'fire:smoke' : el)));
@@ -6052,7 +6060,7 @@ export class BoardView {
       keep.add(id);
       let sprite = this._floats.get(id);
       if (!sprite || sprite.userData.text !== f.text) {
-        sprite = this._textSprite(f.text, ELEMENTS[f.el]?.color || '#ffffff');
+        sprite = this._textSprite(f.text, this._elementSpec(f.el)?.color || '#ffffff');
         sprite.userData.text = f.text;
         this.scene.add(sprite);
         this._floats.set(id, sprite);
