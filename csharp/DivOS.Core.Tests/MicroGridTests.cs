@@ -273,8 +273,10 @@ public class MicroGridTests
     {
         var (_, hero, combat) = MakeCombat();
         var spell = new Spell { Id = "test_zone", Name = "Тест-зона", Shape = "zone", Radius = 1 };
-        Assert.Equal(6, combat.ShapeTiles(hero, spell, 10, 12, 10.4, 12).Count);
-        Assert.Equal(9, combat.ShapeTiles(hero, spell, 10, 12).Count); // без точки — старое поведение
+        // Радиус — метры (2026-12-25): центр клетки ≤ 1 м от точки удара.
+        // Из (10.4, 12): (10,12) 0.4 м и (11,12) 0.6 м; (9,12) 1.4, (10,11) 1.08 — вне.
+        Assert.Equal(2, combat.ShapeTiles(hero, spell, 10, 12, 10.4, 12).Count);
+        Assert.Equal(5, combat.ShapeTiles(hero, spell, 10, 12).Count); // центр: крест, диагонали 1.41 — вне
     }
 
     // ---- Отбрасывание: непрерывный полёт микрошагами ----

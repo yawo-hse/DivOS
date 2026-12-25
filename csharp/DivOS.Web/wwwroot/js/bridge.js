@@ -883,7 +883,7 @@ function applyStateInner(s) {
   // Зона каста: круг дальности (м) из ядра (Combat.CastZone); клеточной
   // подсветки дальности больше нет — контур рисует view3d (js/castZone.js).
   ui.spellTiles = [];
-  ui.castZone = s.castZone ? { cx: s.castZone.cx, cy: s.castZone.cy, r: s.castZone.r } : null;
+  ui.castZone = s.castZone ? { cx: s.castZone.cx, cy: s.castZone.cy, r: s.castZone.r, z: s.castZone.z } : null;
   ui.aoeTiles = [];
   // Превью под курсором пересчитать по новому снимку (PreviewCast).
   if (s.selectedSpell) ui.updateAim?.();

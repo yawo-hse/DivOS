@@ -229,7 +229,7 @@ public class TargetingTests
         Assert.Contains(tiles, t => t.X == 10 && t.Y == 5);
         Assert.DoesNotContain(tiles, t => t.X == 11 && t.Y == 5);
         var shape = combat.ShapeTiles(hero, SPELLS["flameWall"], 10, 5);
-        Assert.Equal(4, shape.Count); // Take(Length): (5..8, 5)
+        Assert.Equal(5, shape.Count); // Length 4 м: центры (5..9, 5)
         Assert.DoesNotContain(shape, t => t.X == 10);
     }
 }

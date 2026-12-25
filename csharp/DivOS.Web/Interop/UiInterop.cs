@@ -233,7 +233,7 @@ public sealed class UiInterop : IUi
         if (spell != null && spactor != null)
         {
             var cz = game.Combat.CastZone(spactor, spell);
-            if (cz != null) state.CastZone = new CastZoneDto { Cx = cz.Value.Cx, Cy = cz.Value.Cy, R = cz.Value.R };
+            if (cz != null) state.CastZone = new CastZoneDto { Cx = cz.Value.Cx, Cy = cz.Value.Cy, R = cz.Value.R, Z = cz.Value.Z };
         }
 
         return state;
