@@ -267,6 +267,7 @@
     private IJSObjectReference? _bridge;
     private DotNetObjectReference<Game>? _dotnetRef;
     private GameLoop? _game;
+    private UiInterop? _ui; // delta cells: RequestFullState → полный снимок клеток
     private Screen _screen = Screen.Start;
     private bool _showSettings;
     private string? _pendingClass;
@@ -546,6 +547,7 @@
 
         var audio = new AudioInterop(_bridge);
         var ui = new UiInterop(_bridge, () => _game!);
+        _ui = ui;
         _game = new GameLoop(ui, audio);
         _game.OutcomeReached += outcome =>
         {
@@ -769,6 +771,16 @@
     }
 
     // ---- Расширенный бог-режим: откат, спавн, управление ----
+
+    [JSInvokable]
+    public Task RequestFullState()
+    {
+        // Delta cells: клиент потерял синхронизацию клеток (неполная тень,
+        // ошибка применения) — следующий снимок полный, отправляем сразу.
+        try { _ui?.RequestFullCells(); if (_game?.World != null) _ui?.Refresh(); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS RequestFullState: {e}"); }
+        return Task.CompletedTask;
+    }
 
     [JSInvokable]
     public Task GodRewind(int turns)

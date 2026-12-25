@@ -3,7 +3,8 @@
 // delta cells → ленивый индекс занятости → куча в Дейкстре).
 // Не perf-гейт: время пишется только в отчёт. Гейтятся ФАКТЫ, на которых
 // стоит план:
-//  • снимок шлёт ВСЕ клетки (cells == W×H на каждый пуш) — это растёт с картой;
+//  • снимок: ВСЕ клетки только в первом (полном) пуше — W×H, растёт с картой;
+//    установившийся пуш без изменений — 0 клеток (delta cells, CellDeltaTests);
 //  • зона хода от карты НЕ зависит (узлы Дейкстры/диски/дырки окном бюджета);
 //  • ActorAt — линейный перебор, вызовов на одно построение зоны — сотни.
 // Цифры: ITestOutputHelper, строки ::notice и таблица в $GITHUB_STEP_SUMMARY
@@ -29,11 +30,11 @@ public class ScaleBaselineTests
     public sealed class Row
     {
         public string Name; public int W, H, Enemies;
-        public int Cells, SnapBytes, CellsBytes, ZoneBytes;
+        public int Cells, SnapBytes, CellsBytes, ZoneBytes, SteadyCells, SteadySnapBytes;
         public int Nodes, Disks, Holes; public long ActorAtCalls;
         public double BuildMs, ZoneMs;
         public override string ToString() =>
-            $"{Name} {W}x{H} enemies={Enemies}: cells={Cells} snap={SnapBytes}B cellsJson={CellsBytes}B zoneJson={ZoneBytes}B " +
+            $"{Name} {W}x{H} enemies={Enemies}: cells={Cells} snap={SnapBytes}B cellsJson={CellsBytes}B steadyCells={SteadyCells} steadySnap={SteadySnapBytes}B zoneJson={ZoneBytes}B " +
             $"nodes={Nodes} disks={Disks} holes={Holes} actorAt/zone={ActorAtCalls} buildState≈{BuildMs:F1}ms zone≈{ZoneMs:F1}ms";
     }
 
@@ -62,7 +63,7 @@ public class ScaleBaselineTests
         var world = game.World;
         var hero = game.Hero;
         var interop = new UiInterop(new NoopJsObject(), () => game);
-        interop.BuildState(game); // прогрев (сетка высот едет в первом пуше)
+        var first = interop.BuildState(game); // полный пуш: все клетки + сетка высот
         var sw = Stopwatch.StartNew();
         GameStateDto state = null;
         const int reps = 10;
@@ -80,9 +81,11 @@ public class ScaleBaselineTests
         {
             Name = name, W = world.W, H = world.H,
             Enemies = world.AllActors().Count(a => a.Team == "enemy"),
-            Cells = state.Cells.Count,
-            SnapBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(state, Js)),
-            CellsBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(state.Cells, Js)),
+            Cells = first.Cells.Count,
+            SnapBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(first, Js)),
+            CellsBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(first.Cells, Js)),
+            SteadyCells = state.Cells.Count,
+            SteadySnapBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(state, Js)),
             ZoneBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(zoneDto, Js)),
             Nodes = zone.Cost.Count, Disks = zone.PrunedDisks().Count, Holes = zone.Holes.Count,
             ActorAtCalls = world.DiagActorAtCalls - before,
@@ -102,10 +105,10 @@ public class ScaleBaselineTests
         if (string.IsNullOrEmpty(summary)) return;
         var sb = new StringBuilder();
         sb.AppendLine("### DivOS — baseline масштаба карты (ScaleBaselineTests)");
-        sb.AppendLine("| сценарий | карта | врагов | cells | снимок, Б | cells, Б | зона, Б | узлы | диски | дырки | ActorAt/зона | BuildState, мс | зона, мс |");
-        sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        sb.AppendLine("| сценарий | карта | врагов | cells (полный) | снимок полный, Б | cells, Б | cells (уст.) | снимок уст., Б | зона, Б | узлы | диски | дырки | ActorAt/зона | BuildState, мс | зона, мс |");
+        sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         foreach (var r in list)
-            sb.AppendLine($"| {r.Name} | {r.W}×{r.H} | {r.Enemies} | {r.Cells} | {r.SnapBytes} | {r.CellsBytes} | {r.ZoneBytes} | {r.Nodes} | {r.Disks} | {r.Holes} | {r.ActorAtCalls} | {r.BuildMs:F1} | {r.ZoneMs:F1} |");
+            sb.AppendLine($"| {r.Name} | {r.W}×{r.H} | {r.Enemies} | {r.Cells} | {r.SnapBytes} | {r.CellsBytes} | {r.SteadyCells} | {r.SteadySnapBytes} | {r.ZoneBytes} | {r.Nodes} | {r.Disks} | {r.Holes} | {r.ActorAtCalls} | {r.BuildMs:F1} | {r.ZoneMs:F1} |");
         try { File.AppendAllText(summary, sb.ToString()); } catch { /* сводка — не гейт */ }
     }
 
@@ -124,8 +127,10 @@ public class ScaleBaselineTests
         Report(rows);
         string all = string.Join(" | ", rows);
 
-        // Снимок: все клетки на каждый пуш — O(W×H) (цель delta cells).
-        foreach (var r in rows) Assert.True(r.Cells == r.W * r.H, $"cells ≠ W×H: {all}");
+        // Снимок: полный пуш — все клетки O(W×H); установившийся — 0 (delta cells).
+        foreach (var r in rows) Assert.True(r.Cells == r.W * r.H, $"полный пуш: cells ≠ W×H: {all}");
+        foreach (var r in rows) Assert.True(r.SteadyCells == 0, $"установившийся пуш шлёт клетки: {all}");
+        Assert.True(rows[1].SteadySnapBytes < rows[1].SnapBytes / 5, $"установившийся снимок 48×32 не уменьшился: {all}");
         var open = rows[1];
         Assert.True(open.CellsBytes > rows[0].CellsBytes * 4, $"cells-JSON 48×32 растёт с картой: {all}");
         // Зона: узлы есть; стена в бюджете даёт дырки и рвёт круг.

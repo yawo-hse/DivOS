@@ -101,14 +101,25 @@ public sealed class UiInterop : IUi
             CoreBuild = WebBuild.Label,
         };
 
+        // Delta cells (план «большие карты»): полный массив — первый пуш, новый
+        // мир/размер, запрос клиента; иначе только клетки, отличные от последнего
+        // ОТПРАВЛЕННОГО значения (сравнение здесь, а не грязные флаги в ядре —
+        // ни одна точка мутации, включая откат, не может быть пропущена).
+        int cellCount = world.W * world.H;
+        bool fullCells = _forceFullCells || !ReferenceEquals(_cellsWorld, world) || _sentCells == null || _sentCells.Length != cellCount;
+        if (fullCells) { _sentCells = new CellDto[cellCount]; _cellsWorld = world; _forceFullCells = false; }
+        state.CellsFull = fullCells;
         double elevSum = 0, elevAbs = 0;
         for (int y = 0; y < world.H; y++) for (int x = 0; x < world.W; x++)
         {
             var cell = world.Get(x, y); if (cell == null) continue;
             var e = cell.ElevM;
             elevSum += e; elevAbs += Math.Abs(e);
-            state.Cells.Add(new CellDto { X = cell.X, Y = cell.Y, Id = cell.Id, Hp = cell.Hp, Destroyed = cell.Destroyed, Oid = cell.Oid, ElevM = cell.ElevM, Cut = cell.Cut,
-                Field = cell.Field == null ? null : new FieldDto { El = cell.Field.El, Turns = cell.Field.Turns, Power = cell.Field.Power, Obscure = cell.Field.Obscure, FireBoost = cell.Field.FireBoost, Slow = cell.Field.Slow, Dot = cell.Field.Dot, Lava = cell.Field.Lava } });
+            int ci = y * world.W + x;
+            if (!fullCells && SameCell(_sentCells[ci], cell)) continue;
+            var dto = ToCellDto(cell);
+            _sentCells[ci] = dto;
+            state.Cells.Add(dto);
         }
 
         foreach (var ex in world.DrainExplosions()) state.Explosions.Add(new ExplosionDto { X = ex.X, Y = ex.Y, Seq = ex.Seq });
@@ -305,6 +316,33 @@ public sealed class UiInterop : IUi
             dto.Anim.Ragdoll = new RagdollDto { DirX = rp.DirX, DirY = rp.DirY, Remaining = rp.Remaining, FromX = rp.FromX, FromY = rp.FromY, ToX = rp.ToX, ToY = rp.ToY, ObstacleX = rp.ObstacleX, ObstacleY = rp.ObstacleY, Flight = rp.Flight };
         }
         return dto;
+    }
+
+    // ---- Delta cells ----
+    World _cellsWorld;
+    CellDto[] _sentCells;
+    bool _forceFullCells = true;
+
+    /// <summary>Следующий снимок — полный массив клеток (клиент потерял синхронизацию).</summary>
+    public void RequestFullCells() { _forceFullCells = true; }
+
+    internal static CellDto ToCellDto(Cell cell) => new CellDto
+    {
+        X = cell.X, Y = cell.Y, Id = cell.Id, Hp = cell.Hp, Destroyed = cell.Destroyed, Oid = cell.Oid, ElevM = cell.ElevM, Cut = cell.Cut,
+        Field = cell.Field == null ? null : new FieldDto { El = cell.Field.El, Turns = cell.Field.Turns, Power = cell.Field.Power, Obscure = cell.Field.Obscure, FireBoost = cell.Field.FireBoost, Slow = cell.Field.Slow, Dot = cell.Field.Dot, Lava = cell.Field.Lava },
+    };
+
+    /// <summary>Отправленный DTO совпадает с клеткой по ВСЕМ полям CellDto
+    /// (новое поле CellDto = новая строка здесь; CellDeltaTests ловит пропуск
+    /// через паритет «полный + дельты ≡ свежий полный»).</summary>
+    internal static bool SameCell(CellDto d, Cell c)
+    {
+        if (d == null) return false;
+        if (d.Id != c.Id || d.Hp != c.Hp || d.Destroyed != c.Destroyed || d.Oid != c.Oid || d.ElevM != c.ElevM || d.Cut != c.Cut) return false;
+        var f = c.Field; var df = d.Field;
+        if (f == null || df == null) return f == null && df == null;
+        return df.El == f.El && df.Turns == f.Turns && df.Power == f.Power && df.Obscure == f.Obscure && df.FireBoost == f.FireBoost
+            && df.Slow == f.Slow && df.Dot == f.Dot && df.Lava == f.Lava;
     }
 
     static void ClearAnimImpulses(GameLoop game)
