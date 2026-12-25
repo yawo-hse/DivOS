@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-135';
+import { UI } from '../js/ui.js?v=dev-fast-136';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-135';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-135';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-136';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-136';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 
@@ -1081,9 +1081,10 @@ export function fx(f) {
     if (!actor) return;
     ui.effects.push({ kind: f.kind, actor, x: actor.x, y: actor.y, el: f.el || 'physical', life });
   } else if (f.kind === 'beam') {
-    ui.effects.push({ kind: 'beam', x: f.x, y: f.y, tx: f.tx, ty: f.ty, color: f.color || '#fff', life });
+    // PR10: дробные точки геометрии каста + высоты (z/tz; null — по умолчанию вида).
+    ui.effects.push({ kind: 'beam', x: f.x, y: f.y, z: f.z ?? undefined, tx: f.tx, ty: f.ty, tz: f.tz ?? undefined, color: f.color || '#fff', life });
   } else if (f.kind === 'burst') {
-    ui.effects.push({ kind: 'burst', x: f.x, y: f.y, color: f.color || '#fff', radius: f.radius || 1, life });
+    ui.effects.push({ kind: 'burst', x: f.x, y: f.y, z: f.z ?? undefined, color: f.color || '#fff', radius: f.radius || 1, life });
   } else if (f.kind === 'death') {
     ui.effects.push({ kind: 'death', x: f.x, y: f.y, color: f.color || '#fff', life });
   }
@@ -1108,10 +1109,14 @@ export function float(f) {
 // Урон уже применён в C# — это чистая анимация.
 export function shot(s) {
   if (!ui) return;
+  // PR10: от точки стояния кастера (fromZ — его высота + грудь) к точке
+  // удара геометрии (toZ — рельеф в точке); без высот — прежние 0.55.
+  const z0 = Number.isFinite(s.fromZ) ? s.fromZ : 0.55;
+  const z1 = Number.isFinite(s.toZ) ? s.toZ : z0;
   const fxObj = {
-    kind: 'shot', x: s.fromX, y: s.fromY, z: 0.55,
+    kind: 'shot', x: s.fromX, y: s.fromY, z: z0,
     color: s.color || '#e8e8e8', el: s.el || 'physical', life: 1, hold: true,
-    tx: s.toX, ty: s.toY,
+    tx: s.toX, ty: s.toY, tz: z1,
   };
   ui.effects.push(fxObj);
   const dist = Math.max(Math.abs(s.toX - s.fromX), Math.abs(s.toY - s.fromY), 1);
@@ -1121,12 +1126,13 @@ export function shot(s) {
     i += 1;
     fxObj.x = s.fromX + (s.toX - s.fromX) * (i / steps);
     fxObj.y = s.fromY + (s.toY - s.fromY) * (i / steps);
+    fxObj.z = z0 + (z1 - z0) * (i / steps);
     if (i >= steps) {
       fxObj.hold = false;
       clearInterval(timer);
       // Взрыв по прибытии (радиус от ядра): расширяющаяся сфера + звук.
       if (s.radius >= 1) {
-        ui.effects.push({ kind: 'burst', x: s.toX, y: s.toY, color: s.color || '#ffb347', radius: s.radius, life: 1 });
+        ui.effects.push({ kind: 'burst', x: s.toX, y: s.toY, z: Number.isFinite(s.toZ) ? s.toZ : undefined, color: s.color || '#ffb347', radius: s.radius, life: 1 });
         audio?.sfx?.('explosion');
       }
     }
