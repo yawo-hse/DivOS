@@ -182,3 +182,22 @@ jobs:
           path: ${{ runner.temp }}/boot-probe
           if-no-files-found: ignore
           retention-days: 7
+
+      # ---- Visual-diff-probe (PR-B): ТОЛЬКО ручной запуск (workflow_dispatch) ----
+      # Разностная проверка оверлеев без эталонных PNG: зона хода ON/OFF через
+      # админку, hover ON/OFF, anti-black. Не гейт PR и не гейт deploy, пока
+      # числа не стабилизируются. Запуск: gh workflow run ci-csharp.yml --ref dev
+      # Шаги внутри этой джобы — чтобы переиспользовать publish и Chromium
+      # (отдельный workflow не запустить вручную, пока его нет в main).
+      - name: Visual-diff-probe (только dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' && !cancelled() && steps.chromium.outcome == 'success' }}
+        run: node tools/ci/visual-diff-probe.mjs --root /tmp/divos-wasm/wwwroot --path / --label visual-dispatch
+
+      - name: Visual-diff кадры (артефакт)
+        if: ${{ github.event_name == 'workflow_dispatch' && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-probe-${{ github.run_id }}
+          path: ${{ runner.temp }}/visual-probe
+          if-no-files-found: ignore
+          retention-days: 14
