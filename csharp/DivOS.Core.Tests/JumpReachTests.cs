@@ -5,6 +5,9 @@ using Xunit;
 
 namespace DivOS.Core.Tests;
 
+// Статический кеш JumpReach общий для всех миров: параллельный BumpNavVersion
+// в другом тесте сбрасывал его посреди проверки Assert.Same (flaky CI).
+[Collection("GlobalStateSerial")]
 public class JumpReachTests
 {
     [Fact]

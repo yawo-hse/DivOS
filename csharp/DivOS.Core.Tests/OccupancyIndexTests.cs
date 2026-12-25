@@ -100,10 +100,13 @@ public class OccupancyIndexTests
     }
 }
 
-[CollectionDefinition("OccupancySerial", DisableParallelization = true)]
-public class OccupancySerialCollection { }
+/// <summary>Тесты глобального состояния (статические кеши/эпохи: OccupancyEpoch,
+/// JumpReach._byActorId) — без параллели: чужой BumpNavVersion/мутация в
+/// соседнем потоке делает такие проверки flaky.</summary>
+[CollectionDefinition("GlobalStateSerial", DisableParallelization = true)]
+public class GlobalStateSerialCollection { }
 
-[Collection("OccupancySerial")]
+[Collection("GlobalStateSerial")]
 public class OccupancyLazinessTests
 {
     [Fact]
