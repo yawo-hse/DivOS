@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-131';
+import { UI } from '../js/ui.js?v=dev-fast-132';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-131';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-131';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-132';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-132';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 
@@ -46,6 +46,36 @@ let prevGodMode = null; // для авто-открытия окна при вк
 // массива отдаётся в view3d каждый пуш, пока зона не сменилась — ключ
 // пересборки ленты стабилен, геометрия не перестраивается впустую.
 let _zoneLoopsCache = { key: '', loops: null };
+// PR3: кэш превью каста (последний запрос hover). Ключ — снимок + точка.
+let _castPreview = { key: '', value: null, pending: '' };
+
+// PR3: превью клика заклинанием — ТОЛЬКО из ядра (PreviewCast →
+// GameLoop.PreviewSpellClick → Combat.PlanCast — тот же расчёт, что
+// исполнит клик). Аргументы — ровно как в cb.onClick. Синхронный вызов
+// (Blazor WASM); если он недоступен — асинхронный, кадр подхватит кэш.
+function previewCast(x, y, fx, fy) {
+  if (!dotnet || !mirror.selectedSpell) return null;
+  const px = Number.isFinite(fx) ? fx : x;
+  const py = Number.isFinite(fy) ? fy : y;
+  const key = `${mirror.stateSeq}|${x},${y}|${px},${py}`;
+  if (_castPreview.key === key) return _castPreview.value;
+  if (typeof dotnet.invokeMethod === 'function') {
+    try {
+      const v = dotnet.invokeMethod('PreviewCast', x, y, px, py) || null;
+      _castPreview = { key, value: v, pending: '' };
+      return v;
+    } catch { /* синхронный вызов недоступен — ниже асинхронный */ }
+  }
+  if (_castPreview.pending !== key && typeof dotnet.invokeMethodAsync === 'function') {
+    _castPreview.pending = key;
+    dotnet.invokeMethodAsync('PreviewCast', x, y, px, py).then((v) => {
+      if (_castPreview.pending !== key) return;
+      _castPreview = { key, value: v || null, pending: '' };
+      ui?.updateAim?.();
+    }).catch(() => { /* мост закрыт */ });
+  }
+  return null;
+}
 
 const mirror = {
   spells: {},
@@ -55,7 +85,7 @@ const mirror = {
   log: [],
   canMove: false,
   selectedSpell: null,
-  shapePreview: {},
+  stateSeq: 0, // номер снимка: кэш превью каста живёт до следующего state
   turn: 0,
 };
 
@@ -242,7 +272,7 @@ const cb = {
   // Спека стихии из МЕТЫ ядра (фаза B, PR-C): {color, glow, name} — цвета
   // float-логов, частиц и заголовок. null — меты нет (ранние кадры).
   elementSpec: (el) => mirror.elements[el] || null,
-  previewTiles: (x, y) => mirror.shapePreview[`${x},${y}`] || [],
+  previewCast,
 };
 
 const WIND_ARROWS = { '1,0': '→', '0,1': '↓', '-1,0': '←', '0,-1': '↑' };
@@ -389,7 +419,8 @@ export function init(containerId, dotnetRef) {
   mirror.canMove = false;
   mirror.selectedSpell = null;
   mirror.jumpMode = false;
-  mirror.shapePreview = {};
+  mirror.stateSeq = 0;
+  _castPreview = { key: '', value: null, pending: '' };
 
   audio = new SoundEngine();
   applyAudio(); // применить сохранённые настройки громкости
@@ -802,7 +833,7 @@ function applyStateInner(s) {
   mirror.jumpMode = !!s.jumpMode;
   mirror.coreBuild = s.coreBuild || null; // сборка работающего ядра (бейдж сверяет с build.json)
   gameHost?.querySelector('#btnJump')?.classList.toggle('active', !!s.jumpMode);
-  mirror.shapePreview = s.shapePreview || {};
+  mirror.stateSeq++;
   mirror.turn = s.turn;
 
   // God-панель появляется только в бог-режиме (hero.godMode из DTO).
@@ -851,6 +882,8 @@ function applyStateInner(s) {
   ui.targeting = s.selectedSpell ? (mirror.spells[s.selectedSpell] || null) : null;
   ui.spellTiles = (s.spellTiles || []).map((t) => ({ x: t.x, y: t.y }));
   ui.aoeTiles = [];
+  // Превью под курсором пересчитать по новому снимку (PreviewCast).
+  if (s.selectedSpell) ui.updateAim?.();
   if (s.selectedSpell) {
     ui.moveTiles = [];
   } else {
