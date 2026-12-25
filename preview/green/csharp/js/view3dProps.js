@@ -9,7 +9,7 @@ import { TILES } from './config.js';
 import { CELL_M, CRATE_MESH_BEVEL_M, TILE_TOPS } from './scale.js';
 import { isMovableProp, isSceneObject } from './props.js';
 import { PropBodySystem } from './propBodies.js';
-import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-144';
+import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-145';
 
 export const propMethods = {
   // Плавный плавучий ящик: rounded-rect + chamfer через ExtrudeGeometry.
