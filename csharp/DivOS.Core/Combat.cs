@@ -221,16 +221,18 @@ public class Combat
     public void DoJump(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
         double fromZ = actor.Z;
-        // Непрерывная крыша пропов: прыжок садится НА КРЫШУ в точке клика
-        // (клик по ящику — точка на его крыше), иначе клетка (рельеф/объект).
-        double dfx0 = double.IsNaN(fx) ? x + 0.5 : fx, dfy0 = double.IsNaN(fy) ? y + 0.5 : fy;
-        double landZ = World.GroundZ(dfx0, dfy0);
         // Посадка: точка клика, зажатая в клетку (как шаг на земле);
         // без точки — центр клетки. Стоимость по-прежнему до центра клетки
         // (контракт зоны прыжка), визуальная дуга заканчивается в точке.
         double dfx = double.IsNaN(fx) ? x + 0.5 : fx, dfy = double.IsNaN(fy) ? y + 0.5 : fy;
         var (lmx, lmy) = MicroGrid.ClampMicroInCell(x, y, dfx, dfy);
         double landFx = MicroGrid.BoardFromMicro(lmx), landFy = MicroGrid.BoardFromMicro(lmy);
+        // Непрерывная крыша пропов: прыжок садится НА КРЫШУ — Z считаем от
+        // ФИНАЛЬНОЙ (зажатой) точки посадки. Раньше Z считался от сырого
+        // клика: клик в фасад стены — точка ровно на границе клеток,
+        // floor() отдавал клетку ПЕРЕД стеной → landZ = пол → «прыжок на
+        // землю под стеной» (решение юзера 2026-11-29).
+        double landZ = World.GroundZ(landFx, landFy);
         double horiz = JumpReach.HorizMeters(actor.PosFx, actor.PosFy, x, y);
         var arc = JumpReach.BuildArcPath(actor.PosFx, actor.PosFy, fromZ, landFx, landFy, landZ);
         actor.CommitJump(x, y, landFx, landFy, landZ, World, arc, JumpReach.JumpDurationMs(horiz));
