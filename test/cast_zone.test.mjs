@@ -116,6 +116,11 @@ console.log('2) контракт: правило в ядре, клиент то�
   check('CastSpell/ИИ бьют теми же целями', (combat.match(/plan\.HitsByGeo \? plan\.Hits : null/g) || []).length >= 2);
   check('UiInterop: Geo в превью', /dto\.Geo = new SpellGeoDto/.test(interop));
   check('ui: p.geo → aimGeo вместо клеток', /const g = p\.geo;/.test(ui) && /aimGeo: this\.targeting \? \(this\.aimGeo \|\| null\) : null/.test(ui));
+  // PR10: визуал каста — в точке геометрии (не в центре клетки), с высотами.
+  check('Combat: визуал каста по плану (герой и ИИ)', (combat.match(/TryCastEffect\(actor, spell, plan\)/g) || []).length >= 2);
+  check('UiInterop: CastEffectPlan — снаряд/луч/взрыв из Geo', /public void CastEffectPlan\(Actor actor, Spell spell, CastPlan plan\)/.test(interop) && /Radius = g\.Kind == "disk" \? g\.R : 0/.test(interop));
+  check('bridge: снаряд летит по высоте fromZ → toZ', /fxObj\.z = z0 \+ \(z1 - z0\)/.test(bridge) && /z: Number\.isFinite\(s\.toZ\)/.test(bridge));
+  check('view3d: взрыв дорастает до радиуса правила', /\(\(e\.radius \|\| 1\) \/ 0\.18\)/.test(view) && /this\.cellPos\(e\.x, e\.y, e\.z \?\? 0\.4\)/.test(view));
   check('view3d: _syncAimGeo по spellGeoLoops/spellGeoAxis на рельефе', /_syncAimGeo\(state\.aimGeo/.test(view) && /spellGeoLoops\(geo, w, h, grid\)/.test(view) && /spellGeoAxis\(geo\)/.test(view));
 }
 

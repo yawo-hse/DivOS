@@ -129,14 +129,15 @@ namespace DivOS.Core.Tests
         }
 
         [Fact]
-        public void Knife_GeoRay_EndsAtTargetCellEntry()
+        public void Knife_GeoRay_EndsAtTargetBodyEdge()
         {
             var (w, hero, c, _) = SpellShapeTests.Scene();
             var foe = Foe(w, 9.0, 6.0);
             var plan = c.PlanCast(hero, SPELLS["throwingKnife"], 11, 6, 11.0, 6.0);
-            Assert.False(plan.HitsByGeo);
+            Assert.True(plan.HitsByGeo); // PR10: нож бьёт тело, остановившее полёт
             Assert.Equal("ray", plan.Geo.Kind);
-            Assert.Equal(8.5, plan.Geo.X1, 6);
+            Assert.Equal(9.0 - World.PointOccR, plan.Geo.X1, 6); // край диска тела, не клетки
+            Assert.Same(foe, plan.Geo.Struck);
             Assert.Contains(foe, plan.Hits);
         }
 

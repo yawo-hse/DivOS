@@ -249,8 +249,9 @@ public class StatusDto
 
 // ---- Одноразовые события (мгновенный пуш в JS) ----
 
-public class FxDto { public string Kind; public int ActorId { get; set; } public int X { get; set; } public int Y { get; set; } public int Tx { get; set; } public int Ty { get; set; } public int Radius { get; set; } public string Color { get; set; } public string El { get; set; } public double Life { get; set; } = 1; }
+// PR10: координаты — дробные точки поля (геометрия каста), Z/Tz — высота, м (null — клиент решает сам).
+public class FxDto { public string Kind; public int ActorId { get; set; } public double X { get; set; } public double Y { get; set; } public double? Z { get; set; } public double Tx { get; set; } public double Ty { get; set; } public double? Tz { get; set; } public double Radius { get; set; } public string Color { get; set; } public string El { get; set; } public double Life { get; set; } = 1; }
 public class FloatDto { public int X { get; set; } public int Y { get; set; } public string Text { get; set; } public string El { get; set; } public double Rise { get; set; } = 0.15; }
-public class ShotDto { public int FromX { get; set; } public int FromY { get; set; } public int ToX { get; set; } public int ToY { get; set; } public string Color { get; set; } public string El { get; set; } public int Radius { get; set; } }
+public class ShotDto { public double FromX { get; set; } public double FromY { get; set; } public double? FromZ { get; set; } public double ToX { get; set; } public double ToY { get; set; } public double? ToZ { get; set; } public string Color { get; set; } public string El { get; set; } public double Radius { get; set; } }
 public class PlatformCellDto { public int X { get; set; } public int Y { get; set; } public double Ap { get; set; } public string Mode { get; set; } }
 }

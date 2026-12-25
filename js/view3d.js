@@ -6070,14 +6070,18 @@ export class BoardView {
             opacity: Math.max(0, e.life) * 0.55,
           }),
         );
-        const p = this.cellPos(e.x, e.y, 0.4);
+        const p = this.cellPos(e.x, e.y, e.z ?? 0.4);
         mesh.position.copy(p);
-        const s = (e.radius || 1) * (1.4 - e.life);
+        // PR10: взрыв заклинания дорастает РОВНО до радиуса правила (Geo.R, м;
+        // сфера-заготовка 0.18 м) — визуал = зона урона; combo-«boom» — как было.
+        const s = e.kind === 'burst'
+          ? ((e.radius || 1) / 0.18) * Math.min(1, 0.15 + (1 - e.life) / 0.6)
+          : (e.radius || 1) * (1.4 - e.life);
         mesh.scale.setScalar(Math.max(0.2, s));
         this.fx.add(mesh);
       } else if (e.kind === 'beam') {
-        const a = this.cellPos(e.x, e.y, 0.5);
-        const b = this.cellPos(e.tx, e.ty, 0.5);
+        const a = this.cellPos(e.x, e.y, e.z ?? 0.5);
+        const b = this.cellPos(e.tx, e.ty, e.tz ?? e.z ?? 0.5);
         const dir = b.clone().sub(a);
         const len = dir.length();
         const mesh = new THREE.Mesh(
@@ -6131,7 +6135,7 @@ export class BoardView {
         // Ориентируем к цели: Z лезвия по направлению полёта, если задан e.tx/e.ty.
         if (e.tx !== undefined && e.ty !== undefined) {
           const from = this.cellPos(e.x, e.y, e.z ?? 0.55);
-          const to = this.cellPos(e.tx, e.ty, e.z ?? 0.55);
+          const to = this.cellPos(e.tx, e.ty, e.tz ?? e.z ?? 0.55);
           const dir = to.clone().sub(from).normalize();
           group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
         }
