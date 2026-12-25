@@ -11,10 +11,10 @@ import {
   LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isSceneObject } from './props.js';
-import { meshTop } from './boardGeom.js?v=dev-fast-149';
+import { meshTop } from './boardGeom.js?v=dev-fast-150';
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-149';
+} from './terrainSmooth.js?v=dev-fast-150';
 import { tileHeight, hexColor } from './view3dShared.js';
 
 export const terrainMethods = {
