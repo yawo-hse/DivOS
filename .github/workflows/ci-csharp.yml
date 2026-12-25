@@ -201,3 +201,24 @@ jobs:
           path: ${{ runner.temp }}/visual-probe
           if-no-files-found: ignore
           retention-days: 14
+
+      # !!! ВРЕМЕННО: контрольный эксперимент visual-diff (откатывается) !!!
+      - name: EXPERIMENT visual-diff должен краснеть
+        if: ${{ github.event_name == 'workflow_dispatch' && !cancelled() && steps.chromium.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          src=/tmp/divos-wasm/wwwroot
+          rm -rf /tmp/exp-nozone /tmp/exp-black; cp -a "$src" /tmp/exp-nozone; cp -a "$src" /tmp/exp-black
+          sed -i 's|if (this.zoneHighlight === false) {|if (true) { /* EXPERIMENT: зона не рисуется */|' /tmp/exp-nozone/js/view3d.js
+          grep -c 'EXPERIMENT: зона' /tmp/exp-nozone/js/view3d.js
+          sed -i 's|</head>|<style>#game{filter:brightness(0) !important}</style></head>|' /tmp/exp-black/index.html
+          grep -c 'brightness(0)' /tmp/exp-black/index.html
+          bad=0
+          for e in nozone black; do
+            if node tools/ci/visual-diff-probe.mjs --root "/tmp/exp-$e" --path / --label "EXP-$e"; then
+              echo "::error title=EXPERIMENT $e::visual-diff ЗЕЛЁНЫЙ на сломанном оверлее"; bad=1
+            else
+              echo "::notice title=EXPERIMENT $e::visual-diff красный ✔"
+            fi
+          done
+          exit $bad
