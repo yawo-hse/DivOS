@@ -640,6 +640,7 @@
                 PlatformR = t.PlatformR, PlatformHalfW = t.PlatformHalfW, PlatformHalfH = t.PlatformHalfH, PlatformCornerR = t.PlatformCornerR,
                 StaticHalfX = t.StaticHalfX, StaticHalfY = t.StaticHalfY, StaticHalfZ = t.StaticHalfZ,
                 CutTopM = t.CutTopM, CutHp = t.CutHp,
+                Hp = t.Hp,
                 Body = t.Body == null ? null : new PropBodyDto { Shape = t.Body.Shape, Half = t.Body.Half, Mass = t.Body.Mass, FlightImpact = t.Body.FlightImpact },
             };
         }
@@ -649,9 +650,9 @@
     // ---- Вызовы из bridge.js ----
 
     [JSInvokable]
-    public Task OnClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
+    public Task OnClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
     {
-        try { _game?.HandleClick(x, y, fx, fy); }
+        try { _game?.HandleClick(x, y, fx, fy, shift); }
         catch (Exception e) { Console.Error.WriteLine($"DivOS OnClick: {e}"); }
         return Task.CompletedTask;
     }

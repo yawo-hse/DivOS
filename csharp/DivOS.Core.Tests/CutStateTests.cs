@@ -94,6 +94,30 @@ public class CutStateTests
         Assert.Empty(w.DrainCuts());
     }
 
+    // ---- Удар по пропу (Shift+клик) → HP, машина состояний ----
+
+    [Fact]
+    public void MeleeShiftClick_Crate_Hp_Float_StateMachine()
+    {
+        var w = W();
+        var ui = new FloatRecordingUi();
+        var hero = Hero(w, 8, 7); // в упор (Chebyshev 1)
+        hero.Attack = 6; hero.Str = 2; hero.Reach = 1; hero.Ap = 20;
+        var combat = new Combat(w, ui);
+        int ap0 = hero.Ap;
+        combat.ClickMoveOrAttack(hero, 7, 7, 7.0, 7.0, shift: true);
+        Assert.True(w.Get(7, 7).Hp < 30, "ящик получил урон удара");
+        Assert.Equal(ap0 - 1, hero.Ap);
+        Assert.Contains(ui.Floats, f => f.X == 7 && f.Y == 7 && f.Text == "8");
+        // Добой уроном режет ящик (машина состояний): удары по 8 до разреза.
+        while (!w.Get(7, 7).Cut && hero.Ap > 0) combat.ClickMoveOrAttack(hero, 7, 7, 7.0, 7.0, shift: true);
+        Assert.True(w.Get(7, 7).Cut, "добой уроном = разрез");
+        Assert.Equal(15, w.Get(7, 7).Hp);
+        // Культя добивается до разрушения.
+        while (w.Get(7, 7).Id != 0 && hero.Ap > 0) combat.ClickMoveOrAttack(hero, 7, 7, 7.0, 7.0, shift: true);
+        Assert.Equal(0, w.Get(7, 7).Id);
+    }
+
     // ---- Факт разреза → JS (верхняя половина улетает обломками) ----
 
     [Fact]

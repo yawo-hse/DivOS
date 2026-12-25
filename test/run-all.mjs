@@ -48,6 +48,7 @@ const tests = [
   'test/entity_cards.test.mjs',
   'test/debris_poses.test.mjs',
   'test/cut_prop.test.mjs',
+  'test/hp_bars.test.mjs',
 ];
 
 let failed = 0;

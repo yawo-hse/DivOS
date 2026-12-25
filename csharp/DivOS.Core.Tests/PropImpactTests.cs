@@ -175,6 +175,7 @@ public class FloatRecordingUi : IUi
     public void SetDMStatus(string status) { }
     public void FlashActor(Actor actor, string el) { }
     public void FloatDamage(Actor actor, int dmg, string el) { if (actor != null) Floats.Add((actor.X, actor.Y, dmg.ToString(), el ?? "physical")); }
+    public void FloatDamageAt(int x, int y, int dmg, string el) { Floats.Add((x, y, dmg.ToString(), el ?? "physical")); }
     public void FlashCombo(int x, int y, string color) { }
     public void FlashStatus(Actor actor, string status) { }
     public void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles) { }

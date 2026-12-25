@@ -150,6 +150,11 @@ export class BoardView {
     this._objects = new THREE.Group();
     this._objMeshes = new Map();
     this._propSlides = new Map();
+    // Полоски HP пропов (решение юзера 2026-11-29): сцен-левел unlit-меши,
+    // следуют за мешом пропа (в т.ч. в полёте). Хоткей H — вкл/выкл вместе
+    // с полосками актёров.
+    this._propBars = new Map();
+    this._propBarGroup = null;
     // «Живые пропы» ч.2: ПОСТОЯННЫЕ тела (cannon-es) — непрерывная поза у
     // физики, клетка у ядра; факты контактов и осадка — наверх (bridge).
     // Ленивая инициализация; карри-перестановка (мышь+Q/E) в this._relocate.
@@ -186,6 +191,8 @@ export class BoardView {
     // Тени от солнца (запрос юзера): карта теней на направленном свете;
     // границы фрустума — под размер доски (_fitSunToBoard в setWorld).
     this.sunShadows = true;
+    // Полоски HP (актёры + пропы): включены по умолчанию; хоткей H, persist.
+    try { this._hpBars = localStorage.getItem('divosHpBars') !== '0'; } catch { this._hpBars = true; }
     // Персист тумблера админки — сильнее дефолта настроек: если юзер
     // выключил тени галкой админки, настройки их не включат обратно.
     try {
@@ -2428,6 +2435,70 @@ export class BoardView {
         mesh.rotation.set(0, 0, 0);
       }
     }
+    // Полоски HP пропов: следуют за мешем (в т.ч. полёт по позе физики).
+    // Частичные заглушки view (тесты) могут не иметь _propBars — защита.
+    for (const bar of this._propBars?.values() || []) {
+      const m = bar.userData?.mesh;
+      if (m) bar.position.set(m.position.x, m.position.y + (bar.userData.topOff ?? 1), m.position.z);
+    }
+  }
+
+  /** Полоски HP пропов (решение юзера 2026-11-29): видимы у ПОВРЕЖДЁННЫХ
+   * (hp < maxHp карточки; у культуры maxHp = CutHp), цвет как у актёров.
+   * Unlit (MeshBasicMaterial) — не кастуют тень и не затемняются светом;
+   * castShadow=false явно. Пересчитываются в _rebuildObjects (state-apply
+   * меняет cell.hp/срезает ключ :cut → пересоздание). */
+  _syncPropHpBars() {
+    if (!this.scene || !this.world) return;
+    if (!this._propBars) this._propBars = new Map(); // частичная заглушка view (тесты)
+    if (!this._propBarGroup) {
+      this._propBarGroup = new THREE.Group();
+      this.scene.add(this._propBarGroup);
+    }
+    const wanted = new Map();
+    for (const [key, mesh] of this._objMeshes) {
+      const meta = mesh.userData?.tileMeta;
+      if (!meta?.destructible) continue;
+      const cell = this.world.get(mesh.userData.cellX, mesh.userData.cellY);
+      if (!cell || cell.hp <= 0) continue;
+      const maxHp = Math.max(1, cell.cut ? (meta.cutHp ?? meta.hp ?? 1) : (meta.hp ?? 1));
+      if (cell.hp >= maxHp) continue; // целый проп — полоска не нужна
+      wanted.set(key, { mesh, ratio: Math.max(0.05, cell.hp / maxHp) });
+    }
+    for (const [key, bar] of this._propBars) {
+      if (wanted.has(key)) continue;
+      this._propBarGroup.remove(bar);
+      bar.geometry?.dispose?.();
+      bar.material?.dispose?.();
+      if (bar.userData?.mesh) bar.userData.mesh.userData.hpBar = null;
+      this._propBars.delete(key);
+    }
+    for (const [key, it] of wanted) {
+      let bar = this._propBars.get(key);
+      if (!bar) {
+        bar = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.055, 0.05), new THREE.MeshBasicMaterial({ color: 0x5fd35f }));
+        bar.castShadow = false; // полоска без тени (решение юзера)
+        bar.receiveShadow = false;
+        this._propBarGroup.add(bar);
+        this._propBars.set(key, bar);
+        bar.userData.mesh = it.mesh;
+        it.mesh.userData.hpBar = bar;
+      }
+      bar.visible = this._hpBars !== false;
+      bar.scale.x = it.ratio;
+      bar.material.color.set(it.ratio > 0.4 ? 0x5fd35f : 0xe05a3a);
+      this._placePropBar(bar, it.mesh);
+    }
+  }
+
+  /** Бар над мешем пропа: верх из мировой капсулы меша (честно для культи,
+   * бочки-центра и куста). topOff кешируется, кадр только переносит позицию. */
+  _placePropBar(bar, mesh) {
+    try {
+      const box = new THREE.Box3().setFromObject(mesh);
+      bar.userData.topOff = Math.max(0.3, box.max.y - mesh.position.y) + 0.12;
+    } catch { bar.userData.topOff = 1; }
+    bar.position.set(mesh.position.x, mesh.position.y + bar.userData.topOff, mesh.position.z);
   }
 
   // ---- Объекты поля: текстурные меши с плавной геометрией ----
@@ -2490,6 +2561,7 @@ export class BoardView {
     }
     this._syncPropBodyList(); // постоянные тела пропов (создать/убрать)
     this._syncPropMeshes();
+    this._syncPropHpBars(); // полоски HP пропов (решение юзера 2026-11-29)
     // Ховер-перф (#237): живые меши сменились → кэши targets/пика invalidate
     // (BVH держит только статику slab'ов и не инвалидируется).
     this._objsVer++;
@@ -4410,6 +4482,17 @@ export class BoardView {
     try { localStorage.setItem('divosSunShadows', this.sunShadows ? '1' : '0'); } catch { /* storage может быть закрыт */ }
   }
 
+  /** Хоткей H (решение юзера 2026-11-29): полоски HP актёров и пропов
+   * вкл/выкл. Persist — divosHpBars ('0' = выключены). */
+  setHpBars(on) {
+    this._hpBars = !!on;
+    for (const group of this._actors?.values() || []) if (group.userData?.hp) group.userData.hp.visible = this._hpBars;
+    for (const bar of this._propBars?.values() || []) bar.visible = this._hpBars;
+    try { localStorage.setItem('divosHpBars', this._hpBars ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+  }
+
+  toggleHpBars() { this.setHpBars(!this._hpBars); return this._hpBars; }
+
   /**
    * Тумблер админки: подсветка зоны доходимости (лента + заливка + площадки
    * прыжка). off — текущая подсветка снимается и новые зоны не строятся;
@@ -5480,9 +5563,12 @@ export class BoardView {
 
     const hp = new THREE.Mesh(
       new THREE.BoxGeometry(ACTOR_RIG_REF_M * 0.26, ACTOR_RIG_REF_M * 0.035, ACTOR_RIG_REF_M * 0.045),
-      new THREE.MeshLambertMaterial({ color: 0x5fd35f }),
+      // Unlit (Basic): полоска не отбрасывает тень (_applyShadowFlags пропускает
+      // isMeshBasicMaterial) и не затемняется светом (решение юзера 2026-11-29).
+      new THREE.MeshBasicMaterial({ color: 0x5fd35f }),
     );
     hp.position.y = barY;
+    hp.visible = this._hpBars !== false; // хоткей H
     group.add(hp);
     const ring = new THREE.Mesh(
       this._geos.ring,
@@ -5578,9 +5664,11 @@ export class BoardView {
   _attachActorBasics(group, a, body, headY, barY) {
     const hp = new THREE.Mesh(
       new THREE.BoxGeometry(ACTOR_RIG_REF_M * 0.26, ACTOR_RIG_REF_M * 0.035, ACTOR_RIG_REF_M * 0.045),
-      new THREE.MeshLambertMaterial({ color: 0x5fd35f }),
+      // Unlit (Basic): не кастует тень и не затемняется (см. heroGltf-ветку).
+      new THREE.MeshBasicMaterial({ color: 0x5fd35f }),
     );
     hp.position.y = barY;
+    hp.visible = this._hpBars !== false; // хоткей H
     group.add(hp);
     const ring = new THREE.Mesh(
       this._geos.ring,

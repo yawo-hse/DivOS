@@ -184,11 +184,12 @@ public class GameLoop
         return (1, 1);
     }
 
-    // fx, fy — дробная точка клика (уровень 2 «невидимой сетки»).
-    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
+    // fx, fy — дробная точка клика (уровень 2 «невидимой сетки»); shift —
+    // удар по пропу в упор (Combat.ClickMoveOrAttack).
+    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
     {
         if (_roundRunning || Combat.Over) return;
-        try { Combat.HandleClick(x, y, fx, fy); }
+        try { Combat.HandleClick(x, y, fx, fy, shift); }
         finally { SyncUi(); }
     }
 
