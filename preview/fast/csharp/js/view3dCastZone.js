@@ -6,8 +6,8 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { walkRibbonHeight } from './boardGeom.js?v=dev-fast-147';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-fast-147';
+import { walkRibbonHeight } from './boardGeom.js?v=dev-fast-148';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-fast-148';
 import { castZoneLoops, spellGeoAxis, spellGeoLoops, spellZ } from './castZone.js';
 
 export const castZoneMethods = {
