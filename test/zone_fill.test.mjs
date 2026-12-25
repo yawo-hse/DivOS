@@ -57,9 +57,9 @@ console.log('2) триангуляция с дырками: площадь = в�
 
 console.log('3) «Перестановка»: контур сферы 9 м у пола');
 {
-  const loops = relocateFloorLoops({ fx: 10, fy: 7, fz: 0.05 }, 40, 30, null);
+  const loops = relocateFloorLoops({ fx: 15, fy: 12, fz: 0.05 }, 40, 30, null);
   check('одна петля', loops.length === 1);
-  check('на ровном полу — круг 9 м', loops[0].every(([x, y]) => Math.abs(Math.hypot(x - 10, y - 7) - 9) < 0.03));
+  check('на ровном полу — круг 9 м', loops[0].every(([x, y]) => Math.abs(Math.hypot(x - 15, y - 12) - 9) < 0.03));
   const hi = relocateFloorLoops({ fx: 10, fy: 7, fz: 5.05 }, 40, 30, null);
   check('взятие на высоте 5 м: у пола √(81−25) = 7.48 м', hi.length === 1 && hi[0].every(([x, y]) => Math.abs(Math.hypot(x - 10, y - 7) - Math.sqrt(56)) < 0.03));
   check('кольцо на высоте: радиус сечения сферы', Math.abs(relocateRingRadius({ fz: 1 }, 4) - Math.sqrt(81 - 9)) < 1e-9 && relocateRingRadius({ fz: 0 }, 10) === 0);

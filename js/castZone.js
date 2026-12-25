@@ -103,6 +103,23 @@ export function spellGeoAxis(geo, step = 0.1) {
   return pts;
 }
 
+// ---- PR11: «Перестановка» — сфера RELOCATE_M вокруг точки взятия ----
+
+/** Радиус сферы «Перестановки», м (C# Config SPELLS relocate.Range). */
+export const RELOCATE_M = 9;
+
+/** Контур сферы у пола: точки рельефа не дальше R (3D) от точки взятия. src: {fx, fy, fz}. */
+export function relocateFloorLoops(src, w, h, grid = null, r = RELOCATE_M, step = CAST_STEP) {
+  if (!src || !Number.isFinite(src.fx) || !Number.isFinite(src.fy)) return [];
+  return castZoneLoops({ cx: src.fx, cy: src.fy, r, z: Number.isFinite(src.fz) ? src.fz : FLOOR_Z }, w, h, grid, step);
+}
+
+/** Радиус сечения сферы горизонтальной плоскостью на высоте hz (0 — плоскость вне сферы). */
+export function relocateRingRadius(src, hz, r = RELOCATE_M) {
+  const dz = hz - (Number.isFinite(src?.fz) ? src.fz : FLOOR_Z);
+  return Math.abs(dz) >= r ? 0 : Math.sqrt(r * r - dz * dz);
+}
+
 /**
  * Marching squares по непрерывному полю f (> 0 — внутри) в рамке bbox
  * [minX, minY, maxX, maxY] ∩ карта; петли [[x, y], ...].
