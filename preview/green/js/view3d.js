@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-135';
+import { Ragdoll } from './ragdoll.js?v=dev-green-136';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-135';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-136';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-135';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-135';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-136';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-136';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-135';
+} from './hoverPick.js?v=dev-green-136';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-135';
+} from './terrainSmooth.js?v=dev-green-136';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -6070,14 +6070,18 @@ export class BoardView {
             opacity: Math.max(0, e.life) * 0.55,
           }),
         );
-        const p = this.cellPos(e.x, e.y, 0.4);
+        const p = this.cellPos(e.x, e.y, e.z ?? 0.4);
         mesh.position.copy(p);
-        const s = (e.radius || 1) * (1.4 - e.life);
+        // PR10: взрыв заклинания дорастает РОВНО до радиуса правила (Geo.R, м;
+        // сфера-заготовка 0.18 м) — визуал = зона урона; combo-«boom» — как было.
+        const s = e.kind === 'burst'
+          ? ((e.radius || 1) / 0.18) * Math.min(1, 0.15 + (1 - e.life) / 0.6)
+          : (e.radius || 1) * (1.4 - e.life);
         mesh.scale.setScalar(Math.max(0.2, s));
         this.fx.add(mesh);
       } else if (e.kind === 'beam') {
-        const a = this.cellPos(e.x, e.y, 0.5);
-        const b = this.cellPos(e.tx, e.ty, 0.5);
+        const a = this.cellPos(e.x, e.y, e.z ?? 0.5);
+        const b = this.cellPos(e.tx, e.ty, e.tz ?? e.z ?? 0.5);
         const dir = b.clone().sub(a);
         const len = dir.length();
         const mesh = new THREE.Mesh(
@@ -6131,7 +6135,7 @@ export class BoardView {
         // Ориентируем к цели: Z лезвия по направлению полёта, если задан e.tx/e.ty.
         if (e.tx !== undefined && e.ty !== undefined) {
           const from = this.cellPos(e.x, e.y, e.z ?? 0.55);
-          const to = this.cellPos(e.tx, e.ty, e.z ?? 0.55);
+          const to = this.cellPos(e.tx, e.ty, e.tz ?? e.z ?? 0.55);
           const dir = to.clone().sub(from).normalize();
           group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
         }
