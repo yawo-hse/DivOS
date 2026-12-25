@@ -58,6 +58,24 @@ public class Combat
         CastSpell(actor, spell, x, y, fx, fy);
     }
 
+    /// <summary>
+    /// PR3: превью клика при выбранном заклинании — ровно ветка HandleClick
+    /// (Busy/Over, актёр, клетка, режим прыжка, мана) + PlanCast. JS
+    /// показывает допустимость/форму/цели только отсюда (PreviewCast).
+    /// </summary>
+    public CastPlan PreviewSpellClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
+    {
+        var none = new CastPlan { ImpactX = x, ImpactY = y };
+        if (World == null || Over) { none.Reason = "Бой окончен"; return none; }
+        if (Busy) { none.Reason = "Ждите"; return none; }
+        var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer);
+        if (actor == null) { none.Reason = "Нет героя"; return none; }
+        if (World.Get(x, y) == null) { none.Reason = "Вне поля"; return none; }
+        if (JumpMode || SelectedSpell == null || !SPELLS.TryGetValue(SelectedSpell, out var spell)) { none.Reason = "Заклинание не выбрано"; return none; }
+        if (actor.Mp < spell.Mp) { none.Reason = "Недостаточно маны"; return none; }
+        return PlanCast(actor, spell, x, y, fx, fy);
+    }
+
     // Поле дисков зоны: максимум (r − евклид) > 0 — точка внутри белой линии.
     public static bool ZoneFieldAllows(List<(double X, double Y, double R)> disks, double px, double py)
     {
@@ -281,16 +299,50 @@ public class Combat
         else if (f.El == "earth") Physics.ApplyStatus(actor, "slow", 1, 2);
     }
 
-    public void CastSpell(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
+    /// <summary>
+    /// PR3: допустимость и последствия каста БЕЗ побочных эффектов. Тот же
+    /// расчёт ведёт CastSpell (валидация, форма, клетки эффекта, точка
+    /// попадания) и превью Blazor (PreviewCast, SpellTargets, SpellTiles) —
+    /// расхождение превью и каста невозможно по построению.
+    /// Ману не проверяет (её проверяет HandleClick / превью отдельно).
+    /// withShape=false — только допустимость (подсветка дальности).
+    /// </summary>
+    public CastPlan PlanCast(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN, bool withShape = true)
     {
+        var plan = new CastPlan { ImpactX = tx, ImpactY = ty };
+        if (actor == null || spell == null || World == null) { plan.Reason = "Нет цели"; return plan; }
+        if (World.Get(tx, ty) == null) { plan.Reason = "Вне поля"; return plan; }
         int d = Dist(actor, tx, ty);
-        if (d > spell.Range) { Ui?.Toast($"Вне дальности ({spell.Range})"); return; }
+        if (d > spell.Range) { plan.Reason = $"Вне дальности ({spell.Range})"; return plan; }
+        if (spell.Shape == "self" && d != 0) { plan.Reason = "Только на себя"; return plan; }
         if (spell.Summon != null)
         {
-            if (!World.CanWalk(tx, ty) || World.ActorAt(tx, ty) != null) { Ui?.Toast("Клетка занята или недоступна"); return; }
+            if (!World.CanWalk(tx, ty) || World.ActorAt(tx, ty) != null) { plan.Reason = "Клетка занята или недоступна"; return plan; }
             int activeSummons = World.AllActors().Count(a => a.IsSummon && a.OwnerId == actor.Id);
-            if (activeSummons >= 2) { Ui?.Toast("Максимум 2 призванных элементаля"); return; }
+            if (activeSummons >= 2) { plan.Reason = "Максимум 2 призванных элементаля"; return plan; }
         }
+        plan.Ok = true;
+        if (!withShape) return plan;
+        if (spell.Summon != null)
+        {
+            var c = World.Get(tx, ty);
+            plan.Shape.Add(c); plan.Area.Add(c);
+            return plan;
+        }
+        plan.Shape = ShapeTiles(actor, spell, tx, ty, fx, fy).Where(t => t != null).ToList();
+        plan.Area = ResolveArea(actor, spell, plan.Shape, tx, ty, fx, fy, out int ix, out int iy);
+        plan.ImpactX = ix; plan.ImpactY = iy;
+        var seen = new HashSet<int>();
+        foreach (var t in plan.Area)
+            foreach (var a in World.ActorsAt(t.X, t.Y))
+                if (a != actor && !a.IsDead && seen.Add(a.Id)) plan.Hits.Add(a);
+        return plan;
+    }
+
+    public void CastSpell(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
+    {
+        var plan = PlanCast(actor, spell, tx, ty, fx, fy);
+        if (!plan.Ok) { Ui?.Toast(plan.Reason); return; }
         actor.Mp -= spell.Mp; actor.Facing = actor.FacingTo(tx, ty); actor.Anim["act"] = 1;
         Audio?.SpellSfx(spell); SelectedSpell = null; Ui?.SetTargeting(null); Busy = true;
         bool spent = false;
@@ -305,9 +357,10 @@ public class Combat
                 SpendAp(actor, spell.Ap); spent = true; return;
             }
             if (spell.Element == "air") { var wind = World.SetWindFromCast(actor.X, actor.Y, tx, ty); AddLog($"Ветер сменился: {wind.Name} {wind.Arrow}", "effect"); }
-            var tiles = ShapeTiles(actor, spell, tx, ty, fx, fy);
-            var applied = DeliverSpell(actor, spell, tiles, "player", tx, ty);
-            TryCastEffect(actor, spell, tx, ty, tiles); ResolveDeaths(actor);
+            // Эффект — ровно клетки плана (их же показало превью).
+            var applied = ApplyShape(actor, spell, plan.Area, "player");
+            // Снаряд летит в клетку попадания плана (стена/цель на пути), а не в клик.
+            TryCastEffect(actor, spell, plan.ImpactX, plan.ImpactY, plan.Shape); ResolveDeaths(actor);
             AddLog(spell.Power > 0 ? $"{actor.Name} применяет {spell.Name}{(applied.TotalDmg > 0 ? $" ({applied.TotalDmg})" : "")}" : $"{actor.Name} применяет {spell.Name}", "spell");
             SpendAp(actor, spell.Ap); spent = true;
         }
@@ -317,56 +370,112 @@ public class Combat
 
     void TryCastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles) { try { Ui?.CastEffect(actor, spell, tx, ty, tiles); } catch (Exception e) { Console.Error.WriteLine($"DivOS Combat.CastEffect({spell?.Id}): {e}"); } }
 
-    public CastResult DeliverSpell(Actor actor, Spell spell, List<Cell> tiles, string who, int tx = -1, int ty = -1) { if (spell.Delivery == "projectile") return DeliverProjectile(actor, spell, tiles, who, tx, ty); return ApplyShape(actor, spell, tiles, who); }
-
-    public CastResult DeliverProjectile(Actor actor, Spell spell, List<Cell> tiles, string who, int tx = -1, int ty = -1)
+    public CastResult DeliverSpell(Actor actor, Spell spell, List<Cell> tiles, string who, int tx = -1, int ty = -1, double fx = double.NaN, double fy = double.NaN)
     {
-        if (tx < 0) { tx = actor.X; ty = actor.Y; }
-        // Зонный снаряд (огненный шар): летит по прямой к точке каста, взрыв —
-        // ПОЛНАЯ форма вокруг точки попадания (препятствие на линии взрывает
-        // раньше). Линейный снаряд (нож): бьёт первую цель на переданных тайлах.
-        if (spell.Shape == "zone")
-        {
-            Cell impact = null;
-            foreach (var t in World.LineTiles(actor.X, actor.Y, tx, ty))
-            {
-                if (t == null || (t.X == actor.X && t.Y == actor.Y)) continue;
-                bool obscured = t.Field?.Obscure == true && !spell.PierceObscure;
-                bool someone = World.ActorsAt(t.X, t.Y).Any(a => a != actor && !a.IsDead);
-                bool blocked = !t.Destroyed && t.Tile?.Solid == true;
-                if (obscured || someone || blocked) { impact = t; break; }
-            }
-            impact ??= World.Get(tx, ty);
-            if (impact == null) return new CastResult { TotalDmg = 0 };
-            return ApplyShape(actor, spell, ShapeTiles(actor, spell, impact.X, impact.Y), who);
-        }
-        var path = tiles.Where(t => t != null && (t.X != actor.X || t.Y != actor.Y)).ToList();
-        int hitIndex = -1;
-        for (int i = 0; i < path.Count; i++)
-        {
-            var t = path[i];
-            bool obscured = t.Field?.Obscure == true && !spell.PierceObscure;
-            bool someone = World.ActorsAt(t.X, t.Y).Any(a => a != actor && !a.IsDead);
-            bool blocked = !t.Destroyed && t.Tile?.Solid == true;
-            if (obscured || someone || blocked) { hitIndex = i; break; }
-        }
-        Cell hit = hitIndex >= 0 ? path[hitIndex] : null;
-        return hit != null ? ApplyShape(actor, spell, new List<Cell> { hit }, who) : new CastResult { TotalDmg = 0 };
+        if (spell.Delivery == "projectile") return DeliverProjectile(actor, spell, tiles, who, tx, ty, fx, fy);
+        return ApplyShape(actor, spell, tiles, who);
     }
 
-    // fx, fy — дробная точка клика (уровень 2): зоны таргетируются в точку
-    // внутри клетки, а не только в центр.
+    public CastResult DeliverProjectile(Actor actor, Spell spell, List<Cell> tiles, string who, int tx = -1, int ty = -1, double fx = double.NaN, double fy = double.NaN)
+    {
+        var area = ResolveArea(actor, spell, tiles, tx, ty, fx, fy, out _, out _);
+        return area.Count > 0 ? ApplyShape(actor, spell, area, who) : new CastResult { TotalDmg = 0 };
+    }
+
+    /// <summary>
+    /// Клетки, которые реально получат эффект (PR3: общий расчёт каста и
+    /// превью). Не снаряд — вся форма. Зонный снаряд (огненный шар) летит
+    /// по прямой от точки кастующего к точке каста; препятствие/актёр/завеса
+    /// на пути взрывают раньше — полная зона вокруг клетки удара, иначе зона
+    /// от точки каста (как форма). Линейный снаряд (нож) — первая цель на
+    /// тайлах формы. impactX/Y — клетка попадания (куда летит визуал).
+    /// </summary>
+    public List<Cell> ResolveArea(Actor actor, Spell spell, List<Cell> tiles, int tx, int ty, double fx, double fy, out int impactX, out int impactY)
+    {
+        if (tx < 0) { tx = actor.X; ty = actor.Y; }
+        impactX = tx; impactY = ty;
+        tiles = (tiles ?? new List<Cell>()).Where(t => t != null).ToList();
+        if (spell.Delivery != "projectile")
+        {
+            if (spell.Shape != "line") return tiles;
+            // Луч: завеса (без PierceObscure) обрывает его — ApplyShape не
+            // тронет клетки с завесы и дальше; луч рисуется до конца формы.
+            var beam = new List<Cell>();
+            foreach (var t in tiles)
+            {
+                if (t.Field?.Obscure == true && !spell.PierceObscure) { impactX = t.X; impactY = t.Y; return beam; }
+                beam.Add(t);
+            }
+            if (beam.Count > 0) { impactX = beam[beam.Count - 1].X; impactY = beam[beam.Count - 1].Y; }
+            return beam;
+        }
+        if (spell.Shape == "zone")
+        {
+            bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
+            var (ax, ay) = actor.StandingBoard();
+            var path = frac
+                ? World.LineTilesFromBoard(ax, ay, ClampToCell(fx, tx), ClampToCell(fy, ty))
+                : World.LineTiles(actor.X, actor.Y, tx, ty);
+            foreach (var t in path)
+            {
+                if (t == null || (t.X == actor.X && t.Y == actor.Y)) continue;
+                if (BlocksProjectile(actor, spell, t))
+                {
+                    impactX = t.X; impactY = t.Y;
+                    if (t.X == tx && t.Y == ty) break; // удар в саму клетку каста — зона от точки каста
+                    return ShapeTiles(actor, spell, t.X, t.Y).Where(c => c != null).ToList();
+                }
+            }
+            if (World.Get(tx, ty) == null) return new List<Cell>();
+            return frac ? ShapeTiles(actor, spell, tx, ty, fx, fy).Where(c => c != null).ToList()
+                        : ShapeTiles(actor, spell, tx, ty).Where(c => c != null).ToList();
+        }
+        var line = tiles.Where(t => t.X != actor.X || t.Y != actor.Y).ToList();
+        foreach (var t in line)
+            if (BlocksProjectile(actor, spell, t)) { impactX = t.X; impactY = t.Y; return new List<Cell> { t }; }
+        if (line.Count > 0) { impactX = line[line.Count - 1].X; impactY = line[line.Count - 1].Y; }
+        return new List<Cell>();
+    }
+
+    bool BlocksProjectile(Actor actor, Spell spell, Cell t)
+    {
+        bool obscured = t.Field?.Obscure == true && !spell.PierceObscure;
+        bool someone = World.ActorsAt(t.X, t.Y).Any(a => a != actor && !a.IsDead);
+        bool blocked = !t.Destroyed && t.Tile?.Solid == true;
+        return obscured || someone || blocked;
+    }
+
+    // Дробная точка клика всегда внутри кликнутой клетки (клетка — главная:
+    // она прошла проверку дальности); промах точки hover-а за край клампится.
+    static double ClampToCell(double f, int c) { return Math.Max(c - 0.5, Math.Min(c + 0.5 - 1e-9, f)); }
+
+    // fx, fy — дробная точка клика (уровень 2): форма строится от точки
+    // внутри клетки, а не от центра. PR3: line и cone — от точки стояния
+    // кастующего к точке клика (World.LineTilesFromBoard/ConeTilesFromBoard);
+    // point — кликнутая клетка; zone — радиус от точки. Без точки (NaN) —
+    // старое клеточное поведение.
     public List<Cell> ShapeTiles(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
     {
-        double pfx = double.IsNaN(fx) ? tx : fx;
-        double pfy = double.IsNaN(fy) ? ty : fy;
+        bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
+        double pfx = frac ? ClampToCell(fx, tx) : tx;
+        double pfy = frac ? ClampToCell(fy, ty) : ty;
+        var (ax, ay) = actor.StandingBoard();
         switch (spell.Shape)
         {
             case "self": return new List<Cell> { World.Get(actor.X, actor.Y) };
             case "point": return new List<Cell> { World.Get(tx, ty) };
             case "zone": return World.TilesInRadiusAt(pfx, pfy, spell.Radius != 0 ? spell.Radius : 1);
-            case "line": return World.LineTiles(actor.X, actor.Y, tx, ty).Take(spell.Length != 0 ? spell.Length : 99).ToList();
-            case "cone": return World.ConeTiles(actor.X, actor.Y, actor.FacingTo(tx, ty), spell.Angle != 0 ? spell.Angle : 90, spell.Range != 0 ? spell.Range : 4);
+            case "line":
+            {
+                var line = frac ? World.LineTilesFromBoard(ax, ay, pfx, pfy) : World.LineTiles(actor.X, actor.Y, tx, ty);
+                return line.Take(spell.Length != 0 ? spell.Length : 99).ToList();
+            }
+            case "cone":
+            {
+                int ang = spell.Angle != 0 ? spell.Angle : 90, rng = spell.Range != 0 ? spell.Range : 4;
+                return frac ? World.ConeTilesFromBoard(ax, ay, pfx, pfy, ang, rng, actor.FacingTo(tx, ty))
+                            : World.ConeTiles(actor.X, actor.Y, actor.FacingTo(tx, ty), ang, rng);
+            }
             default: return new List<Cell> { World.Get(tx, ty) };
         }
     }
@@ -519,27 +628,20 @@ public class Combat
         return new CastResult { TotalDmg = totalDmg, Combo = combo, Slammed = slammed };
     }
 
+    // Подсветка дальности = клетки, куда каст ДОПУСТИМ (PlanCast, PR3):
+    // ровно то, что примет CastSpell. Линия длиннее Length не запрещена —
+    // каст режет её по Length (превью показывает обрезанную линию).
     public List<Cell> SpellRangeTiles(Actor actor, Spell spell)
     {
         var result = new List<Cell>();
         if (actor == null || spell == null || World == null) return result;
-        int range = spell.Range != 0 ? spell.Range : 4; int maxLen = spell.Length != 0 ? spell.Length : 99;
         for (int y = 0; y < World.H; y++) for (int x = 0; x < World.W; x++)
         {
             var t = World.Get(x, y); if (t == null) continue;
-            int d = Math.Max(Math.Abs(x - actor.X), Math.Abs(y - actor.Y));
-            if (d == 0 && spell.Shape != "self") continue;
-            if (d > range) continue;
-            if (spell.Shape == "self") { if (d == 0) result.Add(t); continue; }
-            if (spell.Shape == "point" || spell.Shape == "zone") { result.Add(t); continue; }
-            if (spell.Shape == "line") { if (InLine(actor, t, maxLen)) result.Add(t); }
-            else if (spell.Shape == "cone") { if (Math.Abs(AngleBetween(actor, t)) <= (spell.Angle != 0 ? spell.Angle : 90) / 2) result.Add(t); }
+            if (PlanCast(actor, spell, x, y, withShape: false).Ok) result.Add(t);
         }
         return result;
     }
-
-    bool InLine(Actor a, Cell t, int maxLen) { var tiles = World.LineTiles(a.X, a.Y, t.X, t.Y); return tiles.Count <= maxLen + 1 && tiles.Any(x => x.X == t.X && x.Y == t.Y); }
-    double AngleBetween(Actor a, Cell t) { int dx = t.X - a.X, dy = t.Y - a.Y; double deg = (Math.Atan2(dx, -dy) * 180 / Math.PI + 360) % 360; if (deg > 180) deg -= 360; return deg; }
 
     /// <summary>
     /// PR4: один ход ИИ к цели — Navigation.PickMoveToward (зона героя,

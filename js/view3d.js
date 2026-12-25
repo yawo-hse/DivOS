@@ -5018,7 +5018,7 @@ export class BoardView {
       externalZone: !!state.externalZone,
     });
     this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
-    this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aimColor || '#ffb347');
+    this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aoeColor || state.aimColor || '#ffb347');
 
     const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
     let hoverPlacement = null;

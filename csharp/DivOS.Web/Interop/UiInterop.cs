@@ -224,7 +224,9 @@ public sealed class UiInterop : IUi
             }
         }
 
-        // Прицеливание: зона дальности + превью формы по каждой клетке
+        // Прицеливание: подсветка = клетки, где каст допустим (PlanCast).
+        // Форма/цели под курсором — НЕ таблицей по центрам клеток, а живым
+        // запросом PreviewCast от дробной точки (PR3: превью = каст).
         var spell = game.Combat.SelectedSpell != null && SPELLS.TryGetValue(game.Combat.SelectedSpell, out var s) ? s : null;
         // Радиус/дальность заклинания центрируются на управляемом (override) или герое.
         var spactor = game.ControlledActor ?? game.Hero;
@@ -232,14 +234,25 @@ public sealed class UiInterop : IUi
         {
             var rangeTiles = game.Combat.SpellRangeTiles(spactor, spell);
             foreach (var t in rangeTiles) state.SpellTiles.Add(new TileRefDto { X = t.X, Y = t.Y });
-            foreach (var t in rangeTiles)
-            {
-                var shape = game.Combat.ShapeTiles(spactor, spell, t.X, t.Y).Where(c => c != null).Select(c => new TileRefDto { X = c.X, Y = c.Y }).ToList();
-                state.ShapePreview[$"{t.X},{t.Y}"] = shape;
-            }
         }
 
         return state;
+    }
+
+    /// <summary>PR3: превью клика заклинанием — GameLoop.PreviewSpellClick
+    /// (ветка HandleClick + Combat.PlanCast) в DTO для bridge.js.</summary>
+    internal static CastPreviewDto BuildCastPreview(GameLoop game, int x, int y, double fx, double fy)
+    {
+        var dto = new CastPreviewDto();
+        if (game?.Combat == null) { dto.Reason = "Нет игры"; return dto; }
+        var plan = game.PreviewSpellClick(x, y, fx, fy);
+        dto.Ok = plan.Ok;
+        dto.Reason = plan.Reason;
+        dto.Impact = new TileRefDto { X = plan.ImpactX, Y = plan.ImpactY };
+        foreach (var c in plan.Area) if (c != null) dto.Tiles.Add(new TileRefDto { X = c.X, Y = c.Y });
+        foreach (var c in plan.Shape) if (c != null) dto.Path.Add(new TileRefDto { X = c.X, Y = c.Y });
+        foreach (var a in plan.Hits) dto.HitNames.Add(a.Name ?? a.Template ?? "?");
+        return dto;
     }
 
     internal ActorDto BuildActor(Actor a)

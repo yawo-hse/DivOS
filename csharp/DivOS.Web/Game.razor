@@ -604,6 +604,16 @@
         return Task.CompletedTask;
     }
 
+    // PR3: превью клика заклинанием (синхронно из bridge.js на hover; в
+    // WASM синхронный invokeMethod допустим). Тот же расчёт, что исполнит
+    // OnClick → HandleClick → CastSpell.
+    [JSInvokable]
+    public CastPreviewDto? PreviewCast(int x, int y, double fx, double fy)
+    {
+        try { return _game == null ? null : UiInterop.BuildCastPreview(_game, x, y, fx, fy); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS PreviewCast: {e}"); return null; }
+    }
+
     [JSInvokable]
     public Task OnSpell(string id)
     {
