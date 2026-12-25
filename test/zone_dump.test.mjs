@@ -209,5 +209,29 @@ console.log('Д6) API: zoneDebug.copyZoneSnapshot доступен глобал�
   delete globalThis.localStorage;
 }
 
+console.log('Д7) повторный init моста: __divos с getter-only zoneDebug — без исключения');
+{
+  // Регресс прода: «Не удалось запустить игру: Attempted to assign to
+  // readonly property» при запуске уровня со стартового экрана. Второй
+  // init() моста вызывает installZoneDebugGlobal(), когда window.__divos
+  // от первого init уже есть, а его zoneDebug — только геттер: присваивание
+  // в strict-модуле бросало TypeError и роняло запуск.
+  globalThis.localStorage = { getItem() { return null; }, setItem() {} };
+  globalThis.window = {};
+  window.__divos = { get zoneDebug() { return window.__divosZoneDebug; } };
+  let threw = null;
+  try { installZoneDebugGlobal(); installZoneDebugGlobal(); } catch (err) { threw = err; }
+  check('getter-only __divos.zoneDebug: не бросает', threw === null, threw ? String(threw.message || threw) : '');
+  check('…и геттер отдаёт актуальный api', typeof window.__divos.zoneDebug?.copyZoneSnapshot === 'function');
+  // Замороженный хэндл — тоже не роняет.
+  window.__divos = Object.freeze({});
+  threw = null;
+  try { installZoneDebugGlobal(); } catch (err) { threw = err; }
+  check('frozen __divos: не бросает', threw === null, threw ? String(threw.message || threw) : '');
+  check('window.__divosZoneDebug выставлен', typeof window.__divosZoneDebug?.copyZoneSnapshot === 'function');
+  delete globalThis.window;
+  delete globalThis.localStorage;
+}
+
 console.log(failed ? `\n✖ ДИАГНОСТИКА ЗОНЫ ПРОВАЛЕНО: ${failed}` : '\nДИАГНОСТИКА ЗОНЫ ПРОЙДЕНА ✔');
 process.exit(failed ? 1 : 0);

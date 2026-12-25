@@ -64,6 +64,15 @@
 
 ## Исправлено
 
+### BOOT-002 — запуск уровня падал «Attempted to assign to readonly property»
+
+| | |
+|---|---|
+| **Симптом** | «Не удалось запустить игру: Attempted to assign to readonly property. installZoneDebugGlobal@zoneDebug.js:169 ← init@bridge.js:594» при запуске уровня со стартового экрана. |
+| **Причина** | Модуль `bridge.js` живёт всю вкладку, а `init()` зовётся на каждый запуск. Со второго запуска `window.__divos` от прошлого init уже был, его `zoneDebug` — только геттер; `installZoneDebugGlobal` присваивал его в strict-модуле → TypeError. Заодно прошлая сессия утекала: rAF-цикл старого UI на удалённом канвасе, слушатели window копились (хоткеи ×2, F8 ×2 = не переключался), бейдж сборки дублировался, WebGL-контексты не освобождались. Boot-probe запускает уровень один раз — не ловил. |
+| **Фикс** | `zoneDebug.js` пишет в `__divos` только записываемое свойство; `UI.dispose()` / `BoardView.dispose()` (AbortSignal на всех глобальных слушателях, стоп цикла, бейдж, `forceContextLoss`); `bridge.init` гасит прошлую сессию и вешает свои слушатели на сигнал сессии. Тесты: `test/session_lifecycle.test.mjs`, `zone_dump` Д7. |
+| **Статус** | ✅ **Исправлено** |
+
 ### UI-001 — кольца врагов не вырезают заливку зоны хода
 
 | | |

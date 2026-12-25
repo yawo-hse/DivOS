@@ -357,12 +357,30 @@ export class BoardView {
     this._debug = false;
     this._debugLow = new Map();
     try { this._debug = localStorage.getItem('divosDebug') === '1'; } catch { /* storage может быть закрыт */ }
+    this._ac ??= new AbortController();
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'F8') return;
       e.preventDefault();
       this.setDebug(!this._debug);
-    });
+    }, { signal: this._ac.signal }); // dispose() снимает: иначе 2-я сессия = F8 ×2
     this._refreshBuildBadge([]);
+  }
+
+  /**
+   * Конец сессии (повторный init моста): F8-слушатель снят, бейдж сборки
+   * убран (не дублируется), WebGL-контекст освобождён (лимит контекстов
+   * браузера). Идемпотентно.
+   */
+  dispose() {
+    try { this._ac?.abort(); } catch { /* */ }
+    this._ac = null;
+    this._debugBadge?.remove?.();
+    this._debugBadge = null;
+    const r = this.renderer;
+    this.renderer = null;
+    if (r) {
+      try { r.setAnimationLoop?.(null); r.dispose?.(); r.forceContextLoss?.(); } catch { /* контекст уже потерян */ }
+    }
   }
 
   setDebug(on) {
