@@ -368,6 +368,7 @@
       "cutHp": null,
       "platformM": null,
       "fuel": false,
+      "sceneObject": false,
       "body": null
     },
     "1": {
@@ -403,6 +404,7 @@
       "cutHp": null,
       "platformM": null,
       "fuel": false,
+      "sceneObject": false,
       "body": null
     },
     "2": {
@@ -438,6 +440,7 @@
       "cutHp": null,
       "platformM": null,
       "fuel": false,
+      "sceneObject": false,
       "body": null
     },
     "3": {
@@ -473,6 +476,7 @@
       "cutHp": null,
       "platformM": null,
       "fuel": true,
+      "sceneObject": false,
       "body": null
     },
     "4": {
@@ -508,6 +512,7 @@
       "cutHp": 15,
       "platformM": 0.8300000000000001,
       "fuel": false,
+      "sceneObject": true,
       "body": {
         "shape": "box",
         "half": 0.4,
@@ -548,6 +553,7 @@
       "cutHp": null,
       "platformM": 1.1,
       "fuel": false,
+      "sceneObject": true,
       "body": {
         "shape": "sphere",
         "half": 0.38,
@@ -588,6 +594,7 @@
       "cutHp": null,
       "platformM": null,
       "fuel": true,
+      "sceneObject": true,
       "body": null
     },
     "7": {
@@ -623,6 +630,7 @@
       "cutHp": null,
       "platformM": null,
       "fuel": false,
+      "sceneObject": false,
       "body": null
     },
     "8": {
@@ -658,6 +666,7 @@
       "cutHp": null,
       "platformM": null,
       "fuel": false,
+      "sceneObject": false,
       "body": null
     },
     "9": {
@@ -693,6 +702,7 @@
       "cutHp": null,
       "platformM": null,
       "fuel": false,
+      "sceneObject": true,
       "body": null
     },
     "10": {
@@ -728,6 +738,7 @@
       "cutHp": 25,
       "platformM": null,
       "fuel": false,
+      "sceneObject": false,
       "body": null
     },
     "11": {
@@ -763,6 +774,7 @@
       "cutHp": 30,
       "platformM": null,
       "fuel": false,
+      "sceneObject": false,
       "body": null
     }
   },

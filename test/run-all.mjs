@@ -51,6 +51,7 @@ const tests = [
   'test/hp_bars.test.mjs',
   'test/meta_parity.test.mjs',
   'test/import_lint.test.mjs',
+  'test/c2_meta_only.test.mjs',
 ];
 
 let failed = 0;

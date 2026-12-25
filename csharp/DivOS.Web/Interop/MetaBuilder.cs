@@ -35,7 +35,7 @@ public static class MetaBuilder
         "FootShape", "FootR", "FootHalfW", "FootHalfH", "FootCornerR",
         "PlatformShape", "PlatformR", "PlatformHalfW", "PlatformHalfH", "PlatformCornerR",
         "StaticHalfX", "StaticHalfY", "StaticHalfZ",
-        "CutTopM", "CutHp", "Hp", "PlatformM", "Fuel",
+        "CutTopM", "CutHp", "Hp", "PlatformM", "Fuel", "SceneObject",
     };
 
     /// <summary>PropBodyCard → PropBodyDto (вложенное тело пропа).</summary>

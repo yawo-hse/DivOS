@@ -171,16 +171,16 @@ public static class Config
             // Формула крыши (вычислена при регистрации, данные несут результат):
             // FLOOR + TopM*0.9 (меш ящика 90% клеточной высоты) + скос геометрии.
             PlatformM = Scale.FLOOR_TOP_M + Scale.TILE_TOPS["CRATE"] * 0.9 + Scale.CRATE_MESH_BEVEL_M,
-            Model = "crate", Movable = true, FootShape = "roundRect", FootHalfW = 0.43, FootHalfH = 0.43, FootCornerR = 0.04, PlatformShape = "roundRect", PlatformHalfW = 0.43, PlatformHalfH = 0.43, PlatformCornerR = 0.05, StaticHalfX = 0.43, StaticHalfY = 0.4, StaticHalfZ = 0.43, Body = new() { Shape = "box", Half = 0.4, Mass = 40, FlightImpact = "damp" }, CutTopM = 0.4, CutHp = 15 },
+            Model = "crate", Movable = true, FootShape = "roundRect", FootHalfW = 0.43, FootHalfH = 0.43, FootCornerR = 0.04, PlatformShape = "roundRect", PlatformHalfW = 0.43, PlatformHalfH = 0.43, PlatformCornerR = 0.05, StaticHalfX = 0.43, StaticHalfY = 0.4, StaticHalfZ = 0.43, Body = new() { Shape = "box", Half = 0.4, Mass = 40, FlightImpact = "damp" }, SceneObject = true, CutTopM = 0.4, CutHp = 15 },
         ["BARREL"]  = new() { Id = 5, Name = "Бочка",    Color = "#7a5230", TopM = Scale.TILE_TOPS["BARREL"], StandM = Scale.TILE_STAND["BARREL"], Solid = true, Jumpable = true, Destructible = true, Hp = 20, Flammable = true, Element = "oil", Explodes = true,
             // Формула крыши: FLOOR + полная высота меша бочки.
             PlatformM = Scale.FLOOR_TOP_M + Scale.TILE_TOPS["BARREL"],
-            Model = "barrel", Movable = true, FootShape = "circle", FootR = 0.38, PlatformShape = "circle", PlatformR = 0.34, StaticHalfX = 0.36, StaticHalfY = 0.525, StaticHalfZ = 0.36, Body = new() { Shape = "sphere", Half = 0.38, Mass = 60, FlightImpact = "bounce" } },
-        ["BUSH"]    = new() { Id = 6, Name = "Куст",     Color = "#3c5a2a", TopM = Scale.TILE_TOPS["BUSH"],   Solid = false, Destructible = true, Hp = 12, Flammable = true, Element = null, Model = "bush", Fuel = true },
+            Model = "barrel", Movable = true, FootShape = "circle", FootR = 0.38, PlatformShape = "circle", PlatformR = 0.34, StaticHalfX = 0.36, StaticHalfY = 0.525, StaticHalfZ = 0.36, SceneObject = true, Body = new() { Shape = "sphere", Half = 0.38, Mass = 60, FlightImpact = "bounce" } },
+        ["BUSH"]    = new() { Id = 6, Name = "Куст",     Color = "#3c5a2a", TopM = Scale.TILE_TOPS["BUSH"],   Solid = false, Destructible = true, Hp = 12, Flammable = true, Element = null, SceneObject = true, Model = "bush", Fuel = true },
         ["ICE"]     = new() { Id = 7, Name = "Лед",      Color = "#bfe8ff", TopM = Scale.TILE_TOPS["ICE"],     Solid = false, Meltable = true, Element = "ice" },
         ["BRIDGE"]  = new() { Id = 8, Name = "Мост",     Color = "#8a6a3a", TopM = Scale.TILE_TOPS["BRIDGE"], StandM = Scale.TILE_STAND["BRIDGE"], Solid = false, Destructible = true, Hp = 40, Element = null },
         ["CRYSTAL"] = new() { Id = 9, Name = "Кристалл", Color = "#7a5cc4", TopM = Scale.TILE_TOPS["CRYSTAL"], StandM = Scale.TILE_STAND["CRYSTAL"], Solid = true, Jumpable = true, Element = "arcane",
-            Model = "crystal", FootShape = "roundRect", FootHalfW = 0.34, FootHalfH = 0.34, FootCornerR = 0.08, PlatformShape = "roundRect", PlatformHalfW = 0.32, PlatformHalfH = 0.32, PlatformCornerR = 0.08, StaticHalfX = 0.34, StaticHalfY = 0.5, StaticHalfZ = 0.34 },
+            Model = "crystal", FootShape = "roundRect", FootHalfW = 0.34, FootHalfH = 0.34, FootCornerR = 0.08, PlatformShape = "roundRect", PlatformHalfW = 0.32, PlatformHalfH = 0.32, PlatformCornerR = 0.08, SceneObject = true, StaticHalfX = 0.34, StaticHalfY = 0.5, StaticHalfZ = 0.34 },
         ["LOW_WALL"] = new() { Id = 10, Name = "Невысокая стена", Color = "#8b7355", TopM = Scale.TILE_TOPS["LOW_WALL"], StandM = Scale.TILE_STAND["LOW_WALL"], Solid = true, Destructible = true, Hp = 50, Model = "lowWall", CutTopM = 0.65, CutHp = 25 },
         ["LOW_WALL_TALL"] = new() { Id = 11, Name = "Невысокая стена (1,8 м)", Color = "#7a6a52", TopM = Scale.TILE_TOPS["LOW_WALL_TALL"], StandM = Scale.TILE_STAND["LOW_WALL_TALL"], Solid = true, Destructible = true, Hp = 60, Model = "lowWall", CutTopM = 0.9, CutHp = 30 },
     };
@@ -433,6 +433,11 @@ public class TileDef
 
     /// <summary>Горячая засуха (weather drought) поджигает топливо; false — не топливо.</summary>
     public bool Fuel;
+
+    /// <summary>Клетка рисуется РОВНЫМ ОСНОВАНИЕМ, объект — отдельной сеткой
+    /// (куст/ящик/бочка/кристалл; фаза B, C2: носитель props.isSceneObject
+    /// читает признак карточки, SCENE_OBJECT_IDS удалён).</summary>
+    public bool SceneObject;
     /// <summary>Живое тело физики (подвижные пропы): Shape "box"|"sphere", Half (м), Mass (кг), FlightImpact "bounce"|"damp".</summary>
     public PropBodyCard Body;
 }

@@ -1,6 +1,6 @@
 // Контракт визуала зоны хода / прыжка / hover (регрессии m119–m121).
 import {
-  footHoleSpec, platformSpecForTile, TILE_ID,
+  footHoleSpec, platformSpecForTile,
 } from '../js/propFootprint.js';
 import { FLOOR_TOP_M, TILE_TOPS } from '../js/scale.js';
 import { holeForTile, platformSpec } from '../js/zoneShapes.js';
@@ -17,12 +17,12 @@ function check(name, cond) {
 
 console.log('1) propFootprint (меши)');
 {
-  const barrel = { id: TILE_ID.BARREL, jumpable: true, topM: 1.05, standM: 1.05 };
+  const barrel = { id: TILES.BARREL.id, jumpable: true, topM: 1.05, standM: 1.05 };
   check('бочка сверху — круг 0.34 по id', platformSpecForTile(barrel).kind === 'circle'
     && platformSpecForTile(barrel).r === 0.34);
   check('holeForTile бочка по plain object', holeForTile(barrel, 2, 3).r === 0.38);
 
-  const crate = { id: TILE_ID.CRATE, solid: true, jumpable: true };
+  const crate = { id: TILES.CRATE.id, solid: true, jumpable: true };
   check('ящик внизу 0.43', footHoleSpec(crate).halfW === 0.43);
   check('ящик сверху 0.43', platformSpecForTile(crate).halfW === 0.43);
 }
@@ -46,14 +46,14 @@ console.log('3) hover — непрерывный на полу');
 
   const bush = hoverBoardPosition({
     hover: { x: 2, y: 2, fx: 2.4, fy: 2.4 },
-    tile: { id: TILE_ID.BUSH, solid: false, topM: 1 },
+    tile: { id: TILES.BUSH.id, solid: false, topM: 1 },
     jumpKeys: [], climbKeys: [],
   });
   check('куст — без снапа в центр', Math.abs(bush.hx - 2.4) < 1e-6 && bush.hy === 2.4);
 
   const jump = hoverBoardPosition({
     hover: { x: 7, y: 8, fx: 7.2, fy: 8.1 },
-    tile: { id: TILE_ID.BARREL, jumpable: true },
+    tile: { id: TILES.BARREL.id, jumpable: true },
     jumpKeys: ['7,8'],
     climbKeys: [],
   });
@@ -63,7 +63,7 @@ console.log('3) hover — непрерывный на полу');
 console.log('3) подсветка площадок прыжка');
 {
   const key = '5,6';
-  const plainBarrel = { id: TILE_ID.BARREL, solid: true, topM: 1.05 };
+  const plainBarrel = { id: TILES.BARREL.id, solid: true, topM: 1.05 };
   check('по moveJumpKeys без jumpable в meta', shouldHighlightPlatform(key, plainBarrel, [key], []));
   check('без keys и без jumpable — нет', !shouldHighlightPlatform(key, plainBarrel, [], []));
   check('climb key', shouldHighlightPlatform('1,1', {}, [], ['1,1']));
@@ -71,7 +71,7 @@ console.log('3) подсветка площадок прыжка');
 
 console.log('4) hoverRingHeightM');
 {
-  const crate = { id: TILE_ID.CRATE, topM: TILE_TOPS.CRATE };
+  const crate = { id: TILES.CRATE.id, topM: TILE_TOPS.CRATE };
   const cell = { destroyed: false, tile: crate };
   const y = hoverRingHeightM(cell, crate, true);
   check('ящик — выше platformSurfaceM', y > platformSurfaceM(crate));

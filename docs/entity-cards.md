@@ -146,6 +146,16 @@ ELEMENTS`), JS-рантайм — мету снапшота (`mirror.tiles` и �
   дублирует их носителем рендера. Ключ словаря `Element.Id` — тоже не
   данные (ключ). Если когда-нибудь понадобятся мете — по тем же правилам:
   классификация → DTO → фиксстура → parity.
-- ОСТАЁТСЯ (C2): приёмка «живой режим с config.js, удалённым из бандла
-  кроме фолбэка» — категория ЯДРО в allowlist теперь fixture-backed
-  (parity ≡ мета), C2 — вопрос сборки бандла, не согласования данных.
+- **C2 (сделано)**: приёмка выполнена МЕХАНИЧЕСКИ —
+  `test/c2_meta_only.test.mjs`: config.js подменён записывающими заглушками
+  (test/c2_stub_hook.mjs) и живой граф (view3d/props/propFootprint/debris/
+  liquidMesh/world-носители) прогоняет живые потоки (палитра слэбов, объекты,
+  полоски HP, жидкости, носители ховера) на мете из golden-meta.json —
+  **НОЛЬ касаний config.js**; фолбэк-режим (меты нет) — касания есть (фолбэк
+  жив). Для этого довнесены: признак карточки `SceneObject` (bush/crate/
+  barrel/crystal; props.SCENE_OBJECT_IDS удалён), ленивый TILE_ID в
+  propFootprint (fallback-only), палитра пола/камня view3d — из меты
+  (`_metaTile`/`_floorColor`/`_stoneColor`), жидкости в _cellSig — по
+  `tile.element`, идентичности FLOOR/BRIDGE/STONE — CORE-канонические id.
+  Standalone-пути World (load/погода/разрушение) осознанно оставлены на
+  config (live их не исполняет — bridge мутирует ShadowWorld напрямую).

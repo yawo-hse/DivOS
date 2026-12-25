@@ -104,6 +104,19 @@ public class EntityCardTests
         Assert.False(Stone.Fuel);
     }
 
+    [Fact]
+    public void SceneObject_Is_Card_Data()
+    {
+        // Фаза B (C2): ровное основание + отдельная сетка — признак карточки
+        // (props.isSceneObject читает мету, SCENE_OBJECT_IDS удалён).
+        Assert.True(Crate.SceneObject);
+        Assert.True(Barrel.SceneObject);
+        Assert.True(Config.TILES["BUSH"].SceneObject);
+        Assert.True(Crystal.SceneObject);
+        Assert.False(Stone.SceneObject);
+        Assert.False(Config.TILES["LOW_WALL"].SceneObject); // модель есть — декорации нет (осознанная семантика)
+    }
+
     // ---- ГЛАВНОЕ: новая сущность = одна карточка, ноль правок кода ----
 
     [Fact]
