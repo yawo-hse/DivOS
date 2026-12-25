@@ -225,6 +225,22 @@ export const STATUSES = {
   slow:   { name: 'Замедление', color: '#9fe8ff', mod: 'slow' },
 };
 
+// Фаза B (PR-D): дефолты whitelist-полей C#-карточек Combo/ComboDmg/StatusDef
+// (Config.cs) — strict-parity с golden-meta.json без допущений.
+const COMBO_CORE_DEFAULTS = {
+  field: null, dmg: null, aoe: 0, chain: 0, statuses: null,
+  obscure: false, fireBoost: false, slow: false, freeze: 0, dot: null,
+  explode: false, push: false, lava: false, desc: null,
+};
+for (const c of Object.values(COMBOS)) {
+  for (const [k, v] of Object.entries(COMBO_CORE_DEFAULTS)) if (c[k] === undefined) c[k] = v;
+  if (c.dmg && c.dmg.el === undefined) c.dmg.el = null;
+}
+const STATUS_CORE_DEFAULTS = { tick: false, dmg: 0, el: null, skip: false, mod: null };
+for (const st of Object.values(STATUSES)) {
+  for (const [k, v] of Object.entries(STATUS_CORE_DEFAULTS)) if (st[k] === undefined) st[k] = v;
+}
+
 // ---- Заклинания -------------------------------------------
 // shape: self | point | line | cone | zone
 // delivery: нет поля — удар сразу по всем клеткам формы.
