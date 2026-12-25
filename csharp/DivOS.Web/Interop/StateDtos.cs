@@ -164,6 +164,10 @@ public class GameStateDto
     public string CoreBuild { get; set; }
     /// <summary>Цены достижения поверхностей (градиент подсветки, вариант A).</summary>
     public List<PlatformCellDto> PlatformCells { get; set; } = new();
+    /// <summary>Delta cells: true — Cells содержит ВСЕ клетки (первый пуш уровня,
+    /// новый мир, смена размера, запрос клиента RequestFullState); false — только
+    /// изменившиеся с прошлого пуша (тень клиента держит остальные).</summary>
+    public bool CellsFull { get; set; }
     public List<CellDto> Cells { get; set; } = new();
     public List<ActorDto> Actors { get; set; } = new();
     public List<LogDto> Log { get; set; } = new();

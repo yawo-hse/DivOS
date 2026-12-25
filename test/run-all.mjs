@@ -44,6 +44,7 @@ const tests = [
   'test/hover_opaque.test.mjs',
   // Экстракция view3d.js: mixin-модули, спецификаторы ?v=, храповик размера.
   'test/view3d_split.test.mjs',
+  'test/state_delta.test.mjs',
   'test/hover_pick.test.mjs',
   'test/hover2.test.mjs',
   'test/hover3.test.mjs',

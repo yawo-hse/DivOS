@@ -53,7 +53,7 @@ console.log('1) загрузка живого графа без касаний c
 }
 
 // ---- Мир только из МЕТЫ (bridge строит ShadowWorld сам: null-клетки →
-// applyCell кладёт tile из меты; здесь то же — карта СРАЗУ из фикстуры) ----
+// applyCellDto (js/cellDelta.js) кладёт tile из меты; здесь то же — карта СРАЗУ из фикстуры) ----
 function metaWorld() {
   const w = 6, h = 6;
   const tiles = [];

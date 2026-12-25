@@ -18,6 +18,7 @@ import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneSha
 import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m193';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
+import { applyCells, relinkTileMeta } from '../js/cellDelta.js';
 
 let ui = null;
 // Сигнал игровой сессии: модуль живёт всю вкладку, а init() зовётся на КАЖДЫЙ
@@ -652,6 +653,8 @@ export function meta(m) {
   // Фаза B (PR-C): мета доступна рендеру и через мир (view3d читает
   // world.meta.elements — до первого setWorld мир не создан).
   if (shadowWorld) shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles };
+  // Delta cells: заполненные клетки не придут повторно — тайл из новой меты сразу.
+  if (shadowWorld) relinkTileMeta(shadowWorld, mirror.tiles);
 }
 
 // ---- Состояние игры (каждый SyncUi) -------------------------
@@ -715,32 +718,15 @@ function queueDebrisPoses(poses) {
   }, 250);
 }
 
-function applyCell(c) {
-  let cell = shadowWorld.tiles[c.y][c.x];
-  const tileMeta = mirror.tiles[c.id] ?? mirror.tiles[String(c.id)] ?? {
-    id: c.id, name: '?', color: '#5d6b47', solid: false, topM: 0.05,
-  };
-  if (!cell) {
-    cell = { x: c.x, y: c.y, flash: 0, elevation: 0 };
-    shadowWorld.tiles[c.y][c.x] = cell;
-  }
-  cell.id = c.id;
-  cell.elevM = c.elevM || 0;
-  cell.tile = tileMeta;
-  cell.hp = c.hp;
-  cell.destroyed = c.destroyed;
-  cell.cut = c.cut || undefined; // машина состояний (этап 2)
-  cell.oid = c.oid || undefined;
-  cell.field = c.field ? {
-    el: c.field.el,
-    turns: c.field.turns,
-    power: c.field.power,
-    obscure: c.field.obscure,
-    fireBoost: c.field.fireBoost,
-    slow: c.field.slow,
-    dot: c.field.dot,
-    lava: c.field.lava,
-  } : null;
+// Delta cells: ядро шлёт только изменившиеся клетки (cellsFull — полный
+// массив). Неполная тень + дельта или ошибка применения → просим полный
+// снимок; повторный запрос — только после прихода полного.
+let _fullCellsRequested = false;
+function requestFullCells(reason) {
+  if (_fullCellsRequested || !dotnet) return;
+  _fullCellsRequested = true;
+  console.warn(`DivOS state: запрос полного снимка клеток (${reason})`);
+  dotnet.invokeMethodAsync('RequestFullState').catch(() => { _fullCellsRequested = false; });
 }
 
 function applyActor(dto) {
@@ -799,6 +785,7 @@ export function state(s) {
     markBooted(); // boot-контракт: первый УСПЕШНЫЙ снапшот → __DIVOS_BOOTED
   } catch (e) {
     console.error('DivOS state: ошибка применения состояния', e, s);
+    requestFullCells('ошибка применения'); // дельта могла лечь частично
   }
 }
 
@@ -812,7 +799,8 @@ function applyStateInner(s) {
     shadowWorld.actors.length = 0;
     ui.setWorld(shadowWorld);
   }
-  for (const c of s.cells || []) applyCell(c);
+  if (s.cellsFull !== false) _fullCellsRequested = false;
+  if (applyCells(shadowWorld, s, mirror.tiles)) requestFullCells('дельта в неполную тень');
   // Сетка высот из ядра: строим ТОЛЬКО при новой версии (старую держим —
   // может приехать пуш без грида). world._coreHeightGrid потребляет
   // terrainSmooth.getSmoothGrid — физика и рендер на данных ядра.
