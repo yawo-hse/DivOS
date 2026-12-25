@@ -52,6 +52,8 @@ const tests = [
   'test/meta_parity.test.mjs',
   'test/import_lint.test.mjs',
   'test/c2_meta_only.test.mjs',
+  // CI-вертикаль: boot-контракт моста для tools/ci/boot-probe.mjs.
+  'test/boot_contract.test.mjs',
 ];
 
 let failed = 0;

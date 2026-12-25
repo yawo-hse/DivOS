@@ -129,3 +129,37 @@ build, агенты сидят на default image и `dotnet` может отс�
   пуст, аннотаций нет, логи EOF).
 - Триггеры `pull_request`/`push` у GitHub Actions нестабильны в этом
   репо — обходной путь: `gh workflow run ci-csharp.yml --ref <ветка>`.
+## Boot-probe: publish-артефакт в браузере (CI-вертикаль, PR-A + PR-C)
+
+Пробел, который закрывает: xUnit/node проверяют правила и мету, но не
+исполняют опубликованный WASM. Probe проверяет **реальный publish + base
+href + целостность артефакта** (файл-«призрак», неверный base, throw в
+boot-пути моста, падение рантайма .NET, отсутствие WebGL2). Trimmer /
+reflection — не ключевой критерий (в Release обрезка partial; при сомнении —
+лог publish).
+
+- Контракт: `js/bootContract.js`, проводка в `bridge.js`:
+  `window.__DIVOS_BOOTED` (первый успешный снапшот), `__DIVOS_META_OK`
+  (tiles не пусты), `__DIVOS_META_TILES` (сверяется с
+  `test/fixtures/golden-meta.json`). Тест: `test/boot_contract.test.mjs`.
+- Скрипт: `tools/ci/boot-probe.mjs` (Node + Playwright chromium,
+  SwiftShader: `--use-angle=swiftshader-webgl --enable-unsafe-swiftshader`,
+  запасной набор `--use-gl=angle --use-angle=swiftshader`). Статика —
+  `python3 http.server`. Путь: стартовый экран → «Новая игра» → первый
+  класс → `__DIVOS_BOOTED` (≤ 90 с). Один повтор — только при чистом
+  таймауте без ошибок.
+- Где гоняется: `ci-csharp.yml` — два сценария (`/` на
+  `/tmp/divos-wasm/wwwroot` и эмуляция Pages `/DivOS/csharp/` через
+  `PAGES_ASSEMBLE_SKIP_PUBLISH=1 pages-assemble.sh`); `deploy-pages.yml` —
+  гейт перед push `pages-site`/upload на собранном дереве. `preview-dev-*`
+  не подключены (дороже ~2 мин).
+- Зависимости: `tools/ci/package.json` (только playwright), ставятся в
+  `$RUNNER_TEMP/ci-tools` (`DIVOS_CI_TOOLS`) — в дерево сайта не попадают.
+  Игра Playwright не грузит.
+- Падение: `::error::` с причиной и хвостом консоли + артефакт
+  `boot-probe-<run_id>` (screenshot, console.log, page.html, лог http.server).
+- Телеметрия (PR-C, НЕ гейт): `GITHUB_STEP_SUMMARY` — время до стартового
+  экрана и до `__DIVOS_BOOTED`, fps rAF за 2 с (SwiftShader ≠ GPU
+  пользователя), размер publish и `_framework`.
+- Локально: `cd tools/ci && npm ci && npx playwright install chromium`,
+  затем `node tools/ci/boot-probe.mjs --root <wwwroot> --path / --label local`.

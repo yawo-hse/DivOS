@@ -1,5 +1,6 @@
 # CI ядра DivOS на C#: сборка и xUnit на каждый пуш в main и каждый PR в main.
-# Запускается только если менялись C#-проекты или этот workflow.
+# Запускается, если менялись C#-проекты, этот workflow, js/ (входит в publish)
+# или CI-инструменты boot-probe.
 # Сайт и Node-тесты здесь не трогаем: их ведут ci.yml и deploy-pages.yml.
 name: CI (C#)
 
@@ -18,6 +19,11 @@ on:
       - '**/Directory.Build.targets'
       - '**/Directory.Packages.props'
       - '.github/workflows/ci-csharp.yml'
+      # Boot-probe исполняет publish в браузере: JS рендера и сам probe —
+      # часть артефакта/гейта (js/ копируется в wwwroot при publish).
+      - 'js/**'
+      - 'tools/ci/**'
+      - 'test/fixtures/golden-meta.json'
   pull_request:
     branches: [main, dev]
     paths:
@@ -31,6 +37,11 @@ on:
       - '**/Directory.Build.targets'
       - '**/Directory.Packages.props'
       - '.github/workflows/ci-csharp.yml'
+      # Boot-probe исполняет publish в браузере: JS рендера и сам probe —
+      # часть артефакта/гейта (js/ копируется в wwwroot при publish).
+      - 'js/**'
+      - 'tools/ci/**'
+      - 'test/fixtures/golden-meta.json'
 
 permissions:
   contents: read
@@ -102,3 +113,72 @@ jobs:
             find "$root" \( -name '*.br' -o -name '*.gz' \)
             exit 1
           fi
+
+      # ---- Boot-probe: publish-артефакт в headless Chromium (SwiftShader) ----
+      # Не правила (их держит xUnit), а «реальный publish + base href +
+      # целостность артефакта»: файл-призрак, неверный base, throw в boot-пути
+      # моста, падение рантайма .NET. Контракт: window.__DIVOS_BOOTED /
+      # __DIVOS_META_OK (js/bootContract.js). Playwright — только CI, ставится
+      # в $RUNNER_TEMP (вне дерева сайта).
+      - name: Setup Node (boot-probe)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: CI-инструменты boot-probe (playwright)
+        id: citools
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ci-tools"
+          mkdir -p "$dir"
+          cp tools/ci/package.json tools/ci/package-lock.json "$dir/"
+          npm ci --prefix "$dir" --no-audit --no-fund
+          echo "DIVOS_CI_TOOLS=$dir" >> "$GITHUB_ENV"
+          echo "pw=$(node -p "require('$dir/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Кеш браузеров Playwright
+        id: pwcache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.citools.outputs.pw }}
+
+      - name: Chromium для boot-probe
+        id: chromium
+        run: |
+          set -euo pipefail
+          pw="$DIVOS_CI_TOOLS/node_modules/.bin/playwright"
+          if [ "${{ steps.pwcache.outputs.cache-hit }}" = "true" ]; then
+            "$pw" install-deps chromium
+          else
+            "$pw" install --with-deps chromium
+          fi
+
+      - name: Boot-probe published WASM (base /)
+        run: node tools/ci/boot-probe.mjs --root /tmp/divos-wasm/wwwroot --path / --label ci-base-root
+
+      # Эмуляция Pages: то же дерево, что собирает deploy (pages-assemble.sh:
+      # подмена base href → /DivOS/csharp/, cache-bust, статика корня), но из
+      # уже готового publish — без второго dotnet publish.
+      - name: Эмуляция дерева Pages (/DivOS/csharp/)
+        # Оба сценария гоняются, даже если упал первый — видно, какой именно.
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          chmod +x tools/ci/pages-assemble.sh
+          PAGES_ASSEMBLE_SKIP_PUBLISH=1 ./tools/ci/pages-assemble.sh /tmp/pages-emu/DivOS /DivOS/csharp/ ci-pages-emu 0
+
+      - name: Boot-probe published WASM (эмуляция Pages)
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: >-
+          node tools/ci/boot-probe.mjs --root /tmp/pages-emu --path /DivOS/csharp/
+          --size-dir /tmp/pages-emu/DivOS/csharp --label ci-pages-emu
+
+      - name: Boot-probe artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-probe-${{ github.run_id }}
+          path: ${{ runner.temp }}/boot-probe
+          if-no-files-found: ignore
+          retention-days: 7
