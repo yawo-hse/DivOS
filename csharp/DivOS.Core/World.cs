@@ -165,8 +165,12 @@ public class World
         return result;
     }
 
-    public Actor ActorAt(int x, int y) { foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) return a; return null; }
-    public List<Actor> ActorsAt(int x, int y) { var result = new List<Actor>(); foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) result.Add(a); return result; }
+    /// <summary>Диагностика масштаба (PR-Measure): число вызовов ActorAt/ActorsAt
+    /// с создания мира — каждый вызов сейчас линейный перебор Actors. Поведение
+    /// не меняет; baseline для индекса занятости (ScaleBaselineTests).</summary>
+    public long DiagActorAtCalls;
+    public Actor ActorAt(int x, int y) { DiagActorAtCalls++; foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) return a; return null; }
+    public List<Actor> ActorsAt(int x, int y) { DiagActorAtCalls++; var result = new List<Actor>(); foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) result.Add(a); return result; }
     public List<Actor> AllActors() { var result = new List<Actor>(); foreach (var a in Actors) if (!a.IsDead) result.Add(a); return result; }
 
     public Actor NearestActor(int x, int y, Func<Actor, bool> filter, int maxR = 12)

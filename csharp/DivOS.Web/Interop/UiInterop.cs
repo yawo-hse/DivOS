@@ -232,6 +232,8 @@ public sealed class UiInterop : IUi
                 state.MoveZoneDebug.Add($"hero cell=({pactor.X},{pactor.Y}) board=({hbx:F2},{hby:F2}) z={pactor.Z:F3}");
                 state.MoveZoneDebug.Add($"canWalk={world.CanWalk(pactor.X, pactor.Y)} canStand={world.CanStand(pactor.X, pactor.Y, pactor)} solid={pactorCell?.Tile?.Solid}");
                 state.MoveZoneDebug.Add($"disks={state.MoveZoneDisks.Count} holes={state.MoveZoneHoles.Count} climb={state.MoveClimbCells.Count} navV={world.NavVersion}");
+                // Масштаб (PR-Measure): клеток в снимке (растёт как W×H), узлов Дейкстры зоны, актёров.
+                state.MoveZoneDebug.Add($"scale map={world.W}x{world.H} cells={state.Cells.Count} nodes={zone.Cost.Count} actors={world.Actors.Count}");
                 if (state.MoveZoneHoles.Count > 0)
                 {
                     var h0 = state.MoveZoneHoles[0];
