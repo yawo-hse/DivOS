@@ -10,7 +10,12 @@
 // =============================================================
 import { readFileSync } from 'fs';
 
-const RUNTIME_DIRS = ['js/', 'csharp/DivOS.Web/wwwroot/js/'];
+// Сканируем ИСХОДНИКИ: js/*.js + рукописный мост bridge.js. Каталог
+// csharp/DivOS.Web/wwwroot/js/ содержит производные КОПИИ js/* (создаёт
+// dotnet build) — их импорты идентичны исходникам, повторный скан дал бы
+// ложные «модуль без права» в CI.
+const RUNTIME_DIRS = ['js/'];
+const EXTRA_FILES = ['csharp/DivOS.Web/wwwroot/js/bridge.js'];
 const LINTED = /\.(m?js)$/;
 
 // Закрытый allowlist. Категории:
@@ -63,6 +68,12 @@ console.log('1) найденные импорты config.js = allowlist (дву�
       const names = configImports(src);
       if (names.length) found.set(path, names);
     }
+  }
+  for (const path of EXTRA_FILES) {
+    let src = '';
+    try { src = readFileSync(path, 'utf8'); } catch { continue; }
+    const names = configImports(src);
+    if (names.length) found.set(path, names);
   }
   for (const [path, names] of found) {
     const allowed = ALLOW[path];
