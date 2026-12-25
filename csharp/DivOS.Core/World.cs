@@ -994,6 +994,16 @@ public class World
     }
 
     public WindDir SetWindFromCast(int ax, int ay, int tx, int ty) { int dx = tx - ax, dy = ty - ay; if (dx == 0 && dy == 0) return Wind; if (Math.Abs(dx) >= Math.Abs(dy)) return SetWind(dx > 0 ? 1 : -1, 0); return SetWind(0, dy > 0 ? 1 : -1); }
+    /// <summary>Таяние по карточке: тайл с MeltTo становится TILES[MeltTo]
+    /// (лёд → вода). Правило данными, без имён сущностей.</summary>
+    public bool TryMelt(Cell t)
+    {
+        var to = t?.Tile?.MeltTo;
+        if (to == null || !TILES.TryGetValue(to, out var def)) return false;
+        SetTileType(t, def);
+        return true;
+    }
+
     public void SetTileType(Cell t, TileDef tileDef) { if (t == null || tileDef == null) return; t.Id = tileDef.Id; t.Tile = tileDef; t.Hp = tileDef.Hp; BumpNavVersion(t.X, t.Y); }
 
     public List<Cell> OrthogonalNeighbors(int x, int y)
@@ -1013,7 +1023,7 @@ public class World
             var t = pair.t; var f = pair.f; if (t.Field != null && t.Field.El != f.El) continue; bool isLava = f.El == "lava" || f.Lava;
             if (f.El == "fire" && !isLava)
             {
-                if (t.Tile == TILES["ICE"]) { SetTileType(t, TILES["WATER"]); SetField(t, Physics.MakeField("water", 2, 1, new FieldFlags { Obscure = true, FireBoost = true })); events.Add(new EnvEvent { Kind = "melt", Text = $"Огонь растопил лёд на ({t.X},{t.Y}) в пар", X = t.X, Y = t.Y }); continue; }
+                if (TryMelt(t)) { SetField(t, Physics.MakeField("water", 2, 1, new FieldFlags { Obscure = true, FireBoost = true })); events.Add(new EnvEvent { Kind = "melt", Text = $"Огонь растопил лёд на ({t.X},{t.Y}) в пар", X = t.X, Y = t.Y }); continue; }
                 if (t.Tile == TILES["WATER"]) { SetField(t, Physics.MakeField("water", 2, 1, new FieldFlags { Obscure = true, FireBoost = true })); continue; }
                 foreach (var n in OrthogonalNeighbors(t.X, t.Y))
                 {
@@ -1025,11 +1035,11 @@ public class World
             }
             if (isLava)
             {
-                if (t.Tile == TILES["ICE"]) SetTileType(t, TILES["WATER"]);
+                TryMelt(t);
                 bool spreadDone = false;
                 foreach (var n in OrthogonalNeighbors(t.X, t.Y))
                 {
-                    if (n.Tile == TILES["ICE"] || n.Field?.El == "ice") { if (n.Tile == TILES["ICE"]) SetTileType(n, TILES["WATER"]); SetField(n, Physics.MakeField("water", 2, 1)); spawned.Add($"{n.X},{n.Y}"); events.Add(new EnvEvent { Kind = "melt", Text = $"Лава расплавила лёд ({n.X},{n.Y})", X = n.X, Y = n.Y }); }
+                    if (n.Tile?.MeltTo != null || n.Field?.El == "ice") { TryMelt(n); SetField(n, Physics.MakeField("water", 2, 1)); spawned.Add($"{n.X},{n.Y}"); events.Add(new EnvEvent { Kind = "melt", Text = $"Лава расплавила лёд ({n.X},{n.Y})", X = n.X, Y = n.Y }); }
                     else if (n.Tile == TILES["WATER"] || (n.Field?.El == "water" && n.Field.Obscure != true)) { SetField(n, Physics.MakeField("water", 3, 1, new FieldFlags { Obscure = true, FireBoost = true })); spawned.Add($"{n.X},{n.Y}"); events.Add(new EnvEvent { Kind = "steam", Text = $"Лава выпарила воду в пар ({n.X},{n.Y})", X = n.X, Y = n.Y }); }
                     else if (!spreadDone && !spawned.Contains($"{n.X},{n.Y}") && n.Field == null && CanWalk(n.X, n.Y) && n.Tile == TILES["FLOOR"] && f.Turns > 1) { SetField(n, Physics.MakeField("fire", Math.Max(1, f.Turns - 1), 1, new FieldFlags { Dot = "burn", Lava = true })); spawned.Add($"{n.X},{n.Y}"); spreadDone = true; }
                 }
