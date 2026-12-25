@@ -21,6 +21,8 @@ public class Actor
 
     // Единственная правда позиции — дробные метры поля (центр клетки c = c.0).
     // Клетка-якорь и микро-координата производные; писать их напрямую нельзя.
+    // Якорь — ВИЗУАЛЬНЫЙ тайл: World.CellOfBoard (тайл c = [c−½, c+½), меш в
+    // cellPos(c)); до «единой сетки» (2026-12-25) был Floor — полклетки сдвига.
     double _fx;
     double _fy;
 
@@ -32,14 +34,14 @@ public class Actor
     /// занятости (ленивый индекс World.ActorAt, Occupancy.cs).</summary>
     void SetPosRaw(double fx, double fy)
     {
-        int ox = (int)Math.Floor(_fx), oy = (int)Math.Floor(_fy);
+        int ox = World.CellOfBoard(_fx), oy = World.CellOfBoard(_fy);
         _fx = fx; _fy = fy;
-        if ((int)Math.Floor(_fx) != ox || (int)Math.Floor(_fy) != oy) OccupancyEpoch.Touch();
+        if (World.CellOfBoard(_fx) != ox || World.CellOfBoard(_fy) != oy) OccupancyEpoch.Touch();
     }
 
     public int X
     {
-        get => (int)Math.Floor(_fx);
+        get => World.CellOfBoard(_fx);
         set
         {
             if (value == X) return;
@@ -50,7 +52,7 @@ public class Actor
 
     public int Y
     {
-        get => (int)Math.Floor(_fy);
+        get => World.CellOfBoard(_fy);
         set
         {
             if (value == Y) return;
@@ -66,7 +68,7 @@ public class Actor
     public double BoardFx => _fx;
     public double BoardFy => _fy;
 
-    /// <summary>Якорь всегда floor(PosF*). Метод оставлен: knockback и откат
+    /// <summary>Якорь всегда CellOfBoard(PosF*). Метод оставлен: knockback и откат
     /// вызывали его, когда клетка и микро писались раздельно.</summary>
     public void EnsureMicroAnchor() { }
 
@@ -75,7 +77,7 @@ public class Actor
     public void RestoreBoard(int cellX, int cellY, double mx, double my)
     {
         double fx = MicroGrid.BoardFromMicro(mx), fy = MicroGrid.BoardFromMicro(my);
-        if ((int)Math.Floor(fx) != cellX || (int)Math.Floor(fy) != cellY) { fx = cellX; fy = cellY; }
+        if (World.CellOfBoard(fx) != cellX || World.CellOfBoard(fy) != cellY) { fx = cellX; fy = cellY; }
         SetPosRaw(fx, fy);
     }
     public bool IsPlayer;
@@ -255,8 +257,8 @@ public class Actor
     {
         int fromCellX = X;
         int fromCellY = Y;
-        int x = (int)Math.Floor(nfx);
-        int y = (int)Math.Floor(nfy);
+        int x = World.CellOfBoard(nfx);
+        int y = World.CellOfBoard(nfy);
         // Непрерывная крыша пропов (этап A): Z ноги из ТОЧКИ посадки — если
         // точка на живом пропе, стоим на его крыше; иначе клетка (рельеф/объект).
         double toZ = world != null ? world.GroundZ(nfx, nfy) : (Z);

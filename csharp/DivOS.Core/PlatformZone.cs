@@ -160,7 +160,7 @@ namespace DivOS.Core
                     }
 
                     // ---- jump (1 АП): приземление на поверхность в импульсе ----
-                    double fx = x + 0.5, fy = y + 0.5;
+                    double fx = x, fy = y; // центр тайла (единая сетка)
                     for (int ty = y - radius; ty <= y + radius; ty++) for (int tx = x - radius; tx <= x + radius; tx++)
                     {
                         if (tx == x && ty == y) continue;

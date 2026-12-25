@@ -298,7 +298,7 @@ public class GameLoop
         // На объекте спавним в ЦЕНТРЕ верха (микро-узловой якорь нужен только
         // на полу — по верхам микро-шагов нет), чтобы бог-спавн не лип к углу.
         if (World.Get(x, y)?.Tile?.Solid == true)
-            c.SetPos(x + 0.5, y + 0.5, World, null);
+            c.SetPos(x, y, World, null); // центр тайла (единая сетка)
         Ui.Toast($"Создан: {c.Name} в ({x},{y})"); SyncUi(); return true;
     }
 

@@ -303,7 +303,7 @@ public class DM
                 }
                 else if (act.Type == "move" && act.X.HasValue)
                 {
-                    var t = World.Get((int)Math.Floor(act.X.Value), (int)Math.Floor(act.Y.Value));
+                    var t = World.Get(World.CellOfBoard(act.X.Value), World.CellOfBoard(act.Y.Value));
                     if (t != null && World.CanWalk(t.X, t.Y) && World.ActorAt(t.X, t.Y) == null)
                     {
                         actor.MoveTo(t.X, t.Y, World, null);

@@ -302,7 +302,7 @@ public class World
         // тела физики. Клетка вернётся осадкой (RelocateSettle → якорь).
         _DetachProp(src, oid);
         // ВНИМАНИЕ, конвенции: JS-сцена рисует центр клетки x в поле x (целое),
-        // клики дают fx = x (floor(fx) = x). Команда пуша — в КОНВЕНЦИИ JS:
+        // тайл x = [x−½, x+½) (единая сетка, CellOfBoard). Команда пуша — в КОНВЕНЦИИ JS:
         // fx = cx (целое), иначе тело садится на границу клеток и осадка
         // округляет в СОСЕДНЮЮ клетку (систематический +полклетки сдвиг).
         PropCommands.Add(new PropCommand { Kind = "push", Oid = oid, Fx = cx, Fy = cy, Impulse = impulse });
@@ -354,9 +354,9 @@ public class World
         double? best = null;
         foreach (var p in _propPoses.Values)
         {
-            double dx = Math.Min(p.Fx + p.Half, t.X + 1) - Math.Max(p.Fx - p.Half, t.X);
+            double dx = Math.Min(p.Fx + p.Half, t.X + 0.5) - Math.Max(p.Fx - p.Half, t.X - 0.5); // тайл [c−½, c+½)
             if (dx <= 0) continue;
-            double dy = Math.Min(p.Fy + p.Half, t.Y + 1) - Math.Max(p.Fy - p.Half, t.Y);
+            double dy = Math.Min(p.Fy + p.Half, t.Y + 0.5) - Math.Max(p.Fy - p.Half, t.Y - 0.5);
             if (dy <= 0) continue;
             if (dx * dy < 0.25) continue;
             if (best == null || p.Roof > best) best = p.Roof;
@@ -371,7 +371,7 @@ public class World
     {
         var roof = PropRoofAt(fx, fy);
         if (roof != null) return roof.Value;
-        var t = Get((int)Math.Floor(fx), (int)Math.Floor(fy));
+        var t = Get(World.CellOfBoard(fx), World.CellOfBoard(fy));
         return FootLift(t);
     }
 
@@ -396,7 +396,7 @@ public class World
     /// null — точка свободна.</summary>
     public Actor PointOccupiedAt(double fx, double fy, double z, Actor self)
     {
-        int cx = (int)Math.Floor(fx), cy = (int)Math.Floor(fy);
+        int cx = World.CellOfBoard(fx), cy = World.CellOfBoard(fy);
         foreach (var a in Actors)
         {
             if (a == null || a.IsDead || ReferenceEquals(a, self)) continue;
@@ -419,7 +419,7 @@ public class World
     /// (fallback: CanStand клетки, как до этапа B).</summary>
     public bool PropBodyBlocksPoint(double fx, double fy)
     {
-        var t = Get((int)Math.Floor(fx), (int)Math.Floor(fy));
+        var t = Get(World.CellOfBoard(fx), World.CellOfBoard(fy));
         if (t == null || !Props.IsMovableProp(t) || t.Oid <= 0) return false;
         if (!_propPoses.ContainsKey(t.Oid)) return false;
         return PropRoofAt(fx, fy) == null; // тело ушло с точки — поверхности нет
@@ -565,7 +565,7 @@ public class World
         var from = _CellByOid(oid);
         if (from == null) return false;
         if (from.Cut) return false; // культя — статичное низкое укрытие (этап 2)
-        int tx = (int)Math.Floor(fx), ty = (int)Math.Floor(fy);
+        int tx = World.CellOfBoard(fx), ty = World.CellOfBoard(fy);
         if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
         var to = Get(tx, ty);
         if (to == null) return false;
@@ -586,7 +586,7 @@ public class World
     /// другим пропом или вне карты.</summary>
     public bool RelocateSettle(int oid, double fx, double fy)
     {
-        int tx = (int)Math.Floor(fx), ty = (int)Math.Floor(fy);
+        int tx = World.CellOfBoard(fx), ty = World.CellOfBoard(fy);
         if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
         // Проп в воздухе: осадка ЯКОРИТ клетку (единственный источник клетки).
         if (_airborne.ContainsKey(oid)) return _AnchorAirborne(oid, tx, ty);
@@ -1052,15 +1052,15 @@ public class World
             }
         const double PAD = 0.85;
         var disks = new List<(double X, double Y, double R)>();
-        // БАЗИС ПРАВИЛА: клетка точки = floor(bx) — борд [x, x+1) → центры (x+0.5).
-        foreach (var kv in dist) disks.Add((kv.Key.X + 0.5, kv.Key.Y + 0.5, budget - kv.Value + PAD));
+        // БАЗИС ПРАВИЛА: клетка точки = CellOfBoard(bx) — тайл [x−½, x+½) → центры (x).
+        foreach (var kv in dist) disks.Add((kv.Key.X, kv.Key.Y, budget - kv.Value + PAD));
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++)
             {
                 int d = Math.Max(Math.Abs(x - sx), Math.Abs(y - sy));
                 if (d < 1 || d > JUMP_REACH) continue;
                 if (!CanEnter(x, y, "jump")) continue;
-                disks.Add((x + 0.5, y + 0.5, PAD));
+                disks.Add((x, y, PAD));
             }
         return (circle ? "circle" : "cells", sfx, sfy, circle ? budget + 0.72 : 0, dist, disks);
     }

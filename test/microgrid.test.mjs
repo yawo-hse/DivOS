@@ -29,13 +29,16 @@ check('microAt(5,5,0,2) → (15,17)', microAt(5, 5, 0, 2).mx === 15 && microAt(5
 check('microAt клампит индексы в 0..2', microAt(5, 5, -4, 9).mx === 15 && microAt(5, 5, -4, 9).my === 17);
 check('cellOfMicro(7) = 2', cellOfMicro(7) === 2);
 check('cellOfMicro(8) = 2 (последний узел клетки)', cellOfMicro(8) === 2);
-// Визуально-верная семантика (2.1): клетка = floor(board), узел 9 стоит в board 8/3 → клетка 2.
-check('cellOfMicro(9) = 2 (board 8/3 — клетка 2)', cellOfMicro(9) === 2);
-check('cellOf(9,6) → {x:2,y:1} (board 8/3, 5/3)', cellOf(9, 6).x === 2 && cellOf(9, 6).y === 1);
+// Единая сетка (2026-12-25): клетка = round(board) — тайл [c−½, c+½), там меш.
+// Узлы 3c..3c+2 (c−⅓, c, c+⅓) — клетка c; прежний floor отдавал 3c соседу слева.
+check('cellOfMicro(6) = 2 (board 5/3 — западный узел клетки 2)', cellOfMicro(6) === 2);
+check('cellOfMicro(9) = 3 (board 8/3 — западный узел клетки 3)', cellOfMicro(9) === 3);
+check('cellOf(9,6) → {x:3,y:2} (board 8/3, 5/3)', cellOf(9, 6).x === 3 && cellOf(9, 6).y === 2);
+check('узлы microAt(c, ·) — все в клетке c', [0, 1, 2].every((i) => cellOfMicro(microAt(4, 4, i, i).mx) === 4));
 check('inCellIndex(9) = 0', inCellIndex(9) === 0);
 check('inCellIndex(10) = 1 (центр)', inCellIndex(10) === 1);
 check('inCellIndex(11) = 2', inCellIndex(11) === 2);
-check('inCellIndex отрицательных — корректен', inCellIndex(-1) === 2 && cellOfMicro(-1) === -1);
+check('inCellIndex отрицательных — корректен', inCellIndex(-1) === 2 && cellOfMicro(-3) === -1);
 
 console.log('3) Микро-узел → дробная точка поля');
 check('microToBoard(7) = 2 (центр клетки)', near(microToBoard(7), 2));
@@ -60,16 +63,16 @@ check('квантование симметрично: ±0.18 → зеркаль�
 
 console.log('4b) Непрерывная посадка: clampMicroInCell (без квантования)');
 {
-  const c = clampMicroInCell(5, 5, 5.3, 5.8);
+  const c = clampMicroInCell(5, 5, 5.3, 4.7); // тайл 5 = [4.5, 5.5)
   check('точка внутри клетки → точная дробная микро-позиция',
-    Math.abs(c.mx - (5.3 * 3 + 1)) < 1e-9 && Math.abs(c.my - (5.8 * 3 + 1)) < 1e-9);
-  const w = clampMicroInCell(5, 5, 4.2, 4.7); // за западной/северной границей
-  check('клик за границей клампится в край клетки (fx → 5+ε)',
-    w.mx > 16 && w.mx < 16.01 && w.my > 16 && w.my < 16.01
+    Math.abs(c.mx - (5.3 * 3 + 1)) < 1e-9 && Math.abs(c.my - (4.7 * 3 + 1)) < 1e-9);
+  const w = clampMicroInCell(5, 5, 4.2, 4.3); // за западной/северной границей тайла [4.5, 5.5)
+  check('клик за границей клампится в край тайла (fx → 4.5+ε)',
+    w.mx > 14.5 && w.mx < 14.51 && w.my > 14.5 && w.my < 14.51
     && cellOf(w.mx, w.my).x === 5 && cellOf(w.mx, w.my).y === 5);
   const e = clampMicroInCell(5, 5, 6.5, 6.5); // глубоко за СВ границей
-  check('далёкий клик клампится в СВ угол клетки (fx → 6−ε)',
-    e.mx > 18.99 && e.mx < 19 && e.my > 18.99 && e.my < 19
+  check('далёкий клик клампится в СВ угол тайла (fx → 5.5−ε)',
+    e.mx > 17.49 && e.mx < 17.5 && e.my > 17.49 && e.my < 17.5
     && cellOf(e.mx, e.my).x === 5 && cellOf(e.mx, e.my).y === 5);
   const center = clampMicroInCell(5, 5, 5, 5);
   check('клик в центр клетки → точный центр (3x+1)', center.mx === 16 && center.my === 16);

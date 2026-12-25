@@ -259,7 +259,7 @@ public class Combat
         // Посадка: точка клика, зажатая в клетку (как шаг на земле);
         // без точки — центр клетки. Стоимость по-прежнему до центра клетки
         // (контракт зоны прыжка), визуальная дуга заканчивается в точке.
-        double dfx = double.IsNaN(fx) ? x + 0.5 : fx, dfy = double.IsNaN(fy) ? y + 0.5 : fy;
+        double dfx = double.IsNaN(fx) ? x : fx, dfy = double.IsNaN(fy) ? y : fy; // без точки — центр тайла
         var (lmx, lmy) = MicroGrid.ClampMicroInCell(x, y, dfx, dfy);
         double landFx = MicroGrid.BoardFromMicro(lmx), landFy = MicroGrid.BoardFromMicro(lmy);
         // Непрерывная крыша пропов: прыжок садится НА КРЫШУ — Z считаем от
@@ -286,7 +286,7 @@ public class Combat
         // Лазание: посадка в точку клика (зажатую в клетку), Z — единый
         // FootLift (визуальная крыша, как у прыжка). Раньше: угол клетки и
         // Z = TopM + FLOOR (на FLOOR_TOP выше прыжка на тот же объект).
-        double dfx = double.IsNaN(fx) ? x + 0.5 : fx, dfy = double.IsNaN(fy) ? y + 0.5 : fy;
+        double dfx = double.IsNaN(fx) ? x : fx, dfy = double.IsNaN(fy) ? y : fy; // без точки — центр тайла
         var (lmx, lmy) = MicroGrid.ClampMicroInCell(x, y, dfx, dfy);
         double fromZ = actor.Z;
         actor.SetPos(MicroGrid.BoardFromMicro(lmx), MicroGrid.BoardFromMicro(lmy), World,
@@ -857,7 +857,7 @@ public class Combat
             stopM: actor.Reach > 1 ? actor.Reach : 0);
         if (pick == null) return false;
         var (px, py) = pick.Value;
-        int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
+        int cx = World.CellOfBoard(px), cy = World.CellOfBoard(py);
         var (mx, my) = MicroGrid.ClampMicroInCell(cx, cy, px, py);
         var path = (cx != actor.X || cy != actor.Y) ? World.FindPath(actor.X, actor.Y, cx, cy, actor) : null;
         double fx0 = actor.PosFx, fy0 = actor.PosFy;

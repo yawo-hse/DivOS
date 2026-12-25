@@ -2,7 +2,9 @@
 // DivOS — микро-сетка 3×3 внутри клетки («невидимая сетка», уровень 2+2.1).
 // Решётка 3×3 даёт узлы Mx = 3*cell + ix (ИИ/спавны — в центрах ix=1);
 // с уровня 2.1 позиции актёров НЕПРЕРЫВНЫ: Mx — дробная величина,
-// board = (Mx-1)/MICRO, якорная клетка = floor(board). «Метры» = микрошаги
+// board = (Mx-1)/MICRO, якорная клетка = round(board) (World.CellOfBoard:
+// тайл c = [c−½, c+½) — там его меш; «единая сетка» 2026-12-25, до неё был
+// floor — полклетки сдвига от визуала). «Метры» = микрошаги
 // (1/3 м). Занятость клеток, поля, поиск пути и ИИ остаются клеточными.
 // ============================================================
 
@@ -31,18 +33,18 @@ public static class MicroGrid
         return (cellX * MICRO + cx, cellY * MICRO + cy);
     }
 
-    /// <summary>Клетка микро-координаты — по ДРОБНОЙ ПОЗИЦИИ на поле
-    /// (визуально-верно, 2.1): клетка = floor((m-1)/MICRO) = floor(board).
-    /// Позиция внутри клетки c (fx ∈ [c, c+1)) всегда даёт якорь c.</summary>
+    /// <summary>Клетка микро-координаты — по ДРОБНОЙ ПОЗИЦИИ на поле:
+    /// клетка = round(board), board = (m-1)/MICRO. Узлы 3c, 3c+1, 3c+2
+    /// (c−⅓, c, c+⅓) — клетка c; позиция в [c−½, c+½) — якорь c.</summary>
     public static int CellOfMicro(int m)
     {
-        return (int)System.Math.Floor((m - 1) / (double)MICRO);
+        return (int)System.Math.Floor((m - 1) / (double)MICRO + 0.5);
     }
 
     /// <summary>Клетка непрерывной микро-позиции (дробной).</summary>
     public static int CellOfMicro(double m)
     {
-        return (int)System.Math.Floor((m - 1) / MICRO);
+        return (int)System.Math.Floor((m - 1) / MICRO + 0.5);
     }
 
     /// <summary>Индекс внутри клетки (0..2).</summary>
@@ -74,7 +76,7 @@ public static class MicroGrid
     /// <summary>Якорная клетка для точки поля (fx, fy) в координатах board.</summary>
     public static (int Cx, int Cy) AnchorCellFromBoard(double fx, double fy)
     {
-        return ((int)System.Math.Floor(fx), (int)System.Math.Floor(fy));
+        return (World.CellOfBoard(fx), World.CellOfBoard(fy));
     }
 
     /// <summary>Длина ребра микро-графа в метрах (ортогональ / диагональ).</summary>
@@ -83,16 +85,16 @@ public static class MicroGrid
     /// <summary>
     /// Дробная точка поля → НЕПРЕРЫВНАЯ микро-позиция внутри клетки (2.1):
     /// герой встаёт ровно в точку клика, а не в узел 3×3. Точка внутри
-    /// [c, c+1) — как есть (центр остаётся точным); за границей — чуть
-    /// внутрь клетки, чтобы якорь floor(fx) был ровно (cellX/cellY).
+    /// тайла [c−½, c+½) — как есть; за границей — чуть внутрь тайла, чтобы
+    /// якорь CellOfBoard(fx) был ровно (cellX/cellY).
     /// </summary>
     public static (double Mx, double My) ClampMicroInCell(int cellX, int cellY, double fx, double fy)
     {
         const double EPS = 1e-3;
         double Cl(double v, int c)
         {
-            if (v < c) return c + EPS;
-            if (v > c + 1 - EPS) return c + 1 - EPS;
+            if (v < c - 0.5) return c - 0.5 + EPS;
+            if (v > c + 0.5 - EPS) return c + 0.5 - EPS;
             return v;
         }
         return (Cl(fx, cellX) * MICRO + 1.0, Cl(fy, cellY) * MICRO + 1.0);

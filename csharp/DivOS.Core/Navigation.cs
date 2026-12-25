@@ -72,19 +72,26 @@ namespace DivOS.Core
             /// <summary>Доска (метры поля) узла решётки K.</summary>
             public double BoardOf(int k) => k / (double)N;
 
-            /// <summary>Клетка узла решётки: floor(K/N). Для MICRO333 это
-            /// MicroGrid.CellOfMicro(K+1) бит-в-бит; узел на границе клетки
-            /// (бывает только при N кратном 2) принадлежит нижней клетке —
-            /// как floor точки в AnchorCellFromBoard.</summary>
-            public int CellOf(int k) => (int)Math.Floor(k / (double)N);
+            /// <summary>Клетка узла решётки: round(K/N) = World.CellOfBoard
+            /// (тайл c = [c−½, c+½), единая сетка 2026-12-25; был floor —
+            /// узлы у стен сдвигались на полклетки от меша). Для MICRO333 это
+            /// MicroGrid.CellOfMicro(K+1) бит-в-бит; узел на границе тайла
+            /// (бывает только при чётном N) принадлежит верхней клетке —
+            /// как CellOfBoard (половина вверх).</summary>
+            public int CellOf(int k) => (int)Math.Floor(k / (double)N + 0.5);
+
+            /// <summary>Диапазон узлов по оси размера size: доски [−½, size−½)
+            /// — ровно тайлы 0..size−1 (единая сетка).</summary>
+            public int KMin => -(N / 2);
+            public int KMax(int size) => size * N - 1 - N / 2;
 
             /// <summary>Ближайший узел решётки к точке поля. Кламп K ∈
-            /// [0, size*N-1] — как прежний NearestNode (Mx ∈ [1, size*N]).
+            /// [KMin, KMax(size)] — узлы тайлов 0..size−1 (единая сетка).
             /// Округление Math.Round — для MICRO333 поведение бит-в-бит.</summary>
             public (int Kx, int Ky) NearestNode(double bx, double by, int w, int h)
             {
-                int kx = Math.Max(0, Math.Min(w * N - 1, (int)Math.Round(bx * N)));
-                int ky = Math.Max(0, Math.Min(h * N - 1, (int)Math.Round(by * N)));
+                int kx = Math.Max(KMin, Math.Min(KMax(w), (int)Math.Round(bx * N)));
+                int ky = Math.Max(KMin, Math.Min(KMax(h), (int)Math.Round(by * N)));
                 return (kx, ky);
             }
 
@@ -286,7 +293,7 @@ namespace DivOS.Core
                     {
                         if (dkx == 0 && dky == 0) continue;
                         int nkx = cur.Kx + dkx, nky = cur.Ky + dky;
-                        if (nkx < 0 || nky < 0 || nkx > w * disc.N - 1 || nky > h * disc.N - 1) continue;
+                        if (nkx < disc.KMin || nky < disc.KMin || nkx > disc.KMax(w) || nky > disc.KMax(h)) continue;
                         if (!disc.NodeOpen(world, nkx, nky, self)) continue;
                         // угловое правило: диагональ «через угол» запрещена —
                         // оба ортогональных партнёра должны быть открыты
@@ -348,7 +355,7 @@ namespace DivOS.Core
                 var (px, py) = zone.NodeBoard(kv.Key);
                 double d = Math.Sqrt((px - tfx) * (px - tfx) + (py - tfy) * (py - tfy));
                 if (d > cur - minGain + 1e-9) continue; // не приближает
-                int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
+                int cx = World.CellOfBoard(px), cy = World.CellOfBoard(py);
                 bool inReach = stopM > 0 && d <= stopM + 1e-9;
                 bool better = inReach
                     ? kv.Value < reachCost - 1e-9
@@ -385,7 +392,7 @@ namespace DivOS.Core
             {
                 for (int x = 0; x < w; x++)
                 {
-                    int d = Math.Max(Math.Abs(x - (int)Math.Floor(sfx)), Math.Abs(y - (int)Math.Floor(sfy)));
+                    int d = Math.Max(Math.Abs(x - World.CellOfBoard(sfx)), Math.Abs(y - World.CellOfBoard(sfy)));
                     if (d < 1 || d > World.JUMP_REACH) continue;
                     if (!world.CanEnter(x, y, "jump")) continue;
                     z.JumpCells.Add((x, y));
