@@ -74,6 +74,24 @@ namespace DivOS.Core.Tests
             return res;
         }
 
+        /// <summary>Прежний (ошибочный) алгоритм — только для замера «до».</summary>
+        private static List<(double X, double Y, double R)> OldPrune(List<(double X, double Y, double R)> d)
+        {
+            var res = new List<(double X, double Y, double R)>();
+            for (int i = 0; i < d.Count; i++)
+            {
+                bool red = false;
+                for (int j = 0; j < d.Count && !red; j++)
+                {
+                    if (j == i) continue;
+                    double dist = Math.Sqrt((d[i].X - d[j].X) * (d[i].X - d[j].X) + (d[i].Y - d[j].Y) * (d[i].Y - d[j].Y));
+                    if (dist + d[j].R >= d[i].R - 1e-9 && (d[j].R > d[i].R + 1e-9 || j < i)) red = true;
+                }
+                if (!red) res.Add(d[i]);
+            }
+            return res;
+        }
+
         private static IEnumerable<(double X, double Y)> Samples(Navigation.MicroZone z)
         {
             // центры ВСЕХ дисков (внутри полного объединения с запасом R > 0)
@@ -155,7 +173,8 @@ namespace DivOS.Core.Tests
                 {
                     var z = Zone(map, b, foe);
                     var p = z.PrunedDisks();
-                    rows.Add($"{name} b={b}: full {z.Disks.Count}/{Bytes(z.Disks)}B pruned {p.Count}/{Bytes(p)}B");
+                    var o = OldPrune(z.Disks);
+                    rows.Add($"{name} b={b}: full {z.Disks.Count}/{Bytes(z.Disks)}B old {o.Count}/{Bytes(o)}B new {p.Count}/{Bytes(p)}B");
                 }
             Assert.Fail("PAYLOAD R = " + string.Join(" | ", rows));
         }
