@@ -72,7 +72,10 @@ console.log('Т5) C#: IUi.FloatDamageAt прошит везде');
   check('JSInvokable OnClick shift', game.includes('bool shift = false)'));
   const dto = readFileSync('csharp/DivOS.Web/Interop/StateDtos.cs', 'utf8');
   check('TileMetaDto.Hp', dto.includes('public int Hp { get; set; }'));
-  check('Game.razor мапит Hp = t.Hp', game.includes('Hp = t.Hp,'));
+  // Фаза B (PR-A): маппинг обобщён — Hp в белом списке MetaBuilder.TileFields.
+  const metaBuilder = readFileSync('csharp/DivOS.Web/Interop/MetaBuilder.cs', 'utf8');
+  check('MetaBuilder.TileFields содержит Hp', /"CutTopM", "CutHp",\s*\n\s*\}/.test(metaBuilder) && metaBuilder.includes('"CutHp",'));
+  check('Game.razor делегирует в MetaBuilder', game.includes('return MetaBuilder.Build(heroClass);'));
 }
 
 if (failed === 0) {

@@ -184,6 +184,24 @@ export const TILES = {
   LOW_WALL_TALL:{ id: 11, name: 'Невысокая стена (1,8 м)', color: '#7a6a52', topM: TILE_TOPS.LOW_WALL_TALL, standM: TILE_STAND.LOW_WALL_TALL, solid: true, destructible: true, hp: 60, model: 'lowWall', cutTopM: 0.9, cutHp: 30 },
 };
 
+// Фаза B «Единый рантайм-источник» (docs/entity-cards.md, PR-A): в config.js
+// ПЕРЕЧИСЛЕНЫ дефолты полей C#-карточки (TileDef/PropBodyCard, Config.cs) —
+// fallback-копия строго равна мете ядра (golden-meta.json), parity-тест
+// сравнивает ПО КАЖДОМУ ПОЛЮ без допущений. Значения карточек не меняются:
+// заполняются только пропуски.
+const TILE_CORE_DEFAULTS = {
+  solid: false, jumpable: false, destructible: false, flammable: false, explodes: false, meltable: false,
+  hp: 0, element: null, standM: null,
+  model: '', footShape: null,
+  footR: 0.5, footHalfW: 0.5, footHalfH: 0.5, footCornerR: 0.05,
+  platformShape: null, platformR: 0.41, platformHalfW: 0.41, platformHalfH: 0.41, platformCornerR: 0.05,
+  staticHalfX: null, staticHalfY: null, staticHalfZ: null,
+  cutTopM: null, cutHp: null, body: null,
+};
+for (const card of Object.values(TILES)) {
+  for (const [k, v] of Object.entries(TILE_CORE_DEFAULTS)) if (card[k] === undefined) card[k] = v;
+}
+
 // ---- Состояния (станы) -----------------------------------
 export const STATUSES = {
   burn:   { name: 'Горение',   color: '#ff6a2b', tick: true,  dmg: 0.25, el: 'fire' },
@@ -203,7 +221,8 @@ export const SPELLS = {
   fireball: {
     id: 'fireball', name: 'Огненный шар', element: 'fire', shape: 'zone',
     ap: 1, mp: 8, range: 6, radius: 2, power: 2.2,
-    desc: 'Взрыв пламени на 2 клетки вокруг цели.',
+    delivery: 'projectile',
+    desc: 'Летящий шар, взрыв пламени на 2 клетки вокруг цели.',
   },
   flameWall: {
     id: 'flameWall', name: 'Стена огня', element: 'fire', shape: 'line',
@@ -315,6 +334,16 @@ export const SPELLS = {
     desc: 'Призывает ядовитого элементаля-союзника. Создаёт ядовитое облако при ударе и смерти.',
   },
 };
+
+// Фаза B (PR-A): дефолты whitelist-полей C#-карточки заклинания (Spell,
+// Config.cs) — strict-parity с golden-meta.json без допущений.
+const SPELL_CORE_DEFAULTS = {
+  desc: null, element: null, shape: null, delivery: null,
+  ap: 0, mp: 0, range: 0, radius: 0, length: 0, angle: 0,
+};
+for (const s of Object.values(SPELLS)) {
+  for (const [k, v] of Object.entries(SPELL_CORE_DEFAULTS)) if (s[k] === undefined) s[k] = v;
+}
 
 // ---- Классы героев ------------------------------------------
 export const CLASSES = {

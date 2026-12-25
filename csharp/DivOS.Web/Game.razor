@@ -586,65 +586,12 @@
 
     private static MetaDto BuildMeta(string heroClass)
     {
-        var meta = new MetaDto
-        {
-            ClassName = Config.CLASSES.GetValueOrDefault(heroClass)?.Name ?? heroClass,
-        };
-        foreach (var kv in Config.SPELLS)
-        {
-            var s = kv.Value;
-            meta.Spells[kv.Key] = new SpellDto
-            {
-                Id = s.Id,
-                Name = s.Name,
-                Desc = s.Desc,
-                Element = s.Element,
-                Shape = s.Shape,
-                Delivery = s.Delivery,
-                Ap = s.Ap,
-                Mp = s.Mp,
-                Range = s.Range,
-                Radius = s.Radius,
-                Length = s.Length,
-                Angle = s.Angle,
-            };
-        }
-        foreach (var kv in Config.ELEMENTS)
-        {
-            meta.Elements[kv.Key] = new ElementDto { Color = kv.Value.Color, Glow = kv.Value.Glow };
-        }
-        foreach (var kv in Config.TILES)
-        {
-            var t = kv.Value;
-            meta.Tiles[t.Id] = new TileMetaDto
-            {
-                Id = t.Id,
-                Name = t.Name,
-                Color = t.Color,
-                Solid = t.Solid,
-                TopM = t.TopM,
-                StandM = t.StandM,
-                Jumpable = t.Jumpable,
-                Destructible = t.Destructible,
-                Flammable = t.Flammable,
-                Explodes = t.Explodes,
-                Meltable = t.Meltable,
-                Element = t.Element,
-                // Карточка сущности (docs/entity-cards.md) — JS читает пер-типное
-                // поведение из меты ядра, а не из своих if-таблиц.
-                Model = t.Model ?? "",
-                Movable = t.Movable,
-                FootShape = t.FootShape,
-                FootR = t.FootR, FootHalfW = t.FootHalfW, FootHalfH = t.FootHalfH, FootCornerR = t.FootCornerR,
-                PlatformShape = t.PlatformShape,
-                PlatformR = t.PlatformR, PlatformHalfW = t.PlatformHalfW, PlatformHalfH = t.PlatformHalfH, PlatformCornerR = t.PlatformCornerR,
-                StaticHalfX = t.StaticHalfX, StaticHalfY = t.StaticHalfY, StaticHalfZ = t.StaticHalfZ,
-                CutTopM = t.CutTopM, CutHp = t.CutHp,
-                Hp = t.Hp,
-                Body = t.Body == null ? null : new PropBodyDto { Shape = t.Body.Shape, Half = t.Body.Half, Mass = t.Body.Mass, FlightImpact = t.Body.FlightImpact },
-            };
-        }
-        return meta;
+        // Фаза B «Единый рантайм-источник» (docs/entity-cards.md, PR-A):
+        // обобщённый маппинг по белому списку полей — MetaBuilder.
+        // Ручной перенос ~30 полей удалён: новое поле ядра течёт в JS
+        // после внесения в белый список (и забытая классификация ловится
+        // MetaGoldenTests, а не молчанием).
+        return MetaBuilder.Build(heroClass);
     }
 
     // ---- Вызовы из bridge.js ----

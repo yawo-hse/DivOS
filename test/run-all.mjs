@@ -49,6 +49,7 @@ const tests = [
   'test/debris_poses.test.mjs',
   'test/cut_prop.test.mjs',
   'test/hp_bars.test.mjs',
+  'test/meta_parity.test.mjs',
 ];
 
 let failed = 0;
