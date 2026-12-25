@@ -66,6 +66,10 @@ export const CONSOLE_NOISE = [
 ];
 // Шум сети: ответы ≥400 по этим URL не считаются.
 export const NET_NOISE = [/favicon/i, /\.map(\?|$)/i];
+// Dev-only ретранслятор зоны (js/zoneDebug.js → tools/zone-debug-relay.mjs)
+// включается на hostname 127.0.0.1/localhost — у probe хост именно такой, на
+// Pages его нет. Отвечаем 204 вместо «connection refused», а не прячем в шум.
+export const DEV_RELAY_ROUTES = ['http://127.0.0.1:9876/**', 'http://localhost:9876/**'];
 
 // ---- Denylist: признаки отказа — падаем сразу, без retry ------
 export const DENY = [
@@ -387,6 +391,7 @@ async function dumpArtifacts(page, sig, dir, suffix, serverLog, extra) {
 async function attempt(o, ctx, n) {
   const { browser, url, serverLog } = ctx;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  for (const r of DEV_RELAY_ROUTES) await context.route(r, (route) => route.fulfill({ status: 204, body: '' }));
   const page = await context.newPage();
   const sig = attachCollectors(page);
   try {
