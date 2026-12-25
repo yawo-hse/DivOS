@@ -16,6 +16,8 @@ import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
 import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m193';
 import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m193';
+// Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
+import { markBooted, markMeta } from '../js/bootContract.js';
 
 let ui = null;
 let audio = null;
@@ -23,6 +25,10 @@ let dotnet = null;
 /** Корневой DOM игры (#gameRoot); нужен в state() вне init(). */
 let gameHost = null;
 let shadowWorld = null;
+// Сетка высот рельефа из Core (инфраструктура саги «Свободный мир»): едет
+// только при смене рельефа (TerrainVer). Живёт ВНЕ shadowWorld — переживает
+// перестройку тени при смене карты. view3d/debris читают world._coreHeightGrid.
+let coreHeightGrid = null;
 let heroShadow = null;
 const shadows = new Map();
 // God-панель (админка): режимы клика — спавн врага, убрать, управлять.
@@ -207,13 +213,14 @@ class ShadowWorld {
 const cb = {
   getPlayer: () => heroShadow,
   canMove: () => mirror.canMove,
-  onClick: (x, y, fx, fy) => {
+  onClick: (x, y, fx, fy, shift) => {
     // God-панель: активный режим перехватывает клик (спавн по клетке,
     // убрать/управлять — по врагу в клетке), обычный ход не выполняется.
     if (adminMode) {
       const m = adminMode;
       setAdminMode(null);
       if (m.kind === 'spawn') return dotnet?.invokeMethodAsync('GodSpawnEnemy', m.tpl, x, y);
+      if (m.kind === 'explode') return dotnet?.invokeMethodAsync('GodExplodeAt', x, y);
       const foe = [...shadows.values()].find((a) => a.x === x && a.y === y && !a.isPlayer);
       if (!foe) { toast('Здесь нет врага'); return; }
       return m.kind === 'remove'
@@ -221,14 +228,28 @@ const cb = {
         : dotnet?.invokeMethodAsync('GodControlEnemy', foe.id);
     }
     return dotnet?.invokeMethodAsync('OnClick', x, y,
-      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y);
+      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y, !!shift);
   },
   onSpell: (id) => dotnet?.invokeMethodAsync('OnSpell', id),
+  // Перестановка (живые пропы ч.2): вердикт ядра; отказ — предмет вернётся.
+  relocateProp: (cmd) => {
+    dotnet?.invokeMethodAsync('RelocateProp', cmd.oid, cmd.fx, cmd.fy, cmd.fz, cmd.sx, cmd.sy, cmd.sz)
+      .then((ok) => {
+        if (ok) return;
+        ui?.view?.relocateAbort?.();
+        toast('Здесь предмету не место (или не хватает MP/АП)');
+      })
+      .catch(() => { /* мост закрыт */ });
+  },
+  cancelSpell: () => dotnet?.invokeMethodAsync('CancelSpell'),
   getLog: () => mirror.log,
   getClassName: () => mirror.className || '',
   getSpell: (id) => mirror.spells[id],
   getSelectedSpell: () => mirror.selectedSpell,
   elementColor: (el) => (mirror.elements[el] || {}).glow || '#fff',
+  // Спека стихии из МЕТЫ ядра (фаза B, PR-C): {color, glow, name} — цвета
+  // float-логов, частиц и заголовок. null — меты нет (ранние кадры).
+  elementSpec: (el) => mirror.elements[el] || null,
   previewTiles: (x, y) => mirror.shapePreview[`${x},${y}`] || [],
 };
 
@@ -259,6 +280,7 @@ export function init(containerId, dotnetRef) {
           <button id="btnGod" class="dbtn sm" title="Бог-режим (G)">Бог</button>
           <button id="btnAdmin" class="dbtn sm" title="Админка: откат, спавн, управление врагами">Админ</button>
           <button id="btnDebug" class="dbtn sm" title="Отладка F8: ragdoll + зона хода. Консоль: __divosZoneDebug">Отладка</button>
+          <button id="btnZoneDump" class="dbtn sm" title="Диагностика зоны хода → буфер обмена (вставь в чат для баг-репорта)">📋</button>
           <button id="btnModel" class="dbtn sm" title="Модель героя (M)">🗡</button>
           <button id="btnFull" class="dbtn sm" title="Полный экран (F)">⛶</button>
           <button id="btnSettings" class="dbtn sm" title="Настройки">⚙</button>
@@ -281,6 +303,7 @@ export function init(containerId, dotnetRef) {
                 <button class="dbtn sm god-spawn" data-tpl="brute" title="Спавн брута: клик по свободной клетке">+ Брут</button>
                 <button id="godRemove" class="dbtn sm" title="Убрать врага: клик по врагу">× Враг</button>
                 <button id="godControl" class="dbtn sm" title="Управлять врагом: клик по врагу — движение, атаки, прыжки и его заклинания">👁 Управлять</button>
+                <button id="godExplode" class="dbtn sm" title="Взрыв: клик по клетке — бочка взлетает по правилам, пустая земля — демо-взрыв; сноп обломков (свободный мир ч.1)">💥 Взрыв</button>
               </div>
               <h4>Откат</h4>
               <div class="dadmin-row">
@@ -344,7 +367,6 @@ export function init(containerId, dotnetRef) {
       <div class="ddm">
         <div class="ddm-head">
           <span id="dmStatus" class="dm-status">Мастер: ожидание</span>
-          <a class="dback" href="../">JS-версия</a>
         </div>
         <div id="dmChat" class="ddm-chat"></div>
         <div class="ddm-input">
@@ -370,6 +392,7 @@ export function init(containerId, dotnetRef) {
   // Размер мира берётся из состояния (Custom maps из редактора могут быть
   // других размеров). До первого state используем размер стартовой карты.
   shadowWorld = new ShadowWorld(20, 14);
+  shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles }; // мета могла прийти раньше (рестарт)
   mirror.log = [];
   mirror.canMove = false;
   mirror.selectedSpell = null;
@@ -380,6 +403,16 @@ export function init(containerId, dotnetRef) {
   applyAudio(); // применить сохранённые настройки громкости
   ui = new UI(canvas, els, cb);
   ui.setWorld(shadowWorld);
+  ui.view.onPropFacts = queuePropFacts; // факты контактов пропов → ядро
+  ui.view.onPropPoses = queuePropPoses; // позы осевших пропов → непрерывные крыши ядра
+  ui.view.onDebrisPoses = queueDebrisPoses; // сага 1b: позы обломков → диски занятости ядра
+  // Осадка пропов: тело лежит в новой клетке → ядро следует за физикой
+  // (клетка — авторитет ядра, поза — у JS; решение юзера «отвязать от клеток»).
+  ui.view.onPropSettle = (list) => {
+    for (const it of list || []) {
+      dotnet?.invokeMethodAsync('RelocateSettle', it.oid, it.fx, it.fy).catch(() => { /* */ });
+    }
+  };
   ui.resize();
   ui.start();
   applyViewSettings(savedSettings || loadSettings());
@@ -430,6 +463,8 @@ export function init(containerId, dotnetRef) {
     setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'remove', btn: e.currentTarget, hint: 'Убрать врага: клик по врагу' }));
   godPanelEl.querySelector('#godControl').addEventListener('click', (e) =>
     setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'control', btn: e.currentTarget, hint: 'Управление врагом: клик по врагу' }));
+  godPanelEl.querySelector('#godExplode').addEventListener('click', (e) =>
+    setAdminMode(adminMode?.btn === e.currentTarget ? null : { kind: 'explode', btn: e.currentTarget, hint: 'Взрыв: клик по клетке (бочка — по полным правилам)' }));
   godEndControlEl = godPanelEl.querySelector('#godEndControl');
   godEndControlEl.addEventListener('click', () => dotnet.invokeMethodAsync('EndControl'));
   // Завершить ход вручную: под управлением врага действия бесплатны и ход
@@ -518,6 +553,14 @@ export function init(containerId, dotnetRef) {
     if (val) val.textContent = `${Number(savedSettings.animSpeed).toFixed(2)}×`;
   }
   host.querySelector('#btnDebug').addEventListener('click', () => ui.view?.setDebug?.(!ui.view._debug));
+  // Диагностика зоны хода → буфер обмена (баг-репорт «зона плоская/под холмом»).
+  host.querySelector('#btnZoneDump').addEventListener('click', async () => {
+    let res;
+    try { res = await window.__divosZoneDebug?.copyZoneSnapshot?.(); } catch (err) { res = { ok: false, error: String(err) }; }
+    if (res?.ok && res.copied) toast(`Зона: ${Math.round(res.bytes / 1024)} КБ в буфере обмена — вставь в чат`);
+    else if (res?.ok) { console.log('[DivOS-Zone] снапшот зоны (копирование недоступно):', res.json); toast('Зона: снапшот в консоли (F12) — скопируй оттуда'); }
+    else toast(`Зона: не удалось — ${res?.error || 'нет данных'}`);
+  });
   host.querySelector('#btnModel').addEventListener('click', () => showModelSelect());
   host.querySelector('#btnFull').addEventListener('click', () => toggleFullscreen());
   host.querySelector('#btnSettings').addEventListener('click', () => dotnet.invokeMethodAsync('ShowSettingsInGame'));
@@ -551,6 +594,8 @@ export function init(containerId, dotnetRef) {
     if (code === hotkeyFor('model') && !e.repeat) { e.preventDefault(); showModelSelect(); return; }
     if (code === hotkeyFor('fullscreen') && !e.repeat) { e.preventDefault(); toggleFullscreen(); return; }
     if (e.key === 'Escape') {
+      // Переноска «Перестановки»: предмет возвращается в точку взятия.
+      if (ui?.view?._relocate) { ui.view.relocateAbort(); return; }
       if (adminMode) { setAdminMode(null); return; }
       if (godPanelEl?.classList.contains('show')) { setAdminOpen?.(false); return; }
       dotnet.invokeMethodAsync('CancelSpell');
@@ -570,38 +615,71 @@ export function meta(m) {
   mirror.elements = m.elements || {};
   mirror.tiles = m.tiles || {};
   mirror.className = m.className || '';
+  markMeta(mirror.tiles); // boot-контракт: __DIVOS_META_OK / __DIVOS_META_TILES
+  // Фаза B (PR-C): мета доступна рендеру и через мир (view3d читает
+  // world.meta.elements — до первого setWorld мир не создан).
+  if (shadowWorld) shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles };
 }
 
 // ---- Состояние игры (каждый SyncUi) -------------------------
 
-function movableOidMap() {
-  const map = new Map();
-  if (!shadowWorld?.tiles) return map;
-  for (let y = 0; y < shadowWorld.h; y++) {
-    const row = shadowWorld.tiles[y];
-    if (!row) continue;
-    for (let x = 0; x < row.length; x++) {
-      const oid = row[x]?.oid;
-      if (oid != null) map.set(oid, { x, y });
-    }
-  }
-  return map;
+// ---- Этап 1 «живые пропы»: факты контактов полёта → ядро ----
+// Детекция на стороне JS (порог 1.5 м/с, дебаунс 0.5 с — propBodies.js);
+// сюда факты приходят пачкой за кадр. Отправка — пачкой 250 мс, вердикт
+// (кап урона 1, валидация цели) — ядро (ReportPropImpacts → GameLoop).
+let _factQueue = [];
+let _factTimer = null;
+function queuePropFacts(facts) {
+  if (!Array.isArray(facts) || !facts.length) return;
+  _factQueue.push(...facts);
+  if (_factTimer) return;
+  _factTimer = setTimeout(() => {
+    _factTimer = null;
+    const batch = _factQueue;
+    _factQueue = [];
+    if (!batch.length || !dotnet) return;
+    dotnet.invokeMethodAsync('ReportPropImpacts', JSON.stringify(batch)).catch(() => { /* мост закрыт */ });
+  }, 250);
 }
 
-// Отрезок толчка ящика или бочки: мост узнаёт о сдвиге только по новым
-// клеткам, поэтому путь собирается здесь, а не в ядре.
-function propPushPath(from, to) {
-  const path = [{ x: from.x, y: from.y }];
-  const sx = Math.sign(to.x - from.x);
-  const sy = Math.sign(to.y - from.y);
-  let x = from.x;
-  let y = from.y;
-  for (let n = 0; n < 8 && (x !== to.x || y !== to.y); n++) {
-    if (x !== to.x) x += sx;
-    if (y !== to.y) y += sy;
-    path.push({ x, y });
-  }
-  return path;
+// Позы осевших пропов (этап A «ходьба по пропам без клеток»): JS-физика —
+// истина позы, ядро считает непрерывные крыши (GroundZ/PropRoofZ). Снимок
+// приходит уже отфильтрованным (только покой, дельта >2 см) — пачкой 250 мс.
+let _poseQueue = [];
+let _poseTimer = null;
+function queuePropPoses(poses) {
+  if (!Array.isArray(poses) || !poses.length) return;
+  _poseQueue = poses; // снимок заменяет предыдущий (удалённые исчезают)
+  if (_poseTimer) return;
+  _poseTimer = setTimeout(() => {
+    _poseTimer = null;
+    const batch = _poseQueue;
+    _poseQueue = [];
+    if (!batch.length || !dotnet) return;
+    dotnet.invokeMethodAsync('PropPoses', JSON.stringify(batch)).catch(() => { /* мост закрыт */ });
+  }, 250);
+}
+
+// Позы осевших ОБЛОМКОВ (сага этап 1b «диски занятости»): полные снимки
+// раз в 250 мс; идентичный снимок не отправляем — ядро не сбрасывает кеш
+// зон зря (SetDebrisPoses сравнивает и бампит только при изменении).
+let _debrisPoseQueue = [];
+let _debrisPoseTimer = null;
+let _debrisPoseLast = '';
+function queueDebrisPoses(poses) {
+  if (!Array.isArray(poses)) return;
+  const snap = JSON.stringify(poses);
+  if (snap === _debrisPoseLast) return;
+  _debrisPoseLast = snap;
+  _debrisPoseQueue = poses;
+  if (_debrisPoseTimer) return;
+  _debrisPoseTimer = setTimeout(() => {
+    _debrisPoseTimer = null;
+    const batch = _debrisPoseQueue;
+    _debrisPoseQueue = [];
+    if (!batch.length || !dotnet) return;
+    dotnet.invokeMethodAsync('DebrisPoses', JSON.stringify(batch)).catch(() => { /* мост закрыт */ });
+  }, 250);
 }
 
 function applyCell(c) {
@@ -618,6 +696,7 @@ function applyCell(c) {
   cell.tile = tileMeta;
   cell.hp = c.hp;
   cell.destroyed = c.destroyed;
+  cell.cut = c.cut || undefined; // машина состояний (этап 2)
   cell.oid = c.oid || undefined;
   cell.field = c.field ? {
     el: c.field.el,
@@ -684,6 +763,7 @@ export function state(s) {
   if (!ui || !shadowWorld) { console.error('DivOS state: bridge не инициализирован'); return; }
   try {
     applyStateInner(s);
+    markBooted(); // boot-контракт: первый УСПЕШНЫЙ снапшот → __DIVOS_BOOTED
   } catch (e) {
     console.error('DivOS state: ошибка применения состояния', e, s);
   }
@@ -693,23 +773,25 @@ function applyStateInner(s) {
   // Размер мира мог измениться (другая карта из редактора): перестроить тень.
   if (s && s.W && s.H && (shadowWorld.w !== s.W || shadowWorld.h !== s.H)) {
     shadowWorld = new ShadowWorld(s.W, s.H);
+    shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles }; // мета сохраняется при пересборке мира
     shadows.clear();
     heroShadow = null;
     shadowWorld.actors.length = 0;
     ui.setWorld(shadowWorld);
   }
-  const beforeProps = movableOidMap();
   for (const c of s.cells || []) applyCell(c);
-  const propPushes = [];
-  if (beforeProps.size) {
-    for (const [oid, to] of movableOidMap()) {
-      const from = beforeProps.get(oid);
-      if (from && (from.x !== to.x || from.y !== to.y)) {
-        propPushes.push({ oid, path: propPushPath(from, to) });
-      }
-    }
+  // Сетка высот из ядра: строим ТОЛЬКО при новой версии (старую держим —
+  // может приехать пуш без грида). world._coreHeightGrid потребляет
+  // terrainSmooth.getSmoothGrid — физика и рендер на данных ядра.
+  if (s.heightGrid && s.terrainVer !== coreHeightGrid?.ver) {
+    coreHeightGrid = { ver: s.terrainVer, w: s.heightGridW, h: s.heightGridH, data: s.heightGrid };
   }
-
+  shadowWorld._coreHeightGrid = coreHeightGrid;
+  // Факты столкновений (этап 1): JS-физика будет дренировать (по Seq).
+  if (s.collisions?.length) {
+    shadowWorld._collisionFacts = shadowWorld._collisionFacts || [];
+    shadowWorld._collisionFacts.push(...s.collisions);
+  }
   const seen = new Set();
   for (const dto of s.actors || []) {
     applyActor(dto);
@@ -745,6 +827,30 @@ function applyStateInner(s) {
     applyAdminFn?.(); // видимость = adminOpen || godMode || управление (см. init)
   }
 
+  // Свободный мир ч.1: факты взрывов ядра → мир-тень (ui.update сливает их
+  // в boom-эффекты с seq; view3d по новому seq спавнит обломки). Dedupe по
+  // seq — страховка от повторного пуша того же снимка.
+  if (Array.isArray(s.cuts) && s.cuts.length) {
+    if (!shadowWorld._seenCuts) shadowWorld._seenCuts = new Set();
+    if (!shadowWorld.cuts) shadowWorld.cuts = [];
+    for (const c of s.cuts) {
+      if (shadowWorld._seenCuts.has(c.seq)) continue;
+      shadowWorld._seenCuts.add(c.seq);
+      shadowWorld.cuts.push({ x: c.x, y: c.y, seq: c.seq, topM: c.topM });
+    }
+  }
+  if (Array.isArray(s.explosions) && s.explosions.length) {
+    if (!shadowWorld._seenExplosions) shadowWorld._seenExplosions = new Set();
+    if (!shadowWorld.explosions) shadowWorld.explosions = [];
+    for (const ex of s.explosions) {
+      if (shadowWorld._seenExplosions.has(ex.seq)) continue;
+      shadowWorld._seenExplosions.add(ex.seq);
+      shadowWorld.explosions.push({ x: ex.x, y: ex.y, seq: ex.seq });
+      // Этап 1 «живые пропы»: свежий взрыв делает oid-переезды рядом
+      // импульсными (полёт с раскруткой), а не мягким толчком.
+    }
+  }
+
   shadowWorld.weather = s.weather || 'clear';
   shadowWorld.nextWeather = s.nextWeather || 'rain';
   const wk = windKey(s.wind || [1, 0]);
@@ -765,7 +871,11 @@ function applyStateInner(s) {
     ui.renderSpells(heroShadow);
   }
   ui.renderWeather(shadowWorld);
-  for (const pushed of propPushes) ui.view?.startPropPush?.(pushed);
+  // Полная отвязка пропов от клеток: команды пуша ядро шлёт НАПРЯМУЮ
+  // (World.PropCommands → state.propCmds, дренируются здесь) — никакой
+  // догадки по diff клеток. Клетка пропа пуста, пока тело летит; посадку
+  // якорит осадка (RelocateSettle).
+  for (const pc of s.propCmds || []) ui.view?.startPropPush?.(pc);
   // До refresh(): иначе highlightMove() рисует замороженный JS-путь (cells,
   // +0.5) и перезатирает зону до прихода Core за тем же applyState.
   const willUseCoreMoveZone = !!(s.canMove && s.heroId && !s.selectedSpell

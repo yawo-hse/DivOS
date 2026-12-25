@@ -1,7 +1,7 @@
 // Контракт сглаживания рельефа (terrainSmooth) + высоты мировых функций.
 // Логика ступенчата (ElevM на центре клетки), визуал — билинейные углы.
 import {
-  cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, smoothSurfaceY,
+  cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, smoothSurfaceY, getSmoothGrid,
 } from '../js/terrainSmooth.js';
 import { FLOOR_TOP_M } from '../js/scale.js';
 import { hoverRingHeightM, walkRibbonHeight } from '../js/world.js';
@@ -595,18 +595,18 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
   const gNoZone = bv._makeGroundSampler()(2.56, 2.0);
   check('без zoneSet: в клетке стены сэмплер видит ГРУНТ (0.05), не верх столба (16e)',
     Math.abs(gNoZone - 0.05) < 1e-9, `g=${gNoZone.toFixed(3)}`);
-  // Кламп: рампа ЗА обрывом выше зоны → зажата в [min−0.2, max+0.2].
-  const range = bv._zoneHeightRange(['2,2']);
-  const hillTop = range.max;
-  const gClamped = bv._makeGroundSampler(zone, range)(1.0, 0.0); // далёкая низкая рампа? нет — кламп снизу
-  check('кламп снизу: далёкая точка ниже зоны → min−0.2',
-    Math.abs(gClamped - (range.min - 0.2)) < 1e-9, `g=${gClamped.toFixed(3)} min=${range.min.toFixed(3)}`);
-  // Кламп НЕ действует внутри зоны (заливка драпируется, не «парит» над
-  // дальним склоном — источник «осколков» на скрине m184).
-  const gInClamped = bv._makeGroundSampler(zone, range)(2.5, 2.5);
-  check('кламп внутри зоны не действует: честная рампа',
+  // ОТЗЫВ ЮЗЕРА (плоская зона на «Кургане»): кламп [min−0.2, max+0.2] УДАЛЁН —
+  // вне зоны честная рампа. Выпиры сглаженного контура за границу зоны-плато
+  // обязаны драпироваться, а не зажиматься в константу max+0.2 (плоская дуга
+  // над склоном). Честная окклюзия спрячет то, что за рельефом.
+  const gRaw = bv._makeGroundSampler(zone)(1.0, 0.0);
+  check('вне зоны: честная рампа БЕЗ клампа (= renderedSurfaceY)',
+    Math.abs(gRaw - renderedSurfaceY(bv.world._smoothGrid, 1.0, 0.0)) < 1e-9,
+    `g=${gRaw.toFixed(3)}`);
+  const gInClamped = bv._makeGroundSampler(zone)(2.5, 2.5);
+  check('внутри зоны: честная рампа (без изменений)',
     Math.abs(gInClamped - renderedSurfaceY(bv.world._smoothGrid, 2.5, 2.5)) < 1e-9);
-  check('кламп сверху: рампа за гребнем выше max → max+0.2 (лента не взбирается)',
+  check('вне зоны за обрывом: рампа может быть выше зоны (без max+0.2)',
     (() => {
       const highElev = (x, y) => (x === 2 && y === 2 ? 3.0 : 0); // обрыв за зоной
       const bv3 = Object.create(BoardView.prototype);
@@ -615,10 +615,47 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
         get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? { ...cellAt(x, y), elevM: highElev(x, y) } : null),
         _smoothGrid: { g: cornerHeights(W, H, highElev), w: W, h: H },
       };
-      const r3 = bv3._zoneHeightRange(['2,2']);
-      const g3 = bv3._makeGroundSampler(new Set(['2,2']), r3)(2.6, 2.0); // за зоной, рампа вниз
-      return g3 <= r3.max + 0.2 + 1e-9;
+      const g3 = bv3._makeGroundSampler(new Set(['2,2']))(2.6, 2.0);
+      return Math.abs(g3 - renderedSurfaceY(bv3.world._smoothGrid, 2.6, 2.0)) < 1e-9;
     })());
+  // РЕГРЕСС «плоской зоны» (скрин юзера: двор замка на плато): L-образная
+  // зона с вогнутым углом — сглаженный контур (low-pass) выпирает НАРУЖУ
+  // в вогнутости, вершины попадают в клетки ВНЕ зоны. Кламп зажимал их в
+  // max+0.2 (плоская дуга над склоном); теперь — честная рампа.
+  {
+    const zoneCells = new Set(['2,2', '3,2', '2,3']); // L-образная зона-плато
+    const platElev = (x, y) => (zoneCells.has(`${x},${y}`) ? 0.8 : (Math.abs(x - 2) <= 2 && Math.abs(y - 2) <= 2 ? 0.3 : 0));
+    // СВОЯ фабрика клеток (FLOOR везде): стенд 16a содержит стену в (3,2) —
+    // в зоне-плато все клетки ходибельны.
+    const platCell = (x, y) => ({ x, y, tile: TILES.FLOOR, hp: 30, destroyed: false, oid: 0, elevM: platElev(x, y) });
+    const bv4 = Object.create(BoardView.prototype);
+    bv4.world = {
+      w: W, h: H,
+      get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? platCell(x, y) : null),
+      _smoothGrid: { g: cornerHeights(W, H, platElev), w: W, h: H },
+    };
+    const added = [];
+    bv4._moveJumpHl = { add: (m) => added.push(m) };
+    bv4._addTerrainWalkOutline([...zoneCells], 0.03);
+    const rib = added[0];
+    check('плато L-зона: лента построена', !!rib);
+    const pos = rib.geometry.attributes.position;
+    const off = (W - 1) / 2;
+    const lift = 0.03 + 0.108;
+    let bulge = 0, allDraped = true, worst = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const fx = pos.getX(i) + off, fy = pos.getZ(i) + off;
+      // клетка вершины (как inZone-чек сэмплера: floor(f+0.5))
+      if (!zoneCells.has(`${Math.floor(fx + 0.5)},${Math.floor(fy + 0.5)}`)) bulge++;
+      const want = renderedSurfaceY(bv4.world._smoothGrid, fx, fy) + lift;
+      const dv = Math.abs(pos.getY(i) - want);
+      worst = Math.max(worst, dv);
+      if (dv > 1e-6) allDraped = false;
+    }
+    check('плато L-зона: есть вершины контура ВНЕ зоны (выпир сглаженного блоба)', bulge > 0, `bulge=${bulge}`);
+    check('плато L-зона: ВСЕ вершины ленты = рампа + лифт (без константных кламп-дуг)',
+      allDraped, `worst=${worst.toExponential(2)}`);
+  }
   // Лента: ЧЕСТНАЯ окклюзия (depthTest true) — depthTest:false просвечивал сквозь стену.
   const added = [];
   bv._moveJumpHl = { add: (m) => added.push(m) };
@@ -1165,18 +1202,21 @@ console.log('16c2) единый луч: грань стены/объекта н�
   bv.camera.position.set(-8, 2, 0);
   bv.camera.lookAt(-2.5, 2, 0);
   bv.camera.updateMatrixWorld();
+  bv._pickDirty = true; // контракт #237: пик инвалидируется при сдвиге камеры
   const hit = bv._hoverRayHit();
   check('луч в стену-плиту: крутая грань найдена (n горизонтальна)',
     !!hit && Math.abs(hit.normal.y) < 1e-6, hit ? `n.y=${hit.normal.y.toFixed(2)}` : 'null');
   bv.camera.position.set(0, 5, 8);
   bv.camera.lookAt(1, 0, 2);
   bv.camera.updateMatrixWorld();
+  bv._pickDirty = true;
   const floorHit = bv._hoverRayHit();
   check('луч в пол: горизонтальная поверхность (n.y=1)',
     !!floorHit && Math.abs(floorHit.normal.y - 1) < 1e-6);
   bv.camera.position.set(2.5, 1.2, 6);
   bv.camera.lookAt(2.5, 0.6, 2.5);
   bv.camera.updateMatrixWorld();
+  bv._pickDirty = true;
   const hitCrate = bv._hoverRayHit();
   check('луч в ящик сбоку: грань объекта найдена («водить по объектам»)', !!hitCrate);
   // Материалы unlit (анти-«чёрное кольцо»): все ховер-материалы MeshBasic.
@@ -1319,7 +1359,7 @@ console.log('16f) кольцо на грани: развёрнуто в плос
   bv._hoverTerrain = bv._makeTerrainHover();
   bv._hoverRingKey = null;
   // Полный vs грунтовый сэмплер (семантика #214/#215) — не изменилась.
-  const full = bv._makeGroundSampler(null, null, { full: true });
+  const full = bv._makeGroundSampler(null, { full: true });
   const ground = bv._makeGroundSampler();
   check('полный сэмплер в клетке стены → верх стоящего (2.8), грунтовый → грунт (0.05)',
     Math.abs(full(9.35, 12.5) - 2.8) < 1e-9 && Math.abs(ground(9.35, 12.5) - 0.05) < 1e-9);
@@ -1523,6 +1563,74 @@ console.log('16d) отчёт отладки ховера: режим, точка
   check('отчёт отладки: режим, точка, нормаль, перепад', rep.includes('режим=грань')
     && rep.includes('нормаль') && rep.includes('0.05') && rep.includes('2.55'));
   check('setHoverDebug переключает флаг', (bv.setHoverDebug(true), bv._hoverDebug === true));
+}
+
+console.log('7) getSmoothGrid: единый владелец сетки (мемо + плоский мир)');
+{
+  const world = { w: W, h: H, tiles: [], get(x, y) { return this.tiles[y]?.[x] ?? null; } };
+  for (let y = 0; y < H; y++) {
+    const row = [];
+    for (let x = 0; x < W; x++) row.push({ x, y, elevM: elev(x, y), destroyed: false });
+    world.tiles.push(row);
+  }
+  const g1 = getSmoothGrid(world);
+  check('рельефная карта: сетка построена', g1 && g1.w === W && g1.h === H);
+  check('golden: как cornerHeights', near(g1.g[3 * (W + 1) + 3], FLOOR_TOP_M + 0.3));
+  const g2 = getSmoothGrid(world);
+  check('мемо: тот же объект без пересборки', g1 === g2);
+  // elevM сменился → новая сигнатура → пересборка
+  world.tiles[2][2].elevM = 0.9;
+  const g3 = getSmoothGrid(world);
+  check('elevM изменился → пересборка', g3 !== g1 && near(g3.g[2 * (W + 1) + 2], FLOOR_TOP_M + (0.3 + 0.3 + 0.3 + 0.9) / 4));
+  // плоский мир: null, но валидирован (не пересобирается каждый раз)
+  const flat = { w: 4, h: 4, tiles: [], get(x, y) { return this.tiles[y]?.[x] ?? null; } };
+  for (let y = 0; y < 4; y++) { const row = []; for (let x = 0; x < 4; x++) row.push({ x, y, elevM: 0 }); flat.tiles.push(row); }
+  check('плоский мир → null (и мемо)', getSmoothGrid(flat) === null && getSmoothGrid(flat) === null);
+}
+
+// ── Сетка из ЯДРА (инфраструктура саги): приоритет над локальным расчётом ──
+// Снапшот Core шлёт углы Surface.CornerHeight ((W+1)×(H+1), построчно).
+// Контракт: (1) данные ядра ≡ локальному cornerHeights на той же карте;
+// (2) вер кэширует; (3) новая вер перестраивает; (4) данные ядра
+// ПЕРЕКРЫВАЮТ elevM мира (физика на данных ядра, дрейф зеркала убит);
+// (5) пустой мир — fallback на локальный расчёт.
+{
+  const w = 7, h = 7;
+  const tiles = [];
+  for (let y = 0; y < h; y++) { const row = []; for (let x = 0; x < w; x++) row.push({ x, y, elevM: (x >= 1 && x <= 4 && y >= 1 && y <= 4) ? 0.3 : 0 }); tiles.push(row); }
+  const world = { w, h, tiles, get(x, y) { return this.tiles[y]?.[x] ?? null; } };
+  const local = getSmoothGrid(world);
+  check('ядро-тест: локальная сетка существует (плато 0.3)', !!local);
+
+  // (1) Core-сетка с ТЕМИ ЖЕ значениями ≡ локальной (по всем углам)
+  const data = [];
+  for (let cy = 0; cy <= h; cy++) for (let cx = 0; cx <= w; cx++) data.push(local.g[cy * (w + 1) + cx]);
+  world._coreHeightGrid = { ver: 1, w: w + 1, h: h + 1, data };
+  const fromCore = getSmoothGrid(world);
+  let equal = fromCore && fromCore.g.length === (w + 1) * (h + 1);
+  for (let i = 0; equal && i < data.length; i++) equal = fromCore.g[i] === data[i];
+  check('ядро-тест: сетка из ядра ≡ локальному расчёту (golden-контракт)', equal === true);
+
+  // (2) та же вер → кэш (объект не пересобирается)
+  const cached = getSmoothGrid(world);
+  check('ядро-тест: та же вер → кэш', cached === fromCore);
+
+  // (3) новая вер → перестройка по новым данным
+  const data2 = data.slice(); data2[0] += 0.1;
+  world._coreHeightGrid = { ver: 2, w: w + 1, h: h + 1, data: data2 };
+  const v2 = getSmoothGrid(world);
+  check('ядро-тест: новая вер → перестройка', v2 !== cached && v2.g[0] === data2[0]);
+
+  // (4) данные ядра перекрывают elevM мира: правим elevM БЕЗ новой вер —
+  // сетка остаётся ядром (пуш без грида не сбрасывает).
+  world.tiles[2][2].elevM = 0.9;
+  const v2b = getSmoothGrid(world);
+  check('ядро-тест: elevM правки не трогают ядро-сетку (нет пуша — нет смены)', v2b === v2);
+
+  // (5) без грида — fallback локальный
+  const worldBare = { w, h, tiles: world.tiles, get(x, y) { return this.tiles[y]?.[x] ?? null; } };
+  const localBare = getSmoothGrid(worldBare);
+  check('ядро-тест: без грида — локальный расчёт (fallback)', !!localBare && localBare.g[0] !== undefined);
 }
 
 console.log(failed ? `\n✖ ПРОВАЛЕНО: ${failed}` : '\nРЕЛЬЕФ-СГЛАЖИВАНИЕ ПРОЙДЕНО ✔');

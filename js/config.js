@@ -1,8 +1,18 @@
 // =============================================================
 // DivOS — конфигурация игровой системы
 // Элементы, комбинации стихий, заклинания, типы ходов, существа
+//
+// ФАЗА B «Единый рантайм-источник» (docs/entity-cards.md, PR-C): этот файл
+// НЕ рантайм-источник живого режима. Он остаётся:
+//   (а) HEADLESS-ФИКСТУРОЙ тестов (JS-ядро actors/combat/physics/dm/world),
+//   (б) ЯВНЫМ ФОЛБЭКОМ носителей при недошедшей мете (ui/view3d/debris/
+//       propFootprint — ветки помечены; parity-тест гарантирует, что копия
+//       ≡ golden-meta.json ≡ мете ядра).
+// Живой режим читает пер-типное поведение из меты снапшота (bridge.meta →
+// mirror). Новый импорт config.js в рантайм-модуле = красный
+// test/import_lint.test.mjs.
 // =============================================================
-import { ACTOR_HEIGHT, TILE_STAND, TILE_TOPS } from './scale.js';
+import { ACTOR_HEIGHT, TILE_STAND, TILE_TOPS, FLOOR_TOP_M, CRATE_MESH_BEVEL_M } from './scale.js';
 
 // ---- Размер карты и изометрия -------------------------------
 export const MAP_W = 20;
@@ -163,18 +173,48 @@ export function getCombo(a, b) {
 // ---- Типы ходов -------------------------------------------
 export const TILES = {
   FLOOR:  { id: 0, name: 'Земля',    color: '#5d6b47', topM: TILE_TOPS.FLOOR,  solid: false },
-  STONE:  { id: 1, name: 'Камень',   color: '#6b6f78', topM: TILE_TOPS.STONE,   solid: true  },
+  STONE:  { id: 1, name: 'Камень',   color: '#6b6f78', topM: TILE_TOPS.STONE,   solid: true,
+    footShape: 'roundRect', footHalfW: 0.48, footHalfH: 0.48, footCornerR: 0.03, platformShape: 'roundRect', platformHalfW: 0.44, platformHalfH: 0.44, platformCornerR: 0.02 },
   WATER:  { id: 2, name: 'Вода',     color: '#1c5fa8', topM: TILE_TOPS.WATER,   solid: false, element: 'water' },
-  OIL:    { id: 3, name: 'Нефть',    color: '#33333c', topM: TILE_TOPS.OIL,     solid: false, element: 'oil'   },
-  CRATE:  { id: 4, name: 'Ящик',     color: '#a9793f', topM: TILE_TOPS.CRATE,  standM: TILE_STAND.CRATE,  solid: true, jumpable: true, destructible: true, hp: 30, flammable: true, element: null },
-  BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', topM: TILE_TOPS.BARREL, standM: TILE_STAND.BARREL, solid: true, jumpable: true, destructible: true, hp: 20, flammable: true, element: 'oil', explodes: true },
-  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', topM: TILE_TOPS.BUSH,   solid: false, destructible: true, hp: 12, flammable: true, element: null },
+  OIL:    { id: 3, name: 'Нефть',    color: '#33333c', topM: TILE_TOPS.OIL,     solid: false, element: 'oil', fuel: true   },
+  // Карточка сущности (docs/entity-cards.md): пер-типное поведение — данные.
+  // Золотые значения прежних if-таблиц (footprint/debris/bodySpec) перенесены
+  // сюда; рантайм в игре получает их из меты ЯДРА (TileMetaDto), config.js —
+  // базовая копия для headless-режима.
+  CRATE:  { id: 4, name: 'Ящик',     color: '#a9793f', topM: TILE_TOPS.CRATE,  standM: TILE_STAND.CRATE,  solid: true, jumpable: true, destructible: true, hp: 30, flammable: true, element: null,
+    // Формула крыши (вычислена при регистрации; см. Config.cs CRATE):
+    platformM: FLOOR_TOP_M + TILE_TOPS.CRATE * 0.9 + CRATE_MESH_BEVEL_M,
+    sceneObject: true, model: 'crate', movable: true, footShape: 'roundRect', footHalfW: 0.43, footHalfH: 0.43, footCornerR: 0.04, platformShape: 'roundRect', platformHalfW: 0.43, platformHalfH: 0.43, platformCornerR: 0.05, staticHalfX: 0.43, staticHalfY: 0.4, staticHalfZ: 0.43, body: { shape: 'box', half: 0.4, mass: 40, flightImpact: 'damp' }, cutTopM: 0.4, cutHp: 15 },
+  BARREL: { id: 5, name: 'Бочка',    color: '#7a5230', topM: TILE_TOPS.BARREL, standM: TILE_STAND.BARREL, solid: true, jumpable: true, destructible: true, hp: 20, flammable: true, element: 'oil', explodes: true,
+    // Формула крыши: полная высота меша над полом.
+    platformM: FLOOR_TOP_M + TILE_TOPS.BARREL,
+    sceneObject: true, model: 'barrel', movable: true, footShape: 'circle', footR: 0.38, platformShape: 'circle', platformR: 0.34, staticHalfX: 0.36, staticHalfY: 0.525, staticHalfZ: 0.36, body: { shape: 'sphere', half: 0.38, mass: 60, flightImpact: 'bounce' } },
+  BUSH:   { id: 6, name: 'Куст',     color: '#3c5a2a', topM: TILE_TOPS.BUSH,   solid: false, destructible: true, hp: 12, flammable: true, element: null, model: 'bush', fuel: true, sceneObject: true },
   ICE:    { id: 7, name: 'Лед',      color: '#bfe8ff', topM: TILE_TOPS.ICE,     solid: false, meltable: true, element: 'ice' },
   BRIDGE: { id: 8, name: 'Мост',     color: '#8a6a3a', topM: TILE_TOPS.BRIDGE, standM: TILE_STAND.BRIDGE, solid: false, destructible: true, hp: 40, element: null },
-  CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', topM: TILE_TOPS.CRYSTAL, standM: TILE_STAND.CRYSTAL, solid: true, jumpable: true, element: 'arcane' },
-  LOW_WALL:{ id: 10, name: 'Невысокая стена', color: '#8b7355', topM: TILE_TOPS.LOW_WALL, standM: TILE_STAND.LOW_WALL, solid: true, destructible: true, hp: 50 },
-  LOW_WALL_TALL:{ id: 11, name: 'Невысокая стена (1,8 м)', color: '#7a6a52', topM: TILE_TOPS.LOW_WALL_TALL, standM: TILE_STAND.LOW_WALL_TALL, solid: true, destructible: true, hp: 60 },
+  CRYSTAL:{ id: 9, name: 'Кристалл', color: '#7a5cc4', topM: TILE_TOPS.CRYSTAL, standM: TILE_STAND.CRYSTAL, solid: true, jumpable: true, element: 'arcane',
+    sceneObject: true, model: 'crystal', footShape: 'roundRect', footHalfW: 0.34, footHalfH: 0.34, footCornerR: 0.08, platformShape: 'roundRect', platformHalfW: 0.32, platformHalfH: 0.32, platformCornerR: 0.08, staticHalfX: 0.34, staticHalfY: 0.5, staticHalfZ: 0.34 },
+  LOW_WALL:{ id: 10, name: 'Невысокая стена', color: '#8b7355', topM: TILE_TOPS.LOW_WALL, standM: TILE_STAND.LOW_WALL, solid: true, destructible: true, hp: 50, model: 'lowWall', cutTopM: 0.65, cutHp: 25 },
+  LOW_WALL_TALL:{ id: 11, name: 'Невысокая стена (1,8 м)', color: '#7a6a52', topM: TILE_TOPS.LOW_WALL_TALL, standM: TILE_STAND.LOW_WALL_TALL, solid: true, destructible: true, hp: 60, model: 'lowWall', cutTopM: 0.9, cutHp: 30 },
 };
+
+// Фаза B «Единый рантайм-источник» (docs/entity-cards.md, PR-A): в config.js
+// ПЕРЕЧИСЛЕНЫ дефолты полей C#-карточки (TileDef/PropBodyCard, Config.cs) —
+// fallback-копия строго равна мете ядра (golden-meta.json), parity-тест
+// сравнивает ПО КАЖДОМУ ПОЛЮ без допущений. Значения карточек не меняются:
+// заполняются только пропуски.
+const TILE_CORE_DEFAULTS = {
+  solid: false, jumpable: false, destructible: false, flammable: false, explodes: false, meltable: false,
+  hp: 0, element: null, standM: null, movable: false, platformM: null, fuel: false, sceneObject: false,
+  model: '', footShape: null,
+  footR: 0.5, footHalfW: 0.5, footHalfH: 0.5, footCornerR: 0.05,
+  platformShape: null, platformR: 0.41, platformHalfW: 0.41, platformHalfH: 0.41, platformCornerR: 0.05,
+  staticHalfX: null, staticHalfY: null, staticHalfZ: null,
+  cutTopM: null, cutHp: null, body: null,
+};
+for (const card of Object.values(TILES)) {
+  for (const [k, v] of Object.entries(TILE_CORE_DEFAULTS)) if (card[k] === undefined) card[k] = v;
+}
 
 // ---- Состояния (станы) -----------------------------------
 export const STATUSES = {
@@ -184,6 +224,22 @@ export const STATUSES = {
   freeze: { name: 'Ледяной плен', color: '#a9e4ff', skip: true },
   slow:   { name: 'Замедление', color: '#9fe8ff', mod: 'slow' },
 };
+
+// Фаза B (PR-D): дефолты whitelist-полей C#-карточек Combo/ComboDmg/StatusDef
+// (Config.cs) — strict-parity с golden-meta.json без допущений.
+const COMBO_CORE_DEFAULTS = {
+  field: null, dmg: null, aoe: 0, chain: 0, statuses: null,
+  obscure: false, fireBoost: false, slow: false, freeze: 0, dot: null,
+  explode: false, push: false, lava: false, desc: null,
+};
+for (const c of Object.values(COMBOS)) {
+  for (const [k, v] of Object.entries(COMBO_CORE_DEFAULTS)) if (c[k] === undefined) c[k] = v;
+  if (c.dmg && c.dmg.el === undefined) c.dmg.el = null;
+}
+const STATUS_CORE_DEFAULTS = { tick: false, dmg: 0, el: null, skip: false, mod: null };
+for (const st of Object.values(STATUSES)) {
+  for (const [k, v] of Object.entries(STATUS_CORE_DEFAULTS)) if (st[k] === undefined) st[k] = v;
+}
 
 // ---- Заклинания -------------------------------------------
 // shape: self | point | line | cone | zone
@@ -195,7 +251,8 @@ export const SPELLS = {
   fireball: {
     id: 'fireball', name: 'Огненный шар', element: 'fire', shape: 'zone',
     ap: 1, mp: 8, range: 6, radius: 2, power: 2.2,
-    desc: 'Взрыв пламени на 2 клетки вокруг цели.',
+    delivery: 'projectile',
+    desc: 'Летящий шар, взрыв пламени на 2 клетки вокруг цели.',
   },
   flameWall: {
     id: 'flameWall', name: 'Стена огня', element: 'fire', shape: 'line',
@@ -274,6 +331,11 @@ export const SPELLS = {
     ap: 1, mp: 0, range: 6, length: 6, power: 2.0,
     desc: 'Летит по прямой и бьёт первую цель или препятствие.',
   },
+  relocate: {
+    id: 'relocate', name: 'Перестановка', element: null, shape: 'relocate',
+    ap: 1, mp: 6, range: 9, power: 0,
+    desc: 'Переставляет ящик или бочку в любую точку сферы 9 м от места взятия: мышь — горизонталь, Q/E — высота. Отпущенный в воздухе предмет честно падает.',
+  },
   telekinesis: {
     id: 'telekinesis', name: 'Телекинетика', element: null, shape: 'point',
     ap: 1, mp: 6, range: 5, power: 0,
@@ -303,13 +365,23 @@ export const SPELLS = {
   },
 };
 
+// Фаза B (PR-A): дефолты whitelist-полей C#-карточки заклинания (Spell,
+// Config.cs) — strict-parity с golden-meta.json без допущений.
+const SPELL_CORE_DEFAULTS = {
+  desc: null, element: null, shape: null, delivery: null,
+  ap: 0, mp: 0, range: 0, radius: 0, length: 0, angle: 0,
+};
+for (const s of Object.values(SPELLS)) {
+  for (const [k, v] of Object.entries(SPELL_CORE_DEFAULTS)) if (s[k] === undefined) s[k] = v;
+}
+
 // ---- Классы героев ------------------------------------------
 export const CLASSES = {
   warrior: {
     name: 'Воин',
     hp: 46, mp: 8, str: 4, dex: 2, int: 1,
     proficiency: 'physical',
-    spells: ['throwingKnife', 'flameWall', 'telekinesis', 'summonWater'],
+    spells: ['throwingKnife', 'flameWall', 'telekinesis', 'relocate', 'summonWater'],
     startItems: { potion: 2 },
     desc: 'Брона, меч и толстая броня. Низкая магия, но выживаемость.',
   },
@@ -317,7 +389,7 @@ export const CLASSES = {
     name: 'Маг',
     hp: 28, mp: 22, str: 1, dex: 2, int: 5,
     proficiency: 'arcane',
-    spells: ['fireball', 'createWater', 'lightning', 'arcaneBolt', 'throwingKnife', 'summonFire'],
+    spells: ['fireball', 'createWater', 'lightning', 'arcaneBolt', 'throwingKnife', 'relocate', 'summonFire'],
     startItems: { potion: 1 },
     desc: 'Полный спектр стихий. Слаб физически, но разрушителен.',
   },
@@ -325,7 +397,7 @@ export const CLASSES = {
     name: 'Трикстер',
     hp: 34, mp: 15, str: 3, dex: 4, int: 3,
     proficiency: 'mixed',
-    spells: ['throwingKnife', 'oilSlick', 'whirlwind', 'poisonCloud', 'telekinesis', 'summonPoison'],
+    spells: ['throwingKnife', 'oilSlick', 'whirlwind', 'poisonCloud', 'telekinesis', 'relocate', 'summonPoison'],
     startItems: { potion: 2 },
     desc: 'Контроль поля: нефть, ветер, облака. Задаёт условия для комбо.',
   },

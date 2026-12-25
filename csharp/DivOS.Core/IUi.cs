@@ -17,6 +17,8 @@ public interface IUi
     void SetDMStatus(string status);
     void FlashActor(Actor actor, string el);
     void FloatDamage(Actor actor, int dmg, string el);
+    /// <summary>Всплывающий урон в КЛЕТКЕ (пропы — не актёры: удар по ящику).</summary>
+    void FloatDamageAt(int x, int y, int dmg, string el);
     void FlashCombo(int x, int y, string color);
     void FlashStatus(Actor actor, string status);
     void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles);
@@ -58,6 +60,7 @@ public class NoopUi : IUi
     public void SetDMStatus(string status) { }
     public void FlashActor(Actor actor, string el) { }
     public void FloatDamage(Actor actor, int dmg, string el) { }
+    public void FloatDamageAt(int x, int y, int dmg, string el) { }
     public void FlashCombo(int x, int y, string color) { }
     public void FlashStatus(Actor actor, string status) { }
     public void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles)

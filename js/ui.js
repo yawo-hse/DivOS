@@ -4,7 +4,7 @@
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
 import { boardCellAt, JUMP_REACH } from './world.js?v=m193';
-import { hoverLabelText } from './hoverPick.js?v=m193';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=m193';
 import { BoardView } from './view3d.js?v=m193';
 
 export class UI {
@@ -96,7 +96,20 @@ export class UI {
         && this.world?.get(lifted.x, lifted.y)) {
       const key = `${lifted.x},${lifted.y}`;
       const aimPlatform = this.moveJumpKeys?.includes(key) || this.moveClimbKeys?.includes(key);
-      if (aimPlatform) return { ...lifted };
+      // Площадка (прыжок/лазание) и прицел заклинанием — в саму клетку стены.
+      if (aimPlatform || this.targeting) return { ...lifted };
+      // Фасад стены (отзыв юзера: «дойти можно до всех точек земли под
+      // стеной»): клик = «идти к стене» — клетка и точка у ПОДНОЖИЯ со
+      // стороны фасада; микро-сетка сажает героя вплотную. Цвет ховера
+      // считается по той же клетке (faceCells.front) — белый означает
+      // ровно это действие.
+      const foot = wallFoot({
+        fx: lifted.fx, fy: lifted.fy, nx: lifted.nx, nz: lifted.nz,
+        cellAt: boardCellAt,
+      });
+      if (foot && this.world.get(foot.x, foot.y)) {
+        return { ...foot, pickDirect: true, kind: 'wall' };
+      }
       if (lifted.x === ground.x && lifted.y === ground.y) {
         return { ...ground, pickDirect: true, kind: lifted.kind };
       }
@@ -196,7 +209,9 @@ export class UI {
   castEffect(actor, spell, tx, ty) {
     if (spell.delivery === 'projectile') return;
     const el = spell.element;
-    const color = ELEMENTS[el]?.color || '#fff';
+    // Мета-first (фаза B, PR-C); ELEMENTS — ЯВНЫЙ fallback для headless
+    // (тесты без моста) и кадров до первой меты. Parity гарантирует равенство.
+    const color = this.cb.elementSpec?.(el)?.color || ELEMENTS[el]?.color || '#fff';
     if (spell.shape === 'line') { this.effects.push({ kind: 'beam', x: actor.x, y: actor.y, tx, ty, color, life: 1, el }); }
     else { this.effects.push({ kind: 'burst', x: tx, y: ty, color, life: 1, radius: spell.shape === 'zone' ? (spell.radius ?? 2) : 1, el }); }
   }
@@ -215,6 +230,21 @@ export class UI {
   }
 
   update(dt) {
+    // Свободный мир ч.1: факты взрывов мира → boom-эффекты с seq.
+    // view3d по seq спавнит обломки (без seq — обычный бум, без обломков).
+    const pendingExplosions = this.world?.explosions;
+    if (Array.isArray(pendingExplosions) && pendingExplosions.length) {
+      for (const ex of pendingExplosions.splice(0)) {
+        this.effects.push({ kind: 'boom', x: ex.x, y: ex.y, color: '#ffb347', life: 1, seq: ex.seq });
+      }
+    }
+    // Машина состояний (этап 2): факты разрезов → эффекты с seq (сноп обломков).
+    const pendingCuts = this.world?.cuts;
+    if (Array.isArray(pendingCuts) && pendingCuts.length) {
+      for (const c of pendingCuts.splice(0)) {
+        this.effects.push({ kind: 'cut', x: c.x, y: c.y, topM: c.topM, color: '#d8c9a0', life: 1, seq: c.seq });
+      }
+    }
     // Скорость анимаций (админка): масштабирует таймеры анимаций и эффектов,
     // но не облёт камеры и не clock сцены.
     const as = this.animSpeed || 1;
@@ -266,7 +296,7 @@ export class UI {
     for (let y = 0; y < this.world.h; y++) for (let x = 0; x < this.world.w; x++) this.view._ensureTile(x, y, false);
   }
 
-  targetingColor() { const el = this.targeting?.element; return ELEMENTS[el]?.glow || '#ffffff'; }
+  targetingColor() { const el = this.targeting?.element; return this.cb.elementSpec?.(el)?.glow || ELEMENTS[el]?.glow || '#ffffff'; }
 
   cellLabel(t) {
     const parts = [];
@@ -277,7 +307,7 @@ export class UI {
       else if (f.obscure && f.fireBoost) parts.push('Пар');
       else if (f.obscure && f.el === 'water') parts.push('Туман');
       else if (f.slow && f.el === 'earth') parts.push('Грязь');
-      else parts.push(ELEMENTS[f.el]?.name || f.el);
+      else parts.push(this.cb.elementSpec?.(f.el)?.name || ELEMENTS[f.el]?.name || f.el);
     }
     return parts.join(' · ');
   }
@@ -316,11 +346,13 @@ export class UI {
         if (this.dragMode === 'pan') this.panBy(dx, dy); else this.orbitBy(dx, dy);
         this._panStart = { x: sx, y: sy }; return;
       }
+      // Переноска: мышь управляет горизонталью приземления (плоскость высоты).
+      if (this.view?._relocate) { this.view.relocateAim(sx, sy); this.hover = null; return; }
       const g = this.screenToGrid(sx, sy);
       this.hover = this.world?.get(g.x, g.y) ? g : null;
       this.updateAim();
     });
-    this.canvas.addEventListener('mouseleave', () => { this.hover = null; if (this.view) this.view._pointerOnCanvas = false; });
+    this.canvas.addEventListener('mouseleave', () => { this.hover = null; if (this.view) { this.view._pointerOnCanvas = false; this.view._relocateAimLeave?.(); } });
     this.canvas.addEventListener('mousedown', (e) => {
       if (e.button !== 2 && e.button !== 1) return;
       const { x: sx, y: sy } = rectOf(e);
@@ -338,9 +370,24 @@ export class UI {
     this.canvas.addEventListener('click', (e) => {
       if (e.button !== 0) return;
       const { x, y } = rectOf(e);
+      // Перестановка (живые пропы ч.2): режим переноски — второй клик
+      // подтверждает точку (мышь — горизонталь, Q/E — высота).
+      if (this.view?._relocate) {
+        const cmd = this.view.relocateConfirm();
+        if (cmd) this.cb.relocateProp?.(cmd);
+        return;
+      }
       const g = this.screenToGrid(x, y);
-      // Уровень 2: клик несёт и точку внутри клетки (fx, fy).
-      if (g) this.cb.onClick(g.x, g.y, g.fx, g.fy);
+      // Выбор заклинания «Перестановка» + клик по пропу → начать переноску.
+      if (this.targeting?.shape === 'relocate' && g?.kind === 'prop' && g.oid != null
+          && this.view?.relocateStart?.(g)) {
+        this.targeting = null;
+        this.cb.cancelSpell?.();
+        return;
+      }
+      // Уровень 2: клик несёт и точку внутри клетки (fx, fy); shift —
+      // удар по пропу в упор (решение юзера 2026-11-29).
+      if (g) this.cb.onClick(g.x, g.y, g.fx, g.fy, e.shiftKey);
     });
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -354,9 +401,17 @@ export class UI {
     window.addEventListener('keydown', (e) => {
       if (isText(document.activeElement)) return;
       if (PAN_KEYS[e.code]) { e.preventDefault(); this._keys.add(e.code); }
+      // Переноска (перестановка): Q — ниже, E — выше (решение юзера: полное
+      // 3D-управление); камера поворачивается как обычно вне переноски.
+      else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE') && this.view?._relocate) {
+        e.preventDefault();
+        this.view.relocateHeightDelta(e.code === 'KeyE' ? 0.5 : -0.5);
+      }
       else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) { e.preventDefault(); this.rotateBy(e.code === 'KeyE' ? 1 : -1); }
       else if (!e.repeat && e.code === 'KeyV') { e.preventDefault(); this.cycleCamMode(); }
       else if (e.code === 'KeyR') { this.resetCamera(); }
+      // Хоткей H: полоски HP актёров и пропов вкл/выкл (решение юзера).
+      else if (!e.repeat && e.code === 'KeyH') { e.preventDefault(); this.toggleHpBars(); }
     });
     document.getElementById('btnRotL')?.addEventListener('click', () => this.rotateBy(-1));
     document.getElementById('btnRotR')?.addEventListener('click', () => this.rotateBy(1));
@@ -373,6 +428,10 @@ export class UI {
   }
 
   toast(msg) { const el = this.els.toast; if (!el) return; el.textContent = msg; el.classList.add('show'); clearTimeout(this._toastTimer); this._toastTimer = setTimeout(() => el.classList.remove('show'), 1800); }
+  toggleHpBars() {
+    const on = this.view?.toggleHpBars?.();
+    this.toast(on ? 'Полоски HP: вкл (H)' : 'Полоски HP: выкл');
+  }
   renderLog() {
     const el = this.els.log; if (!el) return;
     const pose = this.view?.poseLog || [];

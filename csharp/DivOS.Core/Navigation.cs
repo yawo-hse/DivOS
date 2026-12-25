@@ -94,18 +94,24 @@ namespace DivOS.Core
             /// последний бит при N=3, поймал паритет-тест).</summary>
             public double EdgeMeters(bool diagonal) => (diagonal ? Math.Sqrt(2) : 1.0) * (Scale.CELL_M / N);
 
-            /// <summary>Узел проходим: клетка-якорь существует, ходьба (или это
-            /// СВОЯ клетка актёра — climb: герой стоит на стене), и не занята
-            /// чужим актёром. Правило то же для любой решётки.</summary>
+            /// <summary>Узел проходим (ЭТАП B — точечный граф): поверхность в
+            /// ТОЧКЕ существует (тело пропа — истина: осевший проп закрывает
+            /// точки вне силуэта; без позы — клеточная правда), клетка-якорь
+            /// ходабельна/лазабельна (своя клетка — exempt: герой стоит на
+            /// стене), точка не занята телом другого актёра (враг — диск 0.35
+            /// на своей высоте, союзник — клетка). Правило то же для любой
+            /// решётки.</summary>
             public bool NodeOpen(World world, int kx, int ky, Actor self)
             {
                 int cx = CellOf(kx), cy = CellOf(ky);
                 var t = world.Get(cx, cy);
                 if (t == null) return false;
+                double bx = BoardOf(kx), by = BoardOf(ky);
                 bool ownCell = cx == self.X && cy == self.Y;
+                if (!ownCell && world.PropBodyBlocksPoint(bx, by)) return false;
                 if (!ownCell && !world.CanStand(cx, cy, self)) return false;
-                var occ = world.ActorAt(cx, cy);
-                if (occ != null && !ReferenceEquals(occ, self)) return false;
+                if (world.DebrisBlocks(bx, by, world.GroundZ(bx, by))) return false; // сага 1b: крупный обломок
+                if (world.PointOccupied(bx, by, world.GroundZ(bx, by), self)) return false;
                 return true;
             }
         }
@@ -165,11 +171,13 @@ namespace DivOS.Core
                 if (m <= 0) return false;
                 foreach (var pad in LandingPads)
                 {
-                    if (pad.InsideField(px, py) <= 0) continue;
+                    if (pad.InsideField(px, py) <= 0) continue; // точка не на площадке
+                    // Посадка на площадку — любым диском, накрывшим точку: узел
+                    // решётки под центром площадки может быть закрыт телом пропа
+                    // (истина позы), диски крыши сидят на покрытых узлах рядом.
                     foreach (var d in Disks)
                     {
-                        if (Math.Abs(d.X - pad.X) > 1e-6 || Math.Abs(d.Y - pad.Y) > 1e-6) continue;
-                        if (d.R - Math.Sqrt((px - pad.X) * (px - pad.X) + (py - pad.Y) * (py - pad.Y)) > 0)
+                        if (d.R - Math.Sqrt((px - d.X) * (px - d.X) + (py - d.Y) * (py - d.Y)) > 0)
                             return true;
                     }
                 }
@@ -188,23 +196,29 @@ namespace DivOS.Core
             }
 
             /// <summary>
-            /// Единственное правило ПОСАДКИ (шаг 1 плана docs/nav-refactor-plan.md):
-            /// точка внутри поля зоны — того же, что нарисован — И клетка точки
-            /// не занята другим живым актёром. Занятость — часть правила, а не
-            /// только дырка в контуре: диск HoleR=0.62 не покрывает углы клетки
-            /// (полудиагональ 0.707), без проверки герой мог встать в клетку
-            /// врага, кликнув в её угол. Стоимость узла посадки может превышать
-            /// бюджет до Pad — это тот же запас, который обещает нарисованная
-            /// линия; отдельной проверки длины клеточного пути больше нет.
+            /// Единственное правило ПОСАДКИ ПЕШКОМ (шаг 1 плана + этап B):
+            /// точка внутри поля зоны (того же, что нарисован), поверхность в
+            /// точке существует (тело пропа — истина: силуэт осевшего пропа
+            /// закрывает «воздух»), точка не занята телом другого актёра
+            /// (враг — диск 0.35 на своей высоте — угол его клетки честно
+            /// доступен; союзник — клетка) И точка в Z-домене ходьбы
+            /// (|Δz| ≤ StepMaxM от точки стояния: крыша ящика/пол за доменом —
+            /// climb/jump, отдельные действия). Площадки прыжка в контуре —
+            /// аффорданс прыжка (режим J), не обещание пешей посадки.
             /// </summary>
             public bool CanLand(double px, double py, World world, Actor self)
             {
                 if (!PointInZone(px, py)) return false;
+                if (world == null) return true;
                 int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
-                if (world?.Get(cx, cy) == null) return false;
+                if (world.Get(cx, cy) == null) return false;
+                if (world.PropBodyBlocksPoint(px, py)) return false;
                 if (!world.CanStand(cx, cy, self)) return false;
-                var occ = world.ActorAt(cx, cy);
-                return occ == null || ReferenceEquals(occ, self);
+                double myZ = world.GroundZ(self.PosFx, self.PosFy);
+                if (Math.Abs(world.GroundZ(px, py) - myZ) > ClimbDomainMax(self) + 1e-6) return false;
+                if (world.DebrisBlocks(px, py, world.GroundZ(px, py))) return false; // сага 1b: крупный обломок
+                if (world.PointOccupied(px, py, world.GroundZ(px, py), self)) return false;
+                return true;
             }
 
             /// <summary>
@@ -248,10 +262,14 @@ namespace DivOS.Core
         public static Dictionary<(int Kx, int Ky), double> Dijkstra(World world, Actor self, double sfx, double sfy, double budget, NavDisc disc)
         {
             var cost = new Dictionary<(int Kx, int Ky), double>();
+            var zOf = new Dictionary<(int Kx, int Ky), double>(); // высота поверхности узла (Z-домен ходьбы)
             int w = world.W, h = world.H;
             var (skx, sky) = disc.NearestNode(sfx, sfy, w, h);
-            if (!disc.NodeOpen(world, skx, sky, self)) return cost;
+            // Старт открыт ВСЕГДА: герой стоит в этой точке (посадка тела —
+            // истина поверхности; ближайший узел решётки может попасть на
+            // край тела пропа — это не делает позицию непроходимой).
             cost[(skx, sky)] = 0;
+            zOf[(skx, sky)] = world.GroundZ(disc.BoardOf(skx), disc.BoardOf(sky));
             // очередь с линейным извлечением минимума: фронт ограничен бюджетом (~сотни узлов)
             var queue = new List<(double D, int Kx, int Ky)> { (0, skx, sky) };
             while (queue.Count > 0)
@@ -275,11 +293,21 @@ namespace DivOS.Core
                         {
                             if (!disc.NodeOpen(world, cur.Kx + dkx, cur.Ky, self) || !disc.NodeOpen(world, cur.Kx, cur.Ky + dky, self)) continue;
                         }
+                        // Этап B + реставрация (2026-12-24): верха ЛАЗАЕМЫХ
+                        // объектов — узлы ходьбы (как до этапа B) с ЧЕСТНЫМ Z узла
+                        // (GroundZ): «подойти и перелезть» одним ходом; проход «на
+                        // уровне пола под телом» структурно невозможен (точки тела
+                        // = крыша). Домен переходов = лазательный (ClimbDomainMax);
+                        // глубже — climb/jump. Стены (не лазаемые) узлами не
+                        // становятся — NodeOpen/CanStand.
+                        double nz = world.GroundZ(disc.BoardOf(nkx), disc.BoardOf(nky));
+                        if (Math.Abs(nz - zOf[(cur.Kx, cur.Ky)]) > ClimbDomainMax(self) + 1e-6) continue;
                         double nd = cur.D + disc.EdgeMeters(dkx != 0 && dky != 0);
                         if (nd > budget + 1e-9) continue;
                         if (!cost.TryGetValue((nkx, nky), out var old) || nd < old - 1e-9)
                         {
                             cost[(nkx, nky)] = nd;
+                            zOf[(nkx, nky)] = nz;
                             queue.Add((nd, nkx, nky));
                         }
                     }
@@ -287,6 +315,14 @@ namespace DivOS.Core
             }
             return cost;
         }
+
+        /// <summary>Домен переходов пол↔крыша в ходьбе (реставрация удобства
+        /// 2026-12-24: «раньше можно было сразу подойти к стене и забраться»):
+        /// лазательный порог CanClimb — 1.85 м без перчаток, 2.85 с перчатками.
+        /// Верха лазаемых объектов — узлы ходьбы с честным Z точки («подойти и
+        /// перелезть» одним ходом); глубже — climb/jump, отдельные действия.</summary>
+        public static double ClimbDomainMax(Actor self) =>
+            Combat.HasStickyGloves(self) ? World.CLIMB_GLOVES_MAX_TOP_M : World.CLIMB_NO_GLOVES_MAX_TOP_M;
 
         /// <summary>Зона хода по метрам пути от точки стояния.
         /// withLoops=false — без полигона (быстрая валидация клика).
@@ -321,13 +357,18 @@ namespace DivOS.Core
             var anchors = new HashSet<(int X, int Y)>();
             foreach (var kv in slack) anchors.Add((disc.CellOf(kv.Key.Kx), disc.CellOf(kv.Key.Ky)));
             var jumpSet = new HashSet<(int X, int Y)>(z.JumpCells);
-            foreach (var a in anchors)
+            // Этап B: верха объектов больше не walk-узлы (Z-домен ≤ 0.55), поэтому
+            // площадки лазания — solid+CanClimb клетки РЯДОМ с ходьбой-достижимым
+            // множеством (сама клетка или 8-сосед в якорях). Дырка у основания
+            // + площадка наверху — как у прыжка (CanLand).
+            bool gloves = Combat.HasStickyGloves(self);
+            bool NearReachable(int x, int y)
             {
-                if (world.CanWalk(a.X, a.Y)) continue;
-                if (world.CanClimb(a.X, a.Y, Combat.HasStickyGloves(self)))
-                    z.ClimbCells.Add(a);
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                        if (anchors.Contains((x + dx, y + dy))) return true;
+                return false;
             }
-            var climbSet = new HashSet<(int X, int Y)>(z.ClimbCells);
 
             // Препятствия: стены/пустота/враги (герой — не дырка: он ходит внутри зоны)
             var holes = new List<ZoneHole>();
@@ -348,12 +389,16 @@ namespace DivOS.Core
                     double eu = Math.Sqrt((bx - sfx) * (bx - sfx) + (by - sfy) * (by - sfy));
                     if (!blocked)
                     {
-                        // Достижимая площадка лазания: дырка у основания (как у
-                        // solid до §5А), площадка наверху — как у прыжка (CanLand).
-                        if (climbSet.Contains((bx, by)) && t.Tile != null)
+                        // Достижимая площадка лазания (этап B): дырка у основания
+                        // (силуэт по ПОЗЕ тела — дырка следует за пропом), площадка
+                        // наверху — как у прыжка (CanLand).
+                        if (t.Tile != null && t.Tile.Solid == true && world.CanClimb(bx, by, gloves) && NearReachable(bx, by))
                         {
-                            holes.Add(ZoneHole.ForCell(t, bx, by, false, false));
-                            z.LandingPads.Add(ZoneHole.ForPlatform(t.Tile, bx, by));
+                            var pose = world.PropPoseOf(t.Oid);
+                            holes.Add(pose != null ? ZoneHole.ForTileAt(t.Tile, pose.Fx, pose.Fy) : ZoneHole.ForCell(t, bx, by, false, false));
+                            // Площадка — тоже по позе: дырка и площадка следуют за телом.
+                            z.LandingPads.Add(pose != null ? ZoneHole.ForPlatformAt(t.Tile, pose.Fx, pose.Fy) : ZoneHole.ForPlatform(t.Tile, bx, by));
+                            z.ClimbCells.Add((bx, by));
                             if (eu <= budget + 1.2) circle = false;
                             continue;
                         }
@@ -379,6 +424,26 @@ namespace DivOS.Core
                 }
             }
 
+            // Сага этап 1b: дырки крупных осевших обломков (правило = визуал).
+            // Обломок НЕ в клетках — дырка в ТОЧКЕ тела: в высотном домене
+            // старта (иначе крыша над обломком ложно вырезалась бы дыркой на
+            // полу) и в радиусе зоны. Радиус = тело (не меньше 0.3 — мельче
+            // шумовая петля, отсечётся фильтром контура). ДО circle-раннего
+            // return: круг-зона с обломком обязана стать poly с дыркой.
+            double startZ = world.GroundZ(sfx, sfy);
+            foreach (var d in world.DebrisPoses)
+            {
+                if (d.Half < World.DebrisOccMinHalf) continue;
+                // Порог = тот же, что в DebrisBlocks (шаговый домен): дырка
+                // только если обломок блокирует УРОВЕНЬ СТАРТА — обломок на
+                // крыше не вырезает пол под собой (правило = визуал бит-в-бит).
+                if (Math.Abs((d.Roof - d.Half) - startZ) > World.PointOccZ + 1e-6) continue;
+                double dist = Math.Sqrt((d.Fx - sfx) * (d.Fx - sfx) + (d.Fy - sfy) * (d.Fy - sfy));
+                if (dist > budget + Pad + d.Half + 0.5) continue;
+                holes.Add(ZoneHole.Circle(d.Fx, d.Fy, Math.Max(d.Half, 0.3)));
+                circle = false;
+            }
+
             // Режим circle в клиенте — кольцо с translate в (Cx,Cy), не контур карты.
             // С ящика/стены или при дробной микро-позиции вся подсветка «плывёт».
             var heroTile = world.Get(self.X, self.Y);
@@ -386,7 +451,7 @@ namespace DivOS.Core
             else if (!world.CanWalk(self.X, self.Y)) circle = false;
             else if (self.Z > Scale.FLOOR_TOP_M + 0.12) circle = false;
             else if (Math.Abs(sfx - self.X) > 0.05 || Math.Abs(sfy - self.Y) > 0.05) circle = false;
-            else if (climbSet.Count > 0) circle = false;
+            else if (z.ClimbCells.Count > 0) circle = false;
 
             if (circle)
             {

@@ -17,6 +17,10 @@ public class Cell
     public int Hp; public bool Destroyed; public double Flash; public int Elevation; public int Oid;
     /// <summary>Рельеф земли (м, ступени 0.3): отдельный слой высоты, поверх которого стоят объекты.</summary>
     public double ElevM;
+    /// <summary>Машина состояний пропа (этап 2): разрезан (добой уроном) —
+    /// культя высотой CutTopM карточки; тело пропа исчезло (верх улетел).</summary>
+    public bool Cut;
+
     public Cell(int x, int y, int id, TileDef tile, int hp, int elevation) { X = x; Y = y; Id = id; Tile = tile; Hp = hp; Elevation = elevation; }
 }
 
@@ -50,6 +54,49 @@ public class ComboHit { public Actor Actor; public int Dmg; public string El; pu
 public class ComboResolveResult { public Combo Combo; public List<ComboHit> Hits; public List<Cell> Zone; public bool Slammed; }
 public class CastResult { public int TotalDmg; public Combo Combo; public bool Slammed; }
 public class SpellApplyResult { public Combo Combo; public List<ComboHit> Damage = new(); public bool Slammed; public List<(Actor actor, string status)> Statuses = new(); public bool BrokenTile; public (string el, bool refreshed, bool created) Field; public List<Actor> Pushed = new(); public object PushedTile; }
+/// <summary>Факт взрыва для свободных сущностей (обломки): координата + монотонный seq.</summary>
+public sealed class ExplosionFact
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Seq { get; set; }
+}
+
+/// <summary>Факт столкновения летящего свободного тела (этап 1 саги «Свободный
+/// мир»). JS-физика детектирует контакт и ТОЛЬКО репортит (принцип 3 «физика
+/// репортит — ядро судит»): в детерминированной точке применения фактов ядро
+/// решает остановку/урон/удаление. Speed/Mass/DamageEstimate — честный расчёт
+/// стороны физики; AppliedDamage — то, что реально применено (v1 = кап 1,
+/// баланс позже). Контракт формы: SurfaceTests-стиль — xUnit + JS.</summary>
+/// <summary>Команда ядра → JS-физика: запустить тело пропа в полёт. Клетка
+/// ядра к этому моменту УЖЕ пуста («проп в воздухе», полная отвязка), посадку
+/// якорит осадка (RelocateSettle).</summary>
+public sealed class PropCommand { public string Kind; public int Oid; public double Fx; public double Fy; public bool Impulse; }
+
+public sealed class CollisionFact
+{
+    public int Seq { get; set; }
+    /// <summary>Id летящего тела (JS prop id).</summary>
+    public string BodyId { get; set; }
+    /// <summary>«prop» (живой проп) | «debris» (обломок).</summary>
+    public string BodyKind { get; set; }
+    /// <summary>«actor» | «prop» | «static» | «ground».</summary>
+    public string TargetKind { get; set; }
+    /// <summary>Id актора-цели (TargetKind = actor), иначе 0.</summary>
+    public int TargetActorId { get; set; }
+    /// <summary>Точка контакта, дробные метры поля.</summary>
+    public double Px { get; set; }
+    public double Py { get; set; }
+    /// <summary>Скорость тела в момент контакта, м/с.</summary>
+    public double Speed { get; set; }
+    /// <summary>Масса тела, кг (усл.).</summary>
+    public double Mass { get; set; }
+    /// <summary>Честная оценка урона ядром не обязана приниматься.</summary>
+    public int DamageEstimate { get; set; }
+    /// <summary>Применённый урон (v1: 0 или 1 — кап до баланса).</summary>
+    public int AppliedDamage { get; set; }
+}
+
 public class EnvEvent { public string Kind; public string Text; public int X; public int Y; public Actor Actor; public int Dmg; }
 }
 

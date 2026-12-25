@@ -163,17 +163,26 @@ public static class Config
     public static readonly Dictionary<string, TileDef> TILES = new()
     {
         ["FLOOR"]   = new() { Id = 0, Name = "Земля",    Color = "#5d6b47", TopM = Scale.TILE_TOPS["FLOOR"],   Solid = false },
-        ["STONE"]   = new() { Id = 1, Name = "Камень",   Color = "#6b6f78", TopM = Scale.TILE_TOPS["STONE"],   Solid = true  },
+        ["STONE"]   = new() { Id = 1, Name = "Камень",   Color = "#6b6f78", TopM = Scale.TILE_TOPS["STONE"],   Solid = true,
+            FootShape = "roundRect", FootHalfW = 0.48, FootHalfH = 0.48, FootCornerR = 0.03, PlatformShape = "roundRect", PlatformHalfW = 0.44, PlatformHalfH = 0.44, PlatformCornerR = 0.02 },
         ["WATER"]   = new() { Id = 2, Name = "Вода",     Color = "#1c5fa8", TopM = Scale.TILE_TOPS["WATER"],   Solid = false, Element = "water" },
-        ["OIL"]     = new() { Id = 3, Name = "Нефть",    Color = "#33333c", TopM = Scale.TILE_TOPS["OIL"],     Solid = false, Element = "oil"   },
-        ["CRATE"]   = new() { Id = 4, Name = "Ящик",     Color = "#a9793f", TopM = Scale.TILE_TOPS["CRATE"],  StandM = Scale.TILE_STAND["CRATE"],  Solid = true, Jumpable = true, Destructible = true, Hp = 30, Flammable = true, Element = null },
-        ["BARREL"]  = new() { Id = 5, Name = "Бочка",    Color = "#7a5230", TopM = Scale.TILE_TOPS["BARREL"], StandM = Scale.TILE_STAND["BARREL"], Solid = true, Jumpable = true, Destructible = true, Hp = 20, Flammable = true, Element = "oil", Explodes = true },
-        ["BUSH"]    = new() { Id = 6, Name = "Куст",     Color = "#3c5a2a", TopM = Scale.TILE_TOPS["BUSH"],   Solid = false, Destructible = true, Hp = 12, Flammable = true, Element = null },
+        ["OIL"]     = new() { Id = 3, Name = "Нефть",    Color = "#33333c", TopM = Scale.TILE_TOPS["OIL"],     Solid = false, Element = "oil", Fuel = true   },
+        ["CRATE"]   = new() { Id = 4, Name = "Ящик",     Color = "#a9793f", TopM = Scale.TILE_TOPS["CRATE"],  StandM = Scale.TILE_STAND["CRATE"],  Solid = true, Jumpable = true, Destructible = true, Hp = 30, Flammable = true, Element = null,
+            // Формула крыши (вычислена при регистрации, данные несут результат):
+            // FLOOR + TopM*0.9 (меш ящика 90% клеточной высоты) + скос геометрии.
+            PlatformM = Scale.FLOOR_TOP_M + Scale.TILE_TOPS["CRATE"] * 0.9 + Scale.CRATE_MESH_BEVEL_M,
+            Model = "crate", Movable = true, FootShape = "roundRect", FootHalfW = 0.43, FootHalfH = 0.43, FootCornerR = 0.04, PlatformShape = "roundRect", PlatformHalfW = 0.43, PlatformHalfH = 0.43, PlatformCornerR = 0.05, StaticHalfX = 0.43, StaticHalfY = 0.4, StaticHalfZ = 0.43, Body = new() { Shape = "box", Half = 0.4, Mass = 40, FlightImpact = "damp" }, SceneObject = true, CutTopM = 0.4, CutHp = 15 },
+        ["BARREL"]  = new() { Id = 5, Name = "Бочка",    Color = "#7a5230", TopM = Scale.TILE_TOPS["BARREL"], StandM = Scale.TILE_STAND["BARREL"], Solid = true, Jumpable = true, Destructible = true, Hp = 20, Flammable = true, Element = "oil", Explodes = true,
+            // Формула крыши: FLOOR + полная высота меша бочки.
+            PlatformM = Scale.FLOOR_TOP_M + Scale.TILE_TOPS["BARREL"],
+            Model = "barrel", Movable = true, FootShape = "circle", FootR = 0.38, PlatformShape = "circle", PlatformR = 0.34, StaticHalfX = 0.36, StaticHalfY = 0.525, StaticHalfZ = 0.36, SceneObject = true, Body = new() { Shape = "sphere", Half = 0.38, Mass = 60, FlightImpact = "bounce" } },
+        ["BUSH"]    = new() { Id = 6, Name = "Куст",     Color = "#3c5a2a", TopM = Scale.TILE_TOPS["BUSH"],   Solid = false, Destructible = true, Hp = 12, Flammable = true, Element = null, SceneObject = true, Model = "bush", Fuel = true },
         ["ICE"]     = new() { Id = 7, Name = "Лед",      Color = "#bfe8ff", TopM = Scale.TILE_TOPS["ICE"],     Solid = false, Meltable = true, Element = "ice" },
         ["BRIDGE"]  = new() { Id = 8, Name = "Мост",     Color = "#8a6a3a", TopM = Scale.TILE_TOPS["BRIDGE"], StandM = Scale.TILE_STAND["BRIDGE"], Solid = false, Destructible = true, Hp = 40, Element = null },
-        ["CRYSTAL"] = new() { Id = 9, Name = "Кристалл", Color = "#7a5cc4", TopM = Scale.TILE_TOPS["CRYSTAL"], StandM = Scale.TILE_STAND["CRYSTAL"], Solid = true, Jumpable = true, Element = "arcane" },
-        ["LOW_WALL"] = new() { Id = 10, Name = "Невысокая стена", Color = "#8b7355", TopM = Scale.TILE_TOPS["LOW_WALL"], StandM = Scale.TILE_STAND["LOW_WALL"], Solid = true, Destructible = true, Hp = 50 },
-        ["LOW_WALL_TALL"] = new() { Id = 11, Name = "Невысокая стена (1,8 м)", Color = "#7a6a52", TopM = Scale.TILE_TOPS["LOW_WALL_TALL"], StandM = Scale.TILE_STAND["LOW_WALL_TALL"], Solid = true, Destructible = true, Hp = 60 },
+        ["CRYSTAL"] = new() { Id = 9, Name = "Кристалл", Color = "#7a5cc4", TopM = Scale.TILE_TOPS["CRYSTAL"], StandM = Scale.TILE_STAND["CRYSTAL"], Solid = true, Jumpable = true, Element = "arcane",
+            Model = "crystal", FootShape = "roundRect", FootHalfW = 0.34, FootHalfH = 0.34, FootCornerR = 0.08, PlatformShape = "roundRect", PlatformHalfW = 0.32, PlatformHalfH = 0.32, PlatformCornerR = 0.08, SceneObject = true, StaticHalfX = 0.34, StaticHalfY = 0.5, StaticHalfZ = 0.34 },
+        ["LOW_WALL"] = new() { Id = 10, Name = "Невысокая стена", Color = "#8b7355", TopM = Scale.TILE_TOPS["LOW_WALL"], StandM = Scale.TILE_STAND["LOW_WALL"], Solid = true, Destructible = true, Hp = 50, Model = "lowWall", CutTopM = 0.65, CutHp = 25 },
+        ["LOW_WALL_TALL"] = new() { Id = 11, Name = "Невысокая стена (1,8 м)", Color = "#7a6a52", TopM = Scale.TILE_TOPS["LOW_WALL_TALL"], StandM = Scale.TILE_STAND["LOW_WALL_TALL"], Solid = true, Destructible = true, Hp = 60, Model = "lowWall", CutTopM = 0.9, CutHp = 30 },
     };
 
     // ---- Состояния (станы) ----
@@ -204,6 +213,7 @@ public static class Config
         ["arcaneBolt"] = new() { Id = "arcaneBolt", Name = "Магический снаряд", Element = "arcane", Shape = "line", Ap = 1, Mp = 8, Range = 7, Length = 5, Power = 2.1, Desc = "Прямой удар чистой магией. Игнорирует укрытия." },
         ["throwingKnife"] = new() { Id = "throwingKnife", Name = "Метательный нож", Element = "physical", Shape = "line", Delivery = "projectile", Ap = 1, Mp = 0, Range = 6, Length = 6, Power = 2.0, Desc = "Летит по прямой и бьёт первую цель или препятствие." },
         ["telekinesis"] = new() { Id = "telekinesis", Name = "Телекинетика", Element = null, Shape = "point", Ap = 1, Mp = 6, Range = 5, Power = 0, Desc = "Сдвигает врага, ящик или бочку на 2 клетки в сторону.", Push = true, PushForce = 2 },
+        ["relocate"] = new() { Id = "relocate", Name = "Перестановка", Element = null, Shape = "relocate", Ap = 1, Mp = 6, Range = 9, Power = 0, Desc = "Переставляет ящик или бочку в любую точку сферы 9 м от места взятия: мышь — горизонталь, Q/E — высота. Отпущенный в воздухе предмет честно падает." },
         ["smokeScreen"] = new() { Id = "smokeScreen", Name = "Завеса дыма", Element = "air", Shape = "zone", Ap = 1, Mp = 8, Range = 5, Radius = 2, Power = 0, LeavesField = "water", FieldTurns = 3, Obscure = true, Desc = "Туман скрывает перемещения." },
         ["summonFire"] = new() { Id = "summonFire", Name = "Призыв: Огненный", Element = "fire", Shape = "point", Ap = 1, Mp = 10, Range = 4, Power = 0, Summon = "fire_elemental", Desc = "Призывает огненного элементаля-союзника. При ударе и смерти поджигает клетки." },
         ["summonWater"] = new() { Id = "summonWater", Name = "Призыв: Водяной", Element = "water", Shape = "point", Ap = 1, Mp = 10, Range = 4, Power = 0, Summon = "water_elemental", Desc = "Призывает водяного элементаля-союзника. Оставляет лужи воды при ударе и смерти." },
@@ -213,9 +223,9 @@ public static class Config
     // ---- Классы героев ----
     public static readonly Dictionary<string, ClassDef> CLASSES = new()
     {
-        ["warrior"] = new() { Name = "Воин", Hp = 46, Mp = 8, Str = 4, Dex = 2, Int = 1, Proficiency = "physical", Spells = new() { "throwingKnife", "flameWall", "telekinesis", "summonWater" }, StartItems = new() { ["potion"] = 2 }, Desc = "Брона, меч и толстая броня. Низкая магия, но выживаемость." },
-        ["mage"] = new() { Name = "Маг", Hp = 28, Mp = 22, Str = 1, Dex = 2, Int = 5, Proficiency = "arcane", Spells = new() { "fireball", "createWater", "lightning", "arcaneBolt", "throwingKnife", "summonFire" }, StartItems = new() { ["potion"] = 1 }, Desc = "Полный спектр стихий. Слаб физически, но разрушителен." },
-        ["trickster"] = new() { Name = "Трикстер", Hp = 34, Mp = 15, Str = 3, Dex = 4, Int = 3, Proficiency = "mixed", Spells = new() { "throwingKnife", "oilSlick", "whirlwind", "poisonCloud", "telekinesis", "summonPoison" }, StartItems = new() { ["potion"] = 2 }, Desc = "Контроль поля: нефть, ветер, облака. Задаёт условия для комбо." },
+        ["warrior"] = new() { Name = "Воин", Hp = 46, Mp = 8, Str = 4, Dex = 2, Int = 1, Proficiency = "physical", Spells = new() { "throwingKnife", "flameWall", "telekinesis", "relocate", "summonWater" }, StartItems = new() { ["potion"] = 2 }, Desc = "Брона, меч и толстая броня. Низкая магия, но выживаемость." },
+        ["mage"] = new() { Name = "Маг", Hp = 28, Mp = 22, Str = 1, Dex = 2, Int = 5, Proficiency = "arcane", Spells = new() { "fireball", "createWater", "lightning", "arcaneBolt", "throwingKnife", "relocate", "summonFire" }, StartItems = new() { ["potion"] = 1 }, Desc = "Полный спектр стихий. Слаб физически, но разрушителен." },
+        ["trickster"] = new() { Name = "Трикстер", Hp = 34, Mp = 15, Str = 3, Dex = 4, Int = 3, Proficiency = "mixed", Spells = new() { "throwingKnife", "oilSlick", "whirlwind", "poisonCloud", "telekinesis", "relocate", "summonPoison" }, StartItems = new() { ["potion"] = 2 }, Desc = "Контроль поля: нефть, ветер, облака. Задаёт условия для комбо." },
     };
 
     public static readonly Dictionary<int, Dictionary<string, List<string>>> LEARN_AT_LEVEL = new()
@@ -388,6 +398,57 @@ public class TileDef
     public bool Meltable;
     public bool Explodes;
     public string Element;
+
+    // ==== Карточка сущности (принцип 6 саги, docs/entity-cards.md) ====
+    // Пер-типное поведение — ДАННЫМИ: носители (ZoneHole, footprint, статик
+    // физики, модель, тело) читают карточку и не знают имён сущностей.
+    // Новый тип = одна запись в TILES со всеми полями карточки.
+
+    /// <summary>Хинт модели рендера (JS view3d._makeObjectMesh; "" — модель нет).</summary>
+    public string Model = "";
+    /// <summary>Подвижный проп: живое тело, перестановка, пуш (IsMovableProp).</summary>
+    public bool Movable;
+    /// <summary>Силуэт дырки зоны хода: "circle" (FootR) | "roundRect" (FootHalf*). null — нет дырки (по умолчанию Circle(HoleR)).</summary>
+    public string FootShape;
+    public double FootR = 0.5, FootHalfW = 0.5, FootHalfH = 0.5, FootCornerR = 0.05;
+    /// <summary>Площадка прыжка на крыше: "circle" | "roundRect". null — default RoundRect(0.41,0.41,0.05).</summary>
+    public string PlatformShape;
+    public double PlatformR = 0.41, PlatformHalfW = 0.41, PlatformHalfH = 0.41, PlatformCornerR = 0.05;
+    /// <summary>Полуразмер статик-бокса обломков (debris.js); null — обломков нет.</summary>
+    public double? StaticHalfX, StaticHalfY, StaticHalfZ;
+
+    /// <summary>Машина состояний (этап 2): высота КУЛЬТИ после разреза (добой
+    /// уроном); null — тайл не режется (исчезает целиком). Низкое укрытие:
+    /// LOS видит поверх, встать — в лазательном домене ходьбы.</summary>
+    public double? CutTopM;
+
+    /// <summary>Hp культи после разреза; null — половина Hp.</summary>
+    public int? CutHp;
+
+    /// <summary>Данные несут РЕЗУЛЬТАТ (фаза B, PR-B): высота «крыши» для
+    /// подсветки прыжка/лазания; null — generic (StandM ?? TopM ?? пол).
+    /// Формула живёт комментарием у карточки в Config и вычислена ОДИН РАЗ
+    /// при регистрации. Носитель PlatformSurface.SurfaceM имён не знает.</summary>
+    public double? PlatformM;
+
+    /// <summary>Горячая засуха (weather drought) поджигает топливо; false — не топливо.</summary>
+    public bool Fuel;
+
+    /// <summary>Клетка рисуется РОВНЫМ ОСНОВАНИЕМ, объект — отдельной сеткой
+    /// (куст/ящик/бочка/кристалл; фаза B, C2: носитель props.isSceneObject
+    /// читает признак карточки, SCENE_OBJECT_IDS удалён).</summary>
+    public bool SceneObject;
+    /// <summary>Живое тело физики (подвижные пропы): Shape "box"|"sphere", Half (м), Mass (кг), FlightImpact "bounce"|"damp".</summary>
+    public PropBodyCard Body;
+}
+
+/// <summary>Живое тело пропа — часть карточки (propBodies.syncProps переопределяет bodySpec).</summary>
+public class PropBodyCard
+{
+    public string Shape = "box";
+    public double Half = 0.4;
+    public double Mass = 40;
+    public string FlightImpact = "damp";
 }
 
 public class StatusDef

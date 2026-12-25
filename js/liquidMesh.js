@@ -1,14 +1,15 @@
 // =============================================================
 // Слитные визуальные лужи (вода, нефть) — логика клеток без изменений.
 // =============================================================
-import { TILES } from './config.js';
 
 export const LIQUID_KINDS = ['water', 'oil'];
 
 export function liquidKindAt(cell) {
   if (!cell || cell.destroyed) return null;
-  if (cell.id === TILES.WATER.id) return 'water';
-  if (cell.id === TILES.OIL.id) return 'oil';
+  // Фаза B (PR-C): вид жидкости — ДАННЫЕ карточки (tile.element: WATER →
+  // 'water', OIL → 'oil'); тайл-ветка как раньше до obscure-проверки поля.
+  const tileEl = cell.tile?.element;
+  if (LIQUID_KINDS.includes(tileEl)) return tileEl;
   const el = cell.field?.el;
   if (cell.field?.obscure) return null;
   if (el === 'water') return 'water';

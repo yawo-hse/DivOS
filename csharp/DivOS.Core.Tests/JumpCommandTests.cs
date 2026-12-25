@@ -30,10 +30,12 @@ public class JumpCommandTests
         game.Hero.X = 2;
         game.Hero.Y = 2;
         int ap0 = game.Hero.Ap;
-        game.HandleClick(4, 2); // без режима прыжка — шаг/лазание по пути, не прыжок
+        game.HandleClick(4, 2); // без режима прыжка — обычный ход: «подойти и
+        // забраться» на крышу ящика (лазаемый верх в walk-домене, реставрация)
         Assert.Equal(4, game.Hero.X);
         Assert.Equal(2, game.Hero.Y);
         Assert.Equal(ap0 - 1, game.Hero.Ap);
+        Assert.True(game.Hero.Z > 0.5, "герой на крыше ящика");
         Assert.False(game.Combat.JumpMode);
     }
 
@@ -77,6 +79,24 @@ public class JumpCommandTests
         game.Hero.X = 1;
         game.Hero.Y = 1;
         Assert.False(game.World.CanJumpTo(game.Hero, 0, 1), "камень 2.8м с пола — импульса не хватает");
+    }
+
+    [Fact]
+    public void Jump_Lands_On_Roof_From_Facade_Border_Click()
+    {
+        // Решение юзера 2026-11-29: клик в ФАСАД стены — точка попадания
+        // ровно на границе клеток 7|8; floor() раньше отдавал клетку ПЕРЕД
+        // стеной → landZ = пол → «прыжок на землю под стеной». Z посадки
+        // считается от ФИНАЛЬНОЙ (зажатой в клетку) точки → крыша стены.
+        var game = NewGame();
+        game.StartGame("warrior", new GameOptions());
+        game.Hero.SetPos(7.5, 3.5, game.World, null);
+        Assert.Equal(TILES["LOW_WALL"], game.World.Get(8, 3)?.Tile);
+        game.ToggleJump();
+        game.HandleClick(8, 3, 7.5, 3.5);
+        Assert.Equal(8, game.Hero.X);
+        Assert.Equal(3, game.Hero.Y);
+        Assert.True(game.Hero.Z > 1.2, $"посадка на крышу стены (1.3), Z={game.Hero.Z:0.00}");
     }
 
     [Fact]

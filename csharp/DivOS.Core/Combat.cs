@@ -45,14 +45,14 @@ public class Combat
     public void SelectJump() { if (Busy || Over) return; CancelSpell(); JumpMode = true; }
     public void CancelJump() { JumpMode = false; }
 
-    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
+    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
     {
         if (World == null || Busy || Over) return;
         var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer);
         if (actor == null) return;
         var tile = World.Get(x, y); if (tile == null) return;
         if (JumpMode) { ClickJump(actor, x, y, fx, fy); return; }
-        if (SelectedSpell == null) { ClickMoveOrAttack(actor, x, y, fx, fy); return; }
+        if (SelectedSpell == null) { ClickMoveOrAttack(actor, x, y, fx, fy, shift); return; }
         var spell = SPELLS[SelectedSpell];
         if (actor.Mp < spell.Mp) { CancelSpell(); return; }
         CastSpell(actor, spell, x, y, fx, fy);
@@ -69,12 +69,33 @@ public class Combat
     public int Dist(Actor a, int bx, int by) { return Math.Max(Math.Abs(a.X - bx), Math.Abs(a.Y - by)); }
     public int Dist(Actor a, Actor b) { return Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y)); }
 
-    public void ClickMoveOrAttack(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
+    public void ClickMoveOrAttack(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
     {
         var target = World.ActorAt(x, y);
         if (target != null && !actor.IsFriendlyTo(target) && Dist(actor, target) <= actor.Reach) { DoAttack(actor, target); return; }
+        // Удар по пропу (решение юзера 2026-11-29): Shift+клик в упор —
+        // мили-урон тайлу (добой уроном = разрез/разрушение, машина
+        // состояний). Обычный клик сохраняет «подойти и забраться».
+        if (shift)
+        {
+            var prop = World.Get(x, y);
+            if (prop?.Tile?.Destructible == true && prop.Hp > 0)
+            {
+                if (Dist(actor, x, y) <= actor.Reach) DoAttackProp(actor, prop);
+                else Ui?.Toast("Слишком далеко для удара");
+                return;
+            }
+        }
         int hop = Dist(actor, x, y);
         if (hop == 1 && World.CanClimb(x, y, HasStickyGloves(actor))) { DoClimb(actor, x, y, fx, fy); return; }
+        // Реставрация (2026-12-24): сход в домене лазания — часть ходьбы (зона);
+        // ГЛУБЖЕ домена (каменная стена без перчаток, 2.8 > 1.85) в упор —
+        // climb 1 АП (контракт m153: спуск не дешевле подъёма).
+        if (hop == 1 && World.CanWalk(x, y))
+        {
+            double dfx = double.IsNaN(fx) ? x : fx, dfy = double.IsNaN(fy) ? y : fy;
+            if (World.GroundZ(dfx, dfy) < actor.Z - Navigation.ClimbDomainMax(actor) - 1e-6) { DoClimb(actor, x, y, fx, fy); return; }
+        }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
         // Карта с рельефом: ходьба/лазание/прыжок маршрутизирует PlatformZone
         // (честные цены в АП по поверхностям; шаг на холм 0.3 м — это walk).
@@ -132,6 +153,23 @@ public class Combat
         SpendAp(actor, 1); ResolveDeaths(actor); AfterAction(actor);
     }
 
+    /// <summary>Удар по пропу в упор (Shift+клик): урон = атака+сила (у тайла
+    /// нет брони). Добой уроном запускает машину состояний — разрез (культя
+    /// CutTopM) или разрушение; бочка при добое взрывается по полным правилам
+    /// (DamageTile → _Explode). АП тратится как за обычную атаку.</summary>
+    public void DoAttackProp(Actor actor, Cell tile)
+    {
+        if (World == null || tile == null) return;
+        string name = tile.Tile?.Name ?? "препятствие";
+        actor.Facing = actor.FacingTo(tile.X, tile.Y);
+        int dmg = Math.Max(1, actor.Attack + actor.Str);
+        World.DamageTile(tile.X, tile.Y, dmg);
+        Audio?.Sfx("hit"); actor.Anim["act"] = 1;
+        Ui?.FloatDamageAt(tile.X, tile.Y, dmg, "physical");
+        AddLog($"{actor.Name} бьёт {name} — {dmg}", "hit");
+        SpendAp(actor, 1); ResolveDeaths(actor); AfterAction(actor);
+    }
+
     public void _ApplyOnHitField(Actor actor, Actor target)
     {
         var hitField = actor.OnHitField ?? actor.TemplateData?.OnHitField;
@@ -162,11 +200,11 @@ public class Combat
             AfterAction(actor);
             return;
         }
-        // Охрана посадки (шаг 0 плана nav-refactor-plan.md): клетка, занятая
-        // другим актёром, — отказ (kernel-guard в MoveToMicro остаётся как
-        // страховка для всех остальных вызовов).
-        var occ = World.ActorAt(x, y);
-        if (occ != null && !ReferenceEquals(occ, actor)) { Ui?.Toast("Клетка занята"); return; }
+        // Охрана посадки (шаг 0 плана; этап B — точечная): тело другого актёра
+        // — отказ (враг: диск 0.35 на его высоте, союзник: клетка). Kernel-guard
+        // в MoveToMicro остаётся страховкой для всех остальных вызовов.
+        double lfx = MicroGrid.BoardFromMicro(mx), lfy = MicroGrid.BoardFromMicro(my);
+        if (World.PointOccupied(lfx, lfy, World.GroundZ(lfx, lfy), actor)) { Ui?.Toast("Клетка занята"); return; }
         // Клеточный путь — только маршрут анимации: единственное правило
         // посадки = CanLand в ClickMoveOrAttack (шаг 1 плана).
         var path = World.FindPath(actor.X, actor.Y, x, y, actor);
@@ -183,13 +221,18 @@ public class Combat
     public void DoJump(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
         double fromZ = actor.Z;
-        double landZ = World.FootLift(World.Get(x, y));
         // Посадка: точка клика, зажатая в клетку (как шаг на земле);
         // без точки — центр клетки. Стоимость по-прежнему до центра клетки
         // (контракт зоны прыжка), визуальная дуга заканчивается в точке.
         double dfx = double.IsNaN(fx) ? x + 0.5 : fx, dfy = double.IsNaN(fy) ? y + 0.5 : fy;
         var (lmx, lmy) = MicroGrid.ClampMicroInCell(x, y, dfx, dfy);
         double landFx = MicroGrid.BoardFromMicro(lmx), landFy = MicroGrid.BoardFromMicro(lmy);
+        // Непрерывная крыша пропов: прыжок садится НА КРЫШУ — Z считаем от
+        // ФИНАЛЬНОЙ (зажатой) точки посадки. Раньше Z считался от сырого
+        // клика: клик в фасад стены — точка ровно на границе клеток,
+        // floor() отдавал клетку ПЕРЕД стеной → landZ = пол → «прыжок на
+        // землю под стеной» (решение юзера 2026-11-29).
+        double landZ = World.GroundZ(landFx, landFy);
         double horiz = JumpReach.HorizMeters(actor.PosFx, actor.PosFy, x, y);
         var arc = JumpReach.BuildArcPath(actor.PosFx, actor.PosFy, fromZ, landFx, landFy, landZ);
         actor.CommitJump(x, y, landFx, landFy, landZ, World, arc, JumpReach.JumpDurationMs(horiz));
@@ -210,10 +253,12 @@ public class Combat
         // Z = TopM + FLOOR (на FLOOR_TOP выше прыжка на тот же объект).
         double dfx = double.IsNaN(fx) ? x + 0.5 : fx, dfy = double.IsNaN(fy) ? y + 0.5 : fy;
         var (lmx, lmy) = MicroGrid.ClampMicroInCell(x, y, dfx, dfy);
+        double fromZ = actor.Z;
         actor.SetPos(MicroGrid.BoardFromMicro(lmx), MicroGrid.BoardFromMicro(lmy), World,
             new List<Point> { new Point(actor.X, actor.Y), new Point(x, y) });
 
-        SpendAp(actor, 1); AddLog($"{actor.Name} забрался на {tile?.Tile?.Name ?? "объект"}", "move"); 
+        bool down = actor.Z < fromZ - 0.05;
+        SpendAp(actor, 1); AddLog(down ? $"{actor.Name} спустился" : $"{actor.Name} забрался на {tile?.Tile?.Name ?? "объект"}", "move"); 
         ResolveDeaths(null);
         if (actor.IsDead || Over) return; AfterAction(actor);
     }

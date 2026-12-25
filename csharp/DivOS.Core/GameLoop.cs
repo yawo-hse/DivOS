@@ -32,6 +32,50 @@ public class GameLoop
     public int SnapshotCount => _snapshots.Count;
     public event Action<string> OutcomeReached;
 
+    /// <summary>Этап 1 «живые пропы»: вердикт ядра по пачке фактов от
+    /// JS-физики (полёт пропа). Мир валидирует цель и капает урон; здесь —
+    /// float-текст и запись в журнал боя. Возвращает число принятых фактов.</summary>
+    /// <summary>Заклинание «Перестановка»: валидация цены, вердикт ядра
+    /// (World.RelocateProp), журнал. Гибрид: клетку меняет ядро, позу между
+    /// командами держит JS-физика; осадка приходит бесплатно (RelocateSettle).</summary>
+    public bool RelocateProp(int oid, double fx, double fy, double fz, double sx, double sy, double sz)
+    {
+        var a = ControlledActor ?? Hero;
+        if (a == null || a.IsDead) return false;
+        var spell = Config.SPELLS.GetValueOrDefault("relocate");
+        if (spell == null) return false;
+        if (a.Mp < spell.Mp) { Ui?.Toast("Не хватает маны"); return false; }
+        if (a.Ap < spell.Ap) { Ui?.Toast("Не хватает действий"); return false; }
+        bool ok = World.RelocateProp(oid, fx, fy, fz, sx, sy, sz);
+        if (!ok) { Ui?.Toast("Здесь предмету не место"); return false; }
+        a.Mp -= spell.Mp;
+        a.Ap -= spell.Ap;
+        Combat?.AddLog($"{a.Name} переставил предмет в ({fx:F1}, {fy:F1}, {fz:F1} м).", "info");
+        SyncUi();
+        return true;
+    }
+
+    public int ApplyPropImpacts(List<CollisionFact> facts)
+    {
+        if (facts == null || facts.Count == 0) return 0;
+        int accepted = 0;
+        foreach (var f in facts)
+        {
+            CollisionFact fact;
+            try { fact = World.ApplyPropImpact(f); }
+            catch { continue; }
+            if (fact == null) continue;
+            accepted++;
+            if (fact.AppliedDamage > 0)
+            {
+                var a = World.Actors.FirstOrDefault(x => x.Id == fact.TargetActorId);
+                if (a != null) Ui?.FloatDamage(a, fact.AppliedDamage, "physical");
+                Combat?.AddLog($"{a?.Name ?? "Актёр"} сбит летящим телом ({fact.Speed:F1} м/с): −{fact.AppliedDamage}", "info");
+            }
+        }
+        return accepted;
+    }
+
     public GameLoop(IUi ui, IAudio audio, Func<int, Task> delay = null, Func<World, IUi, Combat> combatFactory = null)
     {
         Ui = ui; Audio = audio;
@@ -140,11 +184,12 @@ public class GameLoop
         return (1, 1);
     }
 
-    // fx, fy — дробная точка клика (уровень 2 «невидимой сетки»).
-    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
+    // fx, fy — дробная точка клика (уровень 2 «невидимой сетки»); shift —
+    // удар по пропу в упор (Combat.ClickMoveOrAttack).
+    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
     {
         if (_roundRunning || Combat.Over) return;
-        try { Combat.HandleClick(x, y, fx, fy); }
+        try { Combat.HandleClick(x, y, fx, fy, shift); }
         finally { SyncUi(); }
     }
 
@@ -227,6 +272,19 @@ public class GameLoop
         if (World.Get(x, y)?.Tile?.Solid == true)
             c.SetPos(x + 0.5, y + 0.5, World, null);
         Ui.Toast($"Создан: {c.Name} в ({x},{y})"); SyncUi(); return true;
+    }
+
+    /// <summary>Админка: взрыв в клетке (саге «Свободный мир» ч.1 — сноп обломков).
+    /// Бочка/другой Explodes-тайл взрывается по полным правилам (DamageTile),
+    /// пустая земля — голый факт + правила (_Explode) для демо.</summary>
+    public bool GodExplodeAt(int x, int y)
+    {
+        if (World == null) return false;
+        var c = World.Get(x, y);
+        if (c == null) { Ui.Toast("Взрыв: вне карты"); return false; }
+        if (c.Tile?.Explodes == true) World.DamageTile(x, y, 999);
+        else World.ExplodeAt(x, y);
+        Ui.Toast($"💥 Взрыв ({x},{y})"); SyncUi(); return true;
     }
 
     public bool GodRemoveEnemy(int actorId)

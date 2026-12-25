@@ -1,5 +1,6 @@
 @using static DivOS.Core.Config
 @using DivOS.Core
+@using System.Text.Json
 @inject IJSRuntime JS
 @implements IDisposable
 
@@ -14,8 +15,8 @@
                     <div class="ds-start-sub">тактика · стихии · мастер</div>
                     <div class="ds-start-text">
                         Тактическая РПГ с элементальной физикой и LLM-мастером.
-                        Ядро логики — <code>DivOS.Core</code> (C#, WASM); рендер и звук
-                        переиспользуются из JS-версии.
+                        Ядро логики — <code>DivOS.Core</code> (C#, WASM); рендер и звук —
+                        JS-модули поверх ядра.
                     </div>
                     <div class="ds-start-map">
                         <button class="ds-btn @(string.IsNullOrEmpty(_selectedMapId) ? "primary" : null)" @onclick='() => SelectMap(null)'>Поляна</button>
@@ -27,7 +28,6 @@
                         <button class="ds-btn" @onclick="ShowSettings">Настройки</button>
                     </div>
                     <div class="ds-start-build" title="Номер сборки совпадает с номером PR при слиянии в main">сборка @WebBuild.Label</div>
-                    <a class="ds-start-link" href="../">JS-версия →</a>
                 </div>
             </div>
             break;
@@ -275,6 +275,11 @@
     private string? _error;
     private int _turn;
     private SettingsDto _settings = new();
+
+    // Факты столкновений от JS-физики: camelCase (тот же контракт, что в снапшоте).
+    // IncludeFields: факты/позы состоят из ПОЛЕЙ (CollisionFact/PropPose) —
+        // без флага System.Text.Json молча пропускает их (латентный баг моста).
+        private static readonly JsonSerializerOptions FactJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, IncludeFields = true };
 
     // ---- Редактор карты ----
     private EditorMap _ed = new(20, 14);
@@ -581,61 +586,20 @@
 
     private static MetaDto BuildMeta(string heroClass)
     {
-        var meta = new MetaDto
-        {
-            ClassName = Config.CLASSES.GetValueOrDefault(heroClass)?.Name ?? heroClass,
-        };
-        foreach (var kv in Config.SPELLS)
-        {
-            var s = kv.Value;
-            meta.Spells[kv.Key] = new SpellDto
-            {
-                Id = s.Id,
-                Name = s.Name,
-                Desc = s.Desc,
-                Element = s.Element,
-                Shape = s.Shape,
-                Delivery = s.Delivery,
-                Ap = s.Ap,
-                Mp = s.Mp,
-                Range = s.Range,
-                Radius = s.Radius,
-                Length = s.Length,
-                Angle = s.Angle,
-            };
-        }
-        foreach (var kv in Config.ELEMENTS)
-        {
-            meta.Elements[kv.Key] = new ElementDto { Color = kv.Value.Color, Glow = kv.Value.Glow };
-        }
-        foreach (var kv in Config.TILES)
-        {
-            var t = kv.Value;
-            meta.Tiles[t.Id] = new TileMetaDto
-            {
-                Id = t.Id,
-                Name = t.Name,
-                Color = t.Color,
-                Solid = t.Solid,
-                TopM = t.TopM,
-                StandM = t.StandM,
-                Jumpable = t.Jumpable,
-                Destructible = t.Destructible,
-                Flammable = t.Flammable,
-                Explodes = t.Explodes,
-                Meltable = t.Meltable,
-                Element = t.Element,
-            };
-        }
-        return meta;
+        // Фаза B «Единый рантайм-источник» (docs/entity-cards.md, PR-A):
+        // обобщённый маппинг по белому списку полей — MetaBuilder.
+        // Ручной перенос ~30 полей удалён: новое поле ядра течёт в JS
+        // после внесения в белый список (и забытая классификация ловится
+        // MetaGoldenTests, а не молчанием).
+        return MetaBuilder.Build(heroClass);
     }
 
     // ---- Вызовы из bridge.js ----
 
     [JSInvokable]
-    public Task OnClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
+    public Task OnClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
     {
-        try { _game?.HandleClick(x, y, fx, fy); }
+        try { _game?.HandleClick(x, y, fx, fy, shift); }
         catch (Exception e) { Console.Error.WriteLine($"DivOS OnClick: {e}"); }
         return Task.CompletedTask;
     }
@@ -685,6 +649,69 @@
     {
         if (_game == null) return Task.CompletedTask;
         return SafeAsync(() => _game.AskDM(text));
+    }
+
+    // Этап 1 «живые пропы»: пачка фактов столкновений от JS-физики (полёт
+    // пропа). Ядро валидирует цель и капает урон (v1 = 1), float/журнал — здесь.
+    [JSInvokable]
+    public Task ReportPropImpacts(string json)
+    {
+        if (_game == null || string.IsNullOrWhiteSpace(json)) return Task.CompletedTask;
+        try
+        {
+            var facts = JsonSerializer.Deserialize<List<CollisionFact>>(json, FactJson);
+            if (facts != null && facts.Count > 0) _game.ApplyPropImpacts(facts);
+        }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS ReportPropImpacts: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    // Позы осевших пропов (этап A «ходьба по пропам без клеток»): JS-физика
+    // присылает снимок — ядро считает непрерывные крыши (GroundZ/PropRoofZ).
+    [JSInvokable]
+    public Task PropPoses(string json)
+    {
+        if (_game == null || string.IsNullOrWhiteSpace(json)) return Task.CompletedTask;
+        try
+        {
+            var poses = JsonSerializer.Deserialize<List<World.PropPose>>(json, FactJson);
+            if (poses != null) _game.World.SetPropPoses(poses);
+        }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS PropPoses: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    // Сага этап 1b: позы осевших ОБЛОМКОВ (диски занятости в правилах).
+    [JSInvokable]
+    public Task DebrisPoses(string json)
+    {
+        if (_game == null || string.IsNullOrWhiteSpace(json)) return Task.CompletedTask;
+        try
+        {
+            var poses = JsonSerializer.Deserialize<List<World.DebrisPose>>(json, FactJson);
+            if (poses != null) _game.World.SetDebrisPoses(poses);
+        }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS DebrisPoses: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    // Перестановка (живые пропы ч.2): команда из JS-UI (мышь — горизонталь,
+    // Q/E — высота). Вердикт ядра: цена + сфера достижимости + приём клетки.
+    [JSInvokable]
+    public Task<bool> RelocateProp(int oid, double fx, double fy, double fz, double sx, double sy, double sz)
+    {
+        if (_game == null) return Task.FromResult(false);
+        try { return Task.FromResult(_game.RelocateProp(oid, fx, fy, fz, sx, sy, sz)); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS RelocateProp: {e}"); return Task.FromResult(false); }
+    }
+
+    // Осадка пропа (тело физики улеглось): клетка следует за правдой, бесплатно.
+    [JSInvokable]
+    public Task RelocateSettle(int oid, double fx, double fy)
+    {
+        try { _game?.World?.RelocateSettle(oid, fx, fy); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS RelocateSettle: {e}"); }
+        return Task.CompletedTask;
     }
 
     [JSInvokable]
@@ -746,6 +773,14 @@
     {
         try { _game?.GodSpawnEnemy(template, x, y); }
         catch (Exception e) { Console.Error.WriteLine($"DivOS GodSpawnEnemy: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task GodExplodeAt(int x, int y)
+    {
+        try { _game?.GodExplodeAt(x, y); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS GodExplodeAt: {e}"); }
         return Task.CompletedTask;
     }
 
