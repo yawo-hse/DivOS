@@ -118,10 +118,18 @@ console.log('6) jump highlight meshes (как зона ходьбы)');
   w.addActor(hero);
   const u = new UI(canvas, {}, { getPlayer: () => hero, canMove: () => true });
   u.setWorld(w);
+  // PR5: UI зону/прыжки сам не считает — без DTO ядра подсветки нет.
   u.highlightMove(hero);
+  check('highlightMove без DTO — пусто (нет теневой зоны)', u.moveJumpKeys.length === 0 && u.moveZone == null);
+  // Прыжковые клетки — как их кладёт ядро (DTO moveJumpCells); здесь из
+  // JS-мира фикстуры: Chebyshev 1..2 + canEnter('jump').
+  for (let y = 0; y < w.h; y++) for (let x = 0; x < w.w; x++) {
+    const d = Math.max(Math.abs(x - hero.x), Math.abs(y - hero.y));
+    if (d >= 1 && d <= 2 && w.canEnter(x, y, 'jump')) u.moveJumpKeys.push(`${x},${y}`);
+  }
   const nJump = u.moveJumpKeys.length;
-  check('локально есть прыжковые клетки', nJump > 0);
-  u.view._syncMoveHighlight(u.moveZone, u.moveHoverKeys, u.moveJumpKeys, u.moveClimbKeys);
+  check('есть прыжковые клетки (DTO)', nJump > 0);
+  u.view._syncMoveHighlight(null, [], u.moveJumpKeys, []);
   check('view3d строит меши прыжка', u.view._moveJumpHl.children.length >= 2);
   const barrelKey = u.moveJumpKeys.find((k) => {
     const [x, y] = k.split(',').map(Number);

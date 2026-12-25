@@ -3,7 +3,7 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt, JUMP_REACH } from './world.js?v=m193';
+import { boardCellAt } from './boardGeom.js?v=m193';
 import { hoverLabelText, wallFoot } from './hoverPick.js?v=m193';
 import { BoardView } from './view3d.js?v=m193';
 
@@ -125,43 +125,13 @@ export class UI {
   }
 
   highlightMove(actor) {
-    // Зона приходит из Core (Blazor-мост) — не затирать каждый кадр в refresh().
+    // Зона хода — ТОЛЬКО из Core: bridge кладёт DTO (диски/дырки/прыжковые
+    // клетки) и строит контур js/zoneOutline.js, выставляя _externalZone.
+    // UI сам зону и прыжковые клетки не считает (PR5 «JS tail»: никакого
+    // теневого moveZone/jumpTargets по JS-миру) — без DTO подсветки нет.
     if (this._externalZone) return;
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
-    if (!actor || !this.world) return;
-    if (this.cb.canMove && !this.cb.canMove(actor)) return;
-    const jumpMode = this._jumpMode || this.cb.getJumpMode?.();
-    if (jumpMode) {
-      const jumpKeys = [];
-      const landingPads = [];
-      for (const c of this.world.jumpTargets(actor)) {
-        const t = this.world.get(c.x, c.y);
-        if (t) this.moveTiles.push(t);
-        jumpKeys.push(`${c.x},${c.y}`);
-      }
-      this.moveHoverKeys = jumpKeys;
-      this.moveJumpKeys = jumpKeys;
-      this.moveZone = { type: 'jump', jumpKeys, climbKeys: [], landingPads, ruleCore: true };
-      this.view?._syncMoveHighlight?.(this.moveZone, jumpKeys, jumpKeys, []);
-      return;
-    }
-    // Контур ходьбы только из Core (bridge). Локально — прыжковые клетки (тесты UI).
-    const jumpKeys = [];
-    for (let y = 0; y < this.world.h; y++) {
-      for (let x = 0; x < this.world.w; x++) {
-        const d = Math.max(Math.abs(x - actor.x), Math.abs(y - actor.y));
-        if (d < 1 || d > JUMP_REACH) continue;
-        if (!this.world.canEnter(x, y, 'jump')) continue;
-        const t = this.world.get(x, y);
-        if (t) this.moveTiles.push(t);
-        jumpKeys.push(`${x},${y}`);
-      }
-    }
-    this.moveJumpKeys = jumpKeys;
-    if (jumpKeys.length) {
-      this.view?._syncMoveHighlight?.(null, [], jumpKeys, []);
-    }
   }
 
   // Якорная клетка актёра (уровень 2): JS-ядро держит x/y — клетки,
