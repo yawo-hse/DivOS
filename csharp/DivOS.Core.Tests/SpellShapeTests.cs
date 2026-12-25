@@ -213,7 +213,7 @@ namespace DivOS.Core.Tests
             c.SelectSpell("fireball");
             var far = c.PreviewSpellClick(16, 6, 16.2, 6.0);
             Assert.False(far.Ok);
-            Assert.Equal($"Вне дальности ({SPELLS["fireball"].Range})", far.Reason);
+            Assert.Equal($"Вне дальности ({SPELLS["fireball"].Range} м)", far.Reason);
             hero.Mp = 0;
             Assert.Equal("Недостаточно маны", c.PreviewSpellClick(9, 6, 9, 6).Reason);
             c.CancelSpell();

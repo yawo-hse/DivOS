@@ -683,7 +683,7 @@ public class World
     }
 
     // Честный конус от точки (ox,oy) в сторону точки (ax,ay): все клетки
-    // в Chebyshev 1..range от клетки начала, чей центр лежит в секторе
+    // в range метрах от точки начала (кроме своей), чей центр лежит в секторе
     // angleDeg вокруг направления прицела; прямая видимость — как у лучей
     // ConeTiles: непробиваемая стена закрывает клетки за собой (сама
     // стена в конус входит). Направление — непрерывное (не 8 румбов).
@@ -696,11 +696,13 @@ public class World
         double aim = Math.Atan2(vy, vx);
         double half = angleDeg / 2.0;
         var result = new List<Cell>();
-        for (int y = ocy - range; y <= ocy + range; y++)
-            for (int x = ocx - range; x <= ocx + range; x++)
+        for (int y = ocy - range - 1; y <= ocy + range + 1; y++)
+            for (int x = ocx - range - 1; x <= ocx + range + 1; x++)
             {
-                int cheb = Math.Max(Math.Abs(x - ocx), Math.Abs(y - ocy));
-                if (cheb < 1 || cheb > range) continue;
+                // Дальность конуса — в метрах (как дальность каста): центр
+                // клетки не дальше range от точки начала; своя клетка — нет.
+                if (x == ocx && y == ocy) continue;
+                if (Math.Sqrt((x - ox) * (x - ox) + (y - oy) * (y - oy)) > range + 1e-9) continue;
                 var t = Get(x, y); if (t == null) continue;
                 double ang = Math.Atan2(y - oy, x - ox) - aim;
                 while (ang > Math.PI) ang -= 2 * Math.PI;
