@@ -39,7 +39,9 @@ public class DijkstraHeapParityTests
                 {
                     if (dkx == 0 && dky == 0) continue;
                     int nkx = cur.Kx + dkx, nky = cur.Ky + dky;
-                    if (nkx < 0 || nky < 0 || nkx > w * disc.N - 1 || nky > h * disc.N - 1) continue;
+                    // Единая сетка (2026-12-25): узлы тайлов 0..size−1 = доски [−½, size−½)
+                    // — эталон следует за ядром осознанно (был [0, size·N−1] под floor-сетку).
+                    if (nkx < disc.KMin || nky < disc.KMin || nkx > disc.KMax(w) || nky > disc.KMax(h)) continue;
                     if (!disc.NodeOpen(world, nkx, nky, self)) continue;
                     if (dkx != 0 && dky != 0)
                     {
