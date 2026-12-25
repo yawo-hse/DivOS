@@ -396,6 +396,10 @@ public class TileDef
     public int Hp;
     public bool Flammable;
     public bool Meltable;
+    /// <summary>Во что тает огнём/лавой (ключ TILES; null — не тает). Правило
+    /// перехода данными карточки (World.PropagateFields), а не именем тайла.
+    /// Инвариант: Meltable ⇔ MeltTo != null (MeltToCardTests).</summary>
+    public string MeltTo;
     public bool Explodes;
     public string Element;
 
