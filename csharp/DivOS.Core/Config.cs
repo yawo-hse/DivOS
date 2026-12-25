@@ -175,7 +175,7 @@ public static class Config
         ["BARREL"]  = new() { Id = 5, Name = "Бочка",    Color = "#7a5230", TopM = Scale.TILE_TOPS["BARREL"], StandM = Scale.TILE_STAND["BARREL"], Solid = true, Jumpable = true, Destructible = true, Hp = 20, Flammable = true, Element = "oil", Explodes = true,
             // Формула крыши: FLOOR + полная высота меша бочки.
             PlatformM = Scale.FLOOR_TOP_M + Scale.TILE_TOPS["BARREL"],
-            Model = "barrel", Movable = true, FootShape = "circle", FootR = 0.38, PlatformShape = "circle", PlatformR = 0.34, StaticHalfX = 0.36, StaticHalfY = 0.525, StaticHalfZ = 0.36, Body = new() { Shape = "sphere", Half = 0.38, Mass = 60, SceneObject = true, FlightImpact = "bounce" } },
+            Model = "barrel", Movable = true, FootShape = "circle", FootR = 0.38, PlatformShape = "circle", PlatformR = 0.34, StaticHalfX = 0.36, StaticHalfY = 0.525, StaticHalfZ = 0.36, SceneObject = true, Body = new() { Shape = "sphere", Half = 0.38, Mass = 60, FlightImpact = "bounce" } },
         ["BUSH"]    = new() { Id = 6, Name = "Куст",     Color = "#3c5a2a", TopM = Scale.TILE_TOPS["BUSH"],   Solid = false, Destructible = true, Hp = 12, Flammable = true, Element = null, SceneObject = true, Model = "bush", Fuel = true },
         ["ICE"]     = new() { Id = 7, Name = "Лед",      Color = "#bfe8ff", TopM = Scale.TILE_TOPS["ICE"],     Solid = false, Meltable = true, Element = "ice" },
         ["BRIDGE"]  = new() { Id = 8, Name = "Мост",     Color = "#8a6a3a", TopM = Scale.TILE_TOPS["BRIDGE"], StandM = Scale.TILE_STAND["BRIDGE"], Solid = false, Destructible = true, Hp = 40, Element = null },
