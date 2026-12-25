@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-133';
+import { Ragdoll } from './ragdoll.js?v=dev-green-134';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-133';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-134';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-133';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-133';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-134';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-134';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-133';
+} from './hoverPick.js?v=dev-green-134';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-133';
+} from './terrainSmooth.js?v=dev-green-134';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -44,7 +44,7 @@ import {
 import { pathLooksLikeJump } from './jumpReach.js';
 import { HoverShell } from './hoverShell.js';
 import { buildZoneOutline } from './zoneOutline.js';
-import { castZoneLoops } from './castZone.js';
+import { castZoneLoops, spellZ } from './castZone.js';
 import { zoneDebugPush, zoneDebugDisplayLines } from './zoneDebug.js';
 
 const TILE = CELL_M;
@@ -4950,7 +4950,13 @@ export class BoardView {
    */
   _syncCastZone(zone, color) {
     const w = this.world?.w || 0, h = this.world?.h || 0;
-    const key = zone ? `${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r},${color},${w},${h}` : '';
+    // Рельеф — та же сетка углов ядра, по которой C# считает высоту точки
+    // (Surface.HeightAt ↔ renderedSurfaceY): контур = правило PlanCast.
+    const grid = getSmoothGrid(this.world);
+    const gridKey = grid ? `${this.world._coreGridVer ?? ''}|${this.world._smoothGridSig?.length ?? ''}|${grid.w}x${grid.h}` : 'flat';
+    const key = zone
+      ? `${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r},${(zone.z ?? 0).toFixed(3)},${color},${w},${h},${gridKey}`
+      : '';
     if (key === this._castZoneKey) return;
     this._castZoneKey = key;
     if (this._castZoneMesh) {
@@ -4959,12 +4965,12 @@ export class BoardView {
       this._castZoneMesh.material.dispose();
       this._castZoneMesh = null;
     }
-    const loops = castZoneLoops(zone, w, h);
+    const loops = castZoneLoops(zone, w, h, grid);
     if (!loops.length) return;
-    const liftAt = (px, py) => {
-      const t = this.world.get(Math.round(px), Math.round(py));
-      return FLOOR_TOP_M + (t?.elevM || 0) + 0.1;
-    };
+    // Лента — по ОТРИСОВАННОМУ рельефу в каждой вершине (точки контура
+    // через ≤ 0.11 м): на холмах не ныряет под землю (раньше — ступенчатая
+    // высота клетки, дырки на склонах).
+    const liftAt = (px, py) => spellZ(grid, px, py) + 0.08;
     const mesh = new THREE.Mesh(
       this._ribbonGeometry(loops, 0.045, liftAt),
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false }),
