@@ -7,12 +7,12 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-144';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-144';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-145';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-145';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-144';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-145';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
