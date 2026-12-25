@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { groupLoopsForFill, triangulateFill } from '../js/zoneFill.js';
 import { relocateFloorLoops, relocateRingRadius } from '../js/castZone.js';
+import { view3dSource } from './view3d_source.mjs';
 
 let failed = 0;
 function check(name, cond) {
@@ -67,7 +68,7 @@ console.log('3) «Перестановка»: контур сферы 9 м у п
 
 console.log('4) контракты view3d');
 {
-  const view = readFileSync(new URL('../js/view3d.js', import.meta.url), 'utf8');
+  const view = view3dSource();
   check('заливка зоны через triangulateFill(loops) (все дырки)', /triangulateFill\(loops\)/.test(view));
   check('«Перестановка»: нет wireframe-сферы', !/wireframe: true/.test(view));
   check('«Перестановка»: контур у пола + кольцо высоты', /relocateFloorLoops\(/.test(view) && /relocateRingRadius\(/.test(view));

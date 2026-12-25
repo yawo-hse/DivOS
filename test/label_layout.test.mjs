@@ -9,6 +9,7 @@
 // =============================================================
 import { readFileSync } from 'node:fs';
 import { layoutLabel } from '../js/labelLayout.js';
+import { view3dSource } from './view3d_source.mjs';
 
 let failed = 0;
 const check = (name, cond, note = '') => {
@@ -61,7 +62,7 @@ console.log('Л5) пустая строка безопасна');
 
 console.log('Л6) контракт view3d: _textSprite через layoutLabel, нет фиксированных 256');
 {
-  const src = readFileSync(new URL('../js/view3d.js', import.meta.url), 'utf8');
+  const src = view3dSource();
   const i = src.indexOf('  _textSprite(');
   const body = src.slice(i, src.indexOf('\n  }\n', i));
   check('_textSprite зовёт layoutLabel', /layoutLabel\(/.test(body));

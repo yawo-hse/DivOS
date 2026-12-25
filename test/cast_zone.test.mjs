@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { castZoneField, castZoneLoops, spellDist, spellGeoAxis, spellGeoField, spellGeoLoops, spellZ } from '../js/castZone.js';
 import { cornerHeights } from '../js/terrainSmooth.js';
+import { view3dSource } from './view3d_source.mjs';
 
 let failed = 0;
 function check(name, cond) {
@@ -105,7 +106,7 @@ console.log('2) контракт: правило в ядре, клиент то�
   check('клеточной подсветки дальности нет', /ui\.spellTiles = \[\];/.test(bridge));
   const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
   check('ui передаёт castZone только при прицеле', /castZone: this\.targeting \? \(this\.castZone \|\| null\) : null/.test(ui));
-  const view = readFileSync(new URL('../js/view3d.js', import.meta.url), 'utf8');
+  const view = view3dSource();
   check('view3d рисует ленту по castZoneLoops и рельефу', /_syncCastZone\(state\.castZone/.test(view) && /castZoneLoops\(zone, w, h, grid\)/.test(view) && /spellZ\(grid, px, py\)/.test(view));
   const interop = readFileSync(new URL('../csharp/DivOS.Web/Interop/UiInterop.cs', import.meta.url), 'utf8');
   check('UiInterop: CastZone из Combat.CastZone', /game\.Combat\.CastZone\(spactor, spell\)/.test(interop));

@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import {
   acceptsSlabHoverFace, slabPickMeta, acceptsPropHoverFace, propHitMeta, slabStopsPointer,
 } from '../js/hoverPick.js';
+import { view3dSource } from './view3d_source.mjs';
 
 let failed = 0;
 const check = (name, cond, note = '') => {
@@ -53,7 +54,7 @@ check('верх ящика принят', acceptsPropHoverFace(1, 0) === true);
 
 console.log('H4) контракт view3d');
 {
-  const src = readFileSync(new URL('../js/view3d.js', import.meta.url), 'utf8');
+  const src = view3dSource();
   const i = src.indexOf('  _terrainSlabHit() {');
   const body = src.slice(i, src.indexOf('\n  }\n', i));
   check('_terrainSlabHit решает через slabStopsPointer', /slabStopsPointer\(/.test(body));
