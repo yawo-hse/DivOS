@@ -29,8 +29,7 @@ const ALLOW = {
   'js/combat.js': ['SPELLS', 'STATUSES', 'ELEMENTS'], // ЯДРО
   'js/dm.js': ['CREATURES', 'ELEMENTS', 'SPELLS', 'WEATHER'], // ЯДРО
   'js/physics.js': ['COMBOS', 'getCombo', 'ELEMENTS', 'STATUSES', 'SLAM'], // ЯДРО (COMBOS/STATUSES fixture-backed: parity ≡ мета, PR-D)
-  'js/world.js': ['MAP_W', 'MAP_H', 'TILES', 'WEATHER', 'WIND_DIRS'], // ЯДРО + shadowWorld (гибрид)
-  'js/props.js': ['TILES'], // ОСТАТОК: SCENE_OBJECT_IDS (замена на model!='' меняет поведение lowWall)
+  'js/world.js': ['MAP_W', 'MAP_H', 'TILES', 'WEATHER', 'WIND_DIRS'], // ЯДРО + standalone-пути (load/погода/разрушение); live-носители: id-константы (C2)
   'js/propFootprint.js': ['TILES'], // ФОЛБЭК: card-first ветки, if-ы — для тайлов без карточки
   'js/debris.js': ['TILES'], // ФОЛБЭК: staticHalf* — данные, id-ветки — для тайлов без карточки
   'js/ui.js': ['ELEMENTS', 'WEATHER'], // ФОЛБЭК: elementSpec (мета) первична

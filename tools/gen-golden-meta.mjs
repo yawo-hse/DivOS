@@ -14,7 +14,7 @@ import { TILES, SPELLS, ELEMENTS, CLASSES, COMBOS, STATUSES } from '../js/config
 
 const SPELL_FIELDS = ['id', 'name', 'desc', 'element', 'shape', 'delivery', 'ap', 'mp', 'range', 'radius', 'length', 'angle'];
 const SPELL_DEFAULTS = { desc: null, element: null, shape: null, delivery: null, ap: 0, mp: 0, range: 0, radius: 0, length: 0, angle: 0 };
-const TILE_FIELDS = ['id', 'name', 'color', 'solid', 'topM', 'standM', 'jumpable', 'destructible', 'hp', 'flammable', 'explodes', 'meltable', 'element', 'model', 'movable', 'footShape', 'footR', 'footHalfW', 'footHalfH', 'footCornerR', 'platformShape', 'platformR', 'platformHalfW', 'platformHalfH', 'platformCornerR', 'staticHalfX', 'staticHalfY', 'staticHalfZ', 'cutTopM', 'cutHp', 'platformM', 'fuel'];
+const TILE_FIELDS = ['id', 'name', 'color', 'solid', 'topM', 'standM', 'jumpable', 'destructible', 'hp', 'flammable', 'explodes', 'meltable', 'element', 'model', 'movable', 'footShape', 'footR', 'footHalfW', 'footHalfH', 'footCornerR', 'platformShape', 'platformR', 'platformHalfW', 'platformHalfH', 'platformCornerR', 'staticHalfX', 'staticHalfY', 'staticHalfZ', 'cutTopM', 'cutHp', 'platformM', 'fuel', 'sceneObject'];
 const BODY_FIELDS = ['shape', 'half', 'mass', 'flightImpact'];
 const COMBO_FIELDS = ['name', 'color', 'field', 'aoe', 'chain', 'statuses', 'obscure', 'fireBoost', 'slow', 'freeze', 'dot', 'explode', 'push', 'lava', 'desc'];
 const COMBO_DMG_FIELDS = ['el', 'mul'];

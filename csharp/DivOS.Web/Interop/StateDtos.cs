@@ -31,6 +31,8 @@ public class TileMetaDto
     // Фаза B (PR-B): данные несут РЕЗУЛЬТАТ — крыша подсветки и топливо.
     public double? PlatformM { get; set; }
     public bool Fuel { get; set; }
+    /// <summary>Фаза B (C2): ровное основание + отдельная сетка объекта.</summary>
+    public bool SceneObject { get; set; }
     public PropBodyDto Body { get; set; }
 }
 
