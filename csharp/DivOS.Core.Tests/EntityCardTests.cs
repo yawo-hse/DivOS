@@ -78,6 +78,32 @@ public class EntityCardTests
         Assert.False(Props.IsMovableProp(w.Get(0, 0)));
     }
 
+    // ---- Фаза B (PR-B): данные несут РЕЗУЛЬТАТ — крыша и топливо ----
+
+    [Fact]
+    public void PlatformM_Is_Card_Data_Surface_Is_Generic()
+    {
+        // Формулы вычислены при регистрации карточки (Config.cs, комментарий
+        // у CRATE/BARREL); носитель PlatformSurface.SurfaceM — только generic.
+        Assert.Equal(0.83, PlatformSurface.SurfaceM(Crate), 9);
+        Assert.Equal(Scale.FLOOR_TOP_M + Scale.TILE_TOPS["BARREL"], PlatformSurface.SurfaceM(Barrel), 9);
+        // Generic: CRYSTAL — StandM; STONE — без StandM → TopM; null-PlatformM не мешает.
+        Assert.Equal(Crystal.StandM ?? Crystal.TopM, PlatformSurface.SurfaceM(Crystal), 9);
+        Assert.Equal(Stone.StandM ?? Stone.TopM, PlatformSurface.SurfaceM(Stone), 9);
+        Assert.Null(Config.TILES["FLOOR"].PlatformM);
+        Assert.Equal(Scale.FLOOR_TOP_M, PlatformSurface.SurfaceM(null), 9);
+    }
+
+    [Fact]
+    public void Fuel_Is_Card_Data_Drought_Uses_It()
+    {
+        // Топливо горячей засухи — признак карточки (носитель не знает имён).
+        Assert.True(Config.TILES["OIL"].Fuel);
+        Assert.True(Config.TILES["BUSH"].Fuel);
+        Assert.False(Crate.Fuel);
+        Assert.False(Stone.Fuel);
+    }
+
     // ---- ГЛАВНОЕ: новая сущность = одна карточка, ноль правок кода ----
 
     [Fact]

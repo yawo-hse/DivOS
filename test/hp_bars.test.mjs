@@ -74,7 +74,7 @@ console.log('Т5) C#: IUi.FloatDamageAt прошит везде');
   check('TileMetaDto.Hp', dto.includes('public int Hp { get; set; }'));
   // Фаза B (PR-A): маппинг обобщён — Hp в белом списке MetaBuilder.TileFields.
   const metaBuilder = readFileSync('csharp/DivOS.Web/Interop/MetaBuilder.cs', 'utf8');
-  check('MetaBuilder.TileFields содержит Hp', /"CutTopM", "CutHp",\s*\n\s*\}/.test(metaBuilder) && metaBuilder.includes('"CutHp",'));
+  check('MetaBuilder.TileFields содержит Hp', metaBuilder.includes('"Hp", "PlatformM", "Fuel"'));
   check('Game.razor делегирует в MetaBuilder', game.includes('return MetaBuilder.Build(heroClass);'));
 }
 

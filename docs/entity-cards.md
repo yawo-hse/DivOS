@@ -112,10 +112,21 @@ ELEMENTS`), JS-рантайм — мету снапшота (`mirror.tiles` и �
 
 ### Остатки (PR-B/C/D — не сделано)
 
-- `Surface.SurfaceM` (if-ы CRATE/BARREL/CRYSTAL/STONE) — формула вычислить
-  при регистрации карточки: поле `PlatformM` в карточке → мета → parity.
-- `World.cs` drought: список топлива → признак карточки (`Fuel`).
-- `props.js MOVABLE_PROP_IDS` → `tile.movable` из меты.
+- ~~`Surface.SurfaceM` (if-ы CRATE/BARREL/CRYSTAL/STONE)~~ — **сделано в PR-B**:
+  `TileDef.PlatformM` (формула вычислена при регистрации, комментарий у
+  карточки в Config.cs), носитель `PlatformSurface.SurfaceM` и JS
+  `platformSurfaceM` — только generic-цепочка (platformM → standM → topM>0 → пол).
+- ~~`World.cs` drought: список топлива~~ — **сделано в PR-B**: признак
+  карточки `Fuel` (OIL/BUSH); лужа нефти осталась по `Field?.El == "oil"`
+  (поле — не тайл). Возгорание ломает `Destructible`-топливо.
+- ~~`props.js MOVABLE_PROP_IDS`~~ — **сделано в PR-B**: `isMovableProp` =
+  `cell.tile?.movable === true` (мета ядра).
+- ОСТАЁТСЯ: `props.js SCENE_OBJECT_IDS` (bush/crate/barrel/crystal) — замена
+  на `model != ''` меняет поведение lowWall (его модель есть, а декорации
+  нет) — нужно отдельное решение карточки `SceneObject` или явный deny.
+- ОСТАЁТСЯ: правила ПЕРЕХОДОВ ядра держат имена осознанно (лёд→вода, вода→
+  лужа, «не жидкость/мост» авторельефа) — это правила пар сущностей, не
+  носители рендера; их карточная квалификация (MeltTo и т.п.) — отдельный PR.
 - Рантайм-носители JS читают `config.js` (11 модулей) — демо до меты
   (PR-C) + import-lint.
 - COMBOS/STATUSES: правила — в Core, JS — рендер через мету (PR-D).

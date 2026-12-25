@@ -356,6 +356,8 @@
       "staticHalfZ": null,
       "cutTopM": null,
       "cutHp": null,
+      "platformM": null,
+      "fuel": false,
       "body": null
     },
     "1": {
@@ -389,6 +391,8 @@
       "staticHalfZ": null,
       "cutTopM": null,
       "cutHp": null,
+      "platformM": null,
+      "fuel": false,
       "body": null
     },
     "2": {
@@ -422,6 +426,8 @@
       "staticHalfZ": null,
       "cutTopM": null,
       "cutHp": null,
+      "platformM": null,
+      "fuel": false,
       "body": null
     },
     "3": {
@@ -455,6 +461,8 @@
       "staticHalfZ": null,
       "cutTopM": null,
       "cutHp": null,
+      "platformM": null,
+      "fuel": true,
       "body": null
     },
     "4": {
@@ -488,6 +496,8 @@
       "staticHalfZ": 0.43,
       "cutTopM": 0.4,
       "cutHp": 15,
+      "platformM": 0.8300000000000001,
+      "fuel": false,
       "body": {
         "shape": "box",
         "half": 0.4,
@@ -526,6 +536,8 @@
       "staticHalfZ": 0.36,
       "cutTopM": null,
       "cutHp": null,
+      "platformM": 1.1,
+      "fuel": false,
       "body": {
         "shape": "sphere",
         "half": 0.38,
@@ -564,6 +576,8 @@
       "staticHalfZ": null,
       "cutTopM": null,
       "cutHp": null,
+      "platformM": null,
+      "fuel": true,
       "body": null
     },
     "7": {
@@ -597,6 +611,8 @@
       "staticHalfZ": null,
       "cutTopM": null,
       "cutHp": null,
+      "platformM": null,
+      "fuel": false,
       "body": null
     },
     "8": {
@@ -630,6 +646,8 @@
       "staticHalfZ": null,
       "cutTopM": null,
       "cutHp": null,
+      "platformM": null,
+      "fuel": false,
       "body": null
     },
     "9": {
@@ -663,6 +681,8 @@
       "staticHalfZ": 0.34,
       "cutTopM": null,
       "cutHp": null,
+      "platformM": null,
+      "fuel": false,
       "body": null
     },
     "10": {
@@ -696,6 +716,8 @@
       "staticHalfZ": null,
       "cutTopM": 0.65,
       "cutHp": 25,
+      "platformM": null,
+      "fuel": false,
       "body": null
     },
     "11": {
@@ -729,6 +751,8 @@
       "staticHalfZ": null,
       "cutTopM": 0.9,
       "cutHp": 30,
+      "platformM": null,
+      "fuel": false,
       "body": null
     }
   }

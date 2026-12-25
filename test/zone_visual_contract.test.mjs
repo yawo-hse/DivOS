@@ -78,13 +78,19 @@ console.log('4) hoverRingHeightM');
   check('ящик — учитывает bevel', y > FLOOR_TOP_M + TILE_TOPS.CRATE * 0.9 + 0.04);
 }
 
-console.log('5) platformSurfaceM (подсветка прыжка)');
+console.log('5) platformSurfaceM (подсветка прыжка) — данные несут РЕЗУЛЬТАТ');
 {
-  const barrel = { id: TILE_ID.BARREL, topM: TILE_TOPS.BARREL };
-  check('бочка — верх меша', Math.abs(platformSurfaceM(barrel) - (FLOOR_TOP_M + TILE_TOPS.BARREL)) < 1e-6);
-  const crate = { id: TILE_ID.CRATE, topM: TILE_TOPS.CRATE };
-  check('ящик — верх меша (×0.9 + bevel)', Math.abs(platformSurfaceM(crate)
+  // Фаза B (PR-B): носитель — generic-цепочка (platformM → standM → topM → пол);
+  // спец-формулы вычислены при регистрации карточки и едут в tile.platformM.
+  check('бочка — platformM карточки', Math.abs(platformSurfaceM(TILES.BARREL) - (FLOOR_TOP_M + TILE_TOPS.BARREL)) < 1e-6);
+  check('ящик — platformM карточки (×0.9 + bevel)', Math.abs(platformSurfaceM(TILES.CRATE)
     - (FLOOR_TOP_M + TILE_TOPS.CRATE * 0.9 + CRATE_MESH_BEVEL_M)) < 1e-6);
+  // Plain-тайл без карточки: generic (parity-фикстура гарантирует, что у
+  // CRATE/BARREL platformM есть, у остальных — generic-поведение).
+  const plain = { id: 999, topM: 1.2, standM: null };
+  check('generic: topM без карточки', Math.abs(platformSurfaceM(plain) - 1.2) < 1e-9);
+  check('generic: standM приоритетнее', Math.abs(platformSurfaceM({ id: 999, topM: 1.2, standM: 0.9 }) - 0.9) < 1e-9);
+  check('generic: пусто → пол', Math.abs(platformSurfaceM({ id: 999, topM: 0, standM: null }) - FLOOR_TOP_M) < 1e-9);
 }
 
 console.log('5) externalZone не затирает зону');
