@@ -116,6 +116,36 @@ namespace DivOS.Core.Tests
         }
 
         [Fact]
+        public void PickMoveToward_PassesCanLand_NotInActorCell_WithinBudget()
+        {
+            var (w, c, hero) = Scene(WallColumn(), 10, 7);
+            var g = Spawn(w, "goblin", 5, 7);
+            Spawn(w, "goblin", 6, 6); // сосед-союзник гоблина: его клетку не занимаем
+            var pick = Navigation.PickMoveToward(w, g, hero.PosFx, hero.PosFy);
+            Assert.NotNull(pick);
+            var (px, py) = pick.Value;
+            var z = w.MoveZoneMicro(g.PosFx, g.PosFy, g.MovePerAp, g, withLoops: false);
+            Assert.True(z.CanLand(px, py, w, g), "точка проходит CanLand (LandingRules)");
+            var occ = w.ActorAt((int)Math.Floor(px), (int)Math.Floor(py));
+            Assert.True(occ == null || occ == g, "не в клетке другого актёра");
+            double cost = z.Cost.Where(kv => { var (bx, by) = z.NodeBoard(kv.Key); return Math.Abs(bx - px) < 1e-9 && Math.Abs(by - py) < 1e-9; })
+                .Select(kv => kv.Value).DefaultIfEmpty(double.NaN).First();
+            Assert.True(cost <= g.MovePerAp + 1e-9, $"стоимость пути {cost} ≤ бюджета {g.MovePerAp}");
+        }
+
+        [Fact]
+        public void PickMoveToward_NoGain_ReturnsNull()
+        {
+            // окружён стенами (одна клетка) — двигаться некуда
+            var rows = Open14().Select(r => r.ToCharArray()).ToArray();
+            for (int y = 5; y <= 9; y++) for (int x = 3; x <= 7; x++) rows[y][x] = (x == 5 && y == 7) ? '.' : '1';
+            var (w, c, hero) = Scene(rows.Select(r => new string(r)).ToArray(), 11, 7);
+            var g = Spawn(w, "goblin", 5, 7);
+            var pick = Navigation.PickMoveToward(w, g, hero.PosFx, hero.PosFy, minGain: 1.0); // сдвиг внутри своей клетки < 1 м
+            Assert.Null(pick);
+        }
+
+        [Fact]
         public async Task AllyTurn_Ally_CoversMovePerApMeters()
         {
             var (w, c, hero) = Scene(Open14(), 2, 2);
