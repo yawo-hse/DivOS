@@ -50,6 +50,7 @@ const tests = [
   'test/cut_prop.test.mjs',
   'test/hp_bars.test.mjs',
   'test/meta_parity.test.mjs',
+  'test/import_lint.test.mjs',
 ];
 
 let failed = 0;

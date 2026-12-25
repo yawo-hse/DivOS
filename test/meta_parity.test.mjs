@@ -55,6 +55,7 @@ console.log('3) стихии');
   for (const k of fKeys) {
     check(`elements.${k}.color`, fixture.elements[k].color === ELEMENTS[k]?.color);
     check(`elements.${k}.glow`, fixture.elements[k].glow === ELEMENTS[k]?.glow);
+    check(`elements.${k}.name`, fixture.elements[k].name === ELEMENTS[k]?.name);
   }
 }
 

@@ -245,6 +245,9 @@ const cb = {
   getSpell: (id) => mirror.spells[id],
   getSelectedSpell: () => mirror.selectedSpell,
   elementColor: (el) => (mirror.elements[el] || {}).glow || '#fff',
+  // Спека стихии из МЕТЫ ядра (фаза B, PR-C): {color, glow, name} — цвета
+  // float-логов, частиц и заголовок. null — меты нет (ранние кадры).
+  elementSpec: (el) => mirror.elements[el] || null,
   previewTiles: (x, y) => mirror.shapePreview[`${x},${y}`] || [],
 };
 
@@ -387,6 +390,7 @@ export function init(containerId, dotnetRef) {
   // Размер мира берётся из состояния (Custom maps из редактора могут быть
   // других размеров). До первого state используем размер стартовой карты.
   shadowWorld = new ShadowWorld(20, 14);
+  shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles }; // мета могла прийти раньше (рестарт)
   mirror.log = [];
   mirror.canMove = false;
   mirror.selectedSpell = null;
@@ -609,6 +613,9 @@ export function meta(m) {
   mirror.elements = m.elements || {};
   mirror.tiles = m.tiles || {};
   mirror.className = m.className || '';
+  // Фаза B (PR-C): мета доступна рендеру и через мир (view3d читает
+  // world.meta.elements — до первого setWorld мир не создан).
+  if (shadowWorld) shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles };
 }
 
 // ---- Состояние игры (каждый SyncUi) -------------------------
@@ -762,6 +769,7 @@ function applyStateInner(s) {
   // Размер мира мог измениться (другая карта из редактора): перестроить тень.
   if (s && s.W && s.H && (shadowWorld.w !== s.W || shadowWorld.h !== s.H)) {
     shadowWorld = new ShadowWorld(s.W, s.H);
+    shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles }; // мета сохраняется при пересборке мира
     shadows.clear();
     heroShadow = null;
     shadowWorld.actors.length = 0;

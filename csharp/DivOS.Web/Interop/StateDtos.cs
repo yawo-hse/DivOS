@@ -83,7 +83,7 @@ public class ActorDto
 }
 
 public class SpellDto { public string Id { get; set; } public string Name { get; set; } public string Desc { get; set; } public string Element { get; set; } public string Shape { get; set; } public string Delivery { get; set; } public int Ap { get; set; } public int Mp { get; set; } public int Range { get; set; } public int Radius { get; set; } public int Length { get; set; } public int Angle { get; set; } }
-public class ElementDto { public string Color { get; set; } public string Glow { get; set; } }
+public class ElementDto { public string Color { get; set; } public string Glow { get; set; } public string Name { get; set; } }
 public class LogDto { public string Text { get; set; } public string Kind { get; set; } }
 /// <summary>Факт взрыва (свободный мир ч.1): view3d по seq спавнит сноп обломков.</summary>
 public class ExplosionDto { public int X { get; set; } public int Y { get; set; } public int Seq { get; set; } }
