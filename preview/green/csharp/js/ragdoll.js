@@ -31,7 +31,7 @@ import { Engine } from './physics3d.js';
 // Виден в HUD. Меняется вместе с правкой ragdoll: если в игре старая строка,
 // браузер держит закэшированный js/ragdoll.js.
 /** Плейсхолдер в репозитории; на Pages CI подставляет m{номер PR}. */
-export const RAGDOLL_BUILD = 'dev-green-122';
+export const RAGDOLL_BUILD = 'dev-green-123';
 
 const PHYSICS_BASE_S = 0.55;
 const PHYSICS_PER_REMAINING_S = 0.12;
