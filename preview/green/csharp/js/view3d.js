@@ -16,18 +16,18 @@ import {
   splitLiquidClusters, LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isMovableProp, isSceneObject, PropSlide } from './props.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-134';
+import { Ragdoll } from './ragdoll.js?v=dev-green-135';
 import { DebrisSystem } from './debris.js';
 import { PropBodySystem } from './propBodies.js';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-134';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-135';
 import { decorateHumanoid, decorateSlime, decorateHeroGltfEnemy } from './enemyAccessories.js';
 import { ENEMY_SPECS, getEnemySpec } from './enemyModels.js';
-import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-134';
-import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-134';
+import { groundLevel, groundOccupant, hoverRingHeightM, meshTop, platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-135';
+import { hoverBoardPosition, shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-135';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld,
   faceCells, jumpHoverFromDirectPick, slabPickMeta,
-} from './hoverPick.js?v=dev-green-134';
+} from './hoverPick.js?v=dev-green-135';
 import { buildRayBvh } from './rayBvh.js';
 import {
   holeField, platformFillContour, platformLoop, platformSpec, regionLoops,
@@ -36,7 +36,7 @@ import {
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, smoothSurfaceY,
   getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-134';
+} from './terrainSmooth.js?v=dev-green-135';
 import {
   cloneHeroScene, findAnimation, getHeroModel, HERO_ANIM_NAMES, HERO_DEFAULT_MODEL,
   loadHeroGltf,
@@ -44,7 +44,7 @@ import {
 import { pathLooksLikeJump } from './jumpReach.js';
 import { HoverShell } from './hoverShell.js';
 import { buildZoneOutline } from './zoneOutline.js';
-import { castZoneLoops, spellZ } from './castZone.js';
+import { castZoneLoops, spellGeoAxis, spellGeoLoops, spellZ } from './castZone.js';
 import { zoneDebugPush, zoneDebugDisplayLines } from './zoneDebug.js';
 
 const TILE = CELL_M;
@@ -4911,7 +4911,7 @@ export class BoardView {
   /**
    * Лента ~0.1 м вдоль замкнутых полилиний (координаты поля / board).
    */
-  _ribbonGeometry(loops, halfW = 0.05, liftAt = null) {
+  _ribbonGeometry(loops, halfW = 0.05, liftAt = null, closed = true) {
     const pos = [];
     const push = (p) => {
       let lift;
@@ -4926,7 +4926,7 @@ export class BoardView {
     };
     for (const pts of loops) {
       const n = pts.length;
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < (closed ? n : n - 1); i++) {
         const a = pts[i], b = pts[(i + 1) % n];
         let dx = b[0] - a[0], dy = b[1] - a[1];
         const len = Math.hypot(dx, dy) || 1;
@@ -4979,6 +4979,47 @@ export class BoardView {
     mesh.raycast = () => {};
     this.scene.add(mesh);
     this._castZoneMesh = mesh;
+  }
+
+  /**
+   * PR9: честная зона эффекта под курсором (Combat.PlanCast → SpellGeo):
+   * шар взрыва (disk) — контур по полю «R − dist3» на рельефе; луч (strip) —
+   * контур полосы + ось; снаряд-линия (ray) — траектория. Та же геометрия
+   * решает в ядре, кого задело (GeoHits) — без клеток.
+   */
+  _syncAimGeo(geo, color) {
+    const w = this.world?.w || 0, h = this.world?.h || 0;
+    const grid = getSmoothGrid(this.world);
+    const gridKey = grid ? `${this.world._coreGridVer ?? ''}|${grid.w}x${grid.h}` : 'flat';
+    const f = (v) => (Number.isFinite(v) ? v.toFixed(3) : '-');
+    const key = geo
+      ? `${geo.kind}|${f(geo.x0)},${f(geo.y0)},${f(geo.z0)}|${f(geo.x1)},${f(geo.y1)}|${f(geo.r)}|${color}|${w}x${h}|${gridKey}`
+      : '';
+    if (key === this._aimGeoKey) return;
+    this._aimGeoKey = key;
+    if (this._aimGeoGroup) {
+      this.scene.remove(this._aimGeoGroup);
+      this._aimGeoGroup.traverse((o) => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
+      this._aimGeoGroup = null;
+    }
+    if (!geo) return;
+    const group = new THREE.Group();
+    const liftAt = (px, py) => spellZ(grid, px, py) + 0.1;
+    const add = (lines, halfW, closed, opacity) => {
+      if (!lines.length || !lines.some((l) => l.length >= 2)) return;
+      const m = new THREE.Mesh(
+        this._ribbonGeometry(lines, halfW, liftAt, closed),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }),
+      );
+      m.renderOrder = 7;
+      m.raycast = () => {};
+      group.add(m);
+    };
+    add(spellGeoLoops(geo, w, h, grid), 0.055, true, 0.95);
+    add([spellGeoAxis(geo)].filter((l) => l.length), geo.kind === 'ray' ? 0.035 : 0.02, false, geo.kind === 'ray' ? 0.95 : 0.6);
+    if (!group.children.length) return;
+    this.scene.add(group);
+    this._aimGeoGroup = group;
   }
 
   _paintInstances(inst, cells, yLift, colorHex) {
@@ -5060,6 +5101,8 @@ export class BoardView {
     try { this._syncCastZone(state.castZone, state.aimColor || '#ffffff'); }
     catch (e) { console.warn('castZone', e); }
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aoeColor || state.aimColor || '#ffb347');
+    try { this._syncAimGeo(state.aimGeo || null, state.aimColor || '#ffffff'); }
+    catch (e) { console.warn('aimGeo', e); }
 
     const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
     let hoverPlacement = null;
