@@ -471,15 +471,24 @@ localStorage, переключение раундов `GameLoop` с `DM.RunRound
 тайл c = [c−½, c+½) (`World.CellOfBoard`) — там его меш (`cellPos`), так режут
 дырки зоны (`BuildZone`: «центр тайла — целое») и геометрия заклинаний.
 
-**Найдено (не чинится в этой саге без решения):** часть ядра живёт на сетке
-Floor (клетка c = [c, c+1)) — `World.GroundZ`/`FootLift` по точке,
-`NavDisc.NodeOpen/CellOf`, `MicroGrid.ClampMicroInCell` (посадка клика в
-[x, x+1), хотя клик шлёт x = round(fx)), якорь `Actor.X = floor(PosFx)`.
-Рендер и клик — round. Ожидаемые симптомы: клик в левую/верхнюю половину тайла
-сажает в его центр; Z актёра у правого/нижнего края тайла берётся с соседнего
-тайла (парение/провал у ящиков на рельефе без позы тела); узлы нава у стен
-сдвинуты на полклетки (маскируется дырками зоны). Нужна проверка пробой и
-отдельный PR «единая сетка».
+**Единая сетка — ✔ решено (PR #296, решение юзера `fix_first`, 2026-12-25).**
+Всё ядро на тайле c = [c−½, c+½) (`World.CellOfBoard` = round, половина вверх):
+якорь `Actor.X/Y`, `CommitBoard`/`RestoreBoard`, `MicroGrid.CellOfMicro`
+(узлы 3c..3c+2 = c−⅓, c, c+⅓ — клетка c), `AnchorCellFromBoard`,
+`ClampMicroInCell` (посадка клика в [c−½+ε, c+½−ε]), `NavDisc.CellOf` +
+диапазон узлов `KMin..KMax(size)` (доски [−½, size−½)), `GroundZ`,
+`PointOccupiedAt`, `PropBodyBlocksPoint`, `PropRoofZ` (перекрытие с тайлом),
+`RelocateProp/Settle`, `JumpReach` (центр цели = клетка), `PlatformZone`,
+`MoveZone`-диски, `LandingRules`, `DM`, бог-спавн, дефолтные точки
+прыжка/лазания (центр = целое). JS: `microgrid.js` `cellOfMicro`/`cellOf`/
+`clampMicroInCell`. Маршрут шага стартует из текущей точки актёра (не из
+центра клетки). Легаси-JS вне графа bridge (`actors.js`, `physics.js`) не
+трогался. Регресс: `GridUnifyTests` (якорь, посадка клика в левую половину,
+GroundZ у края ящика, узлы нава в стене, крыша пропа, прыжки). Эталоны нава
+(`RefDijkstra` в NavigationTests/DijkstraHeapParityTests) обновлены осознанно:
+диапазон узлов вместо [0, size·N−1]. Отбрасывание у стены теперь прижимает к
+последнему микро-узлу перед МЕШЕМ стены (6⅓ вместо 6⅔ — центр тела больше не
+внутри меша).
 
 ## Замечания к промпту агента (зафиксированы, применяются при старте этапов)
 
