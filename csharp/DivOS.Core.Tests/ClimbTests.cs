@@ -262,8 +262,8 @@ public class ClimbTests
         game.Hero.EnsureMicroAnchor();
         var (bx, by) = game.Hero.StandingBoard();
         var zone = game.World.MoveZoneMicro(bx, by, game.Hero.MovePerAp, game.Hero, withLoops: false);
-        Assert.True(zone.CanLand(3.5, 2.5, game.World, game.Hero), "первый ящик в ряду");
-        Assert.True(zone.CanLand(4.5, 2.5, game.World, game.Hero), "второй ящик в ряду");
+        Assert.True(zone.CanLand(3.0, 2.0, game.World, game.Hero), "первый ящик в ряду"); // центры тайлов (единая сетка)
+        Assert.True(zone.CanLand(4.0, 2.0, game.World, game.Hero), "второй ящик в ряду");
         Assert.Contains(zone.ClimbCells, c => c.X == 3 && c.Y == 2);
         var path = game.World.FindPath(2, 2, 4, 2, game.Hero);
         Assert.NotNull(path);

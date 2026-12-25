@@ -70,7 +70,7 @@ public class JumpCommandTests
     {
         var game = NewGame();
         game.StartGame("warrior", new GameOptions());
-        game.Hero.SetPos(7.5, 3.5, game.World, null);
+        game.Hero.SetPos(7.0, 3.0, game.World, null); // центр тайла 7 (единая сетка)
         Assert.Equal(TILES["LOW_WALL"], game.World.Get(8, 3)?.Tile);
         Assert.True(game.World.CanJumpTo(game.Hero, 8, 3), "стена 1.3м на соседней клетке");
         game.Hero.X = 18;
@@ -85,15 +85,15 @@ public class JumpCommandTests
     public void Jump_Lands_On_Roof_From_Facade_Border_Click()
     {
         // Решение юзера 2026-11-29: клик в ФАСАД стены — точка попадания
-        // ровно на границе клеток 7|8; floor() раньше отдавал клетку ПЕРЕД
+        // ровно на границе клеток 7|8 (единая сетка: x = 7.5); floor() раньше отдавал клетку ПЕРЕД
         // стеной → landZ = пол → «прыжок на землю под стеной». Z посадки
         // считается от ФИНАЛЬНОЙ (зажатой в клетку) точки → крыша стены.
         var game = NewGame();
         game.StartGame("warrior", new GameOptions());
-        game.Hero.SetPos(7.5, 3.5, game.World, null);
+        game.Hero.SetPos(7.0, 3.0, game.World, null); // центр тайла 7 (единая сетка)
         Assert.Equal(TILES["LOW_WALL"], game.World.Get(8, 3)?.Tile);
         game.ToggleJump();
-        game.HandleClick(8, 3, 7.5, 3.5);
+        game.HandleClick(8, 3, 7.5, 3.0);
         Assert.Equal(8, game.Hero.X);
         Assert.Equal(3, game.Hero.Y);
         Assert.True(game.Hero.Z > 1.2, $"посадка на крышу стены (1.3), Z={game.Hero.Z:0.00}");

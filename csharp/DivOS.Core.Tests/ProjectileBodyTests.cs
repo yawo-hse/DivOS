@@ -24,7 +24,7 @@ namespace DivOS.Core.Tests
     {
         static Actor Foe(World w, double fx, double fy, string kind = "goblin")
         {
-            var a = w.AddActor(ActorFactory.CreateCreature(kind, (int)Math.Floor(fx), (int)Math.Floor(fy), new CreatureOpts { Team = "enemy" }));
+            var a = w.AddActor(ActorFactory.CreateCreature(kind, World.CellOfBoard(fx), World.CellOfBoard(fy), new CreatureOpts { Team = "enemy" }));
             a.World = w;
             a.SetPos(fx, fy, w);
             Assert.Equal(fx, a.StandingBoard().Fx, 6);
@@ -37,8 +37,9 @@ namespace DivOS.Core.Tests
         public void Knife_FliesPastBodyOffTrajectory_HitsNext()
         {
             var (w, hero, c, _) = SpellShapeTests.Scene();
-            // Клетка (9,6) на пути, но тело в (9.0, 6.9) — 0.9 м от траектории y = 6.
-            var aside = Foe(w, 9.0, 6.9);
+            // Клетка (9,6) на пути, но тело в (9.0, 6.45) — 0.45 м от траектории y = 6
+            // (единая сетка: тайл 6 по y = [5.5, 6.5)).
+            var aside = Foe(w, 9.0, 6.45);
             var behind = Foe(w, 10.0, 6.0);
             var knife = SPELLS["throwingKnife"];
             var plan = c.PlanCast(hero, knife, 11, 6, 11.0, 6.0);
@@ -53,7 +54,7 @@ namespace DivOS.Core.Tests
         public void Fireball_FliesPastBodyOffTrajectory()
         {
             var (w, hero, c, _) = SpellShapeTests.Scene();
-            Foe(w, 8.0, 6.9); // клетка (8,6) на пути, тело в стороне
+            Foe(w, 8.0, 6.45); // клетка (8,6) на пути, тело в стороне
             var plan = c.PlanCast(hero, SPELLS["fireball"], 11, 6, 11.0, 6.0);
             Assert.True(plan.Ok, plan.Reason);
             Assert.Equal(11, plan.ImpactX);

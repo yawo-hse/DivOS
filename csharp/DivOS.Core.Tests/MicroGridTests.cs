@@ -347,7 +347,8 @@ public class MicroGridTests
         var r = gob.KnockbackResult(1, 0, 3);
         Assert.Equal("actor", r.BlockedBy);
         Assert.Same(blocker, r.Obstacle.Actor);
-        Assert.True(Near(r.Steps, 5.0 / 3.0));
+        // Единая сетка: тайл 10 = [9.5, 10.5) — блок на узле 9⅔ (4 микрошага; было 5 под floor).
+        Assert.True(Near(r.Steps, 4.0 / 3.0));
         Assert.Equal(2, r.Impact);
     }
 
@@ -370,7 +371,7 @@ public class MicroGridTests
         Physics.ResolveSlam(ctx, gob, r);
         var payload = (RagdollPayload)gob.Anim["ragdoll"];
         Assert.True(Near(payload.FromX, 3));            // непрерывный полёт в метрах
-        Assert.True(Near(payload.ToX, 5 + 2.0 / 3.0));
+        Assert.True(Near(payload.ToX, 5 + 1.0 / 3.0)); // стена 6 = [5.5, 6.5) — единая сетка
         Assert.Equal(1, payload.Remaining);              // тюнинг прежний
         Assert.Equal(1, payload.DirX);
     }
@@ -439,10 +440,10 @@ public class MicroGridTests
         var world = new World(new string[] { "....", "....", "....", "...." });
         var hero = world.AddActor(ActorFactory.CreateHero("warrior", 1, 1));
         hero.World = world;
-        hero.SetBoardPos(1.35, 1.72, world);
+        hero.SetBoardPos(1.35, 1.42, world); // тайл 1 = [0.5, 1.5) — единая сетка
         Assert.Equal(1, hero.X);
         Assert.Equal(1, hero.Y);
-        Assert.True(Near(hero.BoardFx, 1.35) && Near(hero.BoardFy, 1.72));
+        Assert.True(Near(hero.BoardFx, 1.35) && Near(hero.BoardFy, 1.42));
         hero.EnsureMicroAnchor();
         Assert.True(Near(hero.Mx, 1.35 * MICRO + 1));
         Assert.Equal(hero.PosFx, hero.BoardFx);

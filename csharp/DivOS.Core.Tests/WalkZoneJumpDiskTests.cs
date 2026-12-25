@@ -59,7 +59,7 @@ namespace DivOS.Core.Tests
             var ui = new ToastRecordingUi();
             var c = new Combat(w, ui);
             hero.Ap = 3;
-            c.ClickMoveOrAttack(hero, 4, 9, 4.6, 9.4);
+            c.ClickMoveOrAttack(hero, 4, 9, 4.4, 9.4); // тайл 4 = [3.5, 4.5) — единая сетка
             Assert.Equal(3, hero.Ap);
             Assert.Equal(7, hero.X);
             Assert.Equal("Слишком далеко", ui.Toasts.LastOrDefault());

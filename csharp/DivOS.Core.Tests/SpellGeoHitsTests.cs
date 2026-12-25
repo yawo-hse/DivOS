@@ -41,10 +41,11 @@ namespace DivOS.Core.Tests
         {
             var (w, hero, c, _) = SpellShapeTests.Scene();
             var fb = SPELLS["fireball"]; // Radius 2, удар в (10, 6)
-            // Клетка (12,6): центр ровно 2 м — в клетках взрыва, но точка (12, 6.6) — 2.09 м.
-            var outside = Foe(w, 12.0, 6.6);
-            // Клетка (8,5): центр 2.24 м — вне клеток, но точка (8.9, 5.9) — 1.1 м.
-            var inside = Foe(w, 8.9, 5.9);
+            // Единая сетка: тайл c = [c−½, c+½).
+            // Клетка (12,6): центр ровно 2 м — в клетках взрыва, но точка (12, 6.45) — 2.05 м.
+            var outside = Foe(w, 12.0, 6.45);
+            // Клетка (8,5): центр 2.24 м — вне клеток, но точка (8.45, 5.45) — 1.64 м.
+            var inside = Foe(w, 8.45, 5.45);
 
             var plan = c.PlanCast(hero, fb, 10, 6, 10.0, 6.0);
             Assert.True(plan.Ok, plan.Reason);
@@ -61,10 +62,11 @@ namespace DivOS.Core.Tests
         {
             var (w, hero, c, _) = SpellShapeTests.Scene();
             var ice = SPELLS["iceSpear"]; // line, Length 4, из (6,6) по диагонали к (9,9)
-            // Клетка (7,7) лежит на клеточной линии, но точка (7.9, 7.1) — 0.57 м от оси.
-            var offAxis = Foe(w, 7.9, 7.1);
-            // Клетка (7,6) — не на клеточной линии, но точка (7.3, 6.9) — 0.28 м от оси.
-            var nearAxis = Foe(w, 7.3, 6.9);
+            // Единая сетка: тайл c = [c−½, c+½).
+            // Клетка (7,7) лежит на клеточной линии, но точка (7.45, 6.6) — 0.6 м от оси.
+            var offAxis = Foe(w, 7.45, 6.6);
+            // Клетка (8,7) — не на клеточной линии, но точка (7.6, 7.4) — 0.14 м от оси.
+            var nearAxis = Foe(w, 7.6, 7.4);
 
             var plan = c.PlanCast(hero, ice, 9, 9, 9.0, 9.0);
             Assert.True(plan.Ok, plan.Reason);

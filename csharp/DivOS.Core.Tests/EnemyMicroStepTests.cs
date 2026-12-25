@@ -126,7 +126,7 @@ namespace DivOS.Core.Tests
             var (px, py) = pick.Value;
             var z = w.MoveZoneMicro(g.PosFx, g.PosFy, g.MovePerAp, g, withLoops: false);
             Assert.True(z.CanLand(px, py, w, g), "точка проходит CanLand (LandingRules)");
-            var occ = w.ActorAt((int)Math.Floor(px), (int)Math.Floor(py));
+            var occ = w.ActorAt(World.CellOfBoard(px), World.CellOfBoard(py));
             Assert.True(occ == null || occ == g, "не в клетке другого актёра");
             double cost = z.Cost.Where(kv => { var (bx, by) = z.NodeBoard(kv.Key); return Math.Abs(bx - px) < 1e-9 && Math.Abs(by - py) < 1e-9; })
                 .Select(kv => kv.Value).DefaultIfEmpty(double.NaN).First();

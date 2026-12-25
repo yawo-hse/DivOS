@@ -28,6 +28,10 @@ namespace DivOS.Core.Tests
             hero.World = world;
             var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
             foe.World = world;
+            // Единая сетка: тайл 9 = [8.5, 9.5). Тело у края тайла — диск 0.35
+            // выходит в соседнюю клетку (BodyPointInNeighborCell); в центре тайла
+            // диск целиком внутри своей клетки.
+            foe.SetPos(9.3, 6.0, world);
             var ui = new ToastRecordingUi();
             var combat = new Combat(world, ui);
             hero.Ap = 3;
@@ -48,7 +52,7 @@ namespace DivOS.Core.Tests
             {
                 double a = k * Math.PI / 8;
                 double px = foe.PosFx + 0.2 * Math.Cos(a), py = foe.PosFy + 0.2 * Math.Sin(a);
-                int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
+                int cx = World.CellOfBoard(px), cy = World.CellOfBoard(py);
                 if ((cx != foe.X || cy != foe.Y) && world.ActorAt(cx, cy) == null && !LandingRules.BodyFree(world, px, py, self))
                     return (px, py);
             }
@@ -94,13 +98,13 @@ namespace DivOS.Core.Tests
         {
             var (world, hero, foe, _, _) = Scene();
             var z = ZoneOf(world, hero);
-            Assert.Equal(LandReject.OutOfZone, LandingRules.Check(z, 12.5, 12.5, world, hero));
+            Assert.Equal(LandReject.OutOfZone, LandingRules.Check(z, 12.0, 12.0, world, hero));
             Assert.Equal(LandReject.NoCell, LandingRules.Check(z, -3.5, 7.5, world, hero));
             Assert.Equal(LandReject.Occupied, LandingRules.Check(z, foe.PosFx, foe.PosFy, world, hero));
             var (bx, by) = BodyPointInNeighborCell(world, foe, hero);
             Assert.Equal(LandReject.Occupied, LandingRules.Check(z, bx, by, world, hero));
             // Без мира — только поле зоны (контракт прежнего CanLand).
-            Assert.Equal(LandReject.OutOfZone, LandingRules.Check(z, 12.5, 12.5, null, hero));
+            Assert.Equal(LandReject.OutOfZone, LandingRules.Check(z, 12.0, 12.0, null, hero));
         }
 
         [Fact]
@@ -110,14 +114,14 @@ namespace DivOS.Core.Tests
             var z = ZoneOf(world, hero);
             Assert.False(LandingRules.TryLand(world, hero, foe.PosFx, foe.PosFy, z, out var r));
             Assert.Equal(LandReject.Occupied, r);
-            Assert.True(LandingRules.TryLand(world, hero, 8.4, 8.6, z, out r));
+            Assert.True(LandingRules.TryLand(world, hero, 8.4, 8.4, z, out r));
             Assert.Equal(LandReject.Ok, r);
             var ui = new ToastRecordingUi();
-            Assert.False(LandingRules.TryLandToast(world, hero, 12.5, 12.5, z, ui));
+            Assert.False(LandingRules.TryLandToast(world, hero, 12.0, 12.0, z, ui));
             Assert.Equal(new[] { "Слишком далеко" }, ui.Toasts);
-            Assert.True(LandingRules.TryLandToast(world, hero, 8.4, 8.6, z, ui));
+            Assert.True(LandingRules.TryLandToast(world, hero, 8.4, 8.4, z, ui));
             Assert.Single(ui.Toasts);
-            Assert.False(LandingRules.TryLandToast(world, hero, 12.5, 12.5, z, null)); // ui == null — без падения
+            Assert.False(LandingRules.TryLandToast(world, hero, 12.0, 12.0, z, null)); // ui == null — без падения
         }
 
         [Fact]
@@ -127,7 +131,7 @@ namespace DivOS.Core.Tests
             // далеко» (тост смотрел ActorAt клетки, а дырка зоны шире диска).
             var (world, hero, foe, combat, ui) = Scene();
             var (px, py) = BodyPointInNeighborCell(world, foe, hero);
-            int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
+            int cx = World.CellOfBoard(px), cy = World.CellOfBoard(py);
             combat.ClickMoveOrAttack(hero, cx, cy, px, py);
             Assert.Equal(7, hero.X);
             Assert.Equal(7, hero.Y);
@@ -139,7 +143,7 @@ namespace DivOS.Core.Tests
         public void ClickMove_FarPoint_ToastsTooFar_NoApSpent()
         {
             var (_, hero, _, combat, ui) = Scene();
-            combat.ClickMoveOrAttack(hero, 12, 12, 12.5, 12.5);
+            combat.ClickMoveOrAttack(hero, 12, 12, 12.0, 12.0);
             Assert.Equal(7, hero.X);
             Assert.Equal(3, hero.Ap);
             Assert.Equal("Слишком далеко", ui.Toasts.LastOrDefault());
@@ -150,7 +154,7 @@ namespace DivOS.Core.Tests
         {
             // Регресс: рефактор не меняет допустимые посадки.
             var (_, hero, _, combat, ui) = Scene();
-            combat.ClickMoveOrAttack(hero, 8, 8, 8.4, 8.6);
+            combat.ClickMoveOrAttack(hero, 8, 8, 8.4, 8.4);
             Assert.Equal(8, hero.X);
             Assert.Equal(8, hero.Y);
             Assert.Equal(2, hero.Ap);
