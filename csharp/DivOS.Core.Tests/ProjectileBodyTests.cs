@@ -74,6 +74,17 @@ namespace DivOS.Core.Tests
         }
 
         [Fact]
+        public void Projectile_GrazingWallCorner_DoesNotStop()
+        {
+            // Диагональ (6,6) → (8,4) лишь касается угла стен (7,6) и (6,5) — пролетает (как Брезенхэм).
+            var (_, hero, c, _) = SpellShapeTests.Scene((7, 6), (6, 5));
+            var plan = c.PlanCast(hero, SPELLS["fireball"], 8, 4);
+            Assert.True(plan.Ok, plan.Reason);
+            Assert.Equal(8.0, plan.Geo.X0, 6);
+            Assert.Equal(4.0, plan.Geo.Y0, 6);
+        }
+
+        [Fact]
         public async Task DM_Cast_FromFractionalPoint()
         {
             var (w, hero, c, ui) = SpellShapeTests.Scene();

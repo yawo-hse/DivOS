@@ -558,7 +558,7 @@ public class Combat
                 bool obscured = c.Field?.Obscure == true && !spell.PierceObscure;
                 bool solid = !c.Destroyed && c.Tile?.Solid == true;
                 if (!obscured && !solid) continue;
-                var te = World.SegmentCellEntry(ax, ay, ex, ey, x, y);
+                var te = World.SegmentCellEntry(ax, ay, ex, ey, x, y, 1e-9);
                 if (te == null || te.Value >= best) continue;
                 best = te.Value; wall = c; body = null;
             }
