@@ -185,7 +185,6 @@ class ShadowWorld {
     this.weather = 'clear';
     this.nextWeather = 'rain';
     this.wind = { dx: 1, dy: 0, name: 'Восток', arrow: '→' };
-    this.lastEnvEvents = [];
   }
 
   get(x, y) {
@@ -205,33 +204,15 @@ class ShadowWorld {
     return !t.tile?.solid;
   }
 
-  // Порт World.canEnter: ходьба и прыжок.
-  canEnter(x, y, mode = 'walk') {
-    if (mode === 'walk') return this.canWalk(x, y);
-    if (mode === 'jump') {
-      if (this.actorAt(x, y)) return false;
-      const t = this.get(x, y);
-      if (!t || t.destroyed) return false;
-      if (this.canWalk(x, y)) return true;
-      return !!t.tile?.solid;
-    }
-    return false;
-  }
-
-  actorAt(x, y) {
-    return this.actors.find((a) => a.x === x && a.y === y) || null;
-  }
-
-  actorsAt(x, y) {
-    return this.actors.filter((a) => a.x === x && a.y === y);
-  }
-
   allActors() {
     return this.actors.slice();
   }
 
   // Зоны хода у ShadowWorld НЕТ (PR5): зона только из DivOS.Core
   // (state → DTO → js/zoneOutline.js). Не добавлять JS-reach/moveZone.
+  // Правила проходимости/занятости — тоже только в ядре: canEnter/actorAt/
+  // actorsAt удалены как мёртвые (живой граф импортов их не вызывал;
+  // контракт — test/state_delta.test.mjs). Тень = клетки + актёры + погода.
 }
 
 // ---- Callbacks для ui.js -----------------------------------

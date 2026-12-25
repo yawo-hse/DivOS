@@ -14,7 +14,13 @@ public class World
 {
     public int W;
     public int H;
+    /// <summary>Клетки по строкам (публичный API: DM, тесты). Состав
+    /// неизменен после конструктора — клетки не заменяются, мутируется только
+    /// их содержимое. Get читает плотный _cells (те же объекты).</summary>
     public List<List<Cell>> Tiles = new();
+    /// <summary>Плотное хранилище (план «большие карты», остаток): _cells[y*W+x]
+    /// — те же объекты Cell, что в Tiles; одна индексация вместо двух списков.</summary>
+    Cell[] _cells = new Cell[0];
     /// <summary>Актёры мира (ActorList: мутации двигают эпоху занятости).</summary>
     public ActorList Actors = new();
     public List<object> Effects = new();
@@ -87,6 +93,8 @@ public class World
             }
             Tiles.Add(row);
         }
+        _cells = new Cell[W * H];
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) _cells[y * W + x] = Tiles[y][x];
     }
 
     private static string FindTileKeyById(int id) { foreach (var kv in TILES) if (kv.Value.Id == id) return kv.Key; return null; }
@@ -96,7 +104,7 @@ public class World
         return ch switch { '.' or '0' => 0, '#' or '1' => 1, '~' or '2' => 2, 'o' or '3' => 3, 'c' or '4' => 4, 'b' or '5' => 5, '*' or '6' => 6, 'i' or '7' => 7, '=' or '8' => 8, '^' or '9' => 9, 'L' or 'l' => 10, 'H' or 'h' => 11, _ => 0 };
     }
 
-    public Cell Get(int x, int y) { if (x < 0 || y < 0 || x >= W || y >= H) return null; return Tiles[y][x]; }
+    public Cell Get(int x, int y) { if (x < 0 || y < 0 || x >= W || y >= H) return null; return _cells[y * W + x]; }
     public bool IsSolid(int x, int y) { var t = Get(x, y); if (t == null || t.Destroyed) return true; return t.Tile?.Solid == true; }
     public bool CanWalk(int x, int y) { var t = Get(x, y); if (t == null || t.Destroyed) return false; return t.Tile?.Solid != true; }
 
