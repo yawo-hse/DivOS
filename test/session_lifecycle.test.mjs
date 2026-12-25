@@ -59,7 +59,13 @@ console.log('С3) bridge.init: прошлая сессия гасится, св�
   const iDispose = init.search(/ui\?\.dispose\?\.\(\)|ui\.dispose\(\)/);
   const iNew = init.indexOf('new UI(');
   check('init: dispose прошлого UI до new UI', iDispose >= 0 && iNew > iDispose);
-  const globalAdds = [...init.matchAll(/(window|document)\.addEventListener\(([^;]*?)\);/gs)].map((m) => m[0]);
+  // Вызов целиком — по балансу скобок (тело обработчика содержит «;»).
+  const globalAdds = [];
+  for (const m of init.matchAll(/(window|document)\.addEventListener\(/g)) {
+    let j = m.index + m[0].length, depth = 1;
+    while (depth && j < init.length) { const c = init[j++]; if (c === '(') depth++; else if (c === ')') depth--; }
+    globalAdds.push(init.slice(m.index, j));
+  }
   const bad = globalAdds.filter((a) => !/signal/.test(a));
   check('init: все window/document-слушатели с signal', globalAdds.length >= 3 && bad.length === 0, bad.map((b) => b.slice(0, 50)).join(' | '));
 }
