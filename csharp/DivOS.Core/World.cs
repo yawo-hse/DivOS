@@ -928,18 +928,18 @@ public class World
         var dist = new Dictionary<(int X, int Y), double>();
         if (Get(sx, sy) == null || maxMeters <= 0) return dist;
         dist[(sx, sy)] = 0;
-        var pq = new List<(int X, int Y, double D)> { (sx, sy, 0) };
+        var pq = new StableMinHeap<(int X, int Y)>(); // порядок как у линейной очереди (StableMinHeap.cs)
+        pq.Push(0, (sx, sy));
         while (pq.Count > 0)
         {
-            int bi = 0;
-            for (int i = 1; i < pq.Count; i++) if (pq[i].D < pq[bi].D) bi = i;
-            var cur = pq[bi]; pq.RemoveAt(bi);
+            var (cX, cY) = pq.Pop(out double cD);
+            var cur = (X: cX, Y: cY, D: cD);
             if (cur.D > dist[(cur.X, cur.Y)] + 1e-9) continue;
             foreach (var n in WalkableNeighbors(cur.X, cur.Y, self))
             {
                 double nd = cur.D + Math.Sqrt(Math.Pow(n.X - cur.X, 2) + Math.Pow(n.Y - cur.Y, 2));
                 if (nd > maxMeters + 1e-9) continue;
-                if (!dist.TryGetValue((n.X, n.Y), out var old) || nd < old - 1e-9) { dist[(n.X, n.Y)] = nd; pq.Add((n.X, n.Y, nd)); }
+                if (!dist.TryGetValue((n.X, n.Y), out var old) || nd < old - 1e-9) { dist[(n.X, n.Y)] = nd; pq.Push(nd, (n.X, n.Y)); }
             }
         }
         return dist;
