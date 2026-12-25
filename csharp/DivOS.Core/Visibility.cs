@@ -9,8 +9,9 @@
 //    Следствие: актор ниже препятствия — V = 0 (не попасть); выше — V < 1
 //    (низ тела закрыт — шанс ниже).
 //  - Препятствие геометрии — то же правило, что Los v1: в точке сэмпла верх
-//    клетки (World.FootLift) выше луча. Сетка — как у Los/GroundZ/нав
-//    (клетка c = [c, c+1)). Один сэмпл-луч глаза↔глаза ≡ Los.Clear (тест).
+//    клетки (World.FootLift) выше луча. Сетка — ВИЗУАЛЬНАЯ (Los.TopAt,
+//    World.CellOfBoard: тайл c = [c−½, c+½), как меш). Один сэмпл-луч
+//    глаза↔глаза ≡ Los.Clear (тест).
 //  - Актёры ЗАСЛОНЯЮТ: тело — вертикальный цилиндр (BodyR, от стоп до
 //    макушки). Первый заслон на луче запоминается (Blocker) — по решению
 //    юзера промах летит в заслонившего (PR B).
@@ -154,7 +155,7 @@ namespace DivOS.Core
                     double u = (i + 0.5) / steps;
                     if (u > r.BlockU) break;
                     double px = ax + dx * u, py = ay + dy * u, pz = az + dz * u;
-                    var c = w.Get((int)Math.Floor(px), (int)Math.Floor(py));
+                    var c = w.Get(World.CellOfBoard(px), World.CellOfBoard(py));
                     if (c == null || c.Destroyed) continue;
                     double dens = SmokeDensity(c.Field);
                     if (dens <= 0) continue;

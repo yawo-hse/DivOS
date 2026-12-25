@@ -60,10 +60,14 @@ namespace DivOS.Core
         /// FootLift: несолидное (куст/вода) прозрачно само собой — его поверхность
         /// ниже глаз; высокий холм (несолидный floor с ElevM до 2.7) честно
         /// блокирует низкий луч. Условие прозрачности едино: верх ниже луча.
-        /// Общая правда для Los и Visibility.</summary>
+        /// Общая правда для Los и Visibility.
+        /// Сетка — ВИЗУАЛЬНАЯ (правило = визуал): тайл c занимает [c−½, c+½) —
+        /// туда cellPos ставит меш, так режут дырки зоны и геометрия заклинаний
+        /// (World.CellOfBoard). До 2026-12-25 здесь был Floor — стены «сдвигались»
+        /// на полклетки к +x/+y относительно меша.</summary>
         public static double TopAt(World w, double px, double py)
         {
-            var t = w.Get((int)Math.Floor(px), (int)Math.Floor(py));
+            var t = w.Get(World.CellOfBoard(px), World.CellOfBoard(py));
             if (t == null || t.Destroyed) return 0;
             return World.FootLift(t);
         }
