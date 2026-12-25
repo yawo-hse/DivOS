@@ -87,7 +87,30 @@ console.log('Т3) тело пропало (проп удалён) — квад �
   check('позиции не тронуты', s.fill.set[0] === undefined || JSON.stringify(s.fill.set[0]) === before || s.fill.set.length === 0);
 }
 
-console.log('Т4) пустой реестр — ранний выход, без падений');
+console.log('Т4) квад поворачивается за телом (yaw физики) — решение юзера 2026-11-29');
+{
+  // Тело в центре квада (10,8) повернуто на 90° (yaw π/2, кватернион three:
+  // x=0, y=sin(π/4), z=0, w=cos(π/4)). Вершина 0 (смещение (−0.45,−0.45) от
+  // центра) должна уехать в (−0.45,+0.45): квад сонаправлен пропу.
+  const q45 = Math.SQRT1_2;
+  const s = mkStand({ bodyAt: { mx: 10.5 - OFF_X, mz: 8.5 - OFF_Y, my: 0.7 }, half: 0.4 });
+  s.view._propBodies.entryOf = () => ({
+    half: 0.4,
+    body: { position: { x: 10.5 - OFF_X, y: 0.7, z: 8.5 - OFF_Y }, quaternion: { x: 0, y: q45, z: 0, w: q45 } },
+  });
+  BoardView.prototype._syncPropQuads.call(s.view);
+  const v0 = s.fill.set[0];
+  const wantX = 1.0 - 0.45;   // b.x + mx' (поворот (−0.45,−0.45) → (−0.45,+0.45))
+  const wantZ = 2.0 + 0.45;   // b.z + mz'
+  const eps = 1e-6; // cos(π/2)≈6e-17 — float-погрешность поворота
+  check('вершина 0 повернулась за телом по X', Math.abs(v0[0] - wantX) < eps, `x=${v0[0]?.toFixed(4)} want=${wantX}`);
+  check('вершина 0 повернулась за телом по Z', Math.abs(v0[2] - wantZ) < eps, `z=${v0[2]?.toFixed(4)} want=${wantZ}`);
+  check('крыша не сместилась поворотом', Math.abs(v0[1] - (0.7 + 0.4 + 0.03)) < eps);
+  // Контур-лента тоже повернута (пересобрана по повёрнутым точкам поля).
+  check('лента пересобрана с поворотом', s.state.rebuilt > 0);
+}
+
+console.log('Т5) пустой реестр — ранний выход, без падений');
 {
   BoardView.prototype._syncPropQuads.call({ _propQuads: new Map() });
   BoardView.prototype._syncPropQuads.call({});
