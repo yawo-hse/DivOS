@@ -509,9 +509,12 @@ namespace DivOS.Core
                 double bx = disc.BoardOf(kv.Key.Kx), by = disc.BoardOf(kv.Key.Ky);
                 z.Disks.Add((bx, by, budget - kv.Value + Pad));
             }
+            // Прыжковые клетки дают только площадки (LandingPads) — НЕ круги
+            // поля ходьбы (решение юзера 2026-12-25): круг r=Pad на каждой
+            // прыжковой клетке пола при малом бюджете (slow) торчал за круги
+            // пути — пешком дальше бюджета. Прыжок — режим J.
             foreach (var j in z.JumpCells)
             {
-                z.Disks.Add((j.X, j.Y, Pad));
                 var jt = world.Get(j.X, j.Y);
                 if (jt?.Tile != null && jt.Tile.Jumpable)
                     z.LandingPads.Add(ZoneHole.ForPlatform(jt.Tile, j.X, j.Y));
