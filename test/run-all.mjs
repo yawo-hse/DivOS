@@ -42,6 +42,8 @@ const tests = [
   'test/label_layout.test.mjs',
   // HOVER-005: сплошное останавливает луч указателя (без прострела).
   'test/hover_opaque.test.mjs',
+  // Экстракция view3d.js: mixin-модули, спецификаторы ?v=, храповик размера.
+  'test/view3d_split.test.mjs',
   'test/hover_pick.test.mjs',
   'test/hover2.test.mjs',
   'test/hover3.test.mjs',

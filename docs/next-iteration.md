@@ -291,8 +291,16 @@
    - фаза 2 карточек: config.js → мета-рантайм (39 BARREL/CRATE-ссылок
      в js — fallback), SurfaceM-формулы в карточку, CanClimb в карточку,
      props.js MOVABLE_PROP_IDS;
-   - view3d 6064 строк — продолжать экстракцию модулей (параллельная
-     линия, гасит конфликты саги).
+   - view3d — экстракция модулей (параллельная линия, гасит конфликты
+     саги). Сделано: mixin-модули `view3dTextures.js` (10 процедурных
+     текстур), `view3dDebugReports.js` (отчёты теней/ховера, просмотрщик
+     глубины), `view3dZoneDiagnostics.js` (снапшот 📋); 6367 → ~5576 строк.
+     Схема: `export const xMethods = {…}` + `Object.assign(BoardView.prototype,
+     xMethods)` в конце view3d.js; импорты общих модулей — с тем же `?v=`.
+     Страж — `test/view3d_split.test.mjs` (храповик ≤ 5600 строк — снижать
+     при каждом выносе). Следующие кандидаты: актёры (`_syncActors`,
+     `_make*Actor`, glTF-анимации, ~700 строк), эффекты (`_syncFx`,
+     floats), зона хода (`_rebuildMoveHighlight`, заливки, ленты).
 2f. **Этап 2, PR 1: LOS-сервис v1** (2026-12-24, юзер: «LOS первым PR,
    разрезы вторым; триггер разреза — добой уроном»). Семантика ЗАЖАТА ДО
    КОДА (замечание к этапу 2 выполнено) — csharp/DivOS.Core/Los.cs:
