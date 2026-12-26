@@ -7,11 +7,11 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-155';
+import { Ragdoll } from './ragdoll.js?v=dev-green-157';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { hoverRingHeightM } from './boardGeom.js?v=dev-green-155';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-155';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-155';
+import { hoverRingHeightM } from './boardGeom.js?v=dev-green-157';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-157';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-157';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
@@ -843,7 +843,7 @@ export class BoardView {
       }
     }
     this._syncPropMeshes();
-    this._syncPropQuads(); // квады целей на живых пропах — за телом
+    try { this._syncPropQuads(); } catch (err) { console.error('prop quads:', err); }
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги

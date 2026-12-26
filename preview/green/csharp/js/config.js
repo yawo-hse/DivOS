@@ -43,6 +43,7 @@ export const ELEMENTS = {
   ice:        { id: 'ice',        name: 'Лед',    color: '#a9e4ff', glow: '#e6f8ff' },
   arcane:     { id: 'arcane',     name: 'Магия',  color: '#c46bff', glow: '#e8b3ff' },
   lava:       { id: 'lava',       name: 'Лава',   color: '#ff4518', glow: '#ff944d' },
+  gravity:    { id: 'gravity',    name: 'Гравитация', color: '#9b7cff', glow: '#d4c4ff' },
 };
 
 // ---- Погода и ветер (экологическая физика) -------------------
@@ -348,6 +349,18 @@ export const SPELLS = {
     leavesField: 'water', fieldTurns: 3, obscure: true,
     desc: 'Туман скрывает перемещения.',
   },
+  gravityZone: {
+    id: 'gravityZone', name: 'Поле гравитации', element: 'arcane', shape: 'zone',
+    ap: 1, mp: 12, range: 7, radius: 2, power: 0,
+    leavesField: 'gravity', fieldTurns: 8, gravityScale: 0.35,
+    desc: 'Зона с пониженной g (0.35×): пропы и прыжки ведут себя легче.',
+  },
+  reverseGravity: {
+    id: 'reverseGravity', name: 'Перевёрнутая g', element: 'arcane', shape: 'zone',
+    ap: 2, mp: 14, range: 6, radius: 2, power: 0,
+    leavesField: 'gravity', fieldTurns: 5, gravityScale: -1.0,
+    desc: 'Зона с гравитацией вверх: предметы отрываются от земли.',
+  },
   summonFire: {
     id: 'summonFire', name: 'Призыв: Огненный', element: 'fire', shape: 'point',
     ap: 1, mp: 10, range: 4, power: 0, summon: 'fire_elemental',
@@ -389,7 +402,7 @@ export const CLASSES = {
     name: 'Маг',
     hp: 28, mp: 22, str: 1, dex: 2, int: 5,
     proficiency: 'arcane',
-    spells: ['fireball', 'createWater', 'lightning', 'arcaneBolt', 'throwingKnife', 'relocate', 'summonFire'],
+    spells: ['fireball', 'createWater', 'lightning', 'arcaneBolt', 'throwingKnife', 'relocate', 'gravityZone', 'reverseGravity', 'summonFire'],
     startItems: { potion: 1 },
     desc: 'Полный спектр стихий. Слаб физически, но разрушителен.',
   },

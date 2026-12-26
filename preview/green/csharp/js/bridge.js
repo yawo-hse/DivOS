@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-green-155';
+import { UI } from '../js/ui.js?v=dev-green-157';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-155';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-155';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-157';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-157';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 import { applyCells, relinkTileMeta } from '../js/cellDelta.js';
@@ -261,6 +261,7 @@ const cb = {
   // Спека стихии из МЕТЫ ядра (фаза B, PR-C): {color, glow, name} — цвета
   // float-логов, частиц и заголовок. null — меты нет (ранние кадры).
   elementSpec: (el) => mirror.elements[el] || null,
+  getMirror: () => mirror,
   previewCast,
 };
 
@@ -832,6 +833,13 @@ function applyStateInner(s) {
   }
   mirror.stateSeq++;
   mirror.turn = s.turn;
+  mirror.peaceful = !!s.peaceful;
+  const dgame = gameHost?.querySelector('.dgame');
+  const wasPeaceful = !!dgame?.classList.contains('peaceful');
+  dgame?.classList.toggle('peaceful', !!s.peaceful);
+  // Скрытие .ddm меняет высоту канваса: без resize луч ховера и aspect камеры
+  // остаются от старого размера — указатель уезжает от курсора.
+  if (wasPeaceful !== !!s.peaceful) ui?.resize?.();
 
   // God-панель появляется только в бог-режиме (hero.godMode из DTO).
   // При выключении — активный режим клика сбрасывается. ВНИМАНИЕ: в снапшоте
@@ -906,7 +914,7 @@ function applyStateInner(s) {
   // zoneOnObject — тоже зона ядра (PlatformZone): без него refresh() шёл в
   // локальный highlightMove (теперь он ничего не считает — PR5).
   const willUseCoreMoveZone = !!(s.canMove && s.heroId && !s.selectedSpell
-    && (s.jumpMode || s.moveZoneType || s.zoneOnObject));
+    && (s.jumpMode || (!s.peaceful && (s.moveZoneType || s.zoneOnObject))));
   if (willUseCoreMoveZone) ui._externalZone = true;
   else if (!s.selectedSpell) ui._externalZone = false;
   ui.refresh();
@@ -970,7 +978,7 @@ function applyStateInner(s) {
     ui.moveJumpKeys = jumpKeys;
     ui.moveClimbKeys = climbKeys;
     ui.view?._syncMoveHighlight?.(ui.moveZone, ui.moveHoverKeys, jumpKeys, climbKeys, { externalZone: true });
-  } else if (s.moveZoneType && !s.selectedSpell && !s.jumpMode) {
+  } else if (!s.peaceful && s.moveZoneType && !s.selectedSpell && !s.jumpMode) {
     ui._externalZone = true;
     const jumpKeys = [];
     const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);

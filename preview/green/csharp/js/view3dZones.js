@@ -7,12 +7,12 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-155';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-155';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-157';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-157';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-155';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-157';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -46,14 +46,14 @@ export const zoneMethods = {
     return best;
   },
 
-  /** Кадро-трекинг квадов целей, стоящих на живых пропах (полная отвязка:
-   * поза тела — истина, зона не пересобирается при осадке/толчке).
-   * Квад поворачивается ЗА ТЕЛОМ (yaw кватерниона физики; решение юзера
-   * 2026-11-29: квад не должен отличаться углом от пропа, над которым
-   * висит). Поворот в плоскости вокруг ЦЕНТРА ТЕЛА; кувырки тела (pitch/
-   * roll) yaw не трогают — площадка остаётся горизонтальной. */
+  /** Кадро-трекинг квадов на живых пропах: смещение за телом + полный кватернион. */
   _syncPropQuads() {
     if (!this._propQuads || !this._propQuads.size) return;
+    if (!this._propQuadQ) this._propQuadQ = new THREE.Quaternion();
+    if (!this._propQuadV) this._propQuadV = new THREE.Vector3();
+    const quat = this._propQuadQ;
+    const v = this._propQuadV;
+    const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
     for (const [oid, q] of this._propQuads) {
       const e = this._propBodies?.entryOf(oid);
       if (!e || !e.body) continue;
@@ -61,45 +61,38 @@ export const zoneMethods = {
       const c = this.cellPos(q.x, q.y, 0);
       const dxF = (b.position.x - c.x) / CELL_M;
       const dyF = (b.position.z - c.z) / CELL_M;
-      // Крыша из физики (центр тела + полувысота) — и для квада цели, и для
-      // квада накрытой клетки (flatRoof — та же формула).
       const roof = b.position.y + e.half;
-      // Yaw тела (three-кватернион): atan2(2(wy+xz), 1−2(y²+z²)).
-      const bq = b.quaternion || null;
-      const yaw = bq
-        ? Math.atan2(2 * (bq.w * bq.y + bq.x * bq.z), Math.max(1e-6, 1 - 2 * (bq.y * bq.y + bq.z * bq.z)))
-        : 0;
-      const cos = Math.cos(yaw), sin = Math.sin(yaw);
-      // Точка поля (fx, fy) → смещение от центра тела (метры), поворот в
-      // плоскости (three rotation.y: (x,z) → (cos·x + sin·z, −sin·x + cos·z)),
-      // обратно в мировые или поля-координаты.
-      const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
+      const bq = b.quaternion;
+      if (bq) quat.set(bq.x, bq.y, bq.z, bq.w);
+      else quat.identity();
       const worldOf = (fx, fy, z) => {
         const w = this.cellPos(fx, fy, z);
-        const mx = w.x - b.position.x, mz = w.z - b.position.z;
-        return {
-          x: b.position.x + cos * mx + sin * mz,
-          y: w.y,
-          z: b.position.z - sin * mx + cos * mz,
-        };
-      };
-      const fieldOf = (fx, fy) => {
-        const w = worldOf(fx, fy, 0);
-        return [w.x / CELL_M + offX, w.z / CELL_M + offY];
+        v.set(w.x - b.position.x, w.y - b.position.y, w.z - b.position.z);
+        v.applyQuaternion(quat);
+        return { x: b.position.x + v.x, y: b.position.y + v.y, z: b.position.z + v.z };
       };
       const pos = q.fill?.geometry?.attributes?.position;
-      if (pos) {
+      if (pos && q.fieldVerts) {
         for (let i = 0; i < q.fieldVerts.length; i++) {
           const p = q.fieldVerts[i];
-          const v = worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift);
-          pos.setXYZ(i, v.x, v.y, v.z);
+          const wld = worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift);
+          pos.setXYZ(i, wld.x, wld.y, wld.z);
         }
         pos.needsUpdate = true;
         q.fill.geometry.computeBoundingSphere();
       }
-      if (q.ribbon) {
-        const loop = q.baseLoop.map((p) => fieldOf(p[0] + dxF, p[1] + dyF));
-        const geo = this._ribbonGeometry([loop], 0.05, roof + q.fillLift + 0.02);
+      if (q.ribbon && q.baseLoop) {
+        const pts3 = q.baseLoop.map((p) => worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift + 0.02));
+        const loop = pts3.map((w) => [w.x / CELL_M + offX, w.z / CELL_M + offY]);
+        const liftAt = (px, py) => {
+          let best = pts3[0], bestD = Infinity;
+          for (let i = 0; i < loop.length; i++) {
+            const d = (loop[i][0] - px) ** 2 + (loop[i][1] - py) ** 2;
+            if (d < bestD) { bestD = d; best = pts3[i]; }
+          }
+          return best.y;
+        };
+        const geo = this._ribbonGeometry([loop], 0.05, liftAt);
         if (geo) { q.ribbon.geometry.dispose?.(); q.ribbon.geometry = geo; }
       }
     }
