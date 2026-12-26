@@ -133,6 +133,61 @@ export const debugReportMethods = {
     if (this._hoverDebug && this._hoverReportEl) this._hoverReportEl.textContent = this._hoverReportText();
   },
 
+  /**
+   * Отладка квадов пропов (админка): живой отчёт — какая грань выбрана как
+   * верхняя, нормаль грани, углы верхней грани в полевых координатах,
+   * высота крыши, позиция тела. Позволяет понять, почему квад «встать на»
+   * рисуется на боковой части вместо верхней.
+   */
+  setPropQuadDebug(on) {
+    this._propQuadDebug = !!on;
+    this._ensurePropQuadReport();
+    if (this._propQuadReportEl) this._propQuadReportEl.hidden = !this._propQuadDebug;
+    if (this._propQuadDebug && this._propQuadReportEl) this._propQuadReportEl.textContent = this._propQuadReportText();
+  },
+
+  _ensurePropQuadReport() {
+    if (this._propQuadReportEl || typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.id = 'divos-prop-quad-report';
+    el.style.cssText = 'position:fixed;left:8px;bottom:312px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#ffd4a8;background:rgba(46,26,8,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
+    document.body.appendChild(el);
+    this._propQuadReportEl = el;
+  },
+
+  _propQuadReportText() {
+    const f = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
+    const up = new THREE.Vector3(0, 1, 0);
+    const lines = ['КВАДЫ ПРОПОВ'];
+    if (!this._propBodies) {
+      lines.push('нет реестра тел');
+      return lines.join('\n');
+    }
+    const q = this._propQuads;
+    if (!q || !q.size) {
+      lines.push('нет зарегистрированных квадов');
+      return lines.join('\n');
+    }
+    let n = 0;
+    for (const [oid, quad] of q) {
+      const e = this._propBodies?.entryOf(oid);
+      if (!e || !e.body) continue;
+      n++;
+      const b = e.body;
+      const tc = this._propTopCorners ? this._propTopCorners(e) : null;
+      const bq = b.quaternion;
+      const qn = bq ? { x: f(bq.x), y: f(bq.y), z: f(bq.z), w: f(bq.w) } : null;
+      lines.push(`prop #${oid}: kind=${e.kind} half=${f(e.half)}`);
+      lines.push(`  тело pos=(${f(b.position.x)},${f(b.position.y)},${f(b.position.z)}) quat=(${qn?.x ?? '—'},${qn?.y ?? '—'},${qn?.z ?? '—'},${qn?.w ?? '—'})`);
+      lines.push(`  крыша y=${tc ? f(tc.roof) : f(b.position.y + e.half)} isPropTop=${quad.isPropTop ? 'да' : 'нет'}`);
+      if (tc) {
+        lines.push(`  углы грани: ${tc.corners.map(([x,z]) => `(${f(x)},${f(z)})`).join(' ')}`);
+      }
+      if (n >= 6) { lines.push(`... и ещё ${q.size - n}`); break; }
+    }
+    return lines.join('\n');
+  },
+
   _ensureHoverReport() {
     if (this._hoverReportEl || typeof document === 'undefined') return;
     const el = document.createElement('div');
