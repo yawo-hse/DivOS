@@ -347,10 +347,17 @@ public sealed class UiInterop : IUi
     /// <summary>Следующий снимок — полный массив клеток (клиент потерял синхронизацию).</summary>
     public void RequestFullCells() { _forceFullCells = true; }
 
+    internal static FieldDto ToFieldDto(Field f) => new FieldDto
+    {
+        El = f.El, Turns = f.Turns, Power = f.Power, Obscure = f.Obscure, FireBoost = f.FireBoost,
+        Slow = f.Slow, Dot = f.Dot, Lava = f.Lava, GravityScale = f.GravityScale,
+    };
+
     internal static CellDto ToCellDto(Cell cell) => new CellDto
     {
         X = cell.X, Y = cell.Y, Id = cell.Id, Hp = cell.Hp, Destroyed = cell.Destroyed, Oid = cell.Oid, ElevM = cell.ElevM, Cut = cell.Cut,
-        Field = cell.Field == null ? null : new FieldDto { El = cell.Field.El, Turns = cell.Field.Turns, Power = cell.Field.Power, Obscure = cell.Field.Obscure, FireBoost = cell.Field.FireBoost, Slow = cell.Field.Slow, Dot = cell.Field.Dot, Lava = cell.Field.Lava, GravityScale = cell.Field.GravityScale },
+        Field = cell.Field == null ? null : ToFieldDto(cell.Field),
+        Fields = cell.Fields == null ? null : cell.Fields.Select(ToFieldDto).ToList(),
     };
 
     /// <summary>Отправленный DTO совпадает с клеткой по ВСЕМ полям CellDto
@@ -360,10 +367,26 @@ public sealed class UiInterop : IUi
     {
         if (d == null) return false;
         if (d.Id != c.Id || d.Hp != c.Hp || d.Destroyed != c.Destroyed || d.Oid != c.Oid || d.ElevM != c.ElevM || d.Cut != c.Cut) return false;
-        var f = c.Field; var df = d.Field;
-        if (f == null || df == null) return f == null && df == null;
-        return df.El == f.El && df.Turns == f.Turns && df.Power == f.Power && df.Obscure == f.Obscure && df.FireBoost == f.FireBoost
-            && df.Slow == f.Slow && df.Dot == f.Dot && df.Lava == f.Lava && Math.Abs(df.GravityScale - f.GravityScale) < 1e-9;
+        // Набор полей: дельта едет при любом отличии списка (порядок важен).
+        var fs = c.Fields;
+        int n = fs?.Count ?? 0;
+        var dfs = d.Fields;
+        if ((dfs == null) != (fs == null)) return false;
+        if (fs != null)
+        {
+            if (dfs.Count != n) return false;
+            for (int i = 0; i < n; i++)
+            {
+                var f = fs[i]; var df = dfs[i];
+                if (df.El != f.El || df.Turns != f.Turns || Math.Abs(df.Power - f.Power) > 1e-9 || df.Obscure != f.Obscure || df.FireBoost != f.FireBoost
+                    || df.Slow != f.Slow || df.Dot != f.Dot || df.Lava != f.Lava || Math.Abs(df.GravityScale - f.GravityScale) > 1e-9) return false;
+            }
+        }
+        // Field (первичный слот) — паритет для старых клиентов: равен Fields[0].
+        var pf = c.Field; var pdf = d.Field;
+        if (pf == null || pdf == null) return pf == null && pdf == null;
+        return pdf.El == pf.El && pdf.Turns == pf.Turns && Math.Abs(pdf.Power - pf.Power) < 1e-9 && pdf.Obscure == pf.Obscure && pdf.FireBoost == pf.FireBoost
+            && pdf.Slow == pf.Slow && pdf.Dot == pf.Dot && pdf.Lava == pf.Lava && Math.Abs(pdf.GravityScale - pf.GravityScale) < 1e-9;
     }
 
     static void ClearAnimImpulses(GameLoop game)

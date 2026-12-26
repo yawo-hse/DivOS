@@ -13,7 +13,10 @@ public class PointF { public double X; public double Y; public double Z; public 
 
 public class Cell
 {
-    public int X; public int Y; public int Id; public TileDef Tile; public Field Field;
+    public int X; public int Y; public int Id; public TileDef Tile;
+    /// <summary>ВСЕ поля клетки (вода + гравитация + огонь…). Список — источник
+    /// истины; Field — первичное поле (совместимость одиночных читателей).</summary>
+    public List<Field> Fields;
     public int Hp; public bool Destroyed; public double Flash; public int Elevation; public int Oid;
     /// <summary>Рельеф земли (м, ступени 0.3): отдельный слой высоты, поверх которого стоят объекты.</summary>
     public double ElevM;
@@ -22,6 +25,36 @@ public class Cell
     public bool Cut;
 
     public Cell(int x, int y, int id, TileDef tile, int hp, int elevation) { X = x; Y = y; Id = id; Tile = tile; Hp = hp; Elevation = elevation; }
+
+    /// <summary>Первичное поле клетки (первый элемент Fields) — для одиночных
+    /// читателей (урон актёру, гейт дыма). null — полей нет. Запись = замена
+    /// первичного слота (тикает/тушится как раньше).</summary>
+    public Field Field
+    {
+        get { return (Fields != null && Fields.Count > 0) ? Fields[0] : null; }
+        set
+        {
+            if (value == null) { if (Fields != null) Fields.RemoveAt(0); return; }
+            if (Fields == null) { Fields = new List<Field> { value }; return; }
+            if (Fields.Count == 0) Fields.Add(value); else Fields[0] = value;
+        }
+    }
+
+    /// <summary>Поле клетки по стихии (первое совпадение) или null.</summary>
+    public Field FieldOf(string el)
+    {
+        if (Fields == null) return null;
+        for (int i = 0; i < Fields.Count; i++) if (Fields[i].El == el) return Fields[i];
+        return null;
+    }
+
+    /// <summary>Есть ли у клетки поле с флагом Obscure (дым/пар/туман).</summary>
+    public bool Obscured()
+    {
+        if (Fields == null) return false;
+        for (int i = 0; i < Fields.Count; i++) if (Fields[i].Obscure) return true;
+        return false;
+    }
 }
 
 public class Field

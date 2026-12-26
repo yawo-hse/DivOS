@@ -35,7 +35,7 @@ public class GameSnapshot
         public int X, Y;
         public int Id;
         public int Hp;
-        public Field Field;
+        public List<Field> Fields;
         public int Oid;
         public bool Destroyed;
     }

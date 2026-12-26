@@ -65,9 +65,10 @@ public class DM
         {
             foreach (var t in row)
             {
-                if (t.Field != null)
+                if (t.Fields == null) continue;
+                foreach (var f in t.Fields)
                 {
-                    string elName = ELEMENTS.GetValueOrDefault(t.Field.El)?.Name ?? t.Field.El;
+                    string elName = ELEMENTS.GetValueOrDefault(f.El)?.Name ?? f.El;
                     fields.Add($"({t.X},{t.Y}):{elName}");
                 }
             }

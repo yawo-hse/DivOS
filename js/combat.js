@@ -219,15 +219,17 @@ export class Combat {
   }
 
   _applyFieldEffect(actor, tile) {
-    const f = tile?.field;
-    if (!f || actor.isDead) return;
-    if (f.el === 'fire' || f.el === 'lava') {
-      const dmg = Math.max(1, Math.round(4 * (actor.armor ? 0.5 : 1)));
-      actor.takeDamage(dmg, { el: 'fire', source: 'field', name: 'Горящее поле' });
-      this.ui?.floatDamage(actor, dmg, 'fire');
-      if (!actor.isDead) applyStatus(actor, 'burn', 1, 2);
-    } else if (f.el === 'poison') { applyStatus(actor, 'poison', 1, 2); }
-    else if (f.el === 'earth') { applyStatus(actor, 'slow', 1, 2); }
+    if (!tile?.fields || actor.isDead) return;
+    for (const f of tile.fields) {
+      if (actor.isDead) break;
+      if (f.el === 'fire' || f.el === 'lava') {
+        const dmg = Math.max(1, Math.round(4 * (actor.armor ? 0.5 : 1)));
+        actor.takeDamage(dmg, { el: 'fire', source: 'field', name: 'Горящее поле' });
+        this.ui?.floatDamage(actor, dmg, 'fire');
+        if (!actor.isDead) applyStatus(actor, 'burn', 1, 2);
+      } else if (f.el === 'poison') { applyStatus(actor, 'poison', 1, 2); }
+      else if (f.el === 'earth') { applyStatus(actor, 'slow', 1, 2); }
+    }
   }
 
   castSpell(actor, spell, tx, ty, fx, fy) {
@@ -292,7 +294,7 @@ export class Combat {
     let hitIndex = -1;
     for (let i = 0; i < path.length; i++) {
       const t = path[i];
-      const obscured = t.field?.obscure && !spell.pierceObscure;
+      const obscured = (t.fields?.some((f) => f.obscure) || !!t.field?.obscure) && !spell.pierceObscure;
       const someone = this.world.actorsAt(t.x, t.y).some((a) => a !== actor && !a.isDead);
       const blocked = !t.destroyed && !!t.tile?.solid;
       if (obscured || someone || blocked) { hitIndex = i; break; }
@@ -476,7 +478,7 @@ export class Combat {
     let sceneObjectsDirty = false; let slammed = false; let slamRemaining = 0; let movedActors = false;
     for (const t of tiles) {
       if (!t) continue;
-      if (spell.shape === 'line' && t.field?.obscure && !spell.pierceObscure) break;
+      if (spell.shape === 'line' && (t.fields?.some((f) => f.obscure) || !!t.field?.obscure) && !spell.pierceObscure) break;
       const res = applySpellToTile({ world: this.world, combat: this, origin: { x: actor.x, y: actor.y }, originFacing: actor.facing }, spell, t, t.field, spell.power, { allowCombo: !comboUsed });
       if (res.combo && !comboUsed) {
         comboUsed = true; combo = res.combo;

@@ -91,6 +91,7 @@ public sealed class CoreSnapshot
                 var cell = world.Get(x, y);
                 var actor = world.ActorAt(x, y);
                 string tileName = cell?.Tile?.Name ?? "пусто";
+                // Набор полей: фон — первое поле, подпись перечисляет все.
                 string? fieldId = cell?.Field?.El;
                 string? fieldName = fieldId == null
                     ? null
@@ -99,9 +100,13 @@ public sealed class CoreSnapshot
                 string background = fieldId != null
                     ? ELEMENTS.GetValueOrDefault(fieldId)?.Color ?? cell?.Tile?.Color ?? "#5d6b47"
                     : cell?.Tile?.Color ?? "#5d6b47";
-                string title = fieldName == null
-                    ? $"{x},{y} · {tileName}"
-                    : $"{x},{y} · {tileName} · поле {fieldName}";
+                string title = $"{x},{y} · {tileName}";
+                if (cell?.Fields != null)
+                {
+                    var names = cell.Fields.Select(f => ELEMENTS.GetValueOrDefault(f.El)?.Name ?? f.El).ToList();
+                    title += $" · поля: {string.Join(", ", names)}";
+                }
+                else if (fieldName != null) title += $" · поле {fieldName}";
                 if (actor != null) title += $" · {actor.Name}";
                 row.Add(new GridCell { Mark = mark, Title = title, Background = background });
             }

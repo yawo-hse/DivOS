@@ -237,10 +237,25 @@ public static class Physics
         var result = new SpellApplyResult();
         bool allowCombo = opts.AllowCombo && !opts.ActorsOnly;
         IEnumerable<Actor> victims = opts.Actors ?? (IEnumerable<Actor>)world.ActorsAt(tile.X, tile.Y);
-        bool boost = field?.FireBoost == true && el == "fire";
-        if (allowCombo && !boost && field != null && !string.IsNullOrEmpty(field.El) && !string.IsNullOrEmpty(el) && field.El != el)
+        // Набор полей клетки: комбо/буст решают по ВСЕМ полям (вода + огонь =
+        // пар; огонь по гравитации — просто урон). Поле-аргумент — legacy-путь
+        // для одиночных вызовов (паритет JS), набор имеет приоритет.
+        var fields = tile?.Fields;
+        bool boost = (fields != null && fields.Any(f => f.FireBoost && el == "fire")) || (field?.FireBoost == true && el == "fire");
+        Field comboField = null;
+        if (fields != null)
         {
-            var comboRes = ResolveCombo(ctx, tile, field.El, el, power, 1);
+            foreach (var f in fields)
+            {
+                if (string.IsNullOrEmpty(f.El) || f.El == el) continue;
+                comboField = f;
+                break;
+            }
+        }
+        else comboField = (field != null && !string.IsNullOrEmpty(field.El) && field.El != el) ? field : null;
+        if (allowCombo && !boost && comboField != null)
+        {
+            var comboRes = ResolveCombo(ctx, tile, comboField.El, el, power, 1);
             if (comboRes != null) { result.Combo = comboRes.Combo; result.Damage = comboRes.Hits; result.Slammed = result.Slammed || comboRes.Slammed; return result; }
         }
         double mul = boost ? 2 : 1;
@@ -262,11 +277,12 @@ public static class Physics
         if (spell.LeavesField != null)
         {
             int turns = spell.FieldTurns != 0 ? spell.FieldTurns : 3;
-            if (field != null && field.El == spell.LeavesField)
+            var same = tile?.FieldOf(spell.LeavesField);
+            if (same != null)
             {
-                field.Turns = Math.Max(field.Turns, turns); field.Power += 1;
-                if (spell.GravityScale != 0) field.GravityScale = spell.GravityScale;
-                result.Field = (field.El, true, false);
+                same.Turns = Math.Max(same.Turns, turns); same.Power += 1;
+                if (spell.GravityScale != 0) same.GravityScale = spell.GravityScale;
+                result.Field = (same.El, true, false);
             }
             else
             {

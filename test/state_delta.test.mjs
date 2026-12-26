@@ -39,8 +39,8 @@ console.log('1) полный + дельты ≡ полный финальный'
       const prev = truth.get(`${x},${y}`);
       const next = { ...prev };
       switch (rnd(4)) {
-        case 0: next.field = { el: ['fire', 'water', 'oil'][rnd(3)], turns: 1 + rnd(3), power: 1 }; break;
-        case 1: next.field = null; break;
+        case 0: { const f = { el: ['fire', 'water', 'oil'][rnd(3)], turns: 1 + rnd(3), power: 1 }; next.field = f; next.fields = [f]; } break;
+        case 1: next.field = null; next.fields = null; break;
         case 2: next.hp = Math.max(0, prev.hp - 1); next.destroyed = next.hp === 0; break;
         default: next.id = 5; next.oid = 1 + rnd(9); break;
       }

@@ -273,13 +273,16 @@ export class UI {
   cellLabel(t) {
     const parts = [];
     if (t.tile?.name) parts.push(t.tile.name);
-    if (t.field) {
-      const f = t.field;
-      if (f.lava || f.el === 'lava') parts.push('Лава');
-      else if (f.obscure && f.fireBoost) parts.push('Пар');
-      else if (f.obscure && f.el === 'water') parts.push('Туман');
-      else if (f.slow && f.el === 'earth') parts.push('Грязь');
-      else parts.push(this.cb.elementSpec?.(f.el)?.name || ELEMENTS[f.el]?.name || f.el);
+    // Набор полей: подпись перечисляет ВСЕ поля клетки.
+    const fields = t.fields || (t.field ? [t.field] : null);
+    if (fields) {
+      for (const f of fields) {
+        if (f.lava || f.el === 'lava') parts.push('Лава');
+        else if (f.obscure && f.fireBoost) parts.push('Пар');
+        else if (f.obscure && f.el === 'water') parts.push('Туман');
+        else if (f.slow && f.el === 'earth') parts.push('Грязь');
+        else parts.push(this.cb.elementSpec?.(f.el)?.name || ELEMENTS[f.el]?.name || f.el);
+      }
     }
     return parts.join(' · ');
   }

@@ -267,7 +267,7 @@ public class GameLoop
         for (int y = 0; y < World.H; y++) for (int x = 0; x < World.W; x++)
         {
             var c = World.Get(x, y); if (c == null) continue;
-            snap.Cells.Add(new GameSnapshot.CellSnap { X = x, Y = y, Id = c.Id, Hp = c.Hp, Field = c.Field?.Clone(), Oid = c.Oid, Destroyed = c.Destroyed });
+            snap.Cells.Add(new GameSnapshot.CellSnap { X = x, Y = y, Id = c.Id, Hp = c.Hp, Fields = World.CloneFields(c), Oid = c.Oid, Destroyed = c.Destroyed });
         }
         _snapshots.Add(snap);
         if (_snapshots.Count > MAX_SNAPSHOTS) _snapshots.RemoveAt(0);
@@ -277,7 +277,7 @@ public class GameLoop
     {
         if (turns < 1 || turns > _snapshots.Count) { Ui.Toast("Недостаточно снимков для отката"); return false; }
         var snap = _snapshots[_snapshots.Count - turns];
-        foreach (var cs in snap.Cells) { var c = World.Get(cs.X, cs.Y); if (c == null) continue; c.Id = cs.Id; c.Hp = cs.Hp; c.Field = cs.Field; c.Oid = cs.Oid; c.Destroyed = cs.Destroyed; }
+        foreach (var cs in snap.Cells) { var c = World.Get(cs.X, cs.Y); if (c == null) continue; c.Id = cs.Id; c.Hp = cs.Hp; c.Fields = cs.Fields; c.Oid = cs.Oid; c.Destroyed = cs.Destroyed; }
         var aliveIds = snap.AliveActorIds;
         World.Actors.RemoveAll(a => !aliveIds.Contains(a.Id) && !a.IsPlayer);
         foreach (var asnap in snap.Actors)

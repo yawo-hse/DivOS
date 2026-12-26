@@ -66,7 +66,7 @@ function metaWorld() {
   }
   tiles[1][1].tile = fixture.tiles['1']; tiles[1][1].id = 1; // камень
   tiles[2][2].tile = fixture.tiles['4']; tiles[2][2].id = 4; tiles[2][2].oid = 1; tiles[2][2].hp = 12; // ящик повреждён
-  tiles[3][3].tile = fixture.tiles['2']; tiles[3][3].id = 2; tiles[3][3].field = { el: 'water', turns: 2 }; // вода
+  tiles[3][3].tile = fixture.tiles['2']; tiles[3][3].id = 2; tiles[3][3].field = { el: 'water', turns: 2 }; tiles[3][3].fields = [{ el: 'water', turns: 2 }, { el: 'gravity', turns: 3, gravityScale: -1 }]; // вода + гравитация
   tiles[4][4].tile = fixture.tiles['5']; tiles[4][4].id = 5; tiles[4][4].oid = 2; // бочка целая
   return {
     w, h, tiles,

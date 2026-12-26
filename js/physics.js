@@ -308,6 +308,8 @@ function pushDirection(ctx, tile) {
 
 // ---- Наложение заклинания на клетку -------------------------
 // spell: объект из SPELLS, tile: клетка, field: существующее поле на клетке
+// (legacy-аргумент; набор полей tile.fields имеет приоритет — вода+гравитация
+// живут вместе, комбо ищет по любому полю набора).
 export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
   const world = ctx.world;
   const el = spell.element;
@@ -315,12 +317,19 @@ export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
     combo: null, damage: [], statuses: [], field: null, pushed: [], slammed: false, slamRemaining: 0,
   };
   const allowCombo = opts.allowCombo !== false;
+  const fields = tile?.fields || (field ? [field] : null);
   // Пар уже лежит: следующий огонь бьёт вдвое и не запускает комбо заново.
-  const boost = !!(field?.fireBoost && el === 'fire');
+  const boost = !!((field?.fireBoost && el === 'fire') || fields?.some((f) => f.fireBoost && el === 'fire'));
+  let comboField = null;
+  if (fields) {
+    for (const f of fields) {
+      if (f.el && f.el !== el) { comboField = f; break; }
+    }
+  }
 
   // 1) Если на клетке уже есть поле другого элемента — ищем комбо
-  if (allowCombo && !boost && field && field.el && el && field.el !== el) {
-    const comboRes = resolveCombo(ctx, tile, field.el, el, power, 1);
+  if (allowCombo && !boost && comboField) {
+    const comboRes = resolveCombo(ctx, tile, comboField.el, el, power, 1);
     if (comboRes) {
       result.combo = comboRes.combo;
       result.damage = comboRes.hits;
@@ -355,14 +364,16 @@ export function applySpellToTile(ctx, spell, tile, field, power, opts = {}) {
     if (broken) result.brokenTile = true;
   }
 
-  // 3) Постоянное поле (вода, нефть, огонь, яд...)
+  // 3) Постоянное поле (вода, нефть, огонь, яд...): набор — существующая
+  // стихия усиливается, новая ДОБАВЛЯЕТСЯ (вода + гравитация вместе).
   if (spell.leavesField) {
     const turns = spell.fieldTurns ?? 3;
-    if (field && field.el === spell.leavesField) {
+    const same = world.fieldOf?.(tile, spell.leavesField) || (field && field.el === spell.leavesField ? field : null);
+    if (same) {
       // Усиление: увеличиваем срок и заряд
-      field.turns = Math.max(field.turns, turns);
-      field.power += 1;
-      result.field = { el: field.el, upgraded: true };
+      same.turns = Math.max(same.turns, turns);
+      same.power += 1;
+      result.field = { el: same.el, upgraded: true };
     } else {
       world.setField(tile, makeField(spell.leavesField, turns, 1));
       result.field = { el: spell.leavesField, new: true };

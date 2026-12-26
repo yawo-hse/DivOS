@@ -1105,7 +1105,7 @@ console.log('12) God-mode и урон полю');
     hero.world = w;
     w.addActor(hero);
     const t = w.get(10, 12);
-    t.field = makeField('fire', 1, 1);
+    w.setField(t, makeField('fire', 1, 1));
     hero.hp = hero.maxHp;
     w.tickFields();
     check('стоящий в огне получает урон (turns=1)', hero.hp < hero.maxHp);
@@ -1117,7 +1117,7 @@ console.log('12) God-mode и урон полю');
     hero.world = w;
     w.addActor(hero);
     const t = w.get(10, 12);
-    t.field = makeField('poison', 1, 1);
+    w.setField(t, makeField('poison', 1, 1));
     w.tickFields();
     check('стоящий в яде получает poison', hero.statuses.has('poison'));
   }
@@ -1294,11 +1294,12 @@ console.log('14) Живая среда, погода, призыв и 3D-виз�
     await c.allyTurn(elem);
     check('элементаль атакует врага в allyTurn и наносит урон', foe.hp < foe.maxHp);
     check('огненный удар элементаля по воде запускает комбо (Пар)', w.get(10, 9).field?.fireBoost === true);
+    check('пар лёг ДОПОНЯМИТЕЛЬНО к стихиям зоны (набор полей)', (w.get(10, 10).fields || []).some((f) => f.el === 'water' && f.fireBoost));
 
     // Смерть элементаля оставляет стихию и не приводит к поражению
     elem.takeDamage(999);
     c.resolveDeaths(foe);
-    check('смерть элементаля оставляет стихию на поле', w.get(10, 10).field?.el === 'fire');
+    check('смерть элементаля оставляет стихию на поле (в наборе)', w.fieldOf(w.get(10, 10), 'fire')?.el === 'fire');
     check('смерть элементаля не завершает игру поражением', c.over === false);
 
     // Смерть последнего врага при живом новом союзнике даёт победу
@@ -1328,8 +1329,8 @@ console.log('14) Живая среда, погода, призыв и 3D-виз�
     w.setField(w.get(5, 5), makeField('water', 3, 1));
     w.setField(w.get(6, 6), makeField('water', 3, 1, { obscure: true, fireBoost: true }));
     u.render();
-    const waterMarker = u.view._markers.get('5,5');
-    const steamMarker = u.view._markers.get('6,6');
+    const waterMarker = u.view._markers.get('5,5/water');
+    const steamMarker = u.view._markers.get('6,6/water');
     const steamMaxY = Math.max(...steamMarker.children.map((m) => m.position.y));
     check('пар отличается от воды (floating=true и облако поднято над землёй)',
       waterMarker.userData.kind === 'water'
@@ -1352,7 +1353,7 @@ console.log('15) Прыжок и снаряд');
     t.tile = TILES.FLOOR;
     t.destroyed = false;
     t.hp = 0;
-    t.field = null;
+    t.field = null; t.fields = null;
     return t;
   };
   ground(5, 5);

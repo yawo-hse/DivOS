@@ -64,7 +64,7 @@ export class DM {
     const fields = [];
     for (const row of this.world.tiles) {
       for (const t of row) {
-        if (t.field) fields.push(`(${t.x},${t.y}):${ELEMENTS[t.field.el]?.name || t.field.el}`);
+        if (t.fields) for (const f of t.fields) fields.push(`(${t.x},${t.y}):${ELEMENTS[f.el]?.name || f.el}`);
       }
     }
     return {

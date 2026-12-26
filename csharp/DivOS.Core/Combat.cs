@@ -367,16 +367,20 @@ public class Combat
 
     public void _ApplyFieldEffect(Actor actor, Cell tile)
     {
-        var f = tile?.Field; if (f == null || actor.IsDead) return;
-        if (f.El == "fire" || f.El == "lava")
+        if (tile?.Fields == null || actor.IsDead) return;
+        foreach (var f in tile.Fields)
         {
-            int dmg = Math.Max(1, (int)Math.Round(4 * (actor.Armor != 0 ? 0.5 : 1), MidpointRounding.AwayFromZero));
-            actor.TakeDamage(dmg, new DamageMeta { El = "fire", Source = "field", Name = "Горящее поле" });
-            Ui?.FloatDamage(actor, dmg, "fire");
-            if (!actor.IsDead) Physics.ApplyStatus(actor, "burn", 1, 2);
+            if (actor.IsDead) break;
+            if (f.El == "fire" || f.El == "lava")
+            {
+                int dmg = Math.Max(1, (int)Math.Round(4 * (actor.Armor != 0 ? 0.5 : 1), MidpointRounding.AwayFromZero));
+                actor.TakeDamage(dmg, new DamageMeta { El = "fire", Source = "field", Name = "Горящее поле" });
+                Ui?.FloatDamage(actor, dmg, "fire");
+                if (!actor.IsDead) Physics.ApplyStatus(actor, "burn", 1, 2);
+            }
+            else if (f.El == "poison") Physics.ApplyStatus(actor, "poison", 1, 2);
+            else if (f.El == "earth") Physics.ApplyStatus(actor, "slow", 1, 2);
         }
-        else if (f.El == "poison") Physics.ApplyStatus(actor, "poison", 1, 2);
-        else if (f.El == "earth") Physics.ApplyStatus(actor, "slow", 1, 2);
     }
 
     /// <summary>
@@ -584,7 +588,7 @@ public class Combat
             {
                 if (t == null) continue;
                 if (beamWall != null && t.X == beamWall.X && t.Y == beamWall.Y) { impactX = t.X; impactY = t.Y; break; }
-                if (t.Field?.Obscure == true && !spell.PierceObscure)
+                if (t.Obscured() && !spell.PierceObscure)
                 {
                     impactX = t.X; impactY = t.Y;
                     geo = StripGeo(ax, ay, az, ex, ey, ez);
@@ -664,7 +668,7 @@ public class Combat
             {
                 if (x == actor.X && y == actor.Y) continue;
                 var c = World.Get(x, y); if (c == null) continue;
-                bool obscured = c.Field?.Obscure == true && !spell.PierceObscure;
+                bool obscured = c.Obscured() && !spell.PierceObscure;
                 bool solid = !c.Destroyed && c.Tile?.Solid == true;
                 if (!obscured && !solid) continue;
                 var te = World.SegmentCellEntry(ax, ay, ex, ey, x, y, 1e-9);
@@ -703,7 +707,7 @@ public class Combat
             {
                 if (x == actor.X && y == actor.Y) continue;
                 var c = World.Get(x, y); if (c == null) continue;
-                bool obscured = c.Field?.Obscure == true && !spell.PierceObscure;
+                bool obscured = c.Obscured() && !spell.PierceObscure;
                 bool solid = !c.Destroyed && c.Tile?.Solid == true;
                 if (!obscured && !solid) continue;
                 var te = World.SegmentCellEntry(ax, ay, ex, ey, x, y, 1e-9);
@@ -1044,7 +1048,7 @@ public class Combat
         foreach (var t in tiles)
         {
             if (t == null) continue;
-            if (spell.Shape == "line" && t.Field?.Obscure == true && !spell.PierceObscure) break;
+            if (spell.Shape == "line" && t.Obscured() && !spell.PierceObscure) break;
             List<Actor> only = byTile == null ? null : (byTile.TryGetValue(t, out var l) ? l : new List<Actor>());
             var res = Physics.ApplySpellToTile(ctx, spell, t, t.Field, spell.Power, new SpellApplyOpts { AllowCombo = !comboUsed, Actors = only });
             if (res.Combo != null && !comboUsed) { comboUsed = true; combo = res.Combo; AddLog(who == "enemy" ? $"{actor.Name} вызывает комбинацию: {res.Combo.Name}" : $"Комбинация: {res.Combo.Name}", "combo"); Ui?.FlashCombo(t.X, t.Y, res.Combo.Color); Audio?.Sfx(res.Combo.Explode ? "explosion" : "combo"); Audio?.Voice(res.Combo.Explode ? "explosion" : "combo"); }

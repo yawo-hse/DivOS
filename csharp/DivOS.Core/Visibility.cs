@@ -157,7 +157,8 @@ namespace DivOS.Core
                     double px = ax + dx * u, py = ay + dy * u, pz = az + dz * u;
                     var c = w.Get(World.CellOfBoard(px), World.CellOfBoard(py));
                     if (c == null || c.Destroyed) continue;
-                    double dens = SmokeDensity(c.Field);
+                    double dens = 0;
+                    if (c.Fields != null) foreach (var fl in c.Fields) dens = Math.Max(dens, SmokeDensity(fl));
                     if (dens <= 0) continue;
                     if (pz > c.ElevM + SmokeTopM) continue; // поверх столба дыма
                     optical += dens * seg;

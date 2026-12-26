@@ -12,11 +12,16 @@ import { PropBodySystem } from './propBodies.js';
 import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
 
 export const propMethods = {
-  /** Множитель g клетки (1 = норма). Поле gravity живёт turns > 0. */
+  /** Множитель g клетки (1 = норма). Поле gravity живёт turns > 0;
+   *  ищется в НАБОРЕ полей (вода + гравитация вместе). */
   _cellGravityScale(x, y) {
-    const f = this.world?.get(x, y)?.field;
-    return (f?.el === 'gravity' && f.turns > 0 && f.gravityScale != null && f.gravityScale !== 0)
-      ? f.gravityScale : 1;
+    const cell = this.world?.get(x, y);
+    const fields = cell?.fields || (cell?.field ? [cell.field] : null);
+    if (!fields) return 1;
+    for (const f of fields) {
+      if (f.el === 'gravity' && f.turns > 0 && f.gravityScale != null && f.gravityScale !== 0) return f.gravityScale;
+    }
+    return 1;
   },
 
   /**
