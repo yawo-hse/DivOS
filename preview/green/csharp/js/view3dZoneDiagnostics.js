@@ -6,9 +6,13 @@
 // (с ?v=): иной query = второй экземпляр модуля в браузере (свой кэш сетки).
 // =============================================================
 import { CELL_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-173';
+import { Ragdoll } from './ragdoll.js?v=dev-green-174';
 import * as THREE from './vendor/three.module.js';
-import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-green-173';
+import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-green-174';
+
+// Округление до 3 знака для диагностических значений (модульный уровень —
+// видно во всех блоках, включая props).
+const r3 = (v) => Math.round(v * 1000) / 1000;
 
 export const zoneDiagnosticsMethods = {
   /**
@@ -29,7 +33,6 @@ export const zoneDiagnosticsMethods = {
     const g = getSmoothGrid(w);
     const core = w._coreHeightGrid || null;
     const off = (w.w - 1) / 2;
-    const r3 = (v) => Math.round(v * 1000) / 1000;
     const fieldX = (mx) => mx / CELL_M + off;
     const surfAt = (mx, mz) => (g ? renderedSurfaceY(g, fieldX(mx), fieldX(mz)) : null);
 

@@ -6,7 +6,7 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { DebrisSystem } from './debris.js';
-import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-173';
+import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-174';
 import { hexColor } from './view3dShared.js';
 
 export const fxMethods = {
