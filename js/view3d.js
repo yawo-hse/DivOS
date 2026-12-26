@@ -744,6 +744,19 @@ export class BoardView {
             && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
           const zl = z && z.loops;
           showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
+        } else if (!z) {
+          // Мирная карта (нет активной зоны хода): белый ховер, если можно дойти.
+          // В мирном режиме бесконечное расстояние ходьбы. Достаточно canWalk
+          // на самой клетке ИЛИ наличие проходящего соседа (можно дойти до
+          // основания стены/ящика и встать рядом).
+          const walkable = this.world.canWalk(hover.x, hover.y);
+          let reachable = walkable;
+          if (!walkable) {
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              if (this.world.canWalk(hover.x + dx, hover.y + dy)) { reachable = true; break; }
+            }
+          }
+          showHover = reachable && !(occupied && !ownCell);
         }
         if (occupied && !ownCell) showHover = false;
       }
