@@ -7,11 +7,11 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-152';
+import { Ragdoll } from './ragdoll.js?v=dev-green-153';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { hoverRingHeightM } from './boardGeom.js?v=dev-green-152';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-152';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-152';
+import { hoverRingHeightM } from './boardGeom.js?v=dev-green-153';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-153';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-153';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
@@ -218,7 +218,8 @@ export class BoardView {
     this._moveInst = this._makeInstances(0x5dff9a, 0.55);
     this._spellInst = this._makeInstances(0xffffff, 0.28);
     this._aoeInst = this._makeInstances(0xffb347, 0.5);
-    this.scene.add(this._moveInst, this._spellInst, this._aoeInst);
+    this._shadeInst = this._makeInstances(0x1a1a22, 0.45);
+    this.scene.add(this._moveInst, this._spellInst, this._aoeInst, this._shadeInst);
 
     // Курсор наведения — мягкий круг (диск + кольцо), а не квадрат клетки:
     // квадрат выдаёт сетку даже там, где её не должно быть видно.
@@ -677,6 +678,7 @@ export class BoardView {
     this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aoeColor || state.aimColor || '#ffb347');
     try { this._syncAimGeo(state.aimGeo || null, state.aimColor || '#ffffff'); }
     catch (e) { console.warn('aimGeo', e); }
+    if (this._shadeInst) this._paintInstances(this._shadeInst, state.aimShade || [], 0.11, '#1a1a22');
 
     const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
     let hoverPlacement = null;
@@ -859,6 +861,10 @@ export class BoardView {
       this._hoverFrame = (this._hoverFrame || 0) + 1;
       if (this._hoverFrame % 20 === 0) this._hoverReportEl.textContent = this._hoverReportText();
     }
+    if (this._visibilityDebug && this._visibilityReportEl) {
+      this._visibilityFrame = (this._visibilityFrame || 0) + 1;
+      if (this._visibilityFrame % 20 === 0) this._visibilityReportEl.textContent = this._visibilityReportText();
+    }
     // Бейдж: строка «ядро: …» приходит с первым state — проверяем раз в ~30 кадров.
     this._shadowFrame = (this._shadowFrame || 0) + 1;
     if (this._shadowFrame % 30 === 0) {
@@ -878,6 +884,10 @@ export class BoardView {
     if (this._hoverDebug && this._hoverReportEl) {
       this._hoverFrame = (this._hoverFrame || 0) + 1;
       if (this._hoverFrame % 20 === 0) this._hoverReportEl.textContent = this._hoverReportText();
+    }
+    if (this._visibilityDebug && this._visibilityReportEl) {
+      this._visibilityFrame = (this._visibilityFrame || 0) + 1;
+      if (this._visibilityFrame % 20 === 0) this._visibilityReportEl.textContent = this._visibilityReportText();
     }
   }
 }

@@ -99,7 +99,8 @@ export function spellGeoAxis(geo, step = 0.1) {
   if (!(len > 1e-6)) return [];
   const n = Math.max(1, Math.ceil(len / step));
   const pts = [];
-  for (let i = 0; i <= n; i++) pts.push([geo.x0 + dx * i / n, geo.y0 + dy * i / n]);
+  const z0 = Number.isFinite(geo.z0) ? geo.z0 : 0.05, z1 = Number.isFinite(geo.z1) ? geo.z1 : z0;
+  for (let i = 0; i <= n; i++) pts.push([geo.x0 + dx * i / n, geo.y0 + dy * i / n, z0 + (z1 - z0) * i / n]);
   return pts;
 }
 

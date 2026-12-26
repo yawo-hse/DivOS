@@ -6,11 +6,11 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { actorHeightM, FLOOR_TOP_M } from './scale.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-152';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-153';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld, faceCells, propHitMeta,
   slabPickMeta, slabStopsPointer,
-} from './hoverPick.js?v=dev-green-152';
+} from './hoverPick.js?v=dev-green-153';
 import { buildRayBvh } from './rayBvh.js';
 import { layoutLabel } from './labelLayout.js';
 import { TILE, tileHeight } from './view3dShared.js';
@@ -86,7 +86,7 @@ export const hoverMethods = {
     if (!hit) return null;
     const w = this.world?.w || 1;
     const h = this.world?.h || 1;
-    return { fx: hit.x / TILE + (w - 1) / 2, fy: hit.z / TILE + (h - 1) / 2 };
+    return { fx: hit.x / TILE + (w - 1) / 2, fy: hit.z / TILE + (h - 1) / 2, fz: hit.y };
   },
 
   pick(sx, sy) {
@@ -164,7 +164,7 @@ export const hoverMethods = {
           if (!c) continue;
           const actor = root.root.userData.actorRef;
           if (actor?.isPlayer && this.mode === 'first') continue;
-          return { x: c.x, y: c.y, fx, fy, kind: 'actor', pickDirect: true };
+          return { x: c.x, y: c.y, fx, fy, fz: hit.point.y, kind: 'actor', pickDirect: true };
         }
         if (root.kind === 'prop') {
           if (!acceptsPropHoverFace(ny, horiz)) continue;
@@ -177,6 +177,7 @@ export const hoverMethods = {
             y: py,
             fx,
             fy,
+            fz: hit.point.y,
             ...(meta.kind === 'wall' ? { nx: n.x, nz: n.z } : {}),
             kind: meta.kind,
             oid: root.root.userData.oid ?? null,
@@ -199,6 +200,7 @@ export const hoverMethods = {
           y: cell.y,
           fx,
           fy,
+          fz: hit.point.y,
           nx: n.x,
           nz: n.z,
           kind: meta.kind,
@@ -210,7 +212,7 @@ export const hoverMethods = {
     if (!ground) return null;
     const cell = this.worldToCell(ground.x, ground.z);
     const { fx, fy } = boardPointFromWorld(ground.x, ground.z, w, h);
-    return { x: cell.x, y: cell.y, fx, fy, kind: 'ground', pickDirect: false };
+    return { x: cell.x, y: cell.y, fx, fy, fz: ground.y, kind: 'ground', pickDirect: false };
   },
 
   /**
