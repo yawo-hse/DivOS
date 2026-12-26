@@ -7,12 +7,12 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-163';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-163';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-164';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-164';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-163';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-164';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -26,7 +26,9 @@ export const zoneMethods = {
     this._moveHlKey = '';
   },
 
-  /** Живой проп, накрывающий клетку ≥25% (этап A): {oid, roof} | null. */
+  /** Живой проп, накрывающий клетку ≥25% (этап A): {oid, roof} | null.
+   * Крыша — самая высокая точка верхней грани повернутого бокса, а не
+   * просто центр + half (проп может быть повернут под углом). */
   _propCoverAt(x, y) {
     const bodies = this._propBodies;
     if (!bodies) return null;
@@ -40,13 +42,42 @@ export const zoneMethods = {
       const dy = Math.min(fy + e.half, y + 1) - Math.max(fy - e.half, y);
       if (dy <= 0) continue;
       if (dx * dy < 0.25) continue;
-      const roof = p.y + e.half;
+      const tc = this._propTopCorners(e);
+      if (!tc) continue;
+      const roof = tc.roof;
       if (!best || roof > best.roof) best = { oid: e.oid, roof };
     }
     return best;
   },
 
-  /** Кадро-трекинг квадов на живых пропах: смещение за телом + полный кватернион. */
+  /** Вершины верхней грани повернутого бокса в полевых координатах + высота крыши.
+   * Возвращает { corners: [[fx, fy]...4], roof: maxY }. null — нет ориентации. */
+  _propTopCorners(e) {
+    const q = e.body.quaternion;
+    if (!q) return null;
+    const h = e.half;
+    const p = e.body.position;
+    const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
+    const local = [
+      [-h, h, -h], [h, h, -h], [h, h, h], [-h, h, h],
+    ];
+    const corners = [];
+    let maxY = -Infinity;
+    for (const [lx, ly, lz] of local) {
+      const v = new THREE.Vector3(lx, ly, lz).applyQuaternion(q);
+      const wx = p.x + v.x;
+      const wz = p.z + v.z;
+      const wy = p.y + v.y;
+      if (wy > maxY) maxY = wy;
+      corners.push([wx / CELL_M + offX, wz / CELL_M + offY]);
+    }
+    return { corners, roof: maxY };
+  },
+
+
+  /** Кадро-трекинг квадов на живых пропов: смещение за телом + полный кватернион.
+   * Для isPropTop-квадов углы уже взяты из повернутого бокса (_propTopCorners) —
+   * применяем только поворот и высоту крыши, без dxF/dyF от центра клетки. */
   _syncPropQuads() {
     if (!this._propQuads || !this._propQuads.size) return;
     if (!this._propQuadQ) this._propQuadQ = new THREE.Quaternion();
@@ -58,31 +89,77 @@ export const zoneMethods = {
       const e = this._propBodies?.entryOf(oid);
       if (!e || !e.body) continue;
       const b = e.body;
-      const c = this.cellPos(q.x, q.y, 0);
-      const dxF = (b.position.x - c.x) / CELL_M;
-      const dyF = (b.position.z - c.z) / CELL_M;
-      const roof = b.position.y + e.half;
       const bq = b.quaternion;
       if (bq) quat.set(bq.x, bq.y, bq.z, bq.w);
       else quat.identity();
-      const worldOf = (fx, fy, z) => {
-        const w = this.cellPos(fx, fy, z);
-        v.set(w.x - b.position.x, w.y - b.position.y, w.z - b.position.z);
-        v.applyQuaternion(quat);
-        return { x: b.position.x + v.x, y: b.position.y + v.y, z: b.position.z + v.z };
-      };
+      // Крыша = самая высокая точка верхней грани повернутого бокса (учёт угла).
+      const tc = q.isPropTop ? this._propTopCorners(e) : null;
+      const roof = tc ? tc.roof : b.position.y + e.half;
+      // Для не-propTop: старый путь (dxF/dyF от центра клетки, применяется квектор тела).
+      if (!q.isPropTop) {
+        const c = this.cellPos(q.x, q.y, 0);
+        const dxF = (b.position.x - c.x) / CELL_M;
+        const dyF = (b.position.z - c.z) / CELL_M;
+        const worldOf = (fx, fy, z) => {
+          const w = this.cellPos(fx, fy, z);
+          v.set(w.x - b.position.x, w.y - b.position.y, w.z - b.position.z);
+          v.applyQuaternion(quat);
+          return { x: b.position.x + v.x, y: b.position.y + v.y, z: b.position.z + v.z };
+        };
+        const pos = q.fill?.geometry?.attributes?.position;
+        if (pos && q.fieldVerts) {
+          for (let i = 0; i < q.fieldVerts.length; i++) {
+            const p = q.fieldVerts[i];
+            const wld = worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift);
+            pos.setXYZ(i, wld.x, wld.y, wld.z);
+          }
+          pos.needsUpdate = true;
+          q.fill.geometry.computeBoundingSphere();
+        }
+        if (q.ribbon && q.baseLoop) {
+          const pts3 = q.baseLoop.map((p) => worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift + 0.02));
+          const loop = pts3.map((w) => [w.x / CELL_M + offX, w.z / CELL_M + offY]);
+          const liftAt = (px, py) => {
+            let best = pts3[0], bestD = Infinity;
+            for (let i = 0; i < loop.length; i++) {
+              const d = (loop[i][0] - px) ** 2 + (loop[i][1] - py) ** 2;
+              if (d < bestD) { bestD = d; best = pts3[i]; }
+            }
+            return best.y;
+          };
+          const geo = this._ribbonGeometry([loop], 0.05, liftAt);
+          if (geo) { q.ribbon.geometry.dispose?.(); q.ribbon.geometry = geo; }
+        }
+        continue;
+      }
+      // isPropTop: baseLoop уже содержит углы верхней грани в полевых координатах
+      // (из _propTopCorners). Применяем поворот тела к смещению от центра тела
+      // и устанавливаем высоту крыши.
       const pos = q.fill?.geometry?.attributes?.position;
       if (pos && q.fieldVerts) {
+        const centerX = b.position.x / CELL_M + offX;
+        const centerZ = b.position.z / CELL_M + offY;
         for (let i = 0; i < q.fieldVerts.length; i++) {
-          const p = q.fieldVerts[i];
-          const wld = worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift);
+          const [fx, fz] = q.fieldVerts[i];
+          const lx = fx - centerX, lz = fz - centerZ;
+          v.set(lx * CELL_M, 0, lz * CELL_M);
+          v.applyQuaternion(quat);
+          const wld = this.cellPos(centerX + v.x / CELL_M, centerZ + v.z / CELL_M, roof + q.fillLift);
           pos.setXYZ(i, wld.x, wld.y, wld.z);
         }
         pos.needsUpdate = true;
         q.fill.geometry.computeBoundingSphere();
       }
       if (q.ribbon && q.baseLoop) {
-        const pts3 = q.baseLoop.map((p) => worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift + 0.02));
+        const centerX = b.position.x / CELL_M + offX;
+        const centerZ = b.position.z / CELL_M + offY;
+        const pts3 = q.baseLoop.map(([fx, fz]) => {
+          const lx = fx - centerX, lz = fz - centerZ;
+          v.set(lx * CELL_M, 0, lz * CELL_M);
+          v.applyQuaternion(quat);
+          const w = this.cellPos(centerX + v.x / CELL_M, centerZ + v.z / CELL_M, roof + q.fillLift + 0.02);
+          return new THREE.Vector3(w.x, w.y, w.z);
+        });
         const loop = pts3.map((w) => [w.x / CELL_M + offX, w.z / CELL_M + offY]);
         const liftAt = (px, py) => {
           let best = pts3[0], bestD = Infinity;
@@ -98,7 +175,7 @@ export const zoneMethods = {
     }
   },
 
-  _clearJumpHighlights() {
+_clearJumpHighlights() {
     if (!this._moveJumpHl) return;
     for (const mesh of this._moveJumpHl.children) {
       mesh.geometry?.dispose?.();
@@ -436,12 +513,15 @@ export const zoneMethods = {
       const cover = this._propCoverAt(x, y);
       if (cover) {
         const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
-        const loopFull = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
-        const m = this._addBoardZoneHighlight(loopFull, cover.roof + fillLift, this._moveJumpHl, tier);
+        const e = this._propBodies?.entryOf(cover.oid);
+        const topCorners = e ? this._propTopCorners(e) : null;
+        const loop = topCorners ? topCorners.corners : [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
+        const m = this._addBoardZoneHighlight(loop, cover.roof + fillLift, this._moveJumpHl, tier);
         if (m) {
           this._propQuads.set(cover.oid, {
             fill: m.fill, ribbon: m.ribbon, fieldVerts: m.fieldVerts,
-            baseLoop: loopFull, x, y, fillLift, flatRoof: true,
+            baseLoop: loop, x, y, fillLift, flatRoof: true,
+            isPropTop: !!topCorners, // углы уже из повернутого бокса — не применять dxF/dyF повторно
           });
         }
         continue;
