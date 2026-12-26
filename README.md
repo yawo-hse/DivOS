@@ -69,10 +69,9 @@ JS-ядро (`js/world.js`, `js/actors.js`, `js/combat.js`, `js/microgrid.js`) *
 
 **Локально (Blazor WASM):**
 ```bash
-cd csharp/DivOS.Web
-dotnet run
+dotnet run --project csharp/DivOS.Web
 ```
-Откроется на `http://localhost:5000` (или другом порту).
+Профиль `http` → `http://localhost:5069` (см. `launchSettings.json`). После правок **`DivOS.Core`** перезапустите dev-сервер или используйте `dotnet watch run --project csharp/DivOS.Web` — иначе браузер может запросить новый `_framework/*.pdb`/`*.wasm`, а Kestrel ещё отдаёт старый набор (ошибка `Failed to fetch` при старте).
 
 **Локально (JS-прототип, заморожен):**
 ```bash

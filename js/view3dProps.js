@@ -6,12 +6,20 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { TILES } from './config.js';
-import { CELL_M, CRATE_MESH_BEVEL_M, TILE_TOPS } from './scale.js';
+import { CELL_M, CRATE_MESH_BEVEL_M, FLOOR_TOP_M, TILE_TOPS } from './scale.js';
 import { isMovableProp, isSceneObject } from './props.js';
 import { PropBodySystem } from './propBodies.js';
 import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
 
 export const propMethods = {
+  /** Верх сглаженного грунта под проп (паритет heightfield физики). */
+  _propFootY(x, y) {
+    const g = getSmoothGrid(this.world);
+    const sy = g ? renderedSurfaceY(g, x, y) : null;
+    if (sy != null) return sy;
+    return FLOOR_TOP_M + (this.world?.get(x, y)?.elevM || 0);
+  },
+
   // Плавный плавучий ящик: rounded-rect + chamfer через ExtrudeGeometry.
   // ExtrudeGeometry выдавливает вдоль Z — вращаем, чтобы высота шла вдоль Y.
   _makeCrateGeometry(w, h, d, bevel = 0.05) {
@@ -86,11 +94,15 @@ export const propMethods = {
     const g = getSmoothGrid(this.world);
     const hfKey = `${w}x${h}:${this.world?._coreHeightGrid?.ver ?? (g ? 'L' : 'n')}`;
     if (hfKey !== this._bodiesHfKey) {
+      const hadHf = this._bodiesHfKey != null;
       this._bodiesHfKey = hfKey;
       const off = (w - 1) / 2;
       this._propBodies.ensureWorld(w, h, g
         ? (mx, mz) => renderedSurfaceY(g, mx / CELL_M + off, mz / CELL_M + (h - 1) / 2)
-        : null);
+        : null, hfKey);
+      // Сетка рельефа приехала после первого кадра — пересадить тела, иначе
+      // ящик стартует в плоском heightfield и уезжает от столкновения.
+      if (hadHf) this._propBodies.resnapToSurface();
     }
     return this._propBodies;
   },
@@ -172,7 +184,8 @@ export const propMethods = {
     const base = this.cellPos(x, y, 0);
     mesh.position.x = base.x;
     mesh.position.z = base.z;
-    mesh.position.y = (mesh.userData.baseY ?? 0.05) + (this.world.get(x, y)?.elevM || 0); // НА рельефе
+    const baseOff = (mesh.userData.baseY ?? FLOOR_TOP_M) - FLOOR_TOP_M;
+    mesh.position.y = this._propFootY(x, y) + baseOff;
     mesh.rotation.set(0, 0, 0);
   },
 
@@ -209,7 +222,8 @@ export const propMethods = {
       const base = this.cellPos(r.x, r.y, 0);
       mesh.position.x = base.x;
       mesh.position.z = base.z;
-      mesh.position.y = (mesh.userData.baseY ?? 0.05) + (r.hop || 0) + (this.world.get(r.x, r.y)?.elevM || 0);
+      const baseOff = (mesh.userData.baseY ?? FLOOR_TOP_M) - FLOOR_TOP_M;
+      mesh.position.y = this._propFootY(r.x, r.y) + baseOff + (r.hop || 0);
       // Полёт пропа (этап 1): честный поворот тела из физики.
       if (r.quat) {
         mesh.quaternion.set(r.quat.x, r.quat.y, r.quat.z, r.quat.w);
