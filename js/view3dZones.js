@@ -275,8 +275,8 @@ export const zoneMethods = {
     if (!this._moveHlMats || this._moveHlStyleJump !== jumpStyle) {
       this._moveHlMats?.forEach((m) => m?.dispose?.());
       this._moveWalkFillMats?.forEach((m) => m?.dispose?.());
-      const line = jumpStyle ? 0x9aa3ad : 0x889098;
-      const fill = jumpStyle ? 0x889098 : 0xffffff;
+      const line = 0xffffff;
+      const fill = 0xffffff;
       const lineOp = jumpStyle ? 0.72 : 0.9;
       const fillOp = jumpStyle ? 0.11 : 0.17;
       const dims = [1, 0.55, 0.32];
@@ -532,7 +532,7 @@ export const zoneMethods = {
     if (!this._terrainFillMat || this._terrainFillMatJump !== jumpStyle) {
       this._terrainFillMat?.dispose?.();
       this._terrainFillMat = new THREE.MeshBasicMaterial({
-        color: jumpStyle ? 0x889098 : 0xffffff,
+        color: 0xffffff,
         transparent: true,
         opacity: jumpStyle ? 0.11 : 0.17,
         depthWrite: false,
@@ -587,7 +587,7 @@ export const zoneMethods = {
     };
     const geo = this._ribbonGeometry(loops, 0.05, liftAt);
     const lineMat = new THREE.MeshBasicMaterial({
-      color: this._moveHighlightJump ? 0x9aa3ad : 0xffffff,
+      color: 0xffffff,
       transparent: true,
       opacity: this._moveHighlightJump ? 0.72 : 0.9,
       depthWrite: false,

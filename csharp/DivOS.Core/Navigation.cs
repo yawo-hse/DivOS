@@ -403,16 +403,23 @@ namespace DivOS.Core
             var anchors = new HashSet<(int X, int Y)>();
             foreach (var kv in slack) anchors.Add((disc.CellOf(kv.Key.Kx), disc.CellOf(kv.Key.Ky)));
             var jumpSet = new HashSet<(int X, int Y)>(z.JumpCells);
-            // Этап B: верха объектов больше не walk-узлы (Z-домен ≤ 0.55), поэтому
-            // площадки лазания — solid+CanClimb клетки РЯДОМ с ходьбой-достижимым
-            // множеством (сама клетка или 8-сосед в якорях). Дырка у основания
-            // + площадка наверху — как у прыжка (CanLand).
+            // Квад/площадка лазания — только на клетках, куда клик реально
+            // пускает: центр клетки накрыт диском зоны (budget − cost + Pad,
+            // то же правило, что PointInZone/LandingRules) или клетка соседняя
+            // герою (прямой клик DoClimb, hop == 1). Якоря slack (budget + Pad
+            // + 0.3) давали 1–2 лишних квада за границей бюджета: клик по ним
+            // отклонялся «Слишком далеко».
             bool gloves = Combat.HasStickyGloves(self);
             bool NearReachable(int x, int y)
             {
-                for (int dy = -1; dy <= 1; dy++)
-                    for (int dx = -1; dx <= 1; dx++)
-                        if (anchors.Contains((x + dx, y + dy))) return true;
+                if (Math.Max(Math.Abs(x - self.X), Math.Abs(y - self.Y)) <= 1) return true;
+                foreach (var kv in z.Cost)
+                {
+                    double dx = x - disc.BoardOf(kv.Key.Kx);
+                    double dy = y - disc.BoardOf(kv.Key.Ky);
+                    double r = budget - kv.Value + Pad;
+                    if (dx * dx + dy * dy < r * r) return true;
+                }
                 return false;
             }
 
