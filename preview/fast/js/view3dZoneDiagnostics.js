@@ -6,8 +6,9 @@
 // (с ?v=): иной query = второй экземпляр модуля в браузере (свой кэш сетки).
 // =============================================================
 import { CELL_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-171';
-import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-fast-171';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-172';
+import * as THREE from './vendor/three.module.js';
+import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-fast-172';
 
 export const zoneDiagnosticsMethods = {
   /**
@@ -120,6 +121,47 @@ export const zoneDiagnosticsMethods = {
     }
 
     const pc = this._movePlatformCosts;
+    // Пропы: данные о телах и квадах (для диагностики «квад на боковой грани»).
+    const props = [];
+    if (this._propBodies && this._propQuads) {
+      const up = new THREE.Vector3(0, 1, 0);
+      for (const [oid, quad] of this._propQuads) {
+        const e = this._propBodies.entryOf(oid);
+        if (!e || !e.body) continue;
+        const b = e.body;
+        const bq = b.quaternion;
+        const q = bq ? new THREE.Quaternion(bq.x, bq.y, bq.z, bq.w) : null;
+        const tc = this._propTopCorners ? this._propTopCorners(e) : null;
+        let topDot = null;
+        if (q && tc) {
+          // нормаль текущей выбранной грани в мире: перебираем 6 граней, как в _propTopCorners
+          const h = e.half;
+          const faces = [
+            new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0),
+            new THREE.Vector3(-1, 0, 0), new THREE.Vector3(1, 0, 0),
+            new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, 1),
+          ];
+          let best = -Infinity;
+          for (const n of faces) {
+            const nw = n.clone().applyQuaternion(q);
+            best = Math.max(best, nw.dot(up));
+          }
+          topDot = r3(best);
+        }
+        props.push({
+          oid,
+          kind: e.kind ?? null,
+          half: r3(e.half),
+          pos: [r3(b.position.x), r3(b.position.y), r3(b.position.z)],
+          quat: bq ? [r3(bq.x), r3(bq.y), r3(bq.z), r3(bq.w)] : null,
+          roof: tc ? r3(tc.roof) : (bq ? r3(b.position.y + e.half) : null),
+          isPropTop: quad.isPropTop ?? null,
+          topDotWorldUp: topDot,
+          topCorners: tc ? tc.corners.map(([x, z]) => [r3(x), r3(z)]) : null,
+        });
+      }
+    }
+
     return {
       ts: Date.now(),
       build: Ragdoll.build || null,
@@ -150,6 +192,7 @@ export const zoneDiagnosticsMethods = {
       fill,
       cells,
       objects,
+      props,
       terrainZone: !!this._terrainZone,
     };
   },

@@ -6,7 +6,7 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, GRAVITY_ZONE_H } from './scale.js';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-fast-171';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-fast-172';
 import { hexColor } from './view3dShared.js';
 
 export const fieldMethods = {
