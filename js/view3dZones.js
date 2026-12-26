@@ -181,8 +181,14 @@ export const zoneMethods = {
       // isPropTop: baseLoop содержит углы верхней грани в полевых координатах
       // (из _propTopCorners). Применяем текущие углы верхней грани к fieldVerts,
       // сопоставляя каждый угол с сохранённым при регистрации (cornerMap).
+      // Если cornerMap ещё не создан (quad сконвертирован в isPropTop на ходу),
+      // строим его один раз и кэшируем.
 
-      const cornerMap = q.cornerMap || null;
+      let cornerMap = q.cornerMap || null;
+      if (!cornerMap && corners && q.fieldVerts) {
+        cornerMap = this.qFieldCornerMap(q.fieldVerts, corners.corners);
+        q.cornerMap = cornerMap;
+      }
 
       const pos = q.fill?.geometry?.attributes?.position;
       if (pos && q.fieldVerts && corners && cornerMap) {

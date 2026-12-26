@@ -10,6 +10,10 @@ import { Ragdoll } from './ragdoll.js?v=m193';
 import * as THREE from './vendor/three.module.js';
 import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=m193';
 
+// Округление до 3 знака для диагностических значений (модульный уровень —
+// видно во всех блоках, включая props).
+const r3 = (v) => Math.round(v * 1000) / 1000;
+
 export const zoneDiagnosticsMethods = {
   /**
    * Диагностика зоны хода → снапшот для баг-репорта (кнопка «📋» в топ-баре,
@@ -29,7 +33,6 @@ export const zoneDiagnosticsMethods = {
     const g = getSmoothGrid(w);
     const core = w._coreHeightGrid || null;
     const off = (w.w - 1) / 2;
-    const r3 = (v) => Math.round(v * 1000) / 1000;
     const fieldX = (mx) => mx / CELL_M + off;
     const surfAt = (mx, mz) => (g ? renderedSurfaceY(g, fieldX(mx), fieldX(mz)) : null);
 
