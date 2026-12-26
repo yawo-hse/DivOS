@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-155';
+import { UI } from '../js/ui.js?v=dev-fast-156';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-155';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-155';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-156';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-156';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 import { applyCells, relinkTileMeta } from '../js/cellDelta.js';
@@ -261,6 +261,7 @@ const cb = {
   // Спека стихии из МЕТЫ ядра (фаза B, PR-C): {color, glow, name} — цвета
   // float-логов, частиц и заголовок. null — меты нет (ранние кадры).
   elementSpec: (el) => mirror.elements[el] || null,
+  getMirror: () => mirror,
   previewCast,
 };
 
@@ -832,6 +833,8 @@ function applyStateInner(s) {
   }
   mirror.stateSeq++;
   mirror.turn = s.turn;
+  mirror.peaceful = !!s.peaceful;
+  gameHost?.querySelector('.dgame')?.classList.toggle('peaceful', !!s.peaceful);
 
   // God-панель появляется только в бог-режиме (hero.godMode из DTO).
   // При выключении — активный режим клика сбрасывается. ВНИМАНИЕ: в снапшоте
@@ -905,7 +908,7 @@ function applyStateInner(s) {
   // +0.5) и перезатирает зону до прихода Core за тем же applyState.
   // zoneOnObject — тоже зона ядра (PlatformZone): без него refresh() шёл в
   // локальный highlightMove (теперь он ничего не считает — PR5).
-  const willUseCoreMoveZone = !!(s.canMove && s.heroId && !s.selectedSpell
+  const willUseCoreMoveZone = !s.peaceful && !!(s.canMove && s.heroId && !s.selectedSpell
     && (s.jumpMode || s.moveZoneType || s.zoneOnObject));
   if (willUseCoreMoveZone) ui._externalZone = true;
   else if (!s.selectedSpell) ui._externalZone = false;
@@ -917,7 +920,7 @@ function applyStateInner(s) {
   // (~10 мс, кеш по версии мира) — правило = визуал по построению, а
   // C#-растр из живого пути уходит. Ставится ПОСЛЕ ui.refresh() (иначе
   // локальный highlightMove замороженного JS-пути перезапишет).
-  if (s.jumpMode && s.canMove) {
+  if (!s.peaceful && s.jumpMode && s.canMove) {
     // Прыжок: честная визуализация как на земле — окружность-конверт по
     // ФАКТИЧЕСКИМ целям (учитывает импульс, перелёт вверх, кредит спуска),
     // а не сетка квадратов на каждой клетке пола. Квады остаются только на
@@ -970,7 +973,7 @@ function applyStateInner(s) {
     ui.moveJumpKeys = jumpKeys;
     ui.moveClimbKeys = climbKeys;
     ui.view?._syncMoveHighlight?.(ui.moveZone, ui.moveHoverKeys, jumpKeys, climbKeys, { externalZone: true });
-  } else if (s.moveZoneType && !s.selectedSpell && !s.jumpMode) {
+  } else if (!s.peaceful && s.moveZoneType && !s.selectedSpell && !s.jumpMode) {
     ui._externalZone = true;
     const jumpKeys = [];
     const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);

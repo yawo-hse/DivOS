@@ -41,6 +41,7 @@ export function applyCellDto(world, c, tilesMeta) {
     slow: c.field.slow,
     dot: c.field.dot,
     lava: c.field.lava,
+    gravityScale: c.field.gravityScale,
   } : null;
   return created;
 }
