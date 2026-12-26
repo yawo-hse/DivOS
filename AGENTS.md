@@ -30,6 +30,7 @@ Workflows живут в **`main`**: превью срабатывают на п�
 
 ## Сборки C#
 
+- **Вне песочницы Cursor.** `dotnet build` / `test` / `run` / `restore` / `publish` и `node test/run-all.mjs` — только с `required_permissions: ["all"]`. В sandbox MSBuild зависает на IPC; не ждать и не ретраить там же.
 - `csharp/DivOS.Core` — `netstandard2.1`, `LangVersion` 9.0. Это потолок Unity. Язык и целевой фреймворк ядра не повышать.
 - У ядра нет зависимостей от Blazor, ASP.NET, браузера и `UnityEngine`. Игровая логика остаётся переносимой.
 - `csharp/DivOS.Web` и `csharp/DivOS.Core.Tests` — `net10.0`.

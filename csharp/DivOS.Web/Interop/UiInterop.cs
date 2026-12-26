@@ -156,7 +156,22 @@ public sealed class UiInterop : IUi
         // Подсветка хода (3.0): зона из Core (микро-граф, метры пути,
         // контур-полигон) — рендер только рисует её. MoveTiles = якорные
         // клетки узлов зоны (совместимость) + прыжковые клетки.
-        if (game.CanPlayerAct && game.Hero != null && !game.Peaceful)
+        if (game.CanPlayerAct && game.Hero != null && game.Peaceful && game.Combat.JumpMode)
+        {
+            // Мирная карта: зона ходьбы скрыта, площадки прыжка остаются.
+            var pactor = game.ControlledActor ?? game.Hero;
+            pactor.EnsureMicroAnchor();
+            state.Terrain = world.HasTerrain;
+            foreach (var pc in PlatformZone.Costs(world, pactor, 1))
+                state.PlatformCells.Add(new PlatformCellDto { X = pc.X, Y = pc.Y, Ap = pc.Ap, Mode = pc.Mode });
+            var seenJump = new HashSet<Point>();
+            foreach (var j in world.JumpTargets(pactor))
+            {
+                state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
+                if (seenJump.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
+            }
+        }
+        else if (game.CanPlayerAct && game.Hero != null && !game.Peaceful)
         {
             // Под управлением врага (GodControlEnemy) зона хода строится для
             // него — весь UI (зона, панель, заклинания) следует override'у.

@@ -843,7 +843,7 @@ export class BoardView {
       }
     }
     this._syncPropMeshes();
-    this._syncPropQuads(); // квады целей на живых пропах — за телом
+    try { this._syncPropQuads(); } catch (err) { console.error('prop quads:', err); }
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
