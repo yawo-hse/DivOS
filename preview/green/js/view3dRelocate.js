@@ -6,7 +6,7 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M } from './scale.js';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-161';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-163';
 import { relocateFloorLoops, relocateRingRadius, spellZ } from './castZone.js';
 
 export const relocateMethods = {
