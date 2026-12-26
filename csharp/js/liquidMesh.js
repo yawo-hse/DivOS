@@ -10,11 +10,15 @@ export function liquidKindAt(cell) {
   // 'water', OIL → 'oil'); тайл-ветка как раньше до obscure-проверки поля.
   const tileEl = cell.tile?.element;
   if (LIQUID_KINDS.includes(tileEl)) return tileEl;
-  const el = cell.field?.el;
-  if (cell.field?.obscure) return null;
-  if (el === 'water') return 'water';
-  if (el === 'oil') return 'oil';
-  return null;
+  // Набор полей: ищем воду/нефть среди всех (гравитация не мешает луже).
+  const fields = cell.fields || (cell.field ? [cell.field] : null);
+  if (!fields) return null;
+  let liquid = null;
+  for (const f of fields) {
+    if (f.obscure) continue;
+    if (f.el === 'water' || f.el === 'oil') { liquid = f.el; break; }
+  }
+  return liquid;
 }
 
 export function collectLiquidCells(world, kind) {

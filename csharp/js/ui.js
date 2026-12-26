@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt } from './boardGeom.js?v=m272';
-import { hoverLabelText, wallFoot } from './hoverPick.js?v=m272';
-import { BoardView } from './view3d.js?v=m272';
+import { boardCellAt } from './boardGeom.js?v=m102';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=m102';
+import { BoardView } from './view3d.js?v=m102';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -16,8 +16,9 @@ export class UI {
     this.camX = 0; this.camY = 0;
     this.dpr = Math.min((globalThis.window && window.devicePixelRatio) || 1, 2);
     this.w = canvas?.clientWidth || 800; this.h = canvas?.clientHeight || 600;
-    this.hover = null; this.targeting = null;
-    this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
+    this.hover = null; this.targeting = null; this.aimLabel = ''; this.aimOk = null; this.castZone = null;
+    this.aimLift = 0; this.aimShade = [];
+    this.moveTiles = []; this.spellTiles = []; this.aoeTiles = []; this.aimGeo = null;
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
     this.effects = []; this.floats = []; this.comboFlash = []; this.animSpeed = 1;
     this._floatSeq = 0; this.time = 0;
@@ -81,7 +82,12 @@ export class UI {
         best = { x: cell.x, y: cell.y, d: 0 };
       }
     }
-    return { x: best.x, y: best.y, fx, fy };
+    return { x: best.x, y: best.y, fx, fy, fz: pt?.fz };
+  }
+
+  aimFz() {
+    const base = Number.isFinite(this.hover?.fz) ? this.hover.fz : 0.05;
+    return base + (this.aimLift || 0);
   }
 
   screenToGrid(sx, sy) {
@@ -111,9 +117,10 @@ export class UI {
         return { ...foot, pickDirect: true, kind: 'wall' };
       }
       if (lifted.x === ground.x && lifted.y === ground.y) {
-        return { ...ground, pickDirect: true, kind: lifted.kind };
+        return { ...ground, pickDirect: true, kind: lifted.kind, fz: lifted.fz ?? ground.fz };
       }
     }
+    if (Number.isFinite(lifted?.fz)) ground.fz = lifted.fz;
     return ground;
   }
 
@@ -130,7 +137,7 @@ export class UI {
     // UI сам зону и прыжковые клетки не считает (PR5 «JS tail»: никакого
     // теневого moveZone/jumpTargets по JS-миру) — без DTO подсветки нет.
     if (this._externalZone) return;
-    this.moveTiles = []; this.spellTiles = []; this.aoeTiles = [];
+    this.moveTiles = []; this.spellTiles = []; this.aoeTiles = []; this.aimGeo = null;
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
   }
 
@@ -138,37 +145,16 @@ export class UI {
   // Blazor-тени — дробные координаты покоя + целые cellX/cellY.
   anchorOf(actor) { if (!actor) return { x: 0, y: 0 }; return { x: actor.cellX ?? actor.x, y: actor.cellY ?? actor.y }; }
 
-  setTargeting(spell) {
-    this.targeting = spell; this.moveTiles = []; this.spellTiles = []; this.aoeTiles = []; this.moveZone = null; this.moveHoverKeys = [];
-    const actor = this.cb.getPlayer();
-    if (!spell || !actor) { this.refresh(); return; }
-    const range = spell.range ?? 4;
-    const anc = this.anchorOf(actor);
-    for (let y = 0; y < this.world.h; y++) {
-      for (let x = 0; x < this.world.w; x++) {
-        const t = this.world.get(x, y);
-        if (!t) continue;
-        const d = Math.max(Math.abs(x - anc.x), Math.abs(y - anc.y));
-        if (d === 0 && spell.shape !== 'self') continue;
-        if (d > range) continue;
-        if (spell.shape === 'self') { if (d === 0) this.spellTiles.push(t); continue; }
-        if (spell.shape === 'point' || spell.shape === 'zone') { this.spellTiles.push(t); continue; }
-        if (spell.shape === 'line') { if (this.inLine(actor, t, spell.length ?? 99)) this.spellTiles.push(t); }
-        else if (spell.shape === 'cone') { const ang = this.angleBetween(actor, t); if (Math.abs(ang) <= (spell.angle ?? 90) / 2) this.spellTiles.push(t); }
-      }
-    }
-    this.refresh();
-  }
-
-  inLine(a, t, maxLen) { const anc = this.anchorOf(a); const tiles = this.world.lineTiles(anc.x, anc.y, t.x, t.y); return tiles.length <= maxLen + 1 && tiles.some((x) => x.x === t.x && x.y === t.y); }
-  angleBetween(a, t) { const anc = this.anchorOf(a); const dx = t.x - anc.x, dy = t.y - anc.y; let deg = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360; if (deg > 180) deg -= 360; return deg; }
+  // PR3: JS-расчёт подсветки/форм заклинаний (setTargeting, inLine,
+  // angleBetween) удалён — дальность (castZone) и форма под курсором
+  // приходят только из ядра (снимок + PreviewCast). Своих правил UI не держит.
 
   refresh() {
     const actor = this.cb.getPlayer?.();
     if (!this.targeting && actor) this.highlightMove(actor);
     if (actor) this.renderSpells(actor);
   }
-  clearTargeting() { this.targeting = null; this.spellTiles = []; this.refresh(); }
+  clearTargeting() { this.targeting = null; this.spellTiles = []; this.aimGeo = null; this.refresh(); }
 
   floatDamage(actor, dmg, el) { this.floats.push({ id: ++this._floatSeq, x: actor.x, y: actor.y, rise: 0.15, text: String(dmg), el: el || 'physical', life: 1 }); }
   flashActor(actor, el) { this.effects.push({ kind: 'flash', actor, x: actor.x, y: actor.y, el: el || 'physical', life: 1 }); }
@@ -197,6 +183,14 @@ export class UI {
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
+  }
+
+  /** Конец сессии: цикл стоп, глобальные слушатели сняты, вид освобождён. Идемпотентно. */
+  dispose() {
+    this.running = false;
+    try { this._ac?.abort(); } catch { /* */ }
+    this._ac = null;
+    try { this.view?.dispose?.(); } catch (err) { console.error(err); }
   }
 
   update(dt) {
@@ -251,10 +245,18 @@ export class UI {
       moveZone: this.moveZone, moveHoverKeys: this.moveHoverKeys, moveJumpKeys: this.moveJumpKeys,
       moveClimbKeys: this.moveClimbKeys, externalZone: !!this._externalZone,
       aimColor: this.targeting ? this.targetingColor() : '#ffffff', hover: this.hover,
+      // Недопустимый каст под курсором — красная клетка (вердикт ядра).
+      aoeColor: this.targeting && this.aimOk === false ? '#ff4d4d' : null,
+      // Зона каста (круг дальности в метрах) — из снимка ядра.
+      castZone: this.targeting ? (this.castZone || null) : null,
+      // Честная зона эффекта под курсором (шар/полоса/траектория) — из PreviewCast.
+      aimGeo: this.targeting ? (this.aimGeo || null) : null,
+      aimShade: this.targeting ? (this.aimShade || []) : [],
       actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
       comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),
       label: this.hover
-        ? hoverLabelText({ world: this.world, hover: this.hover, cellLabel: (c) => this.cellLabel(c) })
+        ? [hoverLabelText({ world: this.world, hover: this.hover, cellLabel: (c) => this.cellLabel(c) }),
+          this.targeting ? this.aimLabel : ''].filter(Boolean).join(' · ')
         : '',
     });
   }
@@ -271,13 +273,16 @@ export class UI {
   cellLabel(t) {
     const parts = [];
     if (t.tile?.name) parts.push(t.tile.name);
-    if (t.field) {
-      const f = t.field;
-      if (f.lava || f.el === 'lava') parts.push('Лава');
-      else if (f.obscure && f.fireBoost) parts.push('Пар');
-      else if (f.obscure && f.el === 'water') parts.push('Туман');
-      else if (f.slow && f.el === 'earth') parts.push('Грязь');
-      else parts.push(this.cb.elementSpec?.(f.el)?.name || ELEMENTS[f.el]?.name || f.el);
+    // Набор полей: подпись перечисляет ВСЕ поля клетки.
+    const fields = t.fields || (t.field ? [t.field] : null);
+    if (fields) {
+      for (const f of fields) {
+        if (f.lava || f.el === 'lava') parts.push('Лава');
+        else if (f.obscure && f.fireBoost) parts.push('Пар');
+        else if (f.obscure && f.el === 'water') parts.push('Туман');
+        else if (f.slow && f.el === 'earth') parts.push('Грязь');
+        else parts.push(this.cb.elementSpec?.(f.el)?.name || ELEMENTS[f.el]?.name || f.el);
+      }
     }
     return parts.join(' · ');
   }
@@ -292,20 +297,45 @@ export class UI {
     el.title = `${cur.desc} Ветер: ${world.wind?.name || 'Восток'}. Далее: ${next.name}.`;
   }
 
+  // PR3: превью каста под курсором — вердикт ЯДРА (cb.previewCast →
+  // PreviewCast → Combat.PlanCast, тот же расчёт, что исполнит клик с теми
+  // же x, y, fx, fy). Допустимо — клетки эффекта (или траектория, если
+  // никого не заденет) цветом стихии + «✔ имя → цели»; нет — красная
+  // клетка + «✖ причина» (тост, который дал бы клик).
   updateAim() {
-    this.aoeTiles = [];
+    this.aoeTiles = []; this.aimGeo = null; this.aimLabel = ''; this.aimOk = null; this.aimShade = [];
     const spell = this.targeting;
-    const actor = this.cb.getPlayer?.();
-    if (!spell || !actor || !this.hover || !this.world) return;
-    const anc = this.anchorOf(actor);
-    const d = Math.max(Math.abs(this.hover.x - anc.x), Math.abs(this.hover.y - anc.y));
-    if (d > (spell.range ?? 99)) return;
-    if (d === 0 && spell.shape !== 'self') return;
-    // Уровень 2: прицел — в точку внутри клетки, не только в центр.
-    this.aoeTiles = this.cb.previewTiles?.(this.hover.x, this.hover.y, this.hover.fx, this.hover.fy) || [];
+    if (!spell || !this.hover || !this.world) return;
+    const p = this.cb.previewCast?.(this.hover.x, this.hover.y, this.hover.fx, this.hover.fy, this.aimFz());
+    if (this.view) this.view._lastAimPreview = p;
+    if (!p) return;
+    this.aimOk = !!p.ok;
+    this.aimShade = (p.shade || []).map((t) => ({ x: t.x, y: t.y }));
+    if (p.ok) {
+      // PR9: шар взрыва / полоса луча / траектория снаряда — честная
+      // геометрия ядра (p.geo: по ней же решено, кого задело), не клетки.
+      const g = p.geo;
+      if (g && (g.kind === 'disk' || g.kind === 'strip' || g.kind === 'ray')) {
+        this.aimGeo = { kind: g.kind, x0: g.x0, y0: g.y0, z0: g.z0, x1: g.x1, y1: g.y1, z1: g.z1, r: g.r };
+      } else {
+        const area = (p.tiles && p.tiles.length) ? p.tiles : (p.path || []);
+        this.aoeTiles = area.map((t) => ({ x: t.x, y: t.y }));
+      }
+      const hits = (p.hitNames || []).slice(0, 3).join(', ');
+      const chance = Number.isFinite(p.hitChance) && p.hitChance >= 0 ? ` ${Math.round(p.hitChance * 100)}%` : '';
+      const hint = p.aimHint ? ` · ${p.aimHint}` : '';
+      this.aimLabel = `✔ ${spell.name || ''}${hits ? ` → ${hits}` : ''}${chance}${hint}`.trim();
+    } else {
+      this.aoeTiles = [{ x: this.hover.x, y: this.hover.y }];
+      this.aimLabel = `✖ ${p.reason || 'Нельзя'}`;
+    }
   }
 
   bind() {
+    // Глобальные слушатели — на сигнале сессии: dispose() снимает их все
+    // (повторный init моста не копит хоткеи/колесо/resize прошлого UI).
+    this._ac ??= new AbortController();
+    const sig = this._ac.signal;
     const rectOf = (e) => { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     this.canvas.addEventListener('mousemove', (e) => {
       const { x: sx, y: sy } = rectOf(e);
@@ -335,7 +365,7 @@ export class UI {
       if (e.button !== 2 && e.button !== 1) return;
       this.dragging = false; this._panStart = null; this.dragMode = null;
       if (this.canvas) this.canvas.style.cursor = '';
-    });
+    }, { signal: sig });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     this.canvas.addEventListener('click', (e) => {
       if (e.button !== 0) return;
@@ -357,7 +387,7 @@ export class UI {
       }
       // Уровень 2: клик несёт и точку внутри клетки (fx, fy); shift —
       // удар по пропу в упор (решение юзера 2026-11-29).
-      if (g) this.cb.onClick(g.x, g.y, g.fx, g.fy, e.shiftKey);
+      if (g) this.cb.onClick(g.x, g.y, g.fx, g.fy, e.shiftKey, this.targeting ? this.aimFz() : g.fz);
     });
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -377,24 +407,30 @@ export class UI {
         e.preventDefault();
         this.view.relocateHeightDelta(e.code === 'KeyE' ? 0.5 : -0.5);
       }
+      else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE') && this.targeting) {
+        e.preventDefault();
+        this.aimLift = Math.max(-1.5, Math.min(3.5, (this.aimLift || 0) + (e.code === 'KeyE' ? 0.25 : -0.25)));
+        this.updateAim();
+        this.refresh();
+      }
       else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) { e.preventDefault(); this.rotateBy(e.code === 'KeyE' ? 1 : -1); }
       else if (!e.repeat && e.code === 'KeyV') { e.preventDefault(); this.cycleCamMode(); }
       else if (e.code === 'KeyR') { this.resetCamera(); }
       // Хоткей H: полоски HP актёров и пропов вкл/выкл (решение юзера).
       else if (!e.repeat && e.code === 'KeyH') { e.preventDefault(); this.toggleHpBars(); }
-    });
+    }, { signal: sig });
     document.getElementById('btnRotL')?.addEventListener('click', () => this.rotateBy(-1));
     document.getElementById('btnRotR')?.addEventListener('click', () => this.rotateBy(1));
     document.getElementById('btnCamMode')?.addEventListener('click', () => this.cycleCamMode());
-    window.addEventListener('keyup', (e) => { this._keys.delete(e.code); });
+    window.addEventListener('keyup', (e) => { this._keys.delete(e.code); }, { signal: sig });
     // Залипшие клавиши: Cmd+Tab/переключение окна на macOS теряет keyup —
     // нажатая W оставалась в _keys навсегда (W/S взаимно гасились → «W/S
     // не работает», A/D шли по диагонали с постоянной вертикалью).
-    window.addEventListener('blur', () => this._keys.clear());
+    window.addEventListener('blur', () => this._keys.clear(), { signal: sig });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') this._keys.clear();
-    });
-    window.addEventListener('resize', () => { this.resize(); });
+    }, { signal: sig });
+    window.addEventListener('resize', () => { this.resize(); }, { signal: sig });
   }
 
   toast(msg) { const el = this.els.toast; if (!el) return; el.textContent = msg; el.classList.add('show'); clearTimeout(this._toastTimer); this._toastTimer = setTimeout(() => el.classList.remove('show'), 1800); }
@@ -412,7 +448,11 @@ export class UI {
   renderHero(hero) {
     const el = this.els.hero; if (!el || !hero) return;
     const cls = this.cb.getClassName();
-    el.innerHTML = `<div class="hero-name">${this.esc(hero.name)} <span class="lv">Lv ${hero.level}</span>${hero.godMode ? ' <span class="god-badge">∞ Бог</span>' : ''}</div><div class="bar"><div class="bar-fill hp" style="width:${(hero.hp / hero.maxHp) * 100}%">${hero.hp}/${hero.maxHp}</div></div><div class="bar"><div class="bar-fill mp" style="width:${hero.maxMp ? (hero.mp / hero.maxMp) * 100 : 0}%">${hero.mp}/${hero.maxMp}</div></div><div class="bar"><div class="bar-fill xp" style="width:${(hero.xp / hero.xpToNext()) * 100}%">Опыт ${hero.xp}/${hero.xpToNext()}</div></div><div class="stats"><span>Сила ${hero.str}</span><span>Ловк ${hero.dex}</span><span>Инт ${hero.int}</span><span>Броня ${hero.armor}</span></div><div class="ap">Действия: ${hero.ap}/3</div><div class="class-tag">${this.esc(cls)}</div>`;
+    const explore = this.cb.getMirror?.()?.peaceful;
+    const apLine = explore
+      ? '<div class="ap">Исследование: ход без лимита АП</div>'
+      : `<div class="ap">Действия: ${hero.ap}/3</div>`;
+    el.innerHTML = `<div class="hero-name">${this.esc(hero.name)} <span class="lv">Lv ${hero.level}</span>${hero.godMode ? ' <span class="god-badge">∞ Бог</span>' : ''}${hero.crouched ? ' <span class="god-badge">присед</span>' : ''}${explore ? ' <span class="god-badge">мирная</span>' : ''}</div><div class="bar"><div class="bar-fill hp" style="width:${(hero.hp / hero.maxHp) * 100}%">${hero.hp}/${hero.maxHp}</div></div><div class="bar"><div class="bar-fill mp" style="width:${hero.maxMp ? (hero.mp / hero.maxMp) * 100 : 0}%">${hero.mp}/${hero.maxMp}</div></div><div class="bar"><div class="bar-fill xp" style="width:${(hero.xp / hero.xpToNext()) * 100}%">Опыт ${hero.xp}/${hero.xpToNext()}</div></div><div class="stats"><span>Сила ${hero.str}</span><span>Ловк ${hero.dex}</span><span>Инт ${hero.int}</span><span>Броня ${hero.armor}</span></div>${apLine}<div class="class-tag">${this.esc(cls)}</div>`;
   }
 
   renderSpells(hero) {

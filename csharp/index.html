@@ -6,12 +6,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
-    <meta name="divos-build" content="m272" />
+    <meta name="divos-build" content="m102" />
     <title>DivOS — ядро C# в браузере</title>
     <!-- Локальный dotnet run отдаёт сайт из корня. Перед выкладкой на Pages CI
          подменяет эту строку на <base href="/DivOS/csharp/" />. -->
     <base href="/DivOS/csharp/" />
-    <link rel="stylesheet" href="css/app.css?v=m272" />
+    <link rel="stylesheet" href="css/app.css?v=m102" />
     <link rel="icon" href="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'&gt;&lt;text y='.9em' font-size='90'&gt;⚔&lt;/text&gt;&lt;/svg&gt;" />
 </head>
 
@@ -103,6 +103,13 @@
             function fmt(c) {
                 return '[' + c.build + ' ' + c.time + '] ' + c.msg + (c.stack ? '\n' + c.stack : '') + (c.ctx ? '\nконтекст: ' + c.ctx : '');
             }
+            /** Локальный Blazor: устаревший dev-сервер не отдаёт свежие _framework/*.wasm|.pdb */
+            function wasmBootHint(msg) {
+                var s = String(msg || '');
+                if (s.indexOf('/_framework/') < 0) return '';
+                if (!/Failed to fetch|download '.+_framework/i.test(s)) return '';
+                return '\n\nПодсказка: остановите dotnet run, `dotnet build` в csharp/DivOS.Web, запустите снова; в браузере Ctrl+Shift+R. После правок DivOS.Core dev-сервер не подхватывает новые wasm/pdb без перезапуска (лучше `dotnet watch run --project csharp/DivOS.Web`).';
+            }
             function showInPanel(title) {
                 reportShown = true;
                 window.__divosReportShown = true;
@@ -141,8 +148,9 @@
             });
             window.addEventListener('unhandledrejection', function (ev) {
                 var r = ev.reason;
-                save('rejection: ' + ((r && (r.message || r)) || '?'), r && r.stack);
-                showInPanel('Сбой (сохранён в отчёт):');
+                var m = 'rejection: ' + ((r && (r.message || r)) || '?');
+                save(m, r && r.stack);
+                showInPanel('Сбой (сохранён в отчёт):' + wasmBootHint(m));
             });
             console.error = function () {
                 tailPush('[error]', arguments);

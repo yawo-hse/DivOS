@@ -8,6 +8,7 @@
 // =============================================================
 import { readFileSync } from 'fs';
 import { TILES } from '../js/config.js';
+import { view3dSource } from './view3d_source.mjs';
 
 let failed = 0;
 function check(name, cond) {
@@ -26,7 +27,7 @@ check('культя: lowWall cutHp 25', TILES.LOW_WALL?.cutHp === 25);
 
 console.log('Т2) view3d: полоски пропов');
 {
-  const src = readFileSync('js/view3d.js', 'utf8');
+  const src = view3dSource();
   check('_syncPropHpBars существует', src.includes('_syncPropHpBars()'));
   check('вызов из _rebuildObjects', /this\._syncPropHpBars\(\);/.test(src));
   check('unlit-материал полоски (Basic — без тени)', src.includes("new THREE.MeshBasicMaterial({ color: 0x5fd35f })"));
@@ -39,7 +40,7 @@ console.log('Т2) view3d: полоски пропов');
 
 console.log('Т3) полоски актёров без тени (unlit)');
 {
-  const src = readFileSync('js/view3d.js', 'utf8');
+  const src = view3dSource();
   const lambertBars = (src.match(/MeshLambertMaterial\(\{ color: 0x5fd35f \}\)/g) || []).length;
   check('полоска актёра больше не Lambert (0 вхождений)', lambertBars === 0);
   check('hp.visible по флагу при создании', (src.match(/hp\.visible = this\._hpBars !== false/g) || []).length === 2);
@@ -50,10 +51,10 @@ console.log('Т3) полоски актёров без тени (unlit)');
 console.log('Т4) мост: Shift+клик → ядро; хоткей H');
 {
   const bridge = readFileSync('csharp/DivOS.Web/wwwroot/js/bridge.js', 'utf8');
-  check('onClick принимает shift', /onClick: \(x, y, fx, fy, shift\) =>/.test(bridge));
-  check('shift уходит в OnClick', /!!shift\)/.test(bridge));
-  const ui = readFileSync('js/ui.js', 'utf8');
-  check('ui.js передаёт e.shiftKey', /this\.cb\.onClick\(g\.x, g\.y, g\.fx, g\.fy, e\.shiftKey\)/.test(ui));
+  check('onClick принимает shift', /onClick: \(x, y, fx, fy, shift, fz\) =>/.test(bridge));
+  check('shift уходит в OnClick', /!!shift/.test(bridge));
+  const ui = readFileSync('csharp/DivOS.Web/wwwroot/js/ui.js', 'utf8');
+  check('ui.js передаёт e.shiftKey', /this\.cb\.onClick\(g\.x, g\.y, g\.fx, g\.fy, e\.shiftKey/.test(ui));
   check('хоткей KeyH', /e\.code === 'KeyH'/.test(ui));
   check('ui.toggleHpBars → view', /this\.view\?\.toggleHpBars\?\.\(\)/.test(ui));
 }
@@ -69,7 +70,7 @@ console.log('Т5) C#: IUi.FloatDamageAt прошит везде');
   check('shift-ветка в ClickMoveOrAttack', /if \(Dist\(actor, x, y\) <= actor\.Reach\) DoAttackProp\(actor, prop\);/.test(combat));
   check('HandleClick несёт shift', combat.includes('bool shift = false)'));
   const game = readFileSync('csharp/DivOS.Web/Game.razor', 'utf8');
-  check('JSInvokable OnClick shift', game.includes('bool shift = false)'));
+  check('JSInvokable OnClick shift', game.includes('bool shift = false'));
   const dto = readFileSync('csharp/DivOS.Web/Interop/StateDtos.cs', 'utf8');
   check('TileMetaDto.Hp', dto.includes('public int Hp { get; set; }'));
   // Фаза B (PR-A): маппинг обобщён — Hp в белом списке MetaBuilder.TileFields.

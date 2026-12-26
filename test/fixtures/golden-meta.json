@@ -211,6 +211,34 @@
       "length": 0,
       "angle": 0
     },
+    "gravityZone": {
+      "id": "gravityZone",
+      "name": "Поле гравитации",
+      "desc": "Зона с пониженной g (0.35×): пропы и прыжки ведут себя легче.",
+      "element": "arcane",
+      "shape": "zone",
+      "delivery": null,
+      "ap": 1,
+      "mp": 12,
+      "range": 7,
+      "radius": 2,
+      "length": 0,
+      "angle": 0
+    },
+    "reverseGravity": {
+      "id": "reverseGravity",
+      "name": "Перевёрнутая g",
+      "desc": "Зона с гравитацией вверх: предметы отрываются от земли.",
+      "element": "arcane",
+      "shape": "zone",
+      "delivery": null,
+      "ap": 2,
+      "mp": 14,
+      "range": 6,
+      "radius": 2,
+      "length": 0,
+      "angle": 0
+    },
     "telekinesis": {
       "id": "telekinesis",
       "name": "Телекинетика",
@@ -332,6 +360,11 @@
       "color": "#ff4518",
       "glow": "#ff944d",
       "name": "Лава"
+    },
+    "gravity": {
+      "color": "#9b7cff",
+      "glow": "#d4c4ff",
+      "name": "Гравитация"
     }
   },
   "tiles": {

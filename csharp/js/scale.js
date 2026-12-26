@@ -10,6 +10,9 @@ export const CELL_M = 1;
 /** Тонкая «плитка» земли / пола — верх сетки (м). */
 export const FLOOR_TOP_M = 0.05;
 
+/** Высота 3D-зоны поля гравитации (м): столб над поверхностью клетки. */
+export const GRAVITY_ZONE_H = 3.2;
+
 /** Высоты верха меша по типам объектов (м). */
 export const TILE_TOPS = {
   FLOOR: FLOOR_TOP_M,
