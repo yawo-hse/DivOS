@@ -7,7 +7,6 @@
 // =============================================================
 import { CELL_M } from './scale.js';
 import { Ragdoll } from './ragdoll.js?v=m193';
-import * as THREE from './vendor/three.module.js';
 import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=m193';
 
 // Округление до 3 знака для диагностических значений (модульный уровень —
@@ -127,30 +126,13 @@ export const zoneDiagnosticsMethods = {
     // Пропы: данные о телах и квадах (для диагностики «квад на боковой грани»).
     const props = [];
     if (this._propBodies && typeof this._propBodies.bodies === 'function') {
-      const up = new THREE.Vector3(0, 1, 0);
       for (const [oid, e] of this._propBodies.bodies()) {
         if (!e || !e.body) continue;
         const b = e.body;
         const bq = b.quaternion;
-        const q = bq ? new THREE.Quaternion(bq.x, bq.y, bq.z, bq.w) : null;
         const tc = this._propTopCorners ? this._propTopCorners(e) : null;
-        let topDot = null;
-        let isPropTop = null;
-        if (q && tc) {
-          const h = e.half;
-          const faces = [
-            new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0),
-            new THREE.Vector3(-1, 0, 0), new THREE.Vector3(1, 0, 0),
-            new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, 1),
-          ];
-          let best = -Infinity;
-          for (const n of faces) {
-            const nw = n.clone().applyQuaternion(q);
-            best = Math.max(best, nw.dot(up));
-          }
-          topDot = r3(best);
-          isPropTop = best >= 0.9;
-        }
+        const topDot = tc ? tc.topDot : null;
+        const isPropTop = tc ? tc.topDot >= 0.9 : null;
         // Текущий флаг quad, если есть запись в реестре квадов.
         const quadFlag = this._propQuads ? this._propQuads.get(oid)?.isPropTop : null;
         props.push({
