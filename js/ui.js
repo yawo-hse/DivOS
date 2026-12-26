@@ -17,6 +17,7 @@ export class UI {
     this.dpr = Math.min((globalThis.window && window.devicePixelRatio) || 1, 2);
     this.w = canvas?.clientWidth || 800; this.h = canvas?.clientHeight || 600;
     this.hover = null; this.targeting = null; this.aimLabel = ''; this.aimOk = null; this.castZone = null;
+    this.aimLift = 0; this.aimShade = [];
     this.moveTiles = []; this.spellTiles = []; this.aoeTiles = []; this.aimGeo = null;
     this.moveZone = null; this.moveHoverKeys = []; this.moveJumpKeys = []; this.moveClimbKeys = [];
     this.effects = []; this.floats = []; this.comboFlash = []; this.animSpeed = 1;
@@ -81,7 +82,12 @@ export class UI {
         best = { x: cell.x, y: cell.y, d: 0 };
       }
     }
-    return { x: best.x, y: best.y, fx, fy };
+    return { x: best.x, y: best.y, fx, fy, fz: pt?.fz };
+  }
+
+  aimFz() {
+    const base = Number.isFinite(this.hover?.fz) ? this.hover.fz : 0.05;
+    return base + (this.aimLift || 0);
   }
 
   screenToGrid(sx, sy) {
@@ -111,9 +117,10 @@ export class UI {
         return { ...foot, pickDirect: true, kind: 'wall' };
       }
       if (lifted.x === ground.x && lifted.y === ground.y) {
-        return { ...ground, pickDirect: true, kind: lifted.kind };
+        return { ...ground, pickDirect: true, kind: lifted.kind, fz: lifted.fz ?? ground.fz };
       }
     }
+    if (Number.isFinite(lifted?.fz)) ground.fz = lifted.fz;
     return ground;
   }
 
@@ -244,6 +251,7 @@ export class UI {
       castZone: this.targeting ? (this.castZone || null) : null,
       // Честная зона эффекта под курсором (шар/полоса/траектория) — из PreviewCast.
       aimGeo: this.targeting ? (this.aimGeo || null) : null,
+      aimShade: this.targeting ? (this.aimShade || []) : [],
       actors: this.world.allActors?.() || [], effects: this.effects, floats: this.floats,
       comboFlash: this.comboFlash, flashes: this.effects.filter((e) => e.kind === 'flash' || e.kind === 'status'),
       label: this.hover
@@ -292,12 +300,14 @@ export class UI {
   // никого не заденет) цветом стихии + «✔ имя → цели»; нет — красная
   // клетка + «✖ причина» (тост, который дал бы клик).
   updateAim() {
-    this.aoeTiles = []; this.aimGeo = null; this.aimLabel = ''; this.aimOk = null;
+    this.aoeTiles = []; this.aimGeo = null; this.aimLabel = ''; this.aimOk = null; this.aimShade = [];
     const spell = this.targeting;
     if (!spell || !this.hover || !this.world) return;
-    const p = this.cb.previewCast?.(this.hover.x, this.hover.y, this.hover.fx, this.hover.fy);
+    const p = this.cb.previewCast?.(this.hover.x, this.hover.y, this.hover.fx, this.hover.fy, this.aimFz());
+    if (this.view) this.view._lastAimPreview = p;
     if (!p) return;
     this.aimOk = !!p.ok;
+    this.aimShade = (p.shade || []).map((t) => ({ x: t.x, y: t.y }));
     if (p.ok) {
       // PR9: шар взрыва / полоса луча / траектория снаряда — честная
       // геометрия ядра (p.geo: по ней же решено, кого задело), не клетки.
@@ -309,7 +319,9 @@ export class UI {
         this.aoeTiles = area.map((t) => ({ x: t.x, y: t.y }));
       }
       const hits = (p.hitNames || []).slice(0, 3).join(', ');
-      this.aimLabel = `✔ ${spell.name || ''}${hits ? ` → ${hits}` : ''}`.trim();
+      const chance = Number.isFinite(p.hitChance) && p.hitChance >= 0 ? ` ${Math.round(p.hitChance * 100)}%` : '';
+      const hint = p.aimHint ? ` · ${p.aimHint}` : '';
+      this.aimLabel = `✔ ${spell.name || ''}${hits ? ` → ${hits}` : ''}${chance}${hint}`.trim();
     } else {
       this.aoeTiles = [{ x: this.hover.x, y: this.hover.y }];
       this.aimLabel = `✖ ${p.reason || 'Нельзя'}`;
@@ -372,7 +384,7 @@ export class UI {
       }
       // Уровень 2: клик несёт и точку внутри клетки (fx, fy); shift —
       // удар по пропу в упор (решение юзера 2026-11-29).
-      if (g) this.cb.onClick(g.x, g.y, g.fx, g.fy, e.shiftKey);
+      if (g) this.cb.onClick(g.x, g.y, g.fx, g.fy, e.shiftKey, this.targeting ? this.aimFz() : g.fz);
     });
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -391,6 +403,12 @@ export class UI {
       else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE') && this.view?._relocate) {
         e.preventDefault();
         this.view.relocateHeightDelta(e.code === 'KeyE' ? 0.5 : -0.5);
+      }
+      else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE') && this.targeting) {
+        e.preventDefault();
+        this.aimLift = Math.max(-1.5, Math.min(3.5, (this.aimLift || 0) + (e.code === 'KeyE' ? 0.25 : -0.25)));
+        this.updateAim();
+        this.refresh();
       }
       else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) { e.preventDefault(); this.rotateBy(e.code === 'KeyE' ? 1 : -1); }
       else if (!e.repeat && e.code === 'KeyV') { e.preventDefault(); this.cycleCamMode(); }

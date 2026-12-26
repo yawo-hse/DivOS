@@ -111,7 +111,7 @@ console.log('2) контракт: правило в ядре, клиент то�
   const interop = readFileSync(new URL('../csharp/DivOS.Web/Interop/UiInterop.cs', import.meta.url), 'utf8');
   check('UiInterop: CastZone из Combat.CastZone', /game\.Combat\.CastZone\(spactor, spell\)/.test(interop));
   const combat = readFileSync(new URL('../csharp/DivOS.Core/Combat.cs', import.meta.url), 'utf8');
-  check('PlanCast: дальность в метрах', /CastDistM\(actor, tx, ty, fx, fy\) > spell\.Range/.test(combat));
+  check('PlanCast: дальность в метрах', /CastDistM\(actor, tx, ty, fx, fy, fz\) > spell\.Range/.test(combat));
   // PR9: геометрия ядра → превью; клетки шара/луча не рисуются.
   check('PlanCast: цели шара/луча — GeoHits', /var geoHits = GeoHits\(actor, geo\)/.test(combat) && /plan\.HitsByGeo = true/.test(combat));
   check('CastSpell/ИИ бьют теми же целями', (combat.match(/plan\.HitsByGeo \? plan\.Hits : null/g) || []).length >= 2);
@@ -122,7 +122,7 @@ console.log('2) контракт: правило в ядре, клиент то�
   check('UiInterop: CastEffectPlan — снаряд/луч/взрыв из Geo', /public void CastEffectPlan\(Actor actor, Spell spell, CastPlan plan\)/.test(interop) && /Radius = g\.Kind == "disk" \? g\.R : 0/.test(interop));
   check('bridge: снаряд летит по высоте fromZ → toZ', /fxObj\.z = z0 \+ \(z1 - z0\)/.test(bridge) && /z: Number\.isFinite\(s\.toZ\)/.test(bridge));
   check('view3d: взрыв дорастает до радиуса правила', /\(\(e\.radius \|\| 1\) \/ 0\.18\)/.test(view) && /this\.cellPos\(e\.x, e\.y, e\.z \?\? 0\.4\)/.test(view));
-  check('view3d: _syncAimGeo по spellGeoLoops/spellGeoAxis на рельефе', /_syncAimGeo\(state\.aimGeo/.test(view) && /spellGeoLoops\(geo, w, h, grid\)/.test(view) && /spellGeoAxis\(geo\)/.test(view));
+  check('view3d: _syncAimGeo по spellGeoLoops/spellGeoAxis в 3D', /_syncAimGeo\(state\.aimGeo/.test(view) && /spellGeoLoops\(geo, w, h, grid\)/.test(view) && /spellGeoAxis\(geo\)/.test(view));
 }
 
 if (failed) { console.error(`\ncast_zone: ${failed} FAIL`); process.exit(1); }

@@ -134,6 +134,10 @@ public class CastPreviewDto
     public List<string> HitNames { get; set; } = new();
     /// <summary>PR9: честная геометрия эффекта (шар/полоса/траектория); null — клеточная форма.</summary>
     public SpellGeoDto Geo { get; set; }
+    public double HitChance { get; set; } = -1;
+    public string AimHint { get; set; }
+    public double AimZ { get; set; }
+    public List<TileRefDto> Shade { get; set; } = new();
 }
 
 /// <summary>PR9: Combat SpellGeo — kind disk|strip|ray, точки в координатах поля, высоты, R м.</summary>

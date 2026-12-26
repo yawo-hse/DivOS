@@ -19,7 +19,7 @@ console.log('1) ui.js без своих правил прицела');
   check('нет inLine/angleBetween', !/\binLine\s*\(/.test(src) && !/\bangleBetween\s*\(/.test(src));
   check('нет previewTiles (таблица по центрам клеток)', !/previewTiles/.test(src));
   const aim = src.slice(src.indexOf('updateAim() {'), src.indexOf('bind() {'));
-  check('updateAim спрашивает ядро', /cb\.previewCast\?\.\(this\.hover\.x, this\.hover\.y, this\.hover\.fx, this\.hover\.fy\)/.test(aim));
+  check('updateAim спрашивает ядро', /cb\.previewCast\?\.\(this\.hover\.x, this\.hover\.y, this\.hover\.fx, this\.hover\.fy, this\.aimFz\(\)\)/.test(aim));
   check('updateAim не считает дальность', !/\.range\b/.test(aim) && !/Math\.(max|abs)/.test(aim));
 }
 
@@ -27,8 +27,8 @@ console.log('2) bridge.js: PreviewCast с аргументами клика');
 {
   const src = noComments(readFileSync(new URL('../csharp/DivOS.Web/wwwroot/js/bridge.js', import.meta.url), 'utf8'));
   check('нет shapePreview', !/shapePreview/.test(src));
-  check('синхронный invokeMethod PreviewCast', /invokeMethod\('PreviewCast', x, y, px, py\)/.test(src));
-  check('асинхронный запасной путь', /invokeMethodAsync\('PreviewCast', x, y, px, py\)/.test(src));
+  check('синхронный invokeMethod PreviewCast', /invokeMethod\('PreviewCast', x, y, px, py, pz\)/.test(src));
+  check('асинхронный запасной путь', /invokeMethodAsync\('PreviewCast', x, y, px, py, pz\)/.test(src));
   check('fx/fy как в onClick', /Number\.isFinite\(fx\) \? fx : x/.test(src));
   check('cb.previewCast', /^\s*previewCast,\s*$/m.test(src));
 }
@@ -36,9 +36,9 @@ console.log('2) bridge.js: PreviewCast с аргументами клика');
 console.log('3) Game.razor / ядро');
 {
   const razor = readFileSync(new URL('../csharp/DivOS.Web/Game.razor', import.meta.url), 'utf8');
-  check('[JSInvokable] PreviewCast', /\[JSInvokable\]\s*public CastPreviewDto\? PreviewCast\(int x, int y, double fx, double fy\)/.test(razor));
+  check('[JSInvokable] PreviewCast', /\[JSInvokable\]\s*public CastPreviewDto\? PreviewCast\(int x, int y, double fx, double fy, double fz = double\.NaN\)/.test(razor));
   const combat = readFileSync(new URL('../csharp/DivOS.Core/Combat.cs', import.meta.url), 'utf8');
-  check('CastSpell идёт через PlanCast', /var plan = PlanCast\(actor, spell, tx, ty, fx, fy\);/.test(combat));
+  check('CastSpell идёт через PlanCast', /var plan = PlanCast\(actor, spell, tx, ty, fx, fy, fz\);/.test(combat));
   // PR9: + цели плана, если их решила геометрия (шар/луч).
   check('эффект каста = Area плана (+ цели плана)', /ApplyShape\(actor, spell, plan\.Area, "player", plan\.HitsByGeo \? plan\.Hits : null\)/.test(combat));
 }
@@ -62,7 +62,7 @@ console.log('4) UI.updateAim: вердикт ядра → клетки, подп
 
   answer = { ok: true, tiles: [{ x: 9, y: 7 }, { x: 10, y: 7 }], path: [], hitNames: ['Гоблин'] };
   u.updateAim();
-  check('аргументы = hover (x, y, fx, fy)', JSON.stringify(calls.at(-1)) === JSON.stringify([9, 7, 9.4, 6.6]));
+  check('аргументы = hover (x, y, fx, fy, fz)', JSON.stringify(calls.at(-1)?.slice(0, 4)) === JSON.stringify([9, 7, 9.4, 6.6]));
   check('клетки эффекта из ядра', u.aoeTiles.length === 2 && u.aoeTiles[1].x === 10);
   check('подпись «✔ имя → цели»', u.aimLabel === '✔ Огненный шар → Гоблин');
   check('допустимо', u.aimOk === true);

@@ -599,9 +599,9 @@
     // ---- Вызовы из bridge.js ----
 
     [JSInvokable]
-    public Task OnClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
+    public Task OnClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false, double fz = double.NaN)
     {
-        try { _game?.HandleClick(x, y, fx, fy, shift); }
+        try { _game?.HandleClick(x, y, fx, fy, shift, fz); }
         catch (Exception e) { Console.Error.WriteLine($"DivOS OnClick: {e}"); }
         return Task.CompletedTask;
     }
@@ -610,9 +610,9 @@
     // WASM синхронный invokeMethod допустим). Тот же расчёт, что исполнит
     // OnClick → HandleClick → CastSpell.
     [JSInvokable]
-    public CastPreviewDto? PreviewCast(int x, int y, double fx, double fy)
+    public CastPreviewDto? PreviewCast(int x, int y, double fx, double fy, double fz = double.NaN)
     {
-        try { return _game == null ? null : UiInterop.BuildCastPreview(_game, x, y, fx, fy); }
+        try { return _game == null ? null : UiInterop.BuildCastPreview(_game, x, y, fx, fy, fz); }
         catch (Exception e) { Console.Error.WriteLine($"DivOS PreviewCast: {e}"); return null; }
     }
 

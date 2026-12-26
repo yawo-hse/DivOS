@@ -207,18 +207,18 @@ public class GameLoop
 
     // fx, fy — дробная точка клика (уровень 2 «невидимой сетки»); shift —
     // удар по пропу в упор (Combat.ClickMoveOrAttack).
-    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
+    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false, double fz = double.NaN)
     {
         if (_roundRunning || Combat.Over) return;
-        try { Combat.HandleClick(x, y, fx, fy, shift); }
+        try { Combat.HandleClick(x, y, fx, fy, shift, fz); }
         finally { SyncUi(); }
     }
 
     // PR3: превью клика заклинанием (то же, что сделает HandleClick).
-    public CastPlan PreviewSpellClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
+    public CastPlan PreviewSpellClick(int x, int y, double fx = double.NaN, double fy = double.NaN, double fz = double.NaN)
     {
         if (_roundRunning) return new CastPlan { ImpactX = x, ImpactY = y, Reason = "Ход противника" };
-        return Combat.PreviewSpellClick(x, y, fx, fy);
+        return Combat.PreviewSpellClick(x, y, fx, fy, fz);
     }
 
     public void ToggleSpell(string id) { if (_roundRunning || Combat.Over) return; if (Combat.SelectedSpell == id) Combat.CancelSpell(); else Combat.SelectSpell(id); SyncUi(); }
@@ -248,7 +248,7 @@ public class GameLoop
     public void CaptureSnapshot()
     {
         if (World == null) return;
-        var snap = new GameSnapshot { Turn = Combat.Turn, Weather = World.Weather, NextWeather = World.NextWeather, WindDx = World.Wind?.Dx ?? 1, WindDy = World.Wind?.Dy ?? 0 };
+        var snap = new GameSnapshot { Turn = Combat.Turn, Weather = World.Weather, NextWeather = World.NextWeather, WindDx = World.Wind?.Dx ?? 1, WindDy = World.Wind?.Dy ?? 0, RngSeed = Combat.RngSeed };
         foreach (var a in World.Actors)
         {
             snap.Actors.Add(new GameSnapshot.ActorSnap { Actor = a, X = a.X, Y = a.Y, Mx = a.Mx, My = a.My, Z = a.Z, Hp = a.Hp, MaxHp = a.MaxHp, Mp = a.Mp, MaxMp = a.MaxMp, Ap = a.Ap, Facing = a.Facing, IsDead = a.IsDead, Statuses = new Dictionary<string, StatusInstance>(a.Statuses) });
@@ -281,6 +281,7 @@ public class GameLoop
         }
         World.BumpNavVersion();
         Combat.Turn = snap.Turn; World.Weather = snap.Weather; World.NextWeather = snap.NextWeather;
+        if (snap.RngSeed != 0) Combat.SetSeed(snap.RngSeed);
         if (World.Wind != null) { World.Wind.Dx = snap.WindDx; World.Wind.Dy = snap.WindDy; }
         Combat.Over = false; Combat.Busy = false; Combat.SelectedSpell = null; Combat.CancelJump();
         Finished = false; Outcome = null; _roundRunning = false;

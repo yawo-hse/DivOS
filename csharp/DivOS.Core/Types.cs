@@ -76,6 +76,14 @@ public class CastPlan
     public SpellGeo Geo;
     /// <summary>PR9: Hits решены геометрией (шар/полоса), не клетками.</summary>
     public bool HitsByGeo;
+    /// <summary>PR C: высота точки прицела (м).</summary>
+    public double AimZ;
+    /// <summary>PR C: шанс попадания [0,1]; −1 — к этой цели шанс не считается.</summary>
+    public double HitChance = -1;
+    /// <summary>PR C: короткая причина для hover («нет линии», «дым»).</summary>
+    public string AimHint;
+    /// <summary>PR C: клетки зоны, которые не видны из глаз кастера.</summary>
+    public List<Cell> Shade = new List<Cell>();
 }
 /// <summary>
 /// PR9: геометрия заклинания в координатах поля (м, CELL_M = 1). По ней

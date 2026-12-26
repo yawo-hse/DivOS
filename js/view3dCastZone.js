@@ -117,7 +117,33 @@ export const castZoneMethods = {
       group.add(m);
     };
     add(spellGeoLoops(geo, w, h, grid), 0.055, true, 0.95);
-    add([spellGeoAxis(geo)].filter((l) => l.length), geo.kind === 'ray' ? 0.035 : 0.02, false, geo.kind === 'ray' ? 0.95 : 0.6);
+    // Луч/траектория — 3D-отрезок на реальной высоте, не лента по земле.
+    const axis = spellGeoAxis(geo);
+    if (axis.length >= 2) {
+      const pts = axis.map((p) => this.cellPos(p[0], p[1], Number.isFinite(p[2]) ? p[2] : liftAt(p[0], p[1])));
+      if (geo.kind === 'ray') {
+        const peak = 0.35;
+        for (let i = 0; i < pts.length; i++) {
+          const t = i / (pts.length - 1);
+          pts[i].y += 4 * peak * t * (1 - t);
+        }
+      }
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 }),
+      );
+      line.raycast = () => {};
+      group.add(line);
+    }
+    if (geo.kind === 'disk' && geo.r > 0) {
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(geo.r, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.18, depthWrite: false }),
+      );
+      dome.position.copy(this.cellPos(geo.x0, geo.y0, geo.z0 ?? 0.05));
+      dome.raycast = () => {};
+      group.add(dome);
+    }
     if (!group.children.length) return;
     this.scene.add(group);
     this._aimGeoGroup = group;

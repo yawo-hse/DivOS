@@ -263,7 +263,14 @@ public static class Physics
         {
             int turns = spell.FieldTurns != 0 ? spell.FieldTurns : 3;
             if (field != null && field.El == spell.LeavesField) { field.Turns = Math.Max(field.Turns, turns); field.Power += 1; result.Field = (field.El, true, false); }
-            else { world.SetField(tile, MakeField(spell.LeavesField, turns, 1)); result.Field = (spell.LeavesField, false, true); }
+            else
+            {
+                // Флаги карточки (Obscure у «Завесы дыма») обязаны попасть в поле:
+                // раньше MakeField звался без флагов — дым не был завесой.
+                var flags = spell.Obscure ? new FieldFlags { Obscure = true } : null;
+                world.SetField(tile, MakeField(spell.LeavesField, turns, 1, flags));
+                result.Field = (spell.LeavesField, false, true);
+            }
         }
         if (spell.Push)
         {

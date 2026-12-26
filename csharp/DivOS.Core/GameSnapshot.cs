@@ -12,6 +12,7 @@ public class GameSnapshot
     public string Weather;
     public string NextWeather;
     public int WindDx, WindDy;
+    public int RngSeed;
     public List<ActorSnap> Actors = new();
     public List<CellSnap> Cells = new();
     public HashSet<int> AliveActorIds = new();

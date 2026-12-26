@@ -275,11 +275,11 @@ public sealed class UiInterop : IUi
 
     /// <summary>PR3: превью клика заклинанием — GameLoop.PreviewSpellClick
     /// (ветка HandleClick + Combat.PlanCast) в DTO для bridge.js.</summary>
-    internal static CastPreviewDto BuildCastPreview(GameLoop game, int x, int y, double fx, double fy)
+    internal static CastPreviewDto BuildCastPreview(GameLoop game, int x, int y, double fx, double fy, double fz = double.NaN)
     {
         var dto = new CastPreviewDto();
         if (game?.Combat == null) { dto.Reason = "Нет игры"; return dto; }
-        var plan = game.PreviewSpellClick(x, y, fx, fy);
+        var plan = game.PreviewSpellClick(x, y, fx, fy, fz);
         dto.Ok = plan.Ok;
         dto.Reason = plan.Reason;
         dto.Impact = new TileRefDto { X = plan.ImpactX, Y = plan.ImpactY };
@@ -288,6 +288,10 @@ public sealed class UiInterop : IUi
         foreach (var a in plan.Hits) dto.HitNames.Add(a.Name ?? a.Template ?? "?");
         var g = plan.Geo;
         if (g != null) dto.Geo = new SpellGeoDto { Kind = g.Kind, X0 = g.X0, Y0 = g.Y0, Z0 = g.Z0, X1 = g.X1, Y1 = g.Y1, Z1 = g.Z1, R = g.R };
+        dto.HitChance = plan.HitChance;
+        dto.AimHint = plan.AimHint;
+        dto.AimZ = plan.AimZ;
+        foreach (var c in plan.Shade) if (c != null) dto.Shade.Add(new TileRefDto { X = c.X, Y = c.Y });
         return dto;
     }
 

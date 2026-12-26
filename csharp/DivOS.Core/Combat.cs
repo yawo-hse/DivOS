@@ -23,8 +23,20 @@ public class Combat
     private bool _mpReset = false;
     public Actor PlayerActorOverride;
     public Action<string> OnOutcome;
+    /// <summary>ГПСЧ боя: сид хранится в снапшоте, откат повторяет исход броска.</summary>
+    public int RngSeed { get; private set; } = 1;
+    public Combat Rng => this;
 
-    public Combat(World world, IUi ui) { World = world; Ui = ui; }
+    public Combat(World world, IUi ui) { World = world; Ui = ui; SetSeed(Environment.TickCount); }
+
+    public void SetSeed(int seed) { RngSeed = seed == 0 ? 1 : seed; }
+
+    /// <summary>Следующий бросок [0, 1). ЛКГ, состояние = RngSeed.</summary>
+    public double RollChance()
+    {
+        unchecked { RngSeed = RngSeed * 1664525 + 1013904223; }
+        return ((RngSeed >> 8) & 0xFFFFFF) / (double)0x1000000;
+    }
 
     public void AddLog(string text, string kind = "") { Log.Add(new LogEntry { Text = text, Kind = kind, Turn = Turn }); if (Log.Count > 120) Log.RemoveAt(0); Ui?.RenderLog(); }
 
@@ -45,7 +57,7 @@ public class Combat
     public void SelectJump() { if (Busy || Over) return; CancelSpell(); JumpMode = true; }
     public void CancelJump() { JumpMode = false; }
 
-    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
+    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false, double fz = double.NaN)
     {
         if (World == null || Busy || Over) return;
         var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer);
@@ -55,7 +67,7 @@ public class Combat
         if (SelectedSpell == null) { ClickMoveOrAttack(actor, x, y, fx, fy, shift); return; }
         var spell = SPELLS[SelectedSpell];
         if (actor.Mp < spell.Mp) { CancelSpell(); return; }
-        CastSpell(actor, spell, x, y, fx, fy);
+        CastSpell(actor, spell, x, y, fx, fy, fz);
     }
 
     /// <summary>
@@ -63,7 +75,7 @@ public class Combat
     /// (Busy/Over, актёр, клетка, режим прыжка, мана) + PlanCast. JS
     /// показывает допустимость/форму/цели только отсюда (PreviewCast).
     /// </summary>
-    public CastPlan PreviewSpellClick(int x, int y, double fx = double.NaN, double fy = double.NaN)
+    public CastPlan PreviewSpellClick(int x, int y, double fx = double.NaN, double fy = double.NaN, double fz = double.NaN)
     {
         var none = new CastPlan { ImpactX = x, ImpactY = y };
         if (World == null || Over) { none.Reason = "Бой окончен"; return none; }
@@ -73,7 +85,9 @@ public class Combat
         if (World.Get(x, y) == null) { none.Reason = "Вне поля"; return none; }
         if (JumpMode || SelectedSpell == null || !SPELLS.TryGetValue(SelectedSpell, out var spell)) { none.Reason = "Заклинание не выбрано"; return none; }
         if (actor.Mp < spell.Mp) { none.Reason = "Недостаточно маны"; return none; }
-        return PlanCast(actor, spell, x, y, fx, fy);
+        var plan = PlanCast(actor, spell, x, y, fx, fy, fz);
+        FillAimPreview(actor, spell, plan, x, y);
+        return plan;
     }
 
     // Поле дисков зоны: максимум (r − евклид) > 0 — точка внутри белой линии.
@@ -171,17 +185,40 @@ public class Combat
 
     public static bool HasStickyGloves(Actor actor) { return actor != null && actor.Items.TryGetValue("stickyGloves", out int n) && n > 0; }
 
+    /// <summary>Видимость тела цели из глаз стрелка. Melee (Reach ≤ 1) не гейтится.</summary>
+    public VisResult AimVisibility(Actor actor, Actor target) => Visibility.Body(World, actor, target);
+
     public void DoAttack(Actor actor, Actor target)
     {
-        actor.Facing = actor.FacingTo(target.X, target.Y);
-        double heightMul = actor.Z - target.Z > 0.5 ? 1.5 : 1.0;
-        int baseDmg = Physics.ComputeDamage(actor.Attack + actor.Str, "physical", target, 1);
+        Actor victim = target;
+        if (actor.Reach > 1)
+        {
+            var vis = AimVisibility(actor, target);
+            if (!vis.Any) { Ui?.Toast("Нет линии видимости"); return; }
+            if (RollChance() >= vis.V)
+            {
+                // Промах: если цель частично заслонена актёром — снаряд летит в заслонившего.
+                var blocker = vis.Rays.Where(r => r.Block == RayBlock.Actor && r.Blocker != null && !r.Blocker.IsDead)
+                    .GroupBy(r => r.Blocker).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+                if (blocker == null)
+                {
+                    actor.Facing = actor.FacingTo(target.X, target.Y); actor.Anim["act"] = 1;
+                    AddLog($"{actor.Name} промахивается по {target.Name}", "miss");
+                    SpendAp(actor, 1); AfterAction(actor); return;
+                }
+                victim = blocker;
+                AddLog($"{actor.Name} промахивается и попадает в {blocker.Name}", "miss");
+            }
+        }
+        actor.Facing = actor.FacingTo(victim.X, victim.Y);
+        double heightMul = actor.Z - victim.Z > 0.5 ? 1.5 : 1.0;
+        int baseDmg = Physics.ComputeDamage(actor.Attack + actor.Str, "physical", victim, 1);
         int dmg = (int)Math.Round(baseDmg * heightMul, MidpointRounding.AwayFromZero);
-        target.TakeDamage(dmg, new DamageMeta { El = "physical", Source = "attack", Name = actor.Name });
+        victim.TakeDamage(dmg, new DamageMeta { El = "physical", Source = "attack", Name = actor.Name });
         Audio?.Sfx("hit"); actor.Anim["act"] = 1;
-        Ui?.FlashActor(target, "physical"); Ui?.FloatDamage(target, dmg, "physical");
-        AddLog(heightMul > 1.0 ? $"{actor.Name} бьёт {target.Name} сверху — {dmg}" : $"{actor.Name} бьёт {target.Name} — {dmg}", target.IsDead ? "kill" : "hit");
-        _ApplyOnHitField(actor, target);
+        Ui?.FlashActor(victim, "physical"); Ui?.FloatDamage(victim, dmg, "physical");
+        AddLog(heightMul > 1.0 ? $"{actor.Name} бьёт {victim.Name} сверху — {dmg}" : $"{actor.Name} бьёт {victim.Name} — {dmg}", victim.IsDead ? "kill" : "hit");
+        _ApplyOnHitField(actor, victim);
         SpendAp(actor, 1); ResolveDeaths(actor); AfterAction(actor);
     }
 
@@ -320,15 +357,39 @@ public class Combat
     /// Ману не проверяет (её проверяет HandleClick / превью отдельно).
     /// withShape=false — только допустимость (подсветка дальности).
     /// </summary>
-    public CastPlan PlanCast(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN, bool withShape = true)
+    public CastPlan PlanCast(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN, double fz = double.NaN, bool withShape = true)
     {
         var plan = new CastPlan { ImpactX = tx, ImpactY = ty };
         if (actor == null || spell == null || World == null) { plan.Reason = "Нет цели"; return plan; }
         if (World.Get(tx, ty) == null) { plan.Reason = "Вне поля"; return plan; }
+        bool frac0 = !double.IsNaN(fx) && !double.IsNaN(fy);
+        double px0 = frac0 ? ClampToCell(fx, tx) : tx, py0 = frac0 ? ClampToCell(fy, ty) : ty;
+        plan.AimZ = AimZ(tx, ty, px0, py0, fz);
         // Дальность в МЕТРАХ: евклид от точки стояния до точки клика (круг —
         // его рисует зона каста, CastZone). Клетка кастера — для «self».
-        if (CastDistM(actor, tx, ty, fx, fy) > spell.Range + 1e-9) { plan.Reason = $"Вне дальности ({spell.Range} м)"; return plan; }
+        if (CastDistM(actor, tx, ty, fx, fy, fz) > spell.Range + 1e-9) { plan.Reason = $"Вне дальности ({spell.Range} м)"; return plan; }
         if (spell.Shape == "self" && Dist(actor, tx, ty) != 0) { plan.Reason = "Только на себя"; return plan; }
+        // Каст в точку на земле (не снаряд): точка должна быть видна из глаз.
+        // Снаряд летит и взрывается о первую преграду — целиться за стену можно.
+        if (spell.Delivery != "projectile" && spell.Shape != "self" && spell.Shape != "relocate")
+        {
+            bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
+            double px = frac ? ClampToCell(fx, tx) : tx, py = frac ? ClampToCell(fy, ty) : ty;
+            // Цель — верх поверхности клетки (крыша ящика, а не пол под ним):
+            // иначе луч к низкой точке сам упирается в клетку цели.
+            var tc = World.Get(tx, ty);
+            double pz = double.IsNaN(fz) ? Math.Max(World.SpellZ(px, py), World.FootLift(tc)) + 0.05 : fz;
+            var ray = Visibility.Point(World, actor, px, py, pz);
+            // Актёры на пути не запрещают каст в точку; запрещает стена/рельеф.
+            // Сэмпл внутри самой клетки цели не считается преградой.
+            if (ray.Block == RayBlock.Terrain)
+            {
+                double bx = ray.Ax + (ray.Bx - ray.Ax) * ray.BlockU;
+                double by = ray.Ay + (ray.By - ray.Ay) * ray.BlockU;
+                if (World.CellOfBoard(bx) != tx || World.CellOfBoard(by) != ty)
+                { plan.Reason = "Нет линии видимости"; return plan; }
+            }
+        }
         if (spell.Summon != null)
         {
             if (!World.CanWalk(tx, ty) || World.ActorAt(tx, ty) != null) { plan.Reason = "Клетка занята или недоступна"; return plan; }
@@ -344,7 +405,7 @@ public class Combat
             return plan;
         }
         plan.Shape = ShapeTiles(actor, spell, tx, ty, fx, fy).Where(t => t != null).ToList();
-        plan.Area = ResolveArea(actor, spell, plan.Shape, tx, ty, fx, fy, out int ix, out int iy, out var geo);
+        plan.Area = ResolveArea(actor, spell, plan.Shape, tx, ty, fx, fy, out int ix, out int iy, out var geo, fz);
         plan.ImpactX = ix; plan.ImpactY = iy; plan.Geo = geo;
         // PR9: шар и луч задевают по геометрии (точка стояния в шаре/полосе),
         // остальное — по клеткам эффекта.
@@ -363,12 +424,27 @@ public class Combat
     /// клетку, на отрисованном рельефе (World.SpellZ); без точки (NaN, ИИ) —
     /// до центра клетки.
     /// </summary>
-    public double CastDistM(Actor actor, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
+    public double CastDistM(Actor actor, int tx, int ty, double fx = double.NaN, double fy = double.NaN, double fz = double.NaN)
     {
         bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
         double px = frac ? ClampToCell(fx, tx) : tx, py = frac ? ClampToCell(fy, ty) : ty;
         var (ax, ay) = actor.StandingBoard();
-        return World.SpellDist(ax, ay, World.SpellZOf(actor), px, py);
+        double az = World.SpellZOf(actor);
+        if (double.IsNaN(fz)) return World.SpellDist(ax, ay, az, px, py);
+        double pz = fz;
+        double dx = px - ax, dy = py - ay, dz = pz - az;
+        return Math.Sqrt(dx * dx + dy * dy + dz * dz) * Scale.CELL_M;
+    }
+
+    /// <summary>Высота пуска снаряда/луча: грудь кастера (как визуал PR10).</summary>
+    public const double LaunchM = 1.1;
+
+    /// <summary>Высота точки прицела: явный fz или верх поверхности клетки.</summary>
+    public double AimZ(int tx, int ty, double px, double py, double fz)
+    {
+        if (!double.IsNaN(fz)) return fz;
+        var tc = World.Get(tx, ty);
+        return Math.Max(World.SpellZ(px, py), World.FootLift(tc));
     }
 
     /// <summary>
@@ -385,9 +461,9 @@ public class Combat
         return (ax, ay, spell.Range, World.SpellZOf(actor));
     }
 
-    public void CastSpell(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
+    public void CastSpell(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN, double fz = double.NaN)
     {
-        var plan = PlanCast(actor, spell, tx, ty, fx, fy);
+        var plan = PlanCast(actor, spell, tx, ty, fx, fy, fz);
         if (!plan.Ok) { Ui?.Toast(plan.Reason); return; }
         actor.Mp -= spell.Mp; actor.Facing = actor.FacingTo(tx, ty); actor.Anim["act"] = 1;
         Audio?.SpellSfx(spell); SelectedSpell = null; Ui?.SetTargeting(null); Busy = true;
@@ -426,7 +502,7 @@ public class Combat
 
     public CastResult DeliverProjectile(Actor actor, Spell spell, List<Cell> tiles, string who, int tx = -1, int ty = -1, double fx = double.NaN, double fy = double.NaN)
     {
-        var area = ResolveArea(actor, spell, tiles, tx, ty, fx, fy, out _, out _, out var geo);
+        var area = ResolveArea(actor, spell, tiles, tx, ty, fx, fy, out _, out _, out var geo, double.NaN);
         var hits = GeoHits(actor, geo);
         return area.Count > 0 || (hits?.Count ?? 0) > 0 ? ApplyShape(actor, spell, area, who, hits) : new CastResult { TotalDmg = 0 };
     }
@@ -440,7 +516,7 @@ public class Combat
     /// тайлах формы. impactX/Y — клетка попадания (куда летит визуал).
     /// </summary>
     public List<Cell> ResolveArea(Actor actor, Spell spell, List<Cell> tiles, int tx, int ty, double fx, double fy, out int impactX, out int impactY)
-        => ResolveArea(actor, spell, tiles, tx, ty, fx, fy, out impactX, out impactY, out _);
+        => ResolveArea(actor, spell, tiles, tx, ty, fx, fy, out impactX, out impactY, out _, double.NaN);
 
     /// <summary>
     /// PR9: то же + честная геометрия эффекта (geo): шар зоны — вокруг ТОЧКИ
@@ -449,7 +525,7 @@ public class Combat
     /// траектория до входа в клетку попадания. Клетки (результат) — поля и
     /// предметы; кого задело — Combat.GeoHits по geo.
     /// </summary>
-    public List<Cell> ResolveArea(Actor actor, Spell spell, List<Cell> tiles, int tx, int ty, double fx, double fy, out int impactX, out int impactY, out SpellGeo geo)
+    public List<Cell> ResolveArea(Actor actor, Spell spell, List<Cell> tiles, int tx, int ty, double fx, double fy, out int impactX, out int impactY, out SpellGeo geo, double fz = double.NaN)
     {
         geo = null;
         if (tx < 0) { tx = actor.X; ty = actor.Y; }
@@ -457,64 +533,67 @@ public class Combat
         tiles = (tiles ?? new List<Cell>()).Where(t => t != null).ToList();
         bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
         var (ax, ay) = actor.StandingBoard();
-        double az = World.SpellZOf(actor);
+        double feet = World.SpellZOf(actor);
+        double az = feet + LaunchM;
         double px = frac ? ClampToCell(fx, tx) : tx, py = frac ? ClampToCell(fy, ty) : ty;
+        double pz = AimZ(tx, ty, px, py, fz);
         double radius = spell.Radius != 0 ? spell.Radius : 1;
         double length = spell.Length != 0 ? spell.Length : 99;
         if (spell.Delivery != "projectile")
         {
-            if (spell.Shape == "zone") geo = DiskGeo(px, py, radius);
+            if (spell.Shape == "zone") geo = DiskGeo(px, py, radius, pz);
             if (spell.Shape != "line") return tiles;
-            // Луч: завеса (без PierceObscure) обрывает его — ApplyShape не
-            // тронет клетки с завесы и дальше; полоса — до входа в завесу.
-            var (ex, ey) = World.SpellRayEnd(ax, ay, az, px, py, length);
+            // Луч — 3D-отрезок от груди кастера до точки прицела; обрыв о
+            // первое препятствие выше луча или завесу.
+            var (ex, ey) = World.SpellRayEnd(ax, ay, feet, px, py, length);
+            double ez = pz;
+            double tb = BeamBreak(actor, spell, ax, ay, az, ex, ey, ez, out var beamWall);
+            if (tb < 1.0) { ex = ax + (ex - ax) * tb; ey = ay + (ey - ay) * tb; ez = az + (ez - az) * tb; }
             var beam = new List<Cell>();
             foreach (var t in tiles)
             {
+                if (t == null) continue;
+                if (beamWall != null && t.X == beamWall.X && t.Y == beamWall.Y) { impactX = t.X; impactY = t.Y; break; }
                 if (t.Field?.Obscure == true && !spell.PierceObscure)
                 {
                     impactX = t.X; impactY = t.Y;
-                    var te = World.SegmentCellEntry(ax, ay, ex, ey, t.X, t.Y);
-                    if (te != null) { ex = ax + (ex - ax) * te.Value; ey = ay + (ey - ay) * te.Value; }
-                    geo = StripGeo(ax, ay, az, ex, ey);
+                    geo = StripGeo(ax, ay, az, ex, ey, ez);
                     return beam;
                 }
                 beam.Add(t);
             }
             if (beam.Count > 0) { impactX = beam[beam.Count - 1].X; impactY = beam[beam.Count - 1].Y; }
-            geo = StripGeo(ax, ay, az, ex, ey);
+            geo = StripGeo(ax, ay, az, ex, ey, ez);
             return beam;
         }
         if (spell.Shape == "zone")
         {
             if (World.Get(tx, ty) == null) return new List<Cell>();
-            // PR10: шар летит по отрезку кастер → точка; первое препятствие —
-            // ТЕЛО актёра (диск PointOccR) или вход в клетку-стену/завесу.
-            double te = ProjectileFlight(actor, spell, ax, ay, px, py, out var body, out var wall);
+            double te = ProjectileFlight(actor, spell, ax, ay, az, px, py, pz, out var body, out var wall);
             if (te < 1.0)
             {
-                double ix = ax + (px - ax) * te, iy = ay + (py - ay) * te;
+                double ix = ax + (px - ax) * te, iy = ay + (py - ay) * te, iz = az + (pz - az) * te;
                 impactX = body?.X ?? wall.X; impactY = body?.Y ?? wall.Y;
-                geo = DiskGeo(ix, iy, radius);
+                geo = DiskGeo(ix, iy, radius, iz);
                 return World.TilesInSpellRadius(ix, iy, radius);
             }
-            geo = DiskGeo(px, py, radius);
+            geo = DiskGeo(px, py, radius, pz);
             return World.TilesInSpellRadius(px, py, radius);
         }
-        // Снаряд-линия (нож): летит до Length м (3D), бьёт первое тело или преграду.
-        var (lx, ly) = World.SpellRayEnd(ax, ay, az, px, py, length);
-        double tk = ProjectileFlight(actor, spell, ax, ay, lx, ly, out var struck, out var block);
+        var (lx, ly) = World.SpellRayEnd(ax, ay, feet, px, py, length);
+        double lz = pz;
+        double tk = ProjectileFlight(actor, spell, ax, ay, az, lx, ly, lz, out var struck, out var block);
         if (tk < 1.0)
         {
-            double hx = ax + (lx - ax) * tk, hy = ay + (ly - ay) * tk;
-            geo = RayGeo(ax, ay, az, hx, hy);
+            double hx = ax + (lx - ax) * tk, hy = ay + (ly - ay) * tk, hz = az + (lz - az) * tk;
+            geo = RayGeo(ax, ay, az, hx, hy, hz);
             geo.Struck = struck;
             var cell = struck != null ? World.Get(struck.X, struck.Y) : block;
             impactX = cell?.X ?? CellOfBoardInt(hx); impactY = cell?.Y ?? CellOfBoardInt(hy);
             return cell != null ? new List<Cell> { cell } : new List<Cell>();
         }
         impactX = CellOfBoardInt(lx); impactY = CellOfBoardInt(ly);
-        geo = RayGeo(ax, ay, az, lx, ly);
+        geo = RayGeo(ax, ay, az, lx, ly, lz);
         return new List<Cell>();
     }
 
@@ -529,24 +608,24 @@ public class Combat
     /// клетка кастера не преграда.
     /// </summary>
     public double ProjectileFlight(Actor actor, Spell spell, double ax, double ay, double ex, double ey, out Actor body, out Cell wall)
+        => ProjectileFlight(actor, spell, ax, ay, World.SpellZOf(actor) + LaunchM, ex, ey, World.SpellZ(ex, ey), out body, out wall);
+
+    /// <summary>PR C: полёт по 3D-отрезку. Тело — цилиндр; стена/ящик/завеса —
+    /// вход в клетку, если высота луча ниже верха преграды.</summary>
+    public double ProjectileFlight(Actor actor, Spell spell, double ax, double ay, double az, double ex, double ey, double ez, out Actor body, out Cell wall)
     {
         body = null; wall = null;
         double best = 1.0;
-        double dx = ex - ax, dy = ey - ay, l2 = dx * dx + dy * dy;
-        if (l2 < 1e-12) return best;
+        double dx = ex - ax, dy = ey - ay, dz = ez - az;
+        if (dx * dx + dy * dy < 1e-12) return best;
         double r = World.PointOccR;
         foreach (var a in World.AllActors())
         {
             if (a == actor || a.IsDead) continue;
             var (bx, by) = a.StandingBoard();
-            double fx = ax - bx, fy = ay - by;
-            double b = fx * dx + fy * dy, cc = fx * fx + fy * fy - r * r;
-            if (cc <= 0) continue; // старт внутри диска — не преграда (вплотную)
-            double disc = b * b - l2 * cc;
-            if (disc < 0) continue;
-            double t = (-b - Math.Sqrt(disc)) / l2;
-            if (t < 0 || t >= best) continue;
-            best = t; body = a; wall = null;
+            double u = Visibility.CylinderEntry(ax, ay, az, dx, dy, dz, bx, by, r, a.Z, a.Z + Scale.ActorHeightM(a));
+            if (double.IsPositiveInfinity(u) || u >= best) continue;
+            best = u; body = a; wall = null;
         }
         int x0 = (int)Math.Floor(Math.Min(ax, ex)) - 1, x1 = (int)Math.Ceiling(Math.Max(ax, ex)) + 1;
         int y0 = (int)Math.Floor(Math.Min(ay, ey)) - 1, y1 = (int)Math.Ceiling(Math.Max(ay, ey)) + 1;
@@ -560,17 +639,83 @@ public class Combat
                 if (!obscured && !solid) continue;
                 var te = World.SegmentCellEntry(ax, ay, ex, ey, x, y, 1e-9);
                 if (te == null || te.Value >= best) continue;
-                best = te.Value; wall = c; body = null;
+                double hitT = FirstBlockInCell(ax, ay, az, dx, dy, dz, c, te.Value, obscured && !solid);
+                if (double.IsNaN(hitT) || hitT >= best) continue;
+                best = hitT; wall = c; body = null;
             }
         return best;
+    }
+
+    /// <summary>Первый параметр t ≥ входа в клетку, где луч ниже верха преграды.</summary>
+    double FirstBlockInCell(double ax, double ay, double az, double dx, double dy, double dz, Cell c, double tEnter, bool smokeOnly)
+    {
+        double top = smokeOnly ? c.ElevM + Visibility.SmokeTopM : World.FootLift(c);
+        for (int i = 0; i <= 8; i++)
+        {
+            double t = Math.Min(1.0, tEnter + i * 0.04);
+            double px = ax + dx * t, py = ay + dy * t, pz = az + dz * t;
+            if (World.CellOfBoard(px) != c.X || World.CellOfBoard(py) != c.Y) { if (i > 0) break; continue; }
+            if (pz < top - 1e-9) return t;
+        }
+        return double.NaN;
+    }
+
+    /// <summary>Обрыв луча-полосы: первое препятствие выше 3D-отрезка.</summary>
+    double BeamBreak(Actor actor, Spell spell, double ax, double ay, double az, double ex, double ey, double ez, out Cell wall)
+    {
+        wall = null;
+        double best = 1.0;
+        double dx = ex - ax, dy = ey - ay, dz = ez - az;
+        int x0 = (int)Math.Floor(Math.Min(ax, ex)) - 1, x1 = (int)Math.Ceiling(Math.Max(ax, ex)) + 1;
+        int y0 = (int)Math.Floor(Math.Min(ay, ey)) - 1, y1 = (int)Math.Ceiling(Math.Max(ay, ey)) + 1;
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                if (x == actor.X && y == actor.Y) continue;
+                var c = World.Get(x, y); if (c == null) continue;
+                bool obscured = c.Field?.Obscure == true && !spell.PierceObscure;
+                bool solid = !c.Destroyed && c.Tile?.Solid == true;
+                if (!obscured && !solid) continue;
+                var te = World.SegmentCellEntry(ax, ay, ex, ey, x, y, 1e-9);
+                if (te == null || te.Value >= best) continue;
+                double hitT = FirstBlockInCell(ax, ay, az, dx, dy, dz, c, te.Value, obscured && !solid);
+                if (double.IsNaN(hitT) || hitT >= best) continue;
+                best = hitT; wall = c;
+            }
+        return best;
+    }
+
+    /// <summary>Hover: шанс %, причина, затенение невидимых клеток зоны.</summary>
+    public void FillAimPreview(Actor actor, Spell spell, CastPlan plan, int tx, int ty)
+    {
+        if (plan == null || actor == null || World == null) return;
+        var foe = World.ActorAt(tx, ty);
+        if (foe != null && foe != actor && !foe.IsDead)
+        {
+            var vis = Visibility.Body(World, actor, foe);
+            plan.HitChance = vis.V;
+            plan.AimHint = !vis.Any ? "нет линии видимости" : (vis.V < 0.999 ? "частично закрыт" : null);
+        }
+        else
+        {
+            var ray = Visibility.Point(World, actor, tx, ty, plan.AimZ > 0 ? plan.AimZ : World.SpellZ(tx, ty) + 0.05);
+            plan.HitChance = ray.Block == RayBlock.None ? ray.Transmit : 0;
+            plan.AimHint = ray.Block == RayBlock.Terrain ? "нет линии видимости" : (ray.Transmit < 0.999 ? "дым" : null);
+        }
+        foreach (var t in plan.Area)
+        {
+            if (t == null) continue;
+            var ray = Visibility.Point(World, actor, t.X, t.Y, World.SpellZ(t.X, t.Y) + 0.05);
+            if (ray.Block == RayBlock.Terrain) plan.Shade.Add(t);
+        }
     }
 
     /// <summary>PR9: полуширина луча-полосы, м (ширина 1 м = клетка).</summary>
     public const double LineHalfWidthM = 0.5;
 
-    SpellGeo DiskGeo(double x, double y, double r) => new SpellGeo { Kind = "disk", X0 = x, Y0 = y, Z0 = World.SpellZ(x, y), R = r };
-    SpellGeo StripGeo(double ax, double ay, double az, double ex, double ey) => new SpellGeo { Kind = "strip", X0 = ax, Y0 = ay, Z0 = az, X1 = ex, Y1 = ey, Z1 = World.SpellZ(ex, ey), R = LineHalfWidthM };
-    SpellGeo RayGeo(double ax, double ay, double az, double ex, double ey) => new SpellGeo { Kind = "ray", X0 = ax, Y0 = ay, Z0 = az, X1 = ex, Y1 = ey, Z1 = World.SpellZ(ex, ey) };
+    SpellGeo DiskGeo(double x, double y, double r, double z = double.NaN) => new SpellGeo { Kind = "disk", X0 = x, Y0 = y, Z0 = double.IsNaN(z) ? World.SpellZ(x, y) : z, R = r };
+    SpellGeo StripGeo(double ax, double ay, double az, double ex, double ey, double ez = double.NaN) => new SpellGeo { Kind = "strip", X0 = ax, Y0 = ay, Z0 = az, X1 = ex, Y1 = ey, Z1 = double.IsNaN(ez) ? World.SpellZ(ex, ey) : ez, R = LineHalfWidthM };
+    SpellGeo RayGeo(double ax, double ay, double az, double ex, double ey, double ez = double.NaN) => new SpellGeo { Kind = "ray", X0 = ax, Y0 = ay, Z0 = az, X1 = ex, Y1 = ey, Z1 = double.IsNaN(ez) ? World.SpellZ(ex, ey) : ez };
 
     /// <summary>
     /// PR9: кого задевает геометрия (по точке стояния актёра, не по клетке):
@@ -587,7 +732,14 @@ public class Combat
         foreach (var a in World.AllActors())
         {
             if (a == caster || a.IsDead) continue;
-            if (GeoContains(geo, a)) res.Add(a);
+            if (!GeoContains(geo, a)) continue;
+            // Взрыв/зона: урон только тому, кого видно из центра (без броска).
+            if (geo.Kind == "disk")
+            {
+                var vis = Visibility.BodyFrom(World, geo.X0, geo.Y0, geo.Z0 + 0.4, a, caster);
+                if (!vis.Any) continue;
+            }
+            res.Add(a);
         }
         return res;
     }
@@ -744,6 +896,7 @@ public class Combat
                     // PR9: тот же план, что у героя (PlanCast): цели — по геометрии.
                     var plan = PlanCast(actor, spell, aim.X, aim.Y);
                     if (!plan.Ok) continue;
+                    if (!Visibility.Body(World, actor, target).Any) continue;
                     bool hitsOwn = plan.Hits.Any(a => a != actor && a.IsFriendlyTo(actor));
                     if (hitsOwn) continue;
                     int x = aim.X, y = aim.Y;
@@ -759,13 +912,18 @@ public class Combat
         }
         if (InReach(actor, target) && actor.Ap > 0 && !target.IsDead)
         {
-            int dmg = Physics.ComputeDamage(actor.Attack + actor.Str, "physical", target, 1);
-            target.TakeDamage(dmg, new DamageMeta { El = "physical", Source = "attack", Name = actor.Name });
-            actor.Facing = actor.FacingTo(target.X, target.Y);
-            Ui?.FlashActor(target, "physical"); Ui?.FloatDamage(target, dmg, "physical");
-            AddLog($"{actor.Name} бьёт {target.Name} — {dmg}", target.IsDead ? "kill" : "hit");
-            actor.Ap -= 1; await Wait(260); ResolveDeaths(actor);
-            if (target.IsPlayer && target.IsDead) { Over = true; return; }
+            if (actor.Reach > 1 && !AimVisibility(actor, target).Any)
+            {
+                // Нет видимости — не стреляем, идём искать позицию.
+            }
+            else
+            {
+                SuppressTurnEnd = true;
+                DoAttack(actor, target);
+                SuppressTurnEnd = false;
+                await Wait(260); ResolveDeaths(actor);
+                if (target.IsPlayer && target.IsDead) { Over = true; return; }
+            }
         }
         // PR4: ход — микро-шаг по зоне (бюджет MovePerAp, как у героя). Уже в
         // Reach — не ходим (раньше StepTowards упирался в занятую клетку цели).
