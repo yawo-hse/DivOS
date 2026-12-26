@@ -92,6 +92,7 @@ public sealed class UiInterop : IUi
         var state = new GameStateDto
         {
             W = world.W, H = world.H, Turn = game.Combat.Turn, CanMove = game.CanPlayerAct,
+            Peaceful = game.Peaceful,
             Over = game.Combat.Over, Outcome = game.Finished ? game.Outcome : null,
             Weather = world.Weather, NextWeather = world.NextWeather,
             Wind = world.Wind != null ? new[] { world.Wind.Dx, world.Wind.Dy } : new[] { 1, 0 },
@@ -155,7 +156,7 @@ public sealed class UiInterop : IUi
         // Подсветка хода (3.0): зона из Core (микро-граф, метры пути,
         // контур-полигон) — рендер только рисует её. MoveTiles = якорные
         // клетки узлов зоны (совместимость) + прыжковые клетки.
-        if (game.CanPlayerAct && game.Hero != null)
+        if (game.CanPlayerAct && game.Hero != null && !game.Peaceful)
         {
             // Под управлением врага (GodControlEnemy) зона хода строится для
             // него — весь UI (зона, панель, заклинания) следует override'у.
@@ -334,7 +335,7 @@ public sealed class UiInterop : IUi
     internal static CellDto ToCellDto(Cell cell) => new CellDto
     {
         X = cell.X, Y = cell.Y, Id = cell.Id, Hp = cell.Hp, Destroyed = cell.Destroyed, Oid = cell.Oid, ElevM = cell.ElevM, Cut = cell.Cut,
-        Field = cell.Field == null ? null : new FieldDto { El = cell.Field.El, Turns = cell.Field.Turns, Power = cell.Field.Power, Obscure = cell.Field.Obscure, FireBoost = cell.Field.FireBoost, Slow = cell.Field.Slow, Dot = cell.Field.Dot, Lava = cell.Field.Lava },
+        Field = cell.Field == null ? null : new FieldDto { El = cell.Field.El, Turns = cell.Field.Turns, Power = cell.Field.Power, Obscure = cell.Field.Obscure, FireBoost = cell.Field.FireBoost, Slow = cell.Field.Slow, Dot = cell.Field.Dot, Lava = cell.Field.Lava, GravityScale = cell.Field.GravityScale },
     };
 
     /// <summary>Отправленный DTO совпадает с клеткой по ВСЕМ полям CellDto
@@ -347,7 +348,7 @@ public sealed class UiInterop : IUi
         var f = c.Field; var df = d.Field;
         if (f == null || df == null) return f == null && df == null;
         return df.El == f.El && df.Turns == f.Turns && df.Power == f.Power && df.Obscure == f.Obscure && df.FireBoost == f.FireBoost
-            && df.Slow == f.Slow && df.Dot == f.Dot && df.Lava == f.Lava;
+            && df.Slow == f.Slow && df.Dot == f.Dot && df.Lava == f.Lava && Math.Abs(df.GravityScale - f.GravityScale) < 1e-9;
     }
 
     static void ClearAnimImpulses(GameLoop game)

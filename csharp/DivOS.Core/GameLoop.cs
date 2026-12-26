@@ -21,8 +21,9 @@ public class GameLoop
     public bool RoundRunning => _roundRunning;
     public bool CanPlayerAct => !_roundRunning && !Combat.Busy && !Combat.Over
         && Hero != null && !Hero.IsDead
-        // Под управлением врага действие доступно, пока активен ОН (у героя могло не остаться АП).
-        && (ControlledActor ?? Hero) is { IsDead: false, Ap: > 0, MoveBudgetM: > 0 };
+        && (Peaceful
+            ? (ControlledActor ?? Hero) is { IsDead: false }
+            : (ControlledActor ?? Hero) is { IsDead: false, Ap: > 0, MoveBudgetM: > 0 });
     /// <summary>Действий (АП) за ход у героя/управляемого врага — настройка админки (TuneAp), 1–9.</summary>
     public static int PlayerAp { get; private set; } = 3;
     readonly Func<int, Task> _delay;
@@ -116,6 +117,7 @@ public class GameLoop
         var mapDef = Config.ResolveMap(mapId);
         Peaceful = mapDef?.Peaceful == true;
         World = mapDef != null ? new World(mapDef.Rows, mapDef.Elev) : new World(STARTER_MAP);
+        World.ExplorePeaceful = Peaceful;
         Combat.World = World; Dm.World = World;
         Combat.Turn = 0; Combat.Over = false; Combat.Outcome = null; Combat.Log.Clear();
         Finished = false; Outcome = null; _roundRunning = false; Combat.Busy = false;
@@ -128,7 +130,7 @@ public class GameLoop
         World.AddActor(Hero);
         Encounter = Peaceful ? null : encounter;
         Dm.ResetEncounterState();
-        if (Peaceful) { Ui.AddDMMessage("Мирный полигон «Холмы»: врагов нет, можно исследовать рельеф. Раунды идут по «Завершить ход».", "script"); }
+        if (Peaceful) { Ui.AddDMMessage("Мирный полигон «Холмы»: свободное перемещение по карте, без очереди ходов.", "script"); }
         // Спавны — из карточки встречи (стартовая: Content starter_skirmish,
         // бывший хардкод). HpMul/DmgMul карточки = 1 → арифметика прежняя.
         foreach (var s in Encounter?.Spawns ?? new List<SpawnDef>())
@@ -248,7 +250,7 @@ public class GameLoop
         Combat.SpendAp(Hero, 1); Combat.AddLog($"{Hero.Name} использует зелье", "heal"); MaybeEndPlayerTurn();
     }
 
-    void MaybeEndPlayerTurn() { SyncUi(); if (Hero.Ap <= 0) _ = EndPlayerTurnAsync(); }
+    void MaybeEndPlayerTurn() { SyncUi(); if (Peaceful) return; if (Hero.Ap <= 0) _ = EndPlayerTurnAsync(); }
 
     public void ToggleGodMode() { if (Hero == null) return; Hero.GodMode = !Hero.GodMode; if (Hero.GodMode) Hero.Hp = Hero.MaxHp; Ui.Toast(Hero.GodMode ? "Бог-режим: включён" : "Бог-режим: выключен"); SyncUi(); }
 

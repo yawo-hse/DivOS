@@ -78,7 +78,7 @@ public static class MetaBuilder
     public static readonly string[] SpellDeny =
     {
         "Power", "LeavesField", "FieldTurns", "Statuses", "Push", "PushForce",
-        "Summon", "Chain", "Dot", "Slow", "Obscure", "PierceObscure", // правила ядра — не рендер
+        "Summon", "Chain", "Dot", "Slow", "Obscure", "PierceObscure", "GravityScale", // правила ядра — не рендер
     };
     public static readonly string[] ElementDeny = { "Id" }; // ключ словаря Elements — не данные
 

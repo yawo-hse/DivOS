@@ -46,60 +46,55 @@ export const zoneMethods = {
     return best;
   },
 
-  /** Кадро-трекинг квадов целей, стоящих на живых пропах (полная отвязка:
-   * поза тела — истина, зона не пересобирается при осадке/толчке).
-   * Квад поворачивается ЗА ТЕЛОМ (yaw кватерниона физики; решение юзера
-   * 2026-11-29: квад не должен отличаться углом от пропа, над которым
-   * висит). Поворот в плоскости вокруг ЦЕНТРА ТЕЛА; кувырки тела (pitch/
-   * roll) yaw не трогают — площадка остаётся горизонтальной. */
+  /** Кадро-трекинг квадов на живых пропах: полный кватернион тела (pitch/roll/yaw). */
   _syncPropQuads() {
     if (!this._propQuads || !this._propQuads.size) return;
+    if (!this._propQuadQ) this._propQuadQ = new THREE.Quaternion();
+    if (!this._propQuadV) this._propQuadV = new THREE.Vector3();
+    if (!this._propQuadBp) this._propQuadBp = new THREE.Vector3();
+    const quat = this._propQuadQ;
+    const v = this._propQuadV;
+    const bp = this._propQuadBp;
+    const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
+    const bodyField = (bx, bz) => [bx / CELL_M + offX, bz / CELL_M + offY];
+    const fieldToWorldOnRoof = (fx, fy, roofY, lift, bpx, bpz, bodyQ) => {
+      const [bfx, bfy] = bodyField(bpx, bpz);
+      v.set((fx - bfx) * CELL_M, roofY + lift - bp.y, (fy - bfy) * CELL_M);
+      return v.applyQuaternion(bodyQ).add(bp);
+    };
     for (const [oid, q] of this._propQuads) {
       const e = this._propBodies?.entryOf(oid);
       if (!e || !e.body) continue;
       const b = e.body;
-      const c = this.cellPos(q.x, q.y, 0);
-      const dxF = (b.position.x - c.x) / CELL_M;
-      const dyF = (b.position.z - c.z) / CELL_M;
-      // Крыша из физики (центр тела + полувысота) — и для квада цели, и для
-      // квада накрытой клетки (flatRoof — та же формула).
+      const bq = b.quaternion;
+      if (!bq) continue;
+      quat.set(bq.x, bq.y, bq.z, bq.w);
+      bp.set(b.position.x, b.position.y, b.position.z);
       const roof = b.position.y + e.half;
-      // Yaw тела (three-кватернион): atan2(2(wy+xz), 1−2(y²+z²)).
-      const bq = b.quaternion || null;
-      const yaw = bq
-        ? Math.atan2(2 * (bq.w * bq.y + bq.x * bq.z), Math.max(1e-6, 1 - 2 * (bq.y * bq.y + bq.z * bq.z)))
-        : 0;
-      const cos = Math.cos(yaw), sin = Math.sin(yaw);
-      // Точка поля (fx, fy) → смещение от центра тела (метры), поворот в
-      // плоскости (three rotation.y: (x,z) → (cos·x + sin·z, −sin·x + cos·z)),
-      // обратно в мировые или поля-координаты.
-      const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
-      const worldOf = (fx, fy, z) => {
-        const w = this.cellPos(fx, fy, z);
-        const mx = w.x - b.position.x, mz = w.z - b.position.z;
-        return {
-          x: b.position.x + cos * mx + sin * mz,
-          y: w.y,
-          z: b.position.z - sin * mx + cos * mz,
-        };
-      };
-      const fieldOf = (fx, fy) => {
-        const w = worldOf(fx, fy, 0);
-        return [w.x / CELL_M + offX, w.z / CELL_M + offY];
-      };
+      const [bfx, bfy] = bodyField(b.position.x, b.position.z);
+      if (q.propFx == null) {
+        q.propFx = bfx;
+        q.propFy = bfy;
+      }
+      const fxAt = (fx, fy) => [bfx + (fx - q.propFx), bfy + (fy - q.propFy)];
       const pos = q.fill?.geometry?.attributes?.position;
       if (pos) {
         for (let i = 0; i < q.fieldVerts.length; i++) {
           const p = q.fieldVerts[i];
-          const v = worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift);
+          const [afx, afy] = fxAt(p[0], p[1]);
+          fieldToWorldOnRoof(afx, afy, roof, q.fillLift, b.position.x, b.position.z, quat);
           pos.setXYZ(i, v.x, v.y, v.z);
         }
         pos.needsUpdate = true;
         q.fill.geometry.computeBoundingSphere();
       }
       if (q.ribbon) {
-        const loop = q.baseLoop.map((p) => fieldOf(p[0] + dxF, p[1] + dyF));
-        const geo = this._ribbonGeometry([loop], 0.05, roof + q.fillLift + 0.02);
+        const loop = q.baseLoop.map((p) => {
+          const [afx, afy] = fxAt(p[0], p[1]);
+          fieldToWorldOnRoof(afx, afy, roof, q.fillLift + 0.02, b.position.x, b.position.z, quat);
+          return [v.x / CELL_M + offX, v.z / CELL_M + offY];
+        });
+        const geo = this._ribbonGeometry([loop], 0.05, 0);
         if (geo) { q.ribbon.geometry.dispose?.(); q.ribbon.geometry = geo; }
       }
     }

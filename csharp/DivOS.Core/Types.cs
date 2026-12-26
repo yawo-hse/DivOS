@@ -31,7 +31,9 @@ public class Field
     /// <summary>Плотность дыма (м⁻¹) для Obscure-полей; 0 — по умолчанию
     /// (Visibility.DefaultSmokeDensity). Редеет с Turns — Visibility.SmokeDensity.</summary>
     public double Density;
-    public Field Clone() { return new Field { El = El, Turns = Turns, Power = Power, Obscure = Obscure, FireBoost = FireBoost, Slow = Slow, Dot = Dot, Lava = Lava, Spread = Spread, Density = Density }; }
+    /// <summary>Множитель g в зоне (1 = норма, 0.35 = луна, −1 = вверх). 0 — не зона гравитации.</summary>
+    public double GravityScale;
+    public Field Clone() { return new Field { El = El, Turns = Turns, Power = Power, Obscure = Obscure, FireBoost = FireBoost, Slow = Slow, Dot = Dot, Lava = Lava, Spread = Spread, Density = Density, GravityScale = GravityScale }; }
 }
 
 public class DamageMeta { public string El; public string Source; public string Name; }

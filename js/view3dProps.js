@@ -12,6 +12,19 @@ import { PropBodySystem } from './propBodies.js';
 import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
 
 export const propMethods = {
+  /** Вектор g в метрах (мировая Y вверх) под телом пропа. */
+  _gravityVectorAt(mx, mz) {
+    const w = this.world;
+    if (!w) return { x: 0, y: -9.82, z: 0 };
+    const offX = (w.w - 1) / 2, offY = (w.h - 1) / 2;
+    const fx = mx / CELL_M + offX, fy = mz / CELL_M + offY;
+    const cell = w.get(Math.floor(fx + 1e-6), Math.floor(fy + 1e-6));
+    const f = cell?.field;
+    const scale = (f?.el === 'gravity' && f.turns > 0 && f.gravityScale != null && f.gravityScale !== 0)
+      ? f.gravityScale : 1;
+    return { x: 0, y: -9.82 * scale, z: 0 };
+  },
+
   /** Верх сглаженного грунта под проп (паритет heightfield физики). */
   _propFootY(x, y) {
     const g = getSmoothGrid(this.world);
@@ -104,6 +117,7 @@ export const propMethods = {
       // ящик стартует в плоском heightfield и уезжает от столкновения.
       if (hadHf) this._propBodies.resnapToSurface();
     }
+    this._propBodies._gravityAt = (mx, mz) => this._gravityVectorAt(mx, mz);
     return this._propBodies;
   },
 

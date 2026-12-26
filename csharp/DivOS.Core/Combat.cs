@@ -122,6 +122,8 @@ public class Combat
         return Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)) * Scale.CELL_M <= a.Reach + 1e-9;
     }
 
+    bool ExplorePeaceful => World?.ExplorePeaceful == true;
+
     public void ClickMoveOrAttack(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
     {
         var target = World.ActorAt(x, y);
@@ -150,6 +152,7 @@ public class Combat
             if (World.GroundZ(dfx, dfy) < actor.Z - Navigation.ClimbDomainMax(actor) - 1e-6) { DoClimb(actor, x, y, fx, fy); return; }
         }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
+        if (ExplorePeaceful) { ClickMoveExplore(actor, x, y, fx, fy); return; }
         // Карта с рельефом: ходьба/лазание/прыжок маршрутизирует PlatformZone
         // (честные цены в АП по поверхностям; шаг на холм 0.3 м — это walk).
         if (World.HasTerrain) { ClickMoveTerrain(actor, x, y, fx, fy); return; }
@@ -166,6 +169,25 @@ public class Combat
         // Причина отказа — из того же правила (LandingRules): клик в тело врага
         // в соседней клетке — «занято», а не «далеко»; другой уровень — подсказка.
         if (LandingRules.TryLandToast(World, actor, pfx, pfy, zone, Ui)) DoMove(actor, x, y, fx, fy);
+    }
+
+    /// <summary>Мирный полигон: любая достижимая клетка (без лимита АП и зоны).</summary>
+    void ClickMoveExplore(Actor actor, int x, int y, double fx, double fy)
+    {
+        if (World.HasTerrain)
+        {
+            var costs = PlatformZone.Costs(World, actor, 99);
+            var cell = costs.Find(c => c.X == x && c.Y == y);
+            if (cell == null) { Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Сюда не добраться"); return; }
+            if (cell.Mode == "climb") { DoClimb(actor, x, y, fx, fy); return; }
+            if (cell.Mode == "jump") { ClickJump(actor, x, y, fx, fy); return; }
+        }
+        else
+        {
+            var path = World.FindPath(actor.X, actor.Y, x, y, actor);
+            if (path == null) { Ui?.Toast("Сюда не добраться"); return; }
+        }
+        DoMove(actor, x, y, fx, fy);
     }
 
     /// <summary>Клик на карте с рельефом: PlatformZone решает действие —
@@ -185,7 +207,7 @@ public class Combat
 
     public void ClickJump(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
-        if (actor.Ap <= 0 && actor != PlayerActorOverride) { Ui?.Toast("Нет действий"); return; } // управляемый — песочница
+        if (!ExplorePeaceful && actor.Ap <= 0 && actor != PlayerActorOverride) { Ui?.Toast("Нет действий"); return; } // управляемый — песочница
         if (!JumpReach.SegmentClear(World, actor, x, y)) { Ui?.Toast("На пути препятствие"); return; }
         if (!World.CanJumpTo(actor, x, y)) { Ui?.Toast("Сюда нельзя прыгнуть"); return; }
         DoJump(actor, x, y, fx, fy);
@@ -809,10 +831,21 @@ public class Combat
         }
     }
 
-    public void SpendAp(Actor actor, int amount) { if (actor == PlayerActorOverride) { actor.LastAction = "action"; return; } // под управлением игрока действия бесплатны (god-инструмент)
-        actor.Ap = Math.Max(0, actor.Ap - amount); actor.LastAction = "action"; }
-    public void AfterAction(Actor actor) { if (SuppressTurnEnd) return; if (Busy) return; if (actor == PlayerActorOverride) { Ui?.Refresh(); return; } // управляемый не завершает ход — только «Завершить ход» в админке
-        if (actor.Ap <= 0 || actor.SkipTurn) { actor.SkipTurn = false; Ui?.EndPlayerTurn(); return; } Ui?.Refresh(); }
+    public void SpendAp(Actor actor, int amount)
+    {
+        if (ExplorePeaceful && actor.IsPlayer) { actor.LastAction = "action"; return; }
+        if (actor == PlayerActorOverride) { actor.LastAction = "action"; return; } // под управлением игрока действия бесплатны (god-инструмент)
+        actor.Ap = Math.Max(0, actor.Ap - amount); actor.LastAction = "action";
+    }
+    public void AfterAction(Actor actor)
+    {
+        if (SuppressTurnEnd) return;
+        if (Busy) return;
+        if (ExplorePeaceful && actor.IsPlayer) { Ui?.Refresh(); return; }
+        if (actor == PlayerActorOverride) { Ui?.Refresh(); return; } // управляемый не завершает ход — только «Завершить ход» в админке
+        if (actor.Ap <= 0 || actor.SkipTurn) { actor.SkipTurn = false; Ui?.EndPlayerTurn(); return; }
+        Ui?.Refresh();
+    }
 
     public void ResolveDeaths(Actor killer)
     {

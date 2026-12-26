@@ -39,6 +39,16 @@ public class World
 
     /// <summary>На карте есть рельеф ( ElevM > 0 ) — зоны и клики идут через PlatformZone.</summary>
     public bool HasTerrain { get; private set; }
+    /// <summary>Мирный полигон: свободное исследование без раундов и лимита зоны хода.</summary>
+    public bool ExplorePeaceful { get; set; }
+    public const double BaseGravity = 9.82;
+    /// <summary>Множитель g под ногами (1 = норма; зона «gravity» из заклинания).</summary>
+    public double GravityScaleAt(double fx, double fy)
+    {
+        var f = Get((int)Math.Floor(fx + 1e-9), (int)Math.Floor(fy + 1e-9))?.Field;
+        if (f != null && f.El == "gravity" && f.Turns > 0 && f.GravityScale != 0) return f.GravityScale;
+        return 1.0;
+    }
 
     public World(string[] map, string[] elevRows = null)
     {

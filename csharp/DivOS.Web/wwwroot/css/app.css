@@ -449,6 +449,8 @@ a { color: #9ec1ff; }
 
 /* ---- Полный экран: спрятать боковую панель и мастера ---- */
 
+.dgame.peaceful .ddm { display: none; }
+
 .ds-fullscreen .dside { display: none; }
 .ds-fullscreen .ddm { display: none; }
 .ds-fullscreen .dhint { display: none; }
