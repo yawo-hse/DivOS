@@ -10,6 +10,7 @@ import { CELL_M, CRATE_MESH_BEVEL_M, FLOOR_TOP_M, GRAVITY_ZONE_H, TILE_TOPS } fr
 import { isMovableProp, isSceneObject } from './props.js';
 import { PropBodySystem } from './propBodies.js';
 import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
+import { disposeObject } from './view3dShared.js';
 
 export const propMethods = {
   /** Множитель g клетки (1 = норма). Поле gravity живёт turns > 0;
@@ -113,14 +114,6 @@ export const propMethods = {
     if (!sys) return;
     sys.pushTo(cmd.oid, cmd.fx, cmd.fy, { impulse: !!cmd.impulse });
     this._rebuildObjects();
-  },
-
-  /** Высота поверхности (м) под точкой поля — потолок 3D-зоны от неё. */
-  _propFootY(fx, fy) {
-    const g = getSmoothGrid(this.world);
-    if (!g) return FLOOR_TOP_M;
-    const sy = renderedSurfaceY(g, fx, fy);
-    return sy != null ? sy : FLOOR_TOP_M;
   },
 
   /**
@@ -370,9 +363,7 @@ export const propMethods = {
     }
     for (const [key, bar] of this._propBars) {
       if (wanted.has(key)) continue;
-      this._propBarGroup.remove(bar);
-      bar.geometry?.dispose?.();
-      bar.material?.dispose?.();
+      disposeObject(bar, this._propBarGroup);
       if (bar.userData?.mesh) bar.userData.mesh.userData.hpBar = null;
       this._propBars.delete(key);
     }
@@ -413,10 +404,8 @@ export const propMethods = {
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const t = this.world.get(x, y);
-        if (t && isSceneObject(t)) {
-          const key = this._objectMeshKey(t, x, y);
-          wanted.set(key, { x, y, t, key });
-        }
+        if (!t || !isSceneObject(t)) continue;
+        wanted.set(this._objectMeshKey(t, x, y), { x, y, t });
       }
     }
     for (const [key, mesh] of this._objMeshes) {
@@ -431,14 +420,7 @@ export const propMethods = {
           for (const it of wanted.values()) { if (it.t?.oid === keepOid) { cellBack = true; break; } }
           if (!cellBack) continue;
         }
-        this._objects.remove(mesh);
-        mesh.traverse((o) => {
-          if (o.isMesh) {
-            o.geometry?.dispose?.();
-            if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
-            else o.material?.dispose?.();
-          }
-        });
+        disposeObject(mesh, this._objects);
         if (mesh.userData.oid != null) this._propSlides.delete(mesh.userData.oid);
         this._objMeshes.delete(key);
       }
@@ -472,22 +454,20 @@ export const propMethods = {
   },
 
   _makeObjectMesh(t, x, y) {
-    const id = t.tile.id;
     const pos = this.cellPos(x, y, 0);
     // Карточка сущности (docs/entity-cards.md): модель — хинт из данных
     // (фабрики остаются в JS); id-цепочка — fallback для тайлов без Model.
-    const model = t.tile.model || '';
-    if (model === 'bush') return this._makeBush(pos, t);
-    if (model === 'crate') return this._makeCrate(pos, t);
-    if (model === 'barrel') return this._makeBarrel(pos, t);
-    if (model === 'crystal') return this._makeCrystal(pos, t);
-    if (model === 'lowWall') return this._makeLowWall(pos, t);
-    if (id === TILES.BUSH.id) return this._makeBush(pos, t);
-    if (id === TILES.CRATE.id) return this._makeCrate(pos, t);
-    if (id === TILES.BARREL.id) return this._makeBarrel(pos, t);
-    if (id === TILES.CRYSTAL.id) return this._makeCrystal(pos, t);
-    if (id === TILES.LOW_WALL.id || id === TILES.LOW_WALL_TALL.id) return this._makeLowWall(pos, t);
-    return null;
+    let kind = t.tile.model || '';
+    if (!kind) {
+      const id = t.tile.id;
+      kind = id === TILES.BUSH.id ? 'bush'
+        : id === TILES.CRATE.id ? 'crate'
+        : id === TILES.BARREL.id ? 'barrel'
+        : id === TILES.CRYSTAL.id ? 'crystal'
+        : id === TILES.LOW_WALL.id || id === TILES.LOW_WALL_TALL.id ? 'lowWall' : '';
+    }
+    const make = kind && this[`_make${kind[0].toUpperCase()}${kind.slice(1)}`];
+    return make ? make.call(this, pos, t) : null;
   },
 
   // Куст: куча сфер-листьёв с текстурой листва (не куб, а плавные объёмы).
@@ -510,14 +490,14 @@ export const propMethods = {
       [0.1, 0.66, -0.18, 0.28],
       [-0.12, 0.66, 0.16, 0.28],
     ];
-    blobs.forEach(([bx, by, bz, br], i) => {
-      const m = i === 0 ? baseMat : leafMat;
-      const s = new THREE.Mesh(this._geos.sphere, m);
+    for (let i = 0; i < blobs.length; i++) {
+      const [bx, by, bz, br] = blobs[i];
+      const s = new THREE.Mesh(this._geos.sphere, i === 0 ? baseMat : leafMat);
       s.position.set(bx, by, bz);
       s.scale.set(br, br * 0.85, br);
       s.rotation.y = i * 0.9;
       group.add(s);
-    });
+    }
     // тонкий стебель/корень
     const stem = new THREE.Mesh(
       new THREE.CylinderGeometry(0.04, 0.06, 0.3, 6),
@@ -615,39 +595,5 @@ export const propMethods = {
     group.position.copy(pos);
     group.userData.obj = 'crystal';
     return group;
-  },
-
-  // Вода (клетка): плоскость с подструктурой и водной текстурой, лёгкая волна.
-  _makeWaterTile(pos, t) {
-    const geo = new THREE.PlaneGeometry(0.94, 0.94, 8, 8);
-    geo.rotateX(-Math.PI / 2);
-    const waterTex = this._makeWaterTexture();
-    const mat = new THREE.MeshLambertMaterial({
-      color: 0xffffff, map: waterTex, transparent: true, opacity: 0.82,
-      emissive: 0x184a6a, emissiveIntensity: 0.25,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(pos);
-    mesh.position.y = 0.07;
-    mesh.userData.obj = 'water';
-    mesh.userData.basePos = geo.attributes.position.array.slice(0);
-    this._waterMeshes.push(mesh);
-    return mesh;
-  },
-
-  // Нефть (клетка): плоская тёмная поверхность с радужным блеском.
-  _makeOilTile(pos, t) {
-    const geo = new THREE.CircleGeometry(0.46, 18);
-    geo.rotateX(-Math.PI / 2);
-    const oilTex = this._makeOilTexture();
-    const mat = new THREE.MeshLambertMaterial({
-      color: 0xffffff, map: oilTex || undefined, transparent: true, opacity: 0.92,
-      emissive: 0x0a0a12, emissiveIntensity: 0.3,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(pos);
-    mesh.position.y = 0.065;
-    mesh.userData.obj = 'oil';
-    return mesh;
   },
 };

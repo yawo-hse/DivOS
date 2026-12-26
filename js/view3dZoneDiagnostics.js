@@ -8,10 +8,7 @@
 import { CELL_M } from './scale.js';
 import { Ragdoll } from './ragdoll.js?v=m193';
 import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=m193';
-
-// Округление до 3 знака для диагностических значений (модульный уровень —
-// видно во всех блоках, включая props).
-const r3 = (v) => Math.round(v * 1000) / 1000;
+import { r3 } from './view3dShared.js';
 
 export const zoneDiagnosticsMethods = {
   /**

@@ -171,22 +171,8 @@ export const actorModelMethods = {
     const box = new THREE.Box3().setFromObject(model);
     const barY = box.max.y + height * 0.04;
 
-    const hp = new THREE.Mesh(
-      new THREE.BoxGeometry(ACTOR_RIG_REF_M * 0.26, ACTOR_RIG_REF_M * 0.035, ACTOR_RIG_REF_M * 0.045),
-      // Unlit (Basic): полоска не отбрасывает тень (_applyShadowFlags пропускает
-      // isMeshBasicMaterial) и не затемняется светом (решение юзера 2026-11-29).
-      new THREE.MeshBasicMaterial({ color: 0x5fd35f }),
-    );
-    hp.position.y = barY;
+    const { hp, ring } = this._makeActorHpRing(group, barY, 0xffe28a, true);
     hp.visible = this._hpBars !== false; // хоткей H
-    group.add(hp);
-    const ring = new THREE.Mesh(
-      this._geos.ring,
-      new THREE.MeshLambertMaterial({ color: 0xffe28a }),
-    );
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.03;
-    group.add(ring);
 
     group.userData.modelKind = 'heroGltf';
     group.userData.isPlayer = !!a.isPlayer;
@@ -271,23 +257,30 @@ export const actorModelMethods = {
     group.userData.body?.material?.emissive?.set(hurt ? '#ff3300' : '#000000');
   },
 
-  _attachActorBasics(group, a, body, headY, barY) {
+  _makeActorHpRing(group, barY, ringColor, ringVisible) {
     const hp = new THREE.Mesh(
       new THREE.BoxGeometry(ACTOR_RIG_REF_M * 0.26, ACTOR_RIG_REF_M * 0.035, ACTOR_RIG_REF_M * 0.045),
-      // Unlit (Basic): не кастует тень и не затемняется (см. heroGltf-ветку).
+      // Unlit (Basic): полоска не отбрасывает тень (_applyShadowFlags пропускает
+      // isMeshBasicMaterial) и не затемняется светом (решение юзера 2026-11-29).
       new THREE.MeshBasicMaterial({ color: 0x5fd35f }),
     );
     hp.position.y = barY;
-    hp.visible = this._hpBars !== false; // хоткей H
     group.add(hp);
     const ring = new THREE.Mesh(
       this._geos.ring,
-      new THREE.MeshLambertMaterial({ color: a.isPlayer ? 0xffe28a : 0x5dff9a }),
+      new THREE.MeshLambertMaterial({ color: ringColor }),
     );
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.03;
-    ring.visible = !!a.isPlayer || !!a.isAlly;
+    ring.visible = ringVisible;
     group.add(ring);
+    return { hp, ring };
+  },
+
+  _attachActorBasics(group, a, body, headY, barY) {
+    const { hp, ring } = this._makeActorHpRing(
+      group, barY, a.isPlayer ? 0xffe28a : 0x5dff9a, !!a.isPlayer || !!a.isAlly);
+    hp.visible = this._hpBars !== false; // хоткей H
     group.userData.body = body;
     group.userData.hp = hp;
     group.userData.ring = ring;
@@ -334,20 +327,19 @@ export const actorModelMethods = {
     const legGeo = new THREE.CylinderGeometry(ref * 0.045, ref * 0.05, legLen, 6);
     const legMat = new THREE.MeshLambertMaterial({ color: isGoblin ? 0x3d5038 : 0x2a2a3a });
 
-    const hipL = new THREE.Group();
-    hipL.position.set(-legSpread, hipY, ref * 0.02);
-    hipL.add(this._jointBall(jointR, jointCol));
-    const legL = new THREE.Mesh(legGeo, legMat);
-    legL.position.y = -jointR - legLen / 2;
-    hipL.add(legL);
-
-    const hipR = new THREE.Group();
-    hipR.position.set(legSpread, hipY, ref * 0.02);
-    hipR.add(this._jointBall(jointR, jointCol));
-    const legR = new THREE.Mesh(legGeo, legMat);
-    legR.position.y = -jointR - legLen / 2;
-    hipR.add(legR);
-    group.add(hipL, hipR);
+    const limb = (parent, geo, mat, x, y, rotZ, jr, mdx, dy) => {
+      const g = new THREE.Group();
+      g.position.set(x, y, ref * 0.02);
+      if (rotZ) g.rotation.z = rotZ;
+      g.add(this._jointBall(jr, jointCol));
+      const part = new THREE.Mesh(geo, mat);
+      part.position.set(mdx, dy, 0);
+      g.add(part);
+      parent.add(g);
+      return g;
+    };
+    const hipL = limb(group, legGeo, legMat, -legSpread, hipY, 0, jointR, 0, -jointR - legLen / 2);
+    const hipR = limb(group, legGeo, legMat, legSpread, hipY, 0, jointR, 0, -jointR - legLen / 2);
 
     const pelvis = new THREE.Mesh(
       new THREE.BoxGeometry(legSpread * 2.35, ref * 0.09, ref * 0.13),
@@ -369,21 +361,8 @@ export const actorModelMethods = {
     const armGeo = new THREE.CylinderGeometry(ref * 0.026, ref * 0.029, armLen, 6);
     const armMat = new THREE.MeshLambertMaterial({ color: col });
     const shoulderLocalY = shoulderY - hipY;
-    const shL = new THREE.Group();
-    shL.position.set(-armSpread, shoulderLocalY, ref * 0.02);
-    shL.rotation.z = -armHangAngle;
-    shL.add(this._jointBall(jointR * 1.08, jointCol));
-    const armL = new THREE.Mesh(armGeo, armMat);
-    armL.position.set(-ref * 0.015, -jointR - armLen / 2, 0);
-    shL.add(armL);
-    const shR = new THREE.Group();
-    shR.position.set(armSpread, shoulderLocalY, ref * 0.02);
-    shR.rotation.z = armHangAngle;
-    shR.add(this._jointBall(jointR * 1.08, jointCol));
-    const armR = new THREE.Mesh(armGeo, armMat);
-    armR.position.set(ref * 0.015, -jointR - armLen / 2, 0);
-    shR.add(armR);
-    torso.add(shL, shR);
+    const shL = limb(torso, armGeo, armMat, -armSpread, shoulderLocalY, -armHangAngle, jointR * 1.08, -ref * 0.015, -jointR - armLen / 2);
+    const shR = limb(torso, armGeo, armMat, armSpread, shoulderLocalY, armHangAngle, jointR * 1.08, ref * 0.015, -jointR - armLen / 2);
 
     const headLocalY = shoulderY - hipY + bodyRadius * 0.85;
     const headGroup = new THREE.Group();

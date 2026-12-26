@@ -10,8 +10,8 @@ import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
 import { hexColor } from './view3dShared.js';
 
 export const fxMethods = {
-  /** Разрез пропа (этап 2): ВЕРХНЯЯ половина улетает обломками от верха культи. */
-  _spawnCutDebris(x, y, topM) {
+  /** Сноп обломков в клетке (x,y): база — сглаженная поверхность (рельеф). */
+  _burstDebris(x, y, extraM, opts) {
     if (!this._debris) {
       this._debris = new DebrisSystem();
       this._debris.attach(this.scene);
@@ -19,20 +19,17 @@ export const fxMethods = {
     const p = this.cellPos(x, y, 0);
     const g = getSmoothGrid(this.world);
     const baseY = g ? (renderedSurfaceY(g, x, y) ?? 0.05) : 0.05;
-    this._debris.spawnBurst(p.x, p.z, baseY + topM, { count: 10, power: 0.8 });
+    this._debris.spawnBurst(p.x, p.z, baseY + extraM, opts);
+  },
+
+  /** Разрез пропа (этап 2): ВЕРХНЯЯ половина улетает обломками от верха культи. */
+  _spawnCutDebris(x, y, topM) {
+    this._burstDebris(x, y, topM, { count: 10, power: 0.8 });
   },
 
   /** Обломки взрыва бочки (свободные тела, cannon-es). */
   _spawnExplosionDebris(x, y) {
-    if (!this._debris) {
-      this._debris = new DebrisSystem();
-      this._debris.attach(this.scene);
-    }
-    const p = this.cellPos(x, y, 0);
-    // База снопа — сглаженная поверхность в клетке взрыва (рельеф), не плоскость.
-    const g = getSmoothGrid(this.world);
-    const baseY = g ? (renderedSurfaceY(g, x, y) ?? 0.05) : 0.05;
-    this._debris.spawnBurst(p.x, p.z, baseY + 0.5, { count: 16 });
+    this._burstDebris(x, y, 0.5, { count: 16 });
   },
 
   _syncFx(state, time) {
@@ -162,6 +159,13 @@ export const fxMethods = {
     }
   },
 
+  _dropFloat(id, sprite) {
+    this.scene.remove(sprite);
+    sprite.material.map?.dispose();
+    sprite.material.dispose();
+    this._floats.delete(id);
+  },
+
   _syncFloats(floats) {
     if (typeof document === 'undefined') return;
     const keep = new Set();
@@ -175,26 +179,15 @@ export const fxMethods = {
         this.scene.add(sprite);
         this._floats.set(id, sprite);
       }
-      const p = this.cellPos(f.x, f.y, 0.9 + (f.rise || 0));
-      sprite.position.copy(p);
+      sprite.position.copy(this.cellPos(f.x, f.y, 0.9 + (f.rise || 0)));
       sprite.material.opacity = Math.max(0, Math.min(1, f.life * 1.4));
     });
-    for (const [i, sprite] of this._floats) {
-      if (!keep.has(i)) {
-        this.scene.remove(sprite);
-        sprite.material.map?.dispose();
-        sprite.material.dispose();
-        this._floats.delete(i);
-      }
+    for (const [i, sprite] of [...this._floats]) {
+      if (!keep.has(i)) this._dropFloat(i, sprite);
     }
   },
 
   _disposeFloats() {
-    for (const sprite of this._floats.values()) {
-      this.scene.remove(sprite);
-      sprite.material.map?.dispose();
-      sprite.material.dispose();
-    }
-    this._floats.clear();
+    for (const [i, sprite] of [...this._floats]) this._dropFloat(i, sprite);
   },
 };

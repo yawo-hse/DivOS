@@ -9,6 +9,7 @@ import { FLOOR_TOP_M } from './scale.js';
 import { walkRibbonHeight } from './boardGeom.js?v=m193';
 import { getSmoothGrid } from './terrainSmooth.js?v=m193';
 import { castZoneLoops, spellGeoAxis, spellGeoLoops, spellZ } from './castZone.js';
+import { disposeObject } from './view3dShared.js';
 
 export const castZoneMethods = {
   /**
@@ -49,12 +50,6 @@ export const castZoneMethods = {
    * стояния — правило Combat.PlanCast), обрезанному картой. Цвет — стихия.
    * Лента лежит у пола (как контур зоны хода) и честно заслоняется стенами.
    */
-  _disposeObj(obj) {
-    if (!obj) return;
-    this.scene.remove(obj);
-    obj.traverse((o) => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
-  },
-
   _ribbonMesh(loops, halfW, liftAt, color, opacity, order) {
     const m = new THREE.Mesh(
       this._ribbonGeometry(loops, halfW, liftAt),
@@ -74,7 +69,7 @@ export const castZoneMethods = {
       : '';
     if (key === this._castZoneKey) return;
     this._castZoneKey = key;
-    this._disposeObj(this._castZoneMesh);
+    disposeObject(this._castZoneMesh, this.scene);
     this._castZoneMesh = null;
     const loops = castZoneLoops(zone, w, h, grid);
     if (!loops.length) return;
@@ -93,7 +88,7 @@ export const castZoneMethods = {
       : '';
     if (key === this._aimGeoKey) return;
     this._aimGeoKey = key;
-    this._disposeObj(this._aimGeoGroup);
+    disposeObject(this._aimGeoGroup, this.scene);
     this._aimGeoGroup = null;
     if (!geo) return;
     const group = new THREE.Group();
