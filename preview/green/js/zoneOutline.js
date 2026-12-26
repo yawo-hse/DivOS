@@ -17,7 +17,8 @@
 // Игровой логики здесь нет: только геометрия и зеркало правила.
 // =============================================================
 
-import { DEFAULT_BLOCK_HOLE_R, holeField, holeInside } from './zoneShapes.js';
+import { DEFAULT_BLOCK_HOLE_R, holeField, holeInside, smoothClosedLoop } from './zoneShapes.js';
+import { gridLoops } from './zoneMarching.js';
 
 /** Шаг растра изолинии (метры на поле) — как в C# Navigation.Step. */
 export const STEP = 0.06;
@@ -146,54 +147,12 @@ export function buildZoneOutline(disks, holes, holeR = DEFAULT_HOLE_R) {
   }
 
   // Морфология: открытие (эрозия×2 + дилатация×2, 4-соседство) — рвёт
-  // тонкие седловые мостики между внешним контуром и дырками
+  // тонкие седловые мостики между внешним контуром и дырками.
   const er = new Uint8Array(nx * ny);
   const tmp = new Uint8Array(nx * ny);
   er.set(IN);
-  // внутренность без проверок границ (края — отдельным медленным путём;
-  // эрозия не выходит за IN, дилатация не растёт наружу за пределы сетки)
-  for (let pass = 0; pass < 2; pass++) {
-    for (let iy = 1; iy < ny - 1; iy++) {
-      const row = iy * nx;
-      for (let ix = 1; ix < nx - 1; ix++) {
-        const i = row + ix;
-        tmp[i] = (er[i] && er[i - 1] && er[i + 1] && er[i - nx] && er[i + nx]) ? 1 : 0;
-      }
-    }
-    for (let iy = 0; iy < ny; iy++) {
-      const row = iy * nx;
-      const edgeY = iy === 0 || iy === ny - 1;
-      for (let ix = 0; ix < nx; ix++) {
-        if (!edgeY && ix > 0 && ix < nx - 1) continue;
-        const i = row + ix;
-        tmp[i] = (er[i]
-          && (ix > 0 ? er[i - 1] : 0) && (ix < nx - 1 ? er[i + 1] : 0)
-          && (iy > 0 ? er[i - nx] : 0) && (iy < ny - 1 ? er[i + nx] : 0)) ? 1 : 0;
-      }
-    }
-    er.set(tmp);
-  }
-  for (let pass = 0; pass < 2; pass++) {
-    for (let iy = 1; iy < ny - 1; iy++) {
-      const row = iy * nx;
-      for (let ix = 1; ix < nx - 1; ix++) {
-        const i = row + ix;
-        tmp[i] = (er[i] || er[i - 1] || er[i + 1] || er[i - nx] || er[i + nx]) ? 1 : 0;
-      }
-    }
-    for (let iy = 0; iy < ny; iy++) {
-      const row = iy * nx;
-      const edgeY = iy === 0 || iy === ny - 1;
-      for (let ix = 0; ix < nx; ix++) {
-        if (!edgeY && ix > 0 && ix < nx - 1) continue;
-        const i = row + ix;
-        tmp[i] = (er[i]
-          || (ix > 0 && er[i - 1]) || (ix < nx - 1 && er[i + 1])
-          || (iy > 0 && er[i - nx]) || (iy < ny - 1 && er[i + nx])) ? 1 : 0;
-      }
-    }
-    er.set(tmp);
-  }
+  morph4(er, tmp, nx, ny, false, 2);
+  morph4(er, tmp, nx, ny, true, 2);
 
   // blur 3×3: переходы линейны — saddles устойчивы, контуры замкнуты.
   // Разделимые скользящие суммы: H[i]=Σ 3 клеток строки, затем F2=Σ 3 строк H /
@@ -225,68 +184,10 @@ export function buildZoneOutline(disks, holes, holeR = DEFAULT_HOLE_R) {
     }
   }
 
-  // marching squares: сегменты изолинии 0.5 (седла — по знаку центра)
-  const segs = [];
-  for (let iy = 0; iy < ny - 1; iy++) {
-    for (let ix = 0; ix < nx - 1; ix++) {
-      const a = F2[iy * nx + ix], b = F2[iy * nx + ix + 1];
-      const c = F2[(iy + 1) * nx + ix + 1], d = F2[(iy + 1) * nx + ix];
-      const idx = (a > 0.5 ? 1 : 0) | (b > 0.5 ? 2 : 0) | (c > 0.5 ? 4 : 0) | (d > 0.5 ? 8 : 0);
-      if (idx === 0 || idx === 15) continue;
-      const x0 = minX + ix * STEP, y0 = minY + iy * STEP;
-      const top = [x0 + STEP * ((a - 0.5) / (a - b)), y0];
-      const right = [x0 + STEP, y0 + STEP * ((b - 0.5) / (b - c))];
-      const bottom = [x0 + STEP * ((d - 0.5) / (d - c)), y0 + STEP];
-      const left = [x0, y0 + STEP * ((a - 0.5) / (a - d))];
-      const add = (p, q) => segs.push([p, q]);
-      const centerIn = (a + b + c + d) / 4 > 0.5;
-      switch (idx) {
-        case 1: case 14: add(left, top); break;
-        case 2: case 13: add(top, right); break;
-        case 3: case 12: add(left, right); break;
-        case 4: case 11: add(right, bottom); break;
-        case 6: case 9: add(top, bottom); break;
-        case 7: case 8: add(left, bottom); break;
-        case 5: if (centerIn) { add(top, right); add(left, bottom); } else { add(left, top); add(right, bottom); } break;
-        case 10: if (centerIn) { add(left, top); add(right, bottom); } else { add(top, right); add(left, bottom); } break;
-      }
-    }
-  }
-
-  // сборка сегментов в замкнутые полилинии (сегменты произвольно ориентированы)
-  const keyOf = (p) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
-  const starts = new Map(), ends = new Map();
-  for (let si = 0; si < segs.length; si++) {
-    const kp = keyOf(segs[si][0]), kq = keyOf(segs[si][1]);
-    let a = starts.get(kp); if (!a) { a = []; starts.set(kp, a); }
-    a.push(si);
-    let b = ends.get(kq); if (!b) { b = []; ends.set(kq, b); }
-    b.push(si);
-  }
-  const used = new Set();
-  const loops = [];
-  for (let si = 0; si < segs.length; si++) {
-    if (used.has(si)) continue;
-    used.add(si);
-    const startKey = keyOf(segs[si][0]);
-    const poly = [segs[si][0], segs[si][1]];
-    let closed = false;
-    for (let g = 0; g < 30000; g++) {
-      const endKey = keyOf(poly[poly.length - 1]);
-      if (poly.length > 2 && endKey === startKey) { poly.pop(); closed = true; break; }
-      let nsi = -1, pt = null;
-      const lst = starts.get(endKey);
-      if (lst) for (const cand of lst) if (!used.has(cand)) { nsi = cand; pt = segs[cand][1]; break; }
-      if (nsi < 0) {
-        const lst2 = ends.get(endKey);
-        if (lst2) for (const cand of lst2) if (!used.has(cand)) { nsi = cand; pt = segs[cand][0]; break; }
-      }
-      if (nsi < 0) break;
-      used.add(nsi);
-      poly.push(pt);
-    }
-    if (closed && poly.length >= 10) {
-      // шумовые петли (обрывки) — отбросить по bbox
+  // marching squares: изолиния 0.5 по размытому полю (седла — по центру).
+  const loops = gridLoops(F2, nx, ny, { minX, minY, step: STEP, iso: 0.5, minPoints: 10 })
+    // шумовые петли (обрывки) — отбросить по bbox
+    .filter((poly) => {
       let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
       for (const p of poly) {
         if (p[0] < bx0) bx0 = p[0];
@@ -294,9 +195,8 @@ export function buildZoneOutline(disks, holes, holeR = DEFAULT_HOLE_R) {
         if (p[0] > bx1) bx1 = p[0];
         if (p[1] > by1) by1 = p[1];
       }
-      if (bx1 - bx0 > 0.25 || by1 - by0 > 0.25) loops.push(poly);
-    }
-  }
+      return bx1 - bx0 > 0.25 || by1 - by0 > 0.25;
+    });
 
   // фильтр выбросов: точки контура сидят на изолинии (F2 ≈ 0.5)
   const sampleF2 = (px, py) => {
@@ -308,28 +208,37 @@ export function buildZoneOutline(disks, holes, holeR = DEFAULT_HOLE_R) {
     const c = F2[(iy + 1) * nx + ix + 1], d = F2[(iy + 1) * nx + ix];
     return a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + d * (1 - fx) * fy + c * fx * fy;
   };
-  const cleaned = [];
-  for (const pts of loops) {
+  // Chaikin ×2 — скругления всех углов.
+  return loops.map((pts) => {
     const kept = pts.filter((p) => { const v = sampleF2(p[0], p[1]); return v > 0.42 && v < 0.58; });
-    cleaned.push(kept.length >= 10 ? kept : pts);
-  }
+    return smoothClosedLoop(kept.length >= 10 ? kept : pts, 2);
+  });
+}
 
-  // Chaikin ×2 — скругления всех углов
-  const result = [];
-  for (const pts of cleaned) {
-    let cur = pts;
-    for (let it = 0; it < 2; it++) {
-      const out = new Array(cur.length * 2);
-      for (let i = 0; i < cur.length; i++) {
-        const a = cur[i], b = cur[(i + 1) % cur.length];
-        out[i * 2] = [a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25];
-        out[i * 2 + 1] = [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75];
+/** Бинарная морфология 4-соседства (эрозия/дилатация) за passes проходов. */
+function morph4(er, tmp, nx, ny, dilate, passes) {
+  for (let pass = 0; pass < passes; pass++) {
+    for (let iy = 1; iy < ny - 1; iy++) {
+      const row = iy * nx;
+      for (let ix = 1; ix < nx - 1; ix++) {
+        const i = row + ix;
+        const n = er[i - 1] + er[i + 1] + er[i - nx] + er[i + nx];
+        tmp[i] = dilate ? ((er[i] || n) ? 1 : 0) : ((er[i] && n === 4) ? 1 : 0);
       }
-      cur = out;
     }
-    result.push(cur);
+    for (let iy = 0; iy < ny; iy++) {
+      const row = iy * nx;
+      const edgeY = iy === 0 || iy === ny - 1;
+      for (let ix = 0; ix < nx; ix++) {
+        if (!edgeY && ix > 0 && ix < nx - 1) continue;
+        const i = row + ix;
+        const n = (ix > 0 ? er[i - 1] : 0) + (ix < nx - 1 ? er[i + 1] : 0)
+          + (iy > 0 ? er[i - nx] : 0) + (iy < ny - 1 ? er[i + nx] : 0);
+        tmp[i] = dilate ? ((er[i] || n) ? 1 : 0) : ((er[i] && n === 4) ? 1 : 0);
+      }
+    }
+    er.set(tmp);
   }
-  return result;
 }
 
 // Прогрев JIT при загрузке модуля: сборки на мини-зоне И на реалистичном
