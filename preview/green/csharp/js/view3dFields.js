@@ -6,7 +6,7 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, GRAVITY_ZONE_H } from './scale.js';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-158';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-159';
 import { hexColor } from './view3dShared.js';
 
 export const fieldMethods = {
@@ -17,24 +17,38 @@ export const fieldMethods = {
   },
 
   _syncField(x, y, t, top) {
-    const key = `${x},${y}`;
-    const f = t?.field;
-    const el = f?.el;
-    if (!el || !this._elementSpec(el)) {
-      this._fieldColors.delete(key);
-      const old = this._markers.get(key);
-      if (old) {
-        this.board.remove(old);
-        old.userData?.puddleGeo?.dispose?.();
+    // Набор полей клетки: по маркеру НА каждое поле (вода-лужа + столб
+    // гравитации живут вместе). Ключ маркера — `${x},${y}/${el}`.
+    const fields = t?.fields || (t?.field ? [t.field] : null) || [];
+    const seen = new Set();
+    for (const f of fields) {
+      const el = f?.el;
+      if (!el || !this._elementSpec(el)) continue;
+      seen.add(el);
+      this._syncOneField(x, y, f, el, top);
+    }
+    // Снять маркеры полей, которых на клетке больше нет.
+    for (const [key, marker] of [...this._markers]) {
+      if (!key.startsWith(`${x},${y}/`)) continue;
+      const el = marker.userData?.el;
+      if (!seen.has(el)) {
+        this.board.remove(marker);
+        marker.userData?.puddleGeo?.dispose?.();
         this._markers.delete(key);
       }
-      return;
     }
+    // Цвет клетки (подсветка зон) — первое поле, как раньше.
+    const first = fields[0];
+    if (first?.el && this._elementSpec(first.el)) this._fieldColors.set(`${x},${y}`, this._elementSpec(first.el).color);
+    else this._fieldColors.delete(`${x},${y}`);
+  },
+
+  _syncOneField(x, y, f, el, top) {
+    const key = `${x},${y}/${el}`;
     const spec = this._elementSpec(el);
     const kind = f.lava || el === 'lava'
       ? 'lava'
       : (f.obscure ? `cloud:${el}:${f.fireBoost ? 'steam' : 'fog'}` : (f.slow && el === 'earth' ? 'mud' : (el === 'fire' ? 'fire:smoke' : el)));
-    this._fieldColors.set(key, spec.color);
     let marker = this._markers.get(key);
     if (!marker || marker.userData.kind !== kind) {
       if (marker) { this.board.remove(marker); marker.userData?.puddleGeo?.dispose?.(); }
