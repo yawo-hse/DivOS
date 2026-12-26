@@ -7,15 +7,18 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-174';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-174';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-175';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-175';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-174';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-175';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
+
+// Округление до 3 знака (topDot в _propTopCorners): модульный уровень.
+const r3 = (v) => Math.round(v * 1000) / 1000;
 
 export const zoneMethods = {
   _clearMoveHighlight() {
@@ -594,7 +597,7 @@ _clearJumpHighlights() {
         // регистрации (а не «по близости» каждый кадр — при повороте ящика
         // два старых угла могли попасть в один текущий и квад вырождался).
         const cornerMap = usePropTop && tc
-          ? qFieldCornerMap(meshes.fieldVerts, tc.corners)
+          ? this.qFieldCornerMap(meshes.fieldVerts, tc.corners)
           : null;
         this._propQuads.set(cell.oid, {
           fill: meshes.fill, ribbon: meshes.ribbon, fieldVerts: meshes.fieldVerts,
