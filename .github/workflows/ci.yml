@@ -7,6 +7,13 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+  workflow_dispatch:
+    inputs:
+      run_js_tests:
+        description: 'Запускать ли JS-тесты (test/run-all.mjs)'
+        required: false
+        type: boolean
+        default: 'true'
 
 permissions:
   contents: read
@@ -23,6 +30,7 @@ jobs:
           node-version: 20
 
       - name: node test/run-all.mjs
+        if: github.event_name != 'workflow_dispatch' || inputs.run_js_tests == 'true'
         # Первым внутри run-all идёт test/telekinesis_turn.test.mjs
         # (ход героя после телекинеза и слэма).
         run: node test/run-all.mjs
