@@ -124,7 +124,7 @@ if (freeTarget) {
   const { TILES } = await import('../js/config.js');
   const bx = 5, by = 5;
   const bTile = w3.get(bx, by);
-  bTile.tile = TILES.BARREL; bTile.id = TILES.BARREL.id; bTile.hp = TILES.BARREL.hp; bTile.field = null;
+  bTile.tile = TILES.BARREL; bTile.id = TILES.BARREL.id; bTile.hp = TILES.BARREL.hp; bTile.field = null; bTile.fields = null;
   const broken = w3.damageTile(bx, by, 999);
   const oilNeighbors = [w3.get(4, 5), w3.get(6, 5), w3.get(5, 4), w3.get(5, 6)]
     .filter((t) => t.field?.el === 'oil').length;

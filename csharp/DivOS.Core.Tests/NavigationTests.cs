@@ -80,7 +80,7 @@ namespace DivOS.Core.Tests
             // внешний контур + дырки: стена (6,5)-(7,5) слитно, стена (9,9), враги (9,6), (5,8)
             Assert.True(z.Loops.Count >= 4, $"контуров = {z.Loops.Count}");
             // герой внутри своей зоны
-            Assert.True(z.PointInZone(7.5, 7.5), "герой внутри зоны");
+            Assert.True(z.PointInZone(7.4, 7.4), "герой внутри зоны");
             // все замкнуты (начало ≈ конец)
             foreach (var loop in z.Loops)
             {
@@ -161,9 +161,9 @@ namespace DivOS.Core.Tests
             Assert.False(z.CanLand(9.0, 6.0, world, hero), "точка врага");
             Assert.False(z.CanLand(9.25, 6.1, world, hero), "в диске врага");
             // угол клетки врага вне диска — честно доступен (ко-локация)
-            Assert.True(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага");
+            Assert.True(z.CanLand(9.45, 6.45, world, hero), "угол клетки врага");
             // свободная соседняя клетка в зоне — посадка разрешена
-            Assert.True(z.CanLand(9.9, 7.9, world, hero), "свободная (9,7)");
+            Assert.True(z.CanLand(9.4, 7.4, world, hero), "свободная (9,7)");
         }
 
         [Fact]
@@ -175,8 +175,8 @@ namespace DivOS.Core.Tests
             var buddy = world.AddActor(ActorFactory.CreateHero("warrior", 8, 7));
             buddy.World = world;
             var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
-            Assert.False(z.CanLand(8.98, 7.98, world, hero), "угол клетки союзника");
-            Assert.True(z.CanLand(8.9, 6.9, world, hero), "свободная (8,6)");
+            Assert.False(z.CanLand(8.45, 7.45, world, hero), "угол клетки союзника"); // тайл [7.5, 8.5) — единая сетка
+            Assert.True(z.CanLand(8.4, 6.4, world, hero), "свободная (8,6)");
         }
 
         [Fact]
@@ -214,7 +214,7 @@ namespace DivOS.Core.Tests
             combat.ClickMoveOrAttack(hero, 9, 6, 9.25, 6.1); // внутри диска врага
             Assert.Equal(7, hero.X);
             Assert.Equal(3, hero.Ap);
-            combat.ClickMoveOrAttack(hero, 9, 6, 9.98, 6.98); // угол клетки врага — этап B
+            combat.ClickMoveOrAttack(hero, 9, 6, 9.45, 6.45); // угол клетки врага — этап B
             Assert.Equal(9, hero.X);
             Assert.Equal(6, hero.Y);
             Assert.Equal(2, hero.Ap);
@@ -249,7 +249,7 @@ namespace DivOS.Core.Tests
             foe.World = world;
             var combat = new Combat(world, new NoopUi());
             hero.Ap = 3;
-            combat.ClickMoveOrAttack(hero, 9, 7, 9.9, 7.9);
+            combat.ClickMoveOrAttack(hero, 9, 7, 9.4, 7.4); // дальний угол тайла 9 = [8.5, 9.5)
             Assert.Equal(9, hero.X);
             Assert.Equal(7, hero.Y);
             Assert.Equal(2, hero.Ap);
@@ -305,7 +305,7 @@ namespace DivOS.Core.Tests
             var z2 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             Assert.NotSame(z1, z2);
             Assert.False(z2.CanLand(9.0, 7.0, world, hero), "новая точка врага — занята (тело — диск)");
-            Assert.True(z2.CanLand(9.98, 7.98, world, hero), "угол новой клетки врага — точечный диск (этап B)");
+            Assert.True(z2.CanLand(9.45, 7.45, world, hero), "угол новой клетки врага — точечный диск (этап B)");
         }
 
         [Fact]
@@ -335,7 +335,7 @@ namespace DivOS.Core.Tests
             var z2 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             Assert.NotSame(z1, z2);
             Assert.True(z2.CanLand(9.0, 6.0, world, hero), "враг умер — точка тела свободна");
-            Assert.True(z2.CanLand(9.98, 6.98, world, hero), "враг умер — угол клетки свободен");
+            Assert.True(z2.CanLand(9.45, 6.45, world, hero), "враг умер — угол клетки свободен");
         }
 
         // ---- Шаг 2 (вторая половина): hover/контур из дисков, C#-растр из живого пути уходит ----
@@ -353,10 +353,10 @@ namespace DivOS.Core.Tests
             Assert.Empty(z.Loops);
             // правило (CanLand) полностью работает без растра — на нём висят
             // валидация клика и hover-паритет клиента
-            Assert.True(z.CanLand(7.5, 7.5, world, hero), "своя клетка");
+            Assert.True(z.CanLand(7.4, 7.4, world, hero), "своя клетка");
             Assert.False(z.CanLand(9.0, 6.0, world, hero), "точка врага (тело — диск)");
             Assert.False(z.CanLand(9.25, 6.1, world, hero), "в диске врага");
-            Assert.True(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага — точечный диск (этап B)");
+            Assert.True(z.CanLand(9.45, 6.45, world, hero), "угол клетки врага — точечный диск (этап B)");
             Assert.True(Near(Navigation.HoleR, 0.62), "holeR уходит в DTO клиенту");
         }
 
@@ -404,7 +404,7 @@ namespace DivOS.Core.Tests
             var world = new World(CrateAt(8, 7));
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
             hero.World = world;
-            var z = world.MoveZoneMicro(7.5, 7.5, 4.0, hero, withLoops: false);
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
             Assert.Contains(z.JumpCells, j => j.X == 8 && j.Y == 7);
             Assert.NotEmpty(z.LandingPads);
             // Реставрация (2026-12-24): «подойти и забраться» одним ходом —
@@ -446,8 +446,10 @@ namespace DivOS.Core.Tests
 
         private static (int Mx, int My) RefNearestNode(double bx, double by, int w, int h)
         {
-            int mx = Math.Max(1, Math.Min(w * 3, (int)Math.Round(bx * 3) + 1));
-            int my = Math.Max(1, Math.Min(h * 3, (int)Math.Round(by * 3) + 1));
+            // Эталон обновлён осознанно (2026-12-25, «единая сетка»): узлы тайлов
+            // 0..size−1 = доски [−½, size−½) → Mx ∈ [0, 3·size−1] (был [1, 3·size]).
+            int mx = Math.Max(0, Math.Min(w * 3 - 1, (int)Math.Round(bx * 3) + 1));
+            int my = Math.Max(0, Math.Min(h * 3 - 1, (int)Math.Round(by * 3) + 1));
             return (mx, my);
         }
 
@@ -484,7 +486,7 @@ namespace DivOS.Core.Tests
                     {
                         if (dmx == 0 && dmy == 0) continue;
                         int nmx = cur.Mx + dmx, nmy = cur.My + dmy;
-                        if (nmx < 1 || nmy < 1 || nmx > w * 3 || nmy > h * 3) continue;
+                        if (nmx < 0 || nmy < 0 || nmx > w * 3 - 1 || nmy > h * 3 - 1) continue; // единая сетка
                         if (!RefNodeOpen(world, nmx, nmy, self)) continue;
                         if (dmx != 0 && dmy != 0)
                         {
@@ -515,7 +517,7 @@ namespace DivOS.Core.Tests
             {
                 for (int x = 0; x < w; x++)
                 {
-                    int d = Math.Max(Math.Abs(x - (int)Math.Floor(sfx)), Math.Abs(y - (int)Math.Floor(sfy)));
+                    int d = Math.Max(Math.Abs(x - World.CellOfBoard(sfx)), Math.Abs(y - World.CellOfBoard(sfy)));
                     if (d < 1 || d > World.JUMP_REACH) continue;
                     if (!world.CanEnter(x, y, "jump")) continue;
                     z.JumpCells.Add((x, y));
@@ -585,9 +587,10 @@ namespace DivOS.Core.Tests
                 double bx = MicroGrid.BoardFromMicro(kv.Key.Mx), by = MicroGrid.BoardFromMicro(kv.Key.My);
                 z.Disks.Add((bx, by, budget - kv.Value + Navigation.Pad));
             }
+            // Эталон обновлён осознанно (2026-12-25, решение юзера): прыжковые
+            // клетки больше не дают кругов поля ходьбы — только площадки.
             foreach (var j in z.JumpCells)
             {
-                z.Disks.Add((j.X, j.Y, Navigation.Pad));
                 var jt = world.Get(j.X, j.Y);
                 if (jt?.Tile != null && jt.Tile.Jumpable)
                     z.LandingPads.Add(ZoneHole.ForPlatform(jt.Tile, j.X, j.Y));
@@ -649,7 +652,7 @@ namespace DivOS.Core.Tests
             var world = map == "open" ? new World(Open14())
                 : map == "crate" ? new World(CrateAt(9, 4))
                 : new World(Wall14());
-            var hero = world.AddActor(ActorFactory.CreateHero("mage", (int)Math.Floor(sfx), (int)Math.Floor(sfy)));
+            var hero = world.AddActor(ActorFactory.CreateHero("mage", World.CellOfBoard(sfx), World.CellOfBoard(sfy)));
             hero.World = world;
             if (map != "open")
             {
@@ -716,10 +719,10 @@ namespace DivOS.Core.Tests
             // правило: герой садится рядом со стеной (открытая клетка, вне
             // силуэтов дырок соседних стен), в клетку врага — нет (углы тоже);
             // точка внутри силуэта дырки стены (6,5) — посадки нет
-            Assert.True(z.CanLand(6.5, 4.6, world, hero), "у стены посадка (клетка (6,4))");
+            Assert.True(z.CanLand(7.0, 4.2, world, hero), "у стены посадка (клетка (7,4); тайл y [3.5, 4.5) — единая сетка)");
             Assert.False(z.CanLand(9.0, 6.0, world, hero), "точка врага");
             Assert.False(z.CanLand(9.25, 6.1, world, hero), "в диске врага");
-            Assert.True(z.CanLand(9.98, 6.98, world, hero), "угол клетки врага — точечный диск (этап B)");
+            Assert.True(z.CanLand(9.45, 6.45, world, hero), "угол клетки врага — точечный диск (этап B)"); // тайл 9 = [8.5, 9.5) — единая сетка
             Assert.False(z.CanLand(6.2, 5.2, world, hero), "в силуэте дырки стены (6,5)");
             // прореженные дискиdense-зоны: объединение = полному (тот же инвариант)
             var pruned = z.PrunedDisks();

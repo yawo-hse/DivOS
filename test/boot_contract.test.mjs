@@ -68,6 +68,7 @@ console.log('4) симуляция boot: meta() → state() со стабами'
 function makeHarness({ applyThrows = false, initialized = true } = {}) {
   const g = { performance: { now: () => 42 } };
   const errors = [];
+  const fullRequests = [];
   const env = {
     ui: initialized ? {} : null,
     shadowWorld: initialized ? { meta: null } : null,
@@ -76,12 +77,15 @@ function makeHarness({ applyThrows = false, initialized = true } = {}) {
     markBooted: () => markBooted(g),
     markMeta: (t) => markMeta(t, g),
     console: { error: (...a) => errors.push(a.join(' ')) },
+    // delta cells (js/cellDelta.js): переразрешение меты и запрос полного снимка
+    relinkTileMeta: () => {},
+    requestFullCells: (reason) => { fullRequests.push(reason); },
   };
   const names = Object.keys(env);
   const body = `${stateSrc.replace('export ', '')}\n${metaSrc.replace('export ', '')}\nreturn { state, meta };`;
   // eslint-disable-next-line no-new-func
   const fns = new Function(...names, body)(...names.map((k) => env[k]));
-  return { g, errors, ...fns };
+  return { g, errors, fullRequests, ...fns };
 }
 if (stateSrc && metaSrc) {
   {
@@ -102,6 +106,7 @@ if (stateSrc && metaSrc) {
     check('пустая мета → META_OK false', h.g.__DIVOS_META_OK === false);
     h.state({});
     check('исключение в applyStateInner → BOOTED НЕ выставлен', h.g.__DIVOS_BOOTED === undefined);
+    check('исключение в applyStateInner → запрос полного снимка клеток', h.fullRequests.length === 1);
     check('…и ошибка ушла в console.error (probe её увидит)', h.errors.length === 1);
   }
   {

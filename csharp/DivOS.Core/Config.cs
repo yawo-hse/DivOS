@@ -39,6 +39,7 @@ public static class Config
         ["ice"]         = new() { Id = "ice",         Name = "Лед",    Color = "#a9e4ff", Glow = "#e6f8ff" },
         ["arcane"]      = new() { Id = "arcane",      Name = "Магия",  Color = "#c46bff", Glow = "#e8b3ff" },
         ["lava"]        = new() { Id = "lava",        Name = "Лава",   Color = "#ff4518", Glow = "#ff944d" },
+        ["gravity"]     = new() { Id = "gravity",     Name = "Гравитация", Color = "#9b7cff", Glow = "#d4c4ff" },
     };
 
     // ---- Погода и ветер ----
@@ -177,7 +178,7 @@ public static class Config
             PlatformM = Scale.FLOOR_TOP_M + Scale.TILE_TOPS["BARREL"],
             Model = "barrel", Movable = true, FootShape = "circle", FootR = 0.38, PlatformShape = "circle", PlatformR = 0.34, StaticHalfX = 0.36, StaticHalfY = 0.525, StaticHalfZ = 0.36, SceneObject = true, Body = new() { Shape = "sphere", Half = 0.38, Mass = 60, FlightImpact = "bounce" } },
         ["BUSH"]    = new() { Id = 6, Name = "Куст",     Color = "#3c5a2a", TopM = Scale.TILE_TOPS["BUSH"],   Solid = false, Destructible = true, Hp = 12, Flammable = true, Element = null, SceneObject = true, Model = "bush", Fuel = true },
-        ["ICE"]     = new() { Id = 7, Name = "Лед",      Color = "#bfe8ff", TopM = Scale.TILE_TOPS["ICE"],     Solid = false, Meltable = true, Element = "ice" },
+        ["ICE"]     = new() { Id = 7, Name = "Лед",      Color = "#bfe8ff", TopM = Scale.TILE_TOPS["ICE"],     Solid = false, Meltable = true, MeltTo = "WATER", Element = "ice" },
         ["BRIDGE"]  = new() { Id = 8, Name = "Мост",     Color = "#8a6a3a", TopM = Scale.TILE_TOPS["BRIDGE"], StandM = Scale.TILE_STAND["BRIDGE"], Solid = false, Destructible = true, Hp = 40, Element = null },
         ["CRYSTAL"] = new() { Id = 9, Name = "Кристалл", Color = "#7a5cc4", TopM = Scale.TILE_TOPS["CRYSTAL"], StandM = Scale.TILE_STAND["CRYSTAL"], Solid = true, Jumpable = true, Element = "arcane",
             Model = "crystal", FootShape = "roundRect", FootHalfW = 0.34, FootHalfH = 0.34, FootCornerR = 0.08, PlatformShape = "roundRect", PlatformHalfW = 0.32, PlatformHalfH = 0.32, PlatformCornerR = 0.08, SceneObject = true, StaticHalfX = 0.34, StaticHalfY = 0.5, StaticHalfZ = 0.34 },
@@ -218,13 +219,15 @@ public static class Config
         ["summonFire"] = new() { Id = "summonFire", Name = "Призыв: Огненный", Element = "fire", Shape = "point", Ap = 1, Mp = 10, Range = 4, Power = 0, Summon = "fire_elemental", Desc = "Призывает огненного элементаля-союзника. При ударе и смерти поджигает клетки." },
         ["summonWater"] = new() { Id = "summonWater", Name = "Призыв: Водяной", Element = "water", Shape = "point", Ap = 1, Mp = 10, Range = 4, Power = 0, Summon = "water_elemental", Desc = "Призывает водяного элементаля-союзника. Оставляет лужи воды при ударе и смерти." },
         ["summonPoison"] = new() { Id = "summonPoison", Name = "Призыв: Ядовитый", Element = "poison", Shape = "point", Ap = 1, Mp = 10, Range = 4, Power = 0, Summon = "poison_elemental", Desc = "Призывает ядовитого элементаля-союзника. Создаёт ядовитое облако при ударе и смерти." },
+        ["gravityZone"] = new() { Id = "gravityZone", Name = "Поле гравитации", Element = "arcane", Shape = "zone", Ap = 1, Mp = 12, Range = 7, Radius = 2, Power = 0, LeavesField = "gravity", FieldTurns = 8, GravityScale = 0.35, Desc = "Зона с пониженной g (0.35×): пропы и прыжки ведут себя легче." },
+        ["reverseGravity"] = new() { Id = "reverseGravity", Name = "Перевёрнутая g", Element = "arcane", Shape = "zone", Ap = 2, Mp = 14, Range = 6, Radius = 2, Power = 0, LeavesField = "gravity", FieldTurns = 5, GravityScale = -1.0, Desc = "Зона с гравитацией вверх: предметы отрываются от земли." },
     };
 
     // ---- Классы героев ----
     public static readonly Dictionary<string, ClassDef> CLASSES = new()
     {
         ["warrior"] = new() { Name = "Воин", Hp = 46, Mp = 8, Str = 4, Dex = 2, Int = 1, Proficiency = "physical", Spells = new() { "throwingKnife", "flameWall", "telekinesis", "relocate", "summonWater" }, StartItems = new() { ["potion"] = 2 }, Desc = "Брона, меч и толстая броня. Низкая магия, но выживаемость." },
-        ["mage"] = new() { Name = "Маг", Hp = 28, Mp = 22, Str = 1, Dex = 2, Int = 5, Proficiency = "arcane", Spells = new() { "fireball", "createWater", "lightning", "arcaneBolt", "throwingKnife", "relocate", "summonFire" }, StartItems = new() { ["potion"] = 1 }, Desc = "Полный спектр стихий. Слаб физически, но разрушителен." },
+        ["mage"] = new() { Name = "Маг", Hp = 28, Mp = 22, Str = 1, Dex = 2, Int = 5, Proficiency = "arcane", Spells = new() { "fireball", "createWater", "lightning", "arcaneBolt", "throwingKnife", "relocate", "gravityZone", "reverseGravity", "summonFire" }, StartItems = new() { ["potion"] = 1 }, Desc = "Полный спектр стихий. Слаб физически, но разрушителен." },
         ["trickster"] = new() { Name = "Трикстер", Hp = 34, Mp = 15, Str = 3, Dex = 4, Int = 3, Proficiency = "mixed", Spells = new() { "throwingKnife", "oilSlick", "whirlwind", "poisonCloud", "telekinesis", "relocate", "summonPoison" }, StartItems = new() { ["potion"] = 2 }, Desc = "Контроль поля: нефть, ветер, облака. Задаёт условия для комбо." },
     };
 
@@ -396,6 +399,10 @@ public class TileDef
     public int Hp;
     public bool Flammable;
     public bool Meltable;
+    /// <summary>Во что тает огнём/лавой (ключ TILES; null — не тает). Правило
+    /// перехода данными карточки (World.PropagateFields), а не именем тайла.
+    /// Инвариант: Meltable ⇔ MeltTo != null (MeltToCardTests).</summary>
+    public string MeltTo;
     public bool Explodes;
     public string Element;
 
@@ -488,6 +495,8 @@ public class Spell
     public bool Slow;
     public bool Obscure;
     public bool PierceObscure;
+    /// <summary>Множитель g для LeavesField (зона гравитации).</summary>
+    public double GravityScale;
 }
 
 public class ClassDef

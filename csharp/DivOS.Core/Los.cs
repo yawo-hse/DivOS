@@ -50,16 +50,26 @@ namespace DivOS.Core
             {
                 double u = (double)i / steps;
                 double px = ax + dx * u, py = ay + dy * u, pz = az + dz * u;
-                var t = w.Get((int)Math.Floor(px), (int)Math.Floor(py));
-                if (t == null || t.Destroyed) continue;
-                // Поверхность ЛЮБОЙ клетки (солидной и нет) = FootLift: несолидное
-                // (куст/вода) прозрачно само собой — его поверхность ниже глаз;
-                // высокий холм (несолидный floor с ElevM до 2.7) честно блокирует
-                // низкий луч. Условие прозрачности едино: верх ниже луча.
-                double top = World.FootLift(t);
-                if (top > pz + 1e-9) return false; // объект выше луча в этой точке
+                if (TopAt(w, px, py) > pz + 1e-9) return false; // объект выше луча в этой точке
             }
             return true;
+        }
+
+        /// <summary>Верх препятствия в точке поля (м): FootLift клетки, 0 вне
+        /// карты/у разрушенной. Поверхность ЛЮБОЙ клетки (солидной и нет) =
+        /// FootLift: несолидное (куст/вода) прозрачно само собой — его поверхность
+        /// ниже глаз; высокий холм (несолидный floor с ElevM до 2.7) честно
+        /// блокирует низкий луч. Условие прозрачности едино: верх ниже луча.
+        /// Общая правда для Los и Visibility.
+        /// Сетка — ВИЗУАЛЬНАЯ (правило = визуал): тайл c занимает [c−½, c+½) —
+        /// туда cellPos ставит меш, так режут дырки зоны и геометрия заклинаний
+        /// (World.CellOfBoard). До 2026-12-25 здесь был Floor — стены «сдвигались»
+        /// на полклетки к +x/+y относительно меша.</summary>
+        public static double TopAt(World w, double px, double py)
+        {
+            var t = w.Get(World.CellOfBoard(px), World.CellOfBoard(py));
+            if (t == null || t.Destroyed) return 0;
+            return World.FootLift(t);
         }
     }
 }

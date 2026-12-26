@@ -1,0 +1,12 @@
+---
+description: Сборки и тесты .NET запускать вне песочницы Cursor
+alwaysApply: true
+---
+
+# Сборки .NET — вне песочницы
+
+`dotnet build`, `dotnet test`, `dotnet run`, `dotnet restore`, `dotnet publish` и `node test/run-all.mjs` (внутри вызывает `dotnet test`) запускать с `required_permissions: ["all"]`.
+
+В песочнице MSBuild часто зависает на IPC/named pipes: команда висит минутами без вывода, особенно с `| tail`. Не ждать «ещё чуть-чуть» и не повторять ту же команду в sandbox.
+
+Если сборка уже зависла в песочнице — остановить процесс и сразу перезапустить вне sandbox.

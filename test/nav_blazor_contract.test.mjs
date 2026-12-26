@@ -1,6 +1,7 @@
 // Регрессия: Blazor — единственный игровой клиент; зона только Core + zoneOutline.
 import { readFileSync, existsSync } from 'fs';
 import path from 'path';
+import { view3dSource } from './view3d_source.mjs';
 
 let failed = 0;
 function check(name, cond) {
@@ -9,7 +10,7 @@ function check(name, cond) {
 }
 
 const bridge = readFileSync('csharp/DivOS.Web/wwwroot/js/bridge.js', 'utf8');
-const view3d = readFileSync('js/view3d.js', 'utf8');
+const view3d = view3dSource();
 const ui = readFileSync('js/ui.js', 'utf8');
 
 console.log('1) main.js не входит в клиент');
@@ -65,6 +66,21 @@ console.log('6) живой граф bridge не грузит заморожен�
   }
   check(`граф собран (${seen.size} модулей)`, seen.has('js/ui.js') && seen.has('js/view3d.js') && seen.has('js/boardGeom.js'));
   for (const fz of FROZEN) check(`нет ${fz} в живом графе`, !seen.has(fz));
+
+  // Тень без правил (масштабирование, остаток): canEnter/actorAt/actorsAt
+  // удалены из ShadowWorld как мёртвые. Живой код их не зовёт; единственный
+  // вызов в живом графе — jumpReach.jumpSegmentClear, нужный только
+  // замороженному combat.js (живые модули его не импортируют).
+  check('у ShadowWorld нет canEnter/actorAt/actorsAt', !/^\s*(canEnter|actorAt|actorsAt)\s*\(/m.test(shadowCls));
+  const noComments = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  for (const f of [...seen, 'x/bridge.js']) {
+    const file = f === 'x/bridge.js' ? null : f;
+    if (file && (!existsSync(file) || file.includes('vendor'))) continue;
+    const src = noComments(file ? readFileSync(file, 'utf8') : bridge);
+    if (file === 'js/jumpReach.js') continue;
+    check(`${f}: не зовёт .canEnter/.actorAt/.actorsAt`, !/\.(canEnter|actorAt|actorsAt)\s*\(/.test(src));
+    check(`${f}: не импортирует jumpSegmentClear`, !/jumpSegmentClear/.test(src));
+  }
 }
 
 console.log('7) boardGeom.js — единый источник геометрии (world.js реэкспортирует)');

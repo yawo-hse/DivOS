@@ -38,9 +38,9 @@ public class TileMetaDto
 
 public class PropBodyDto { public string Shape { get; set; } public double Half { get; set; } public double Mass { get; set; } public string FlightImpact { get; set; } }
 
-public class FieldDto { public string El { get; set; } public int Turns { get; set; } public double Power { get; set; } public bool Obscure { get; set; } public bool FireBoost { get; set; } public bool Slow { get; set; } public string Dot { get; set; } public bool Lava { get; set; } }
+public class FieldDto { public string El { get; set; } public int Turns { get; set; } public double Power { get; set; } public bool Obscure { get; set; } public bool FireBoost { get; set; } public bool Slow { get; set; } public string Dot { get; set; } public bool Lava { get; set; } public double GravityScale { get; set; } }
 
-public class CellDto { public int X { get; set; } public int Y { get; set; } public int Id { get; set; } public int Hp { get; set; } public bool Destroyed { get; set; } public int Oid { get; set; } public double ElevM { get; set; } public bool Cut { get; set; } public FieldDto Field { get; set; } }
+public class CellDto { public int X { get; set; } public int Y { get; set; } public int Id { get; set; } public int Hp { get; set; } public bool Destroyed { get; set; } public int Oid { get; set; } public double ElevM { get; set; } public bool Cut { get; set; } public FieldDto Field { get; set; } public List<FieldDto> Fields { get; set; } }
 
 public class RagdollDto { public int DirX { get; set; } public int DirY { get; set; } public int Remaining { get; set; } public double FromX { get; set; } public double FromY { get; set; } public double ToX { get; set; } public double ToY { get; set; } public int? ObstacleX { get; set; } public int? ObstacleY { get; set; } public bool Flight { get; set; } }
 
@@ -74,7 +74,9 @@ public class ActorDto
     public int Armor { get; set; }
     public int Ap { get; set; }
     public int MovePerAp { get; set; }
+    public double MoveBudgetM { get; set; }
     public bool GodMode { get; set; }
+    public bool Crouched { get; set; }
     public double HeightM { get; set; }
     public List<string> Spells { get; set; } = new();
     public List<string> Statuses { get; set; } = new();
@@ -119,11 +121,46 @@ public class CollisionDto
     public int AppliedDamage { get; set; }
 }
 public class TileRefDto { public int X { get; set; } public int Y { get; set; } }
+public class CastZoneDto { public double Cx { get; set; } public double Cy { get; set; } public double R { get; set; } public double Z { get; set; } }
+
+/// <summary>PR3: превью клика заклинанием из ядра (Combat.PlanCast — тот же
+/// расчёт, что исполнит клик). Tiles — клетки эффекта, Path — форма
+/// (траектория/линия), Impact — клетка попадания, HitNames — кого заденет.</summary>
+public class CastPreviewDto
+{
+    public bool Ok { get; set; }
+    public string Reason { get; set; }
+    public List<TileRefDto> Tiles { get; set; } = new();
+    public List<TileRefDto> Path { get; set; } = new();
+    public TileRefDto Impact { get; set; }
+    public List<string> HitNames { get; set; } = new();
+    /// <summary>PR9: честная геометрия эффекта (шар/полоса/траектория); null — клеточная форма.</summary>
+    public SpellGeoDto Geo { get; set; }
+    public double HitChance { get; set; } = -1;
+    public string AimHint { get; set; }
+    public double AimZ { get; set; }
+    public List<TileRefDto> Shade { get; set; } = new();
+}
+
+/// <summary>PR9: Combat SpellGeo — kind disk|strip|ray, точки в координатах поля, высоты, R м.</summary>
+public class SpellGeoDto
+{
+    public string Kind { get; set; }
+    public double X0 { get; set; }
+    public double Y0 { get; set; }
+    public double Z0 { get; set; }
+    public double X1 { get; set; }
+    public double Y1 { get; set; }
+    public double Z1 { get; set; }
+    public double R { get; set; }
+}
 
 public class GameStateDto
 {
     public int W { get; set; } public int H { get; set; } public int Turn { get; set; } public bool CanMove { get; set; } public bool Over { get; set; } public string Outcome { get; set; }
-    public string Weather { get; set; } public string NextWeather { get; set; } public int[] Wind { get; set; } public string HeroClass { get; set; } public int HeroId { get; set; } public string SelectedSpell { get; set; } public bool JumpMode { get; set; } public string DmStatus { get; set; }
+    /// <summary>Мирная карта: без раундов и подсветки зоны хода.</summary>
+    public bool Peaceful { get; set; }
+    public string Weather { get; set; } public string NextWeather { get; set; } public int[] Wind { get; set; } public string HeroClass { get; set; } public int HeroId { get; set; } public string SelectedSpell { get; set; } public bool JumpMode { get; set; } public bool PushMode { get; set; } public string DmStatus { get; set; }
     /// <summary>Id врага под управлением игрока (GodControlEnemy), 0 — нет.</summary>
     public int ControlledId { get; set; }
     /// <summary>Актёр стоит на объекте (Z над полом): зона считается от поверхности, земляная зона подавлена.</summary>
@@ -135,6 +172,10 @@ public class GameStateDto
     public string CoreBuild { get; set; }
     /// <summary>Цены достижения поверхностей (градиент подсветки, вариант A).</summary>
     public List<PlatformCellDto> PlatformCells { get; set; } = new();
+    /// <summary>Delta cells: true — Cells содержит ВСЕ клетки (первый пуш уровня,
+    /// новый мир, смена размера, запрос клиента RequestFullState); false — только
+    /// изменившиеся с прошлого пуша (тень клиента держит остальные).</summary>
+    public bool CellsFull { get; set; }
     public List<CellDto> Cells { get; set; } = new();
     public List<ActorDto> Actors { get; set; } = new();
     public List<LogDto> Log { get; set; } = new();
@@ -156,8 +197,9 @@ public class GameStateDto
     public int HeightGridW { get; set; }
     public int HeightGridH { get; set; }
     public List<TileRefDto> MoveTiles { get; set; } = new();
-    public List<TileRefDto> SpellTiles { get; set; } = new();
-    public Dictionary<string, List<TileRefDto>> ShapePreview { get; set; } = new();
+    /// <summary>Зона каста выбранного заклинания (Combat.CastZone): круг Range м
+    /// вокруг точки стояния — правило дальности PlanCast; null — своя схема.</summary>
+    public CastZoneDto CastZone { get; set; }
 
     // Зона хода уровня 3.0: в снапшот едут ДИСКИ и ДЫРКИ (тот же источник,
     // что у правила CanLand в Core); контур клиент строит сам
@@ -219,8 +261,9 @@ public class StatusDto
 
 // ---- Одноразовые события (мгновенный пуш в JS) ----
 
-public class FxDto { public string Kind; public int ActorId { get; set; } public int X { get; set; } public int Y { get; set; } public int Tx { get; set; } public int Ty { get; set; } public int Radius { get; set; } public string Color { get; set; } public string El { get; set; } public double Life { get; set; } = 1; }
+// PR10: координаты — дробные точки поля (геометрия каста), Z/Tz — высота, м (null — клиент решает сам).
+public class FxDto { public string Kind; public int ActorId { get; set; } public double X { get; set; } public double Y { get; set; } public double? Z { get; set; } public double Tx { get; set; } public double Ty { get; set; } public double? Tz { get; set; } public double Radius { get; set; } public string Color { get; set; } public string El { get; set; } public double Life { get; set; } = 1; }
 public class FloatDto { public int X { get; set; } public int Y { get; set; } public string Text { get; set; } public string El { get; set; } public double Rise { get; set; } = 0.15; }
-public class ShotDto { public int FromX { get; set; } public int FromY { get; set; } public int ToX { get; set; } public int ToY { get; set; } public string Color { get; set; } public string El { get; set; } public int Radius { get; set; } }
+public class ShotDto { public double FromX { get; set; } public double FromY { get; set; } public double? FromZ { get; set; } public double ToX { get; set; } public double ToY { get; set; } public double? ToZ { get; set; } public string Color { get; set; } public string El { get; set; } public double Radius { get; set; } }
 public class PlatformCellDto { public int X { get; set; } public int Y { get; set; } public double Ap { get; set; } public string Mode { get; set; } }
 }

@@ -65,9 +65,10 @@ public class DM
         {
             foreach (var t in row)
             {
-                if (t.Field != null)
+                if (t.Fields == null) continue;
+                foreach (var f in t.Fields)
                 {
-                    string elName = ELEMENTS.GetValueOrDefault(t.Field.El)?.Name ?? t.Field.El;
+                    string elName = ELEMENTS.GetValueOrDefault(f.El)?.Name ?? f.El;
                     fields.Add($"({t.X},{t.Y}):{elName}");
                 }
             }
@@ -203,6 +204,71 @@ public class DM
         return ScriptedRound(hero, playerText);
     }
 
+    // ---- Режиссёр встречи (контентный контур, Director.cs) ----
+    /// <summary>Потрачено бюджета подкреплений в текущем бою (Content.ThreatOf).</summary>
+    public int ReinforceSpent;
+    /// <summary>Пощада встречи уже использована.</summary>
+    public bool MercyUsed;
+
+    public void ResetEncounterState() { ReinforceSpent = 0; MercyUsed = false; }
+
+    public DirectorContext BuildDirectorContext(Actor hero, EncounterDef enc, string playerText = null)
+    {
+        return new DirectorContext
+        {
+            Turn = Combat?.Turn ?? 0,
+            HeroHp = hero?.Hp ?? 0, HeroMaxHp = hero?.MaxHp ?? 0, HeroLevel = hero?.Level ?? 1,
+            EnemiesAlive = World?.AllActors().Count(a => !a.IsPlayer && !a.IsAlly) ?? 0,
+            Weather = World?.Weather, PlayerText = playerText, Encounter = enc,
+            ReinforceSpent = ReinforceSpent, MercyUsed = MercyUsed,
+        };
+    }
+
+    /// <summary>
+    /// Раунд через режиссёра: предложение (скрипт/LLM) применяет ядро.
+    /// Подкрепления режутся остатком бюджета встречи и учитываются по факту
+    /// появления; несуществующее существо не появляется и бюджет не тратит.
+    /// Пощада засчитывается только если встреча её разрешает.
+    /// </summary>
+    public async Task<RoundResult> RunDirectorRound(IDirector director, Actor hero, EncounterDef enc, string playerText = null)
+    {
+        var ctx = BuildDirectorContext(hero, enc, playerText);
+        var plan = await director.PlanRoundAsync(ctx) ?? new ParsedResponse { Event = new DMEvent { Type = "none" } };
+        string source = director is FallbackDirector f ? f.LastSource : director.Source;
+        Status = source == "llm" ? "online" : "offline";
+        Ui?.SetDMStatus(source == "llm" ? "online" : "scripted");
+        if (!string.IsNullOrEmpty(plan.Narration)) Combat.AddLog($"Мастер: {plan.Narration}", "dm");
+
+        var ev = plan.Event;
+        if (ev?.Type == "spawn")
+        {
+            int threat = Content.ThreatOf(ev.Creature);
+            if (threat > 0)
+            {
+                int left = enc != null ? Math.Max(0, enc.ReinforceBudget - ReinforceSpent) : int.MaxValue;
+                int count = Math.Min(ev.Count ?? 1, left / threat);
+                if (count > 0)
+                {
+                    int before = World.AllActors().Count;
+                    await ApplyEvent(new DMEvent { Type = "spawn", Creature = ev.Creature, Count = count }, hero);
+                    ReinforceSpent += Math.Max(0, World.AllActors().Count - before) * threat;
+                }
+            }
+        }
+        else if (ev?.Type == "heal")
+        {
+            if (enc == null || (enc.Mercy && !MercyUsed)) { await ApplyEvent(ev, hero); MercyUsed = true; }
+        }
+        else await ApplyEvent(ev, hero);
+
+        int executed = await ApplyActions(plan.Actions, hero);
+        return new RoundResult
+        {
+            Narration = plan.Narration, Source = source, Executed = executed,
+            Skipped = (plan.Actions?.Count ?? 0) - executed, Voice = PickVoice(plan),
+        };
+    }
+
     public async Task<int> ApplyActions(List<DMAction> actions, Actor hero)
     {
         var all = World.AllActors().Where(a => !a.IsPlayer && !a.IsAlly).ToList();
@@ -238,7 +304,7 @@ public class DM
                 }
                 else if (act.Type == "move" && act.X.HasValue)
                 {
-                    var t = World.Get((int)Math.Floor(act.X.Value), (int)Math.Floor(act.Y.Value));
+                    var t = World.Get(World.CellOfBoard(act.X.Value), World.CellOfBoard(act.Y.Value));
                     if (t != null && World.CanWalk(t.X, t.Y) && World.ActorAt(t.X, t.Y) == null)
                     {
                         actor.MoveTo(t.X, t.Y, World, null);
@@ -258,7 +324,10 @@ public class DM
                     if (s != null && actor.KnowsSpell(act.Spell))
                     {
                         Combat.SuppressTurnEnd = true;
-                        Combat.CastSpell(actor, s, (int)Math.Floor(act.X ?? 0), (int)Math.Floor(act.Y ?? 0));
+                        // PR10: каст от дробной точки DM (клетка — с центром в целой точке,
+                        // как у клика героя), а не от угла floor-клетки.
+                        double px = act.X ?? actor.X, py = act.Y ?? actor.Y;
+                        Combat.CastSpell(actor, s, (int)Math.Floor(px + 0.5), (int)Math.Floor(py + 0.5), px, py);
                         Combat.SuppressTurnEnd = false;
                         ok = true;
                     }

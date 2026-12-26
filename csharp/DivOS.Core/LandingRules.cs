@@ -61,7 +61,7 @@ namespace DivOS.Core
         {
             bool inZone = zone.PointInZone(px, py);
             if (world == null) return inZone ? LandReject.Ok : LandReject.OutOfZone;
-            int cx = (int)Math.Floor(px), cy = (int)Math.Floor(py);
+            int cx = World.CellOfBoard(px), cy = World.CellOfBoard(py);
             if (world.Get(cx, cy) == null) return LandReject.NoCell;
             double z = world.GroundZ(px, py);
             if (!BodyFree(world, px, py, self)) return LandReject.Occupied;

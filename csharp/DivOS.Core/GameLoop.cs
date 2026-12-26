@@ -21,8 +21,9 @@ public class GameLoop
     public bool RoundRunning => _roundRunning;
     public bool CanPlayerAct => !_roundRunning && !Combat.Busy && !Combat.Over
         && Hero != null && !Hero.IsDead
-        // Под управлением врага действие доступно, пока активен ОН (у героя могло не остаться АП).
-        && (ControlledActor ?? Hero) is { IsDead: false, Ap: > 0, MovePerAp: > 0 };
+        && (Peaceful
+            ? (ControlledActor ?? Hero) is { IsDead: false }
+            : (ControlledActor ?? Hero) is { IsDead: false, Ap: > 0, MoveBudgetM: > 0 });
     /// <summary>Действий (АП) за ход у героя/управляемого врага — настройка админки (TuneAp), 1–9.</summary>
     public static int PlayerAp { get; private set; } = 3;
     readonly Func<int, Task> _delay;
@@ -90,36 +91,57 @@ public class GameLoop
     /// <summary>Мирный режим (карта «Холмы»): без врагов, победа не засчитывается.</summary>
     public bool Peaceful { get; private set; }
 
+    /// <summary>Текущая встреча (карточка Content.ENCOUNTERS); null — мирная карта или редактор.</summary>
+    public EncounterDef Encounter { get; private set; }
+
     public void StartGame(string heroClass, GameOptions opts = null, string mapId = null)
+    {
+        StartCore(heroClass, opts, mapId, Content.ENCOUNTERS[Content.DefaultEncounterId], null);
+    }
+
+    /// <summary>
+    /// Запуск встречи кампании (заготовка саги «Кампания»): карта и враги из
+    /// карточки, герой — с перенесённым прогрессом (уровень, заклинания,
+    /// предметы, перки, HP). Раунды пока ведёт прежний мастер (DM.RunRound).
+    /// </summary>
+    public void StartEncounter(EncounterDef encounter, HeroProgress progress, GameOptions opts = null)
+    {
+        if (encounter == null) throw new ArgumentNullException(nameof(encounter));
+        StartCore(progress?.HeroClass ?? HeroClass ?? "warrior", opts, encounter.MapId, encounter, progress);
+    }
+
+    private void StartCore(string heroClass, GameOptions opts, string mapId, EncounterDef encounter, HeroProgress progress)
     {
         Options = opts ?? new GameOptions();
         HeroClass = heroClass;
         var mapDef = Config.ResolveMap(mapId);
         Peaceful = mapDef?.Peaceful == true;
         World = mapDef != null ? new World(mapDef.Rows, mapDef.Elev) : new World(STARTER_MAP);
+        World.ExplorePeaceful = Peaceful;
         Combat.World = World; Dm.World = World;
         Combat.Turn = 0; Combat.Over = false; Combat.Outcome = null; Combat.Log.Clear();
         Finished = false; Outcome = null; _roundRunning = false; Combat.Busy = false;
         int sx = mapDef?.SpawnX ?? 10, sy = mapDef?.SpawnY ?? 12;
         if (!World.CanWalk(sx, sy) || World.ActorAt(sx, sy) != null) { sx = 10; sy = 12; }
         Hero = ActorFactory.CreateHero(heroClass, sx, sy);
+        progress?.ApplyTo(Hero);
         Hero.Ap = PlayerAp; Hero.World = World;
         if (Options.StickyGloves) Hero.Items["stickyGloves"] = 1;
         World.AddActor(Hero);
-        if (Peaceful) { Ui.AddDMMessage("Мирный полигон «Холмы»: врагов нет, можно исследовать рельеф. Раунды идут по «Завершить ход».", "script"); }
-        var spawns = new (string Tpl, int X, int Y)[] {
-            ("goblin", 2, 3), ("goblin", 5, 3), ("archer", 16, 3),
-            ("slime", 7, 9), ("brute", 16, 10), ("mage_foe", 14, 6),
-        };
-        foreach (var s in Peaceful ? Array.Empty<(string Tpl, int X, int Y)>() : spawns)
+        Encounter = Peaceful ? null : encounter;
+        Dm.ResetEncounterState();
+        if (Peaceful) { Ui.AddDMMessage("Мирный полигон «Холмы»: свободное перемещение по карте, без очереди ходов.", "script"); }
+        // Спавны — из карточки встречи (стартовая: Content starter_skirmish,
+        // бывший хардкод). HpMul/DmgMul карточки = 1 → арифметика прежняя.
+        foreach (var s in Encounter?.Spawns ?? new List<SpawnDef>())
         {
             if (World.CanWalk(s.X, s.Y) && World.ActorAt(s.X, s.Y) == null)
             {
-                var c = ActorFactory.CreateCreature(s.Tpl, s.X, s.Y);
+                var c = ActorFactory.CreateCreature(s.Template, s.X, s.Y);
                 c.World = World;
-                c.MaxHp = (int)Math.Round(c.MaxHp * Options.EnemyHpMul, MidpointRounding.AwayFromZero);
+                c.MaxHp = (int)Math.Round(c.MaxHp * s.HpMul * Options.EnemyHpMul, MidpointRounding.AwayFromZero);
                 c.Hp = c.MaxHp;
-                c.Attack = (int)Math.Round(c.Attack * Options.EnemyDmgMul, MidpointRounding.AwayFromZero);
+                c.Attack = (int)Math.Round(c.Attack * s.DmgMul * Options.EnemyDmgMul, MidpointRounding.AwayFromZero);
                 World.AddActor(c);
             }
         }
@@ -127,7 +149,7 @@ public class GameLoop
         Dm.SetConfig(Options.DmConfig()); Dm.Status = Options.LlmEnabled ? "thinking" : "scripted";
         Ui.SetDMStatus(Dm.Status);
         if (!Options.LlmEnabled) Ui.AddDMMessage("Встроенный мастер ведёт игру. Локальный LLM можно подключить в настройках.", "script");
-        Ui.AddDMMessage("Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.", "script");
+        Ui.AddDMMessage(Encounter?.Intro ?? "Ты стоишь на поле, окружённом лесом и руинами. Перед тобой враги, а вокруг — поле, которое можно использовать: лужи, нефть, ящики. Попробуй комбинировать стихии.", "script");
         Audio.Voice("intro");
         SyncUi();
         CaptureSnapshot();
@@ -142,6 +164,7 @@ public class GameLoop
     {
         Options = opts ?? new GameOptions();
         HeroClass = heroClass;
+        Encounter = null; Dm.ResetEncounterState();
         World = new World(map.ToMapRows());
         Combat.World = World; Dm.World = World;
         Combat.Turn = 0; Combat.Over = false; Combat.Outcome = null; Combat.Log.Clear();
@@ -186,15 +209,31 @@ public class GameLoop
 
     // fx, fy — дробная точка клика (уровень 2 «невидимой сетки»); shift —
     // удар по пропу в упор (Combat.ClickMoveOrAttack).
-    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
+    public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false, double fz = double.NaN)
     {
         if (_roundRunning || Combat.Over) return;
-        try { Combat.HandleClick(x, y, fx, fy, shift); }
+        try { Combat.HandleClick(x, y, fx, fy, shift, fz); }
         finally { SyncUi(); }
+    }
+
+    // PR3: превью клика заклинанием (то же, что сделает HandleClick).
+    public CastPlan PreviewSpellClick(int x, int y, double fx = double.NaN, double fy = double.NaN, double fz = double.NaN)
+    {
+        if (_roundRunning) return new CastPlan { ImpactX = x, ImpactY = y, Reason = "Ход противника" };
+        return Combat.PreviewSpellClick(x, y, fx, fy, fz);
     }
 
     public void ToggleSpell(string id) { if (_roundRunning || Combat.Over) return; if (Combat.SelectedSpell == id) Combat.CancelSpell(); else Combat.SelectSpell(id); SyncUi(); }
     public void ToggleJump() { if (_roundRunning || Combat.Over) return; if (Combat.JumpMode) Combat.CancelJump(); else Combat.SelectJump(); SyncUi(); }
+    public void TogglePush() { if (_roundRunning || Combat.Over) return; if (Combat.PushMode) Combat.CancelPush(); else Combat.SelectPush(); SyncUi(); }
+    public void ToggleCrouch()
+    {
+        if (_roundRunning || Combat.Over || Combat.Busy) return;
+        var actor = ControlledActor ?? Hero;
+        if (actor == null || actor.IsDead) return;
+        Combat.ToggleCrouch(actor);
+        SyncUi();
+    }
     public void CancelSpell() { if (_roundRunning) return; Combat.CancelSpell(); Combat.CancelJump(); SyncUi(); }
 
     public void Rest()
@@ -212,7 +251,7 @@ public class GameLoop
         Combat.SpendAp(Hero, 1); Combat.AddLog($"{Hero.Name} использует зелье", "heal"); MaybeEndPlayerTurn();
     }
 
-    void MaybeEndPlayerTurn() { SyncUi(); if (Hero.Ap <= 0) _ = EndPlayerTurnAsync(); }
+    void MaybeEndPlayerTurn() { SyncUi(); if (Peaceful) return; if (Hero.Ap <= 0) _ = EndPlayerTurnAsync(); }
 
     public void ToggleGodMode() { if (Hero == null) return; Hero.GodMode = !Hero.GodMode; if (Hero.GodMode) Hero.Hp = Hero.MaxHp; Ui.Toast(Hero.GodMode ? "Бог-режим: включён" : "Бог-режим: выключен"); SyncUi(); }
 
@@ -220,16 +259,16 @@ public class GameLoop
     public void CaptureSnapshot()
     {
         if (World == null) return;
-        var snap = new GameSnapshot { Turn = Combat.Turn, Weather = World.Weather, NextWeather = World.NextWeather, WindDx = World.Wind?.Dx ?? 1, WindDy = World.Wind?.Dy ?? 0 };
+        var snap = new GameSnapshot { Turn = Combat.Turn, Weather = World.Weather, NextWeather = World.NextWeather, WindDx = World.Wind?.Dx ?? 1, WindDy = World.Wind?.Dy ?? 0, RngSeed = Combat.RngSeed };
         foreach (var a in World.Actors)
         {
-            snap.Actors.Add(new GameSnapshot.ActorSnap { Actor = a, X = a.X, Y = a.Y, Mx = a.Mx, My = a.My, Z = a.Z, Hp = a.Hp, MaxHp = a.MaxHp, Mp = a.Mp, MaxMp = a.MaxMp, Ap = a.Ap, Facing = a.Facing, IsDead = a.IsDead, Statuses = new Dictionary<string, StatusInstance>(a.Statuses) });
+            snap.Actors.Add(new GameSnapshot.ActorSnap { Actor = a, X = a.X, Y = a.Y, Mx = a.Mx, My = a.My, Z = a.Z, Hp = a.Hp, MaxHp = a.MaxHp, Mp = a.Mp, MaxMp = a.MaxMp, Ap = a.Ap, Facing = a.Facing, IsDead = a.IsDead, Crouched = a.Crouched, Statuses = new Dictionary<string, StatusInstance>(a.Statuses) });
             if (!a.IsDead) snap.AliveActorIds.Add(a.Id);
         }
         for (int y = 0; y < World.H; y++) for (int x = 0; x < World.W; x++)
         {
             var c = World.Get(x, y); if (c == null) continue;
-            snap.Cells.Add(new GameSnapshot.CellSnap { X = x, Y = y, Id = c.Id, Hp = c.Hp, Field = c.Field?.Clone(), Oid = c.Oid, Destroyed = c.Destroyed });
+            snap.Cells.Add(new GameSnapshot.CellSnap { X = x, Y = y, Id = c.Id, Hp = c.Hp, Fields = World.CloneFields(c), Oid = c.Oid, Destroyed = c.Destroyed });
         }
         _snapshots.Add(snap);
         if (_snapshots.Count > MAX_SNAPSHOTS) _snapshots.RemoveAt(0);
@@ -239,7 +278,7 @@ public class GameLoop
     {
         if (turns < 1 || turns > _snapshots.Count) { Ui.Toast("Недостаточно снимков для отката"); return false; }
         var snap = _snapshots[_snapshots.Count - turns];
-        foreach (var cs in snap.Cells) { var c = World.Get(cs.X, cs.Y); if (c == null) continue; c.Id = cs.Id; c.Hp = cs.Hp; c.Field = cs.Field; c.Oid = cs.Oid; c.Destroyed = cs.Destroyed; }
+        foreach (var cs in snap.Cells) { var c = World.Get(cs.X, cs.Y); if (c == null) continue; c.Id = cs.Id; c.Hp = cs.Hp; c.Fields = cs.Fields; c.Oid = cs.Oid; c.Destroyed = cs.Destroyed; }
         var aliveIds = snap.AliveActorIds;
         World.Actors.RemoveAll(a => !aliveIds.Contains(a.Id) && !a.IsPlayer);
         foreach (var asnap in snap.Actors)
@@ -247,12 +286,13 @@ public class GameLoop
             var a = asnap.Actor;
             a.RestoreBoard(asnap.X, asnap.Y, asnap.Mx, asnap.My); a.Z = asnap.Z;
             a.Hp = asnap.Hp; a.MaxHp = asnap.MaxHp; a.Mp = asnap.Mp; a.MaxMp = asnap.MaxMp;
-            a.Ap = asnap.Ap; a.Facing = asnap.Facing; a.IsDead = asnap.IsDead; a.JustDied = false;
+            a.Ap = asnap.Ap; a.Facing = asnap.Facing; a.IsDead = asnap.IsDead; a.Crouched = asnap.Crouched; a.JustDied = false;
             a.Statuses = new Dictionary<string, StatusInstance>(asnap.Statuses);
             if (!asnap.IsDead && !World.Actors.Contains(a)) World.Actors.Add(a);
         }
         World.BumpNavVersion();
         Combat.Turn = snap.Turn; World.Weather = snap.Weather; World.NextWeather = snap.NextWeather;
+        if (snap.RngSeed != 0) Combat.SetSeed(snap.RngSeed);
         if (World.Wind != null) { World.Wind.Dx = snap.WindDx; World.Wind.Dy = snap.WindDy; }
         Combat.Over = false; Combat.Busy = false; Combat.SelectedSpell = null; Combat.CancelJump();
         Finished = false; Outcome = null; _roundRunning = false;
@@ -270,7 +310,7 @@ public class GameLoop
         // На объекте спавним в ЦЕНТРЕ верха (микро-узловой якорь нужен только
         // на полу — по верхам микро-шагов нет), чтобы бог-спавн не лип к углу.
         if (World.Get(x, y)?.Tile?.Solid == true)
-            c.SetPos(x + 0.5, y + 0.5, World, null);
+            c.SetPos(x, y, World, null); // центр тайла (единая сетка)
         Ui.Toast($"Создан: {c.Name} в ({x},{y})"); SyncUi(); return true;
     }
 

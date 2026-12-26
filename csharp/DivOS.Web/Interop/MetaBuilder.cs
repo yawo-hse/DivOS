@@ -69,12 +69,16 @@ public static class MetaBuilder
 
     /// <summary>Поля ядра, ОСТАЮЩИЕСЯ в ядре (denylist с комментарием):
     /// их нет в JS-рантайме, и parity их не проверяет.</summary>
-    public static readonly string[] TileDeny = { "Body" }; // вложенное тело мапится отдельно — TileBodyFields → PropBodyDto
+    public static readonly string[] TileDeny =
+    {
+        "Body",   // вложенное тело мапится отдельно — TileBodyFields → PropBodyDto
+        "MeltTo", // правило перехода ядра (World.PropagateFields); JS видит итог через Meltable/тип клетки
+    };
     public static readonly string[] TileBodyDeny = System.Array.Empty<string>();
     public static readonly string[] SpellDeny =
     {
         "Power", "LeavesField", "FieldTurns", "Statuses", "Push", "PushForce",
-        "Summon", "Chain", "Dot", "Slow", "Obscure", "PierceObscure", // правила ядра — не рендер
+        "Summon", "Chain", "Dot", "Slow", "Obscure", "PierceObscure", "GravityScale", // правила ядра — не рендер
     };
     public static readonly string[] ElementDeny = { "Id" }; // ключ словаря Elements — не данные
 

@@ -76,11 +76,15 @@ export class PropBodySystem {
     this._hitN = new CANNON.Vec3(); // нормаль последнего удара полёта
     this._w = 0; this._h = 0;
     this._surfaceAt = null;
+    this._gravityAt = null;
+    this._spinAxis = new CANNON.Vec3();
+    this._spinQ = new CANNON.Quaternion();
+    this._spinQ0 = new CANNON.Quaternion();
   }
 
   /** Мир/рельеф по сигнатуре (вызывать при смене грида, НЕ каждый кадр). */
-  ensureWorld(w, h, surfaceAt) {
-    const sig = `${w}|${h}|${surfaceAt ? 'hf' : 'pl'}`;
+  ensureWorld(w, h, surfaceAt, hfRev = '') {
+    const sig = `${w}|${h}|${surfaceAt ? 'hf' : 'pl'}|${hfRev}`;
     if (!this._world) {
       this._world = new CANNON.World({ gravity: new CANNON.Vec3(0, -G, 0), allowSleep: true });
       this._world.broadphase = new CANNON.NaiveBroadphase();
@@ -110,6 +114,20 @@ export class PropBodySystem {
     this._hf = Engine.staticHeightfield(this._world, data, 1);
     this._hf.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this._hf.position.set(-w / 2, 0, h / 2);
+  }
+
+  /** После пересборки heightfield: посадить пропы на новую поверхность. */
+  resnapToSurface() {
+    if (!this._surfaceAt) return;
+    for (const rec of this._bodies.values()) {
+      if (rec.held) continue;
+      const b = rec.body;
+      const sy = this._surfaceAt(b.position.x, b.position.z) ?? 0.05;
+      b.position.y = sy + rec.half;
+      b.velocity.set(0, 0, 0);
+      b.angularVelocity.set(0, 0, 0);
+      b.sleep();
+    }
   }
 
   /**
@@ -203,6 +221,9 @@ export class PropBodySystem {
 
   bodyOf(oid) { return this._bodies.get(oid)?.body || null; }
 
+  /** Все записи тел: iterable [oid, entry] для внешних сканов (гравитация). */
+  bodies() { return this._bodies.entries(); }
+
   /** Осевшие тела для рендера-трекинга: [{ oid, body, half }] (не held, не полёт). */
   restingEntries() {
     const out = [];
@@ -237,6 +258,7 @@ export class PropBodySystem {
     // выталкивает тело — «подпрыг» и блуждание после посадки).
     const ty = this.surfaceAtMx(tx, tz) + e.half + 0.02;
     const p = body.position;
+    const q = body.quaternion;
     const dx = tx - p.x, dz = tz - p.z;
     const d = Math.hypot(dx, dz) || 1e-6;
     // Тело уже у цели: параболу не запускать (иначе отскок при посадке
@@ -250,6 +272,8 @@ export class PropBodySystem {
     // (иначе ящик садится на угол и солвер его опрокидывает — блуждание).
     const turns = opts.impulse ? 2 : 1;
     const spinDir = Math.random() < 0.5 ? 1 : -1;
+    const sax = Math.random() - 0.5, say = Math.random() * 0.65 + 0.35, saz = Math.random() - 0.5;
+    const sl = Math.hypot(sax, say, saz) || 1;
     e.held = false;
     e.restMs = 0;
     e.lastCell = null; // после толчка клетка переоткрылась
@@ -258,8 +282,9 @@ export class PropBodySystem {
       T,
       x0: p.x, y0: p.y, z0: p.z,
       vx: dx / T, vy0: 0.5 * G * T + (ty - p.y) / T, vz: dz / T,
-      ax: Math.random() - 0.5, az: Math.random() - 0.5,
+      spinAx: sax / sl, spinAy: say / sl, spinAz: saz / sl,
       spinRate: spinDir * (2 * Math.PI * turns) / T,
+      q0x: q.x, q0y: q.y, q0z: q.z, q0w: q.w,
       destX: tx, destY: ty, destZ: tz,
     };
     body.type = CANNON.Body.KINEMATIC;
@@ -441,10 +466,14 @@ export class PropBodySystem {
       f.y0 + f.vy0 * t - 0.5 * G * t * t,
       f.z0 + f.vz * t,
     );
-    // Кувыркин вокруг случайной горизонтальной оси.
+    // Кувыркин по 3D (как у динамических пропов), не только yaw.
     const ang = f.spinRate * t;
-    const q = body.quaternion;
-    q.setFromAxisAngle(new CANNON.Vec3(f.ax, 0, f.az), ang);
+  const axis = this._spinAxis;
+  axis.set(f.spinAx, f.spinAy, f.spinAz);
+  this._spinQ.setFromAxisAngle(axis, ang);
+    this._spinQ0.set(f.q0x, f.q0y, f.q0z, f.q0w);
+    body.quaternion.copy(this._spinQ0);
+    body.quaternion.mult(this._spinQ, body.quaternion);
     // Мир против полёта (статика/рельеф): удар — последняя безопасная
     // точка + отклик по типу объекта, дальше честная физика.
     if (this._flightWorldHit(body, e)) {
@@ -563,6 +592,27 @@ export class PropBodySystem {
     return out;
   }
 
+  /**
+   * Локальная гравитация зоны: сила поверх мировой (компенсация g мира) +
+   * ПРОБУЖДЕНИЕ спящих тел — cannon-es интегрирует только AWAKE, прямая
+   * запись силы его не будит; без wakeUp пропы «видели» зону только после толчка.
+   */
+  _applyZoneGravity() {
+    if (!this._gravityAt || !this._world) return;
+    const wg = this._world.gravity.y;
+    for (const e of this._bodies.values()) {
+      if (e.held || e.flight) continue;
+      const b = e.body;
+      if (b.type !== CANNON.Body.DYNAMIC) continue;
+      const g = this._gravityAt(b.position.x, b.position.z, b.position.y);
+      if (g.y !== wg) b.wakeUp();
+      b.force.set(b.mass * g.x, b.mass * (g.y - wg), b.mass * g.z);
+      // Зона с перевёрнутой g: лёгкий вертикальный drag — тело не
+      // разгоняется бесконечно, парение у потолка остаётся спокойным.
+      if (g.y > 0) b.velocity.y *= 0.985;
+    }
+  }
+
   update(dtSec) {
     if (!this._world) return;
     const now = this._now();
@@ -570,6 +620,7 @@ export class PropBodySystem {
       const b = this._proxies.get(id);
       if (b) b.position.set(p.mx, (p.y ?? 0) + PROXY_H, p.mz);
     }
+    this._applyZoneGravity();
     Engine.step(this._world, FIXED_DT);
     for (const [oid, e] of this._bodies) {
       if (e.held) { e.restMs = 0; continue; }

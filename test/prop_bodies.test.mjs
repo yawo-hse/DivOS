@@ -184,5 +184,22 @@ console.log('Т8) падение на стену сверху — честный
   check('успокоилась на крыше стены', Math.abs(sys.bodyOf(9).position.y - restY) < 0.04, `y=${sys.bodyOf(9).position.y.toFixed(3)}`);
 }
 
+console.log('Т11) рельеф: spawn на склоне и resnap после пересборки heightfield');
+{
+  const ramp = (mx) => 0.05 + mx * 0.08;
+  const sys = mkSystem(16, 16, ramp);
+  sys.syncProps([{ oid: 1, kind: 'crate', x: 3, y: 4 }], cc);
+  const b = sys.bodyOf(1);
+  const want = ramp(cc(3, 4).mx) + 0.4;
+  check('высота на склоне', Math.abs(b.position.y - want) < 1e-4, `y=${b.position.y.toFixed(3)} want=${want.toFixed(3)}`);
+  const ramp2 = (mx) => 0.05 + mx * 0.12;
+  sys.ensureWorld(16, 16, ramp2, 'v2');
+  sys.resnapToSurface();
+  const want2 = ramp2(b.position.x) + 0.4;
+  check('resnap под новую сетку', Math.abs(b.position.y - want2) < 1e-4, `y=${b.position.y.toFixed(3)}`);
+  run(sys, 90);
+  check('покой без дрейфа после resnap', Math.abs(b.position.y - want2) < 0.03, `y=${b.position.y.toFixed(3)}`);
+}
+
 console.log(failed ? `\n✖ ПОСТОЯННЫЕ ТЕЛА ПРОВАЛЕНЫ: ${failed}` : '\nПОСТОЯННЫЕ ТЕЛА ПРОЙДЕНЫ ✔');
 process.exit(failed ? 1 : 0);

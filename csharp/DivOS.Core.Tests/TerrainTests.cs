@@ -161,4 +161,32 @@ public class TerrainTests
         game.Combat.Turn = 1;
         Assert.False(game.Finished);
     }
+
+    [Fact]
+    public void PeacefulExplore_MoveKeepsAp_EndsNoRound()
+    {
+        var ui = new NoopUi();
+        var game = new GameLoop(ui, new NoopAudio(), _ => Task.CompletedTask);
+        game.StartGame("mage", null, "hills");
+        var hero = game.Hero;
+        var ap0 = hero.Ap;
+        var x0 = hero.X;
+        var y0 = hero.Y;
+        game.Combat.HandleClick(x0 + 1, y0, hero.BoardFx + 1, hero.BoardFy, false, 0.05);
+        Assert.NotEqual((x0, y0), (hero.X, hero.Y));
+        Assert.Equal(ap0, hero.Ap);
+        Assert.Equal(0, game.Combat.Turn);
+    }
+
+    [Fact]
+    public void GravityZone_SetsFieldScale()
+    {
+        var (w, hero, c, _) = SpellShapeTests.Scene();
+        c.CastSpell(hero, SPELLS["gravityZone"], 7, 7, 7.0, 7.0);
+        var f = w.Get(7, 7).Field;
+        Assert.NotNull(f);
+        Assert.Equal("gravity", f.El);
+        Assert.Equal(0.35, f.GravityScale, 3);
+        Assert.Equal(0.35, w.GravityScaleAt(7.2, 7.2), 3);
+    }
 }

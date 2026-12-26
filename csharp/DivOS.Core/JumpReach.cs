@@ -40,14 +40,14 @@ public static class JumpReach
 
     public static double HorizMeters(double fromFx, double fromFy, int toCellX, int toCellY)
     {
-        double tx = toCellX + 0.5;
-        double ty = toCellY + 0.5;
+        double tx = toCellX; // центр тайла (единая сетка)
+        double ty = toCellY;
         return Math.Sqrt((tx - fromFx) * (tx - fromFx) + (ty - fromFy) * (ty - fromFy));
     }
 
     public static bool ImpulseAllows(double fromFx, double fromFy, double fromZ, int toX, int toY, double toZ)
     {
-        if (toX == (int)Math.Floor(fromFx) && toY == (int)Math.Floor(fromFy)) return false;
+        if (toX == World.CellOfBoard(fromFx) && toY == World.CellOfBoard(fromFy)) return false;
         double h = HorizMeters(fromFx, fromFy, toX, toY);
         if (h < 0.35) return false;
         return ImpulseCost(h, fromZ, toZ) <= MaxImpulseM + 1e-6;

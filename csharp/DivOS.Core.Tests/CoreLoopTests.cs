@@ -212,9 +212,12 @@ public class TargetingTests
         Assert.DoesNotContain(tiles, t => t.X == 12 && t.Y == 5);
     }
 
-    // Линия: клетка за пределами длины линии не входит в прицел
+    // Линия (PR3, правило = визуал): подсветка = клетки, которые примет
+    // CastSpell, — вся дальность Range; линия режется по Length в форме
+    // (превью показывает обрезанную). Раньше подсветка резала по Length,
+    // а каст принимал клик дальше — расхождение.
     [Fact]
-    public void SpellRangeTiles_Line_Respects_Length()
+    public void SpellRangeTiles_Line_EqualsCastRule()
     {
         var w = new World(STARTER_MAP);
         var hero = ActorFactory.CreateHero("mage", 5, 5);
@@ -223,7 +226,11 @@ public class TargetingTests
         var combat = new Combat(w, new NoopUi());
         var tiles = combat.SpellRangeTiles(hero, SPELLS["flameWall"]); // length 4, range 5
         Assert.Contains(tiles, t => t.X == 9 && t.Y == 5);
-        Assert.DoesNotContain(tiles, t => t.X == 10 && t.Y == 5);
+        Assert.Contains(tiles, t => t.X == 10 && t.Y == 5);
+        Assert.DoesNotContain(tiles, t => t.X == 11 && t.Y == 5);
+        var shape = combat.ShapeTiles(hero, SPELLS["flameWall"], 10, 5);
+        Assert.Equal(5, shape.Count); // Length 4 м: центры (5..9, 5)
+        Assert.DoesNotContain(shape, t => t.X == 10);
     }
 }
 

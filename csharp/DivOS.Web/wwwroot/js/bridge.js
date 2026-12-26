@@ -18,8 +18,12 @@ import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneSha
 import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m193';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
+import { applyCells, relinkTileMeta } from '../js/cellDelta.js';
 
 let ui = null;
+// Сигнал игровой сессии: модуль живёт всю вкладку, а init() зовётся на КАЖДЫЙ
+// запуск уровня — глобальные слушатели прошлой сессии снимаются abort().
+let sessionAc = null;
 let audio = null;
 let dotnet = null;
 /** Корневой DOM игры (#gameRoot); нужен в state() вне init(). */
@@ -46,6 +50,37 @@ let prevGodMode = null; // для авто-открытия окна при вк
 // массива отдаётся в view3d каждый пуш, пока зона не сменилась — ключ
 // пересборки ленты стабилен, геометрия не перестраивается впустую.
 let _zoneLoopsCache = { key: '', loops: null };
+// PR3: кэш превью каста (последний запрос hover). Ключ — снимок + точка.
+let _castPreview = { key: '', value: null, pending: '' };
+
+// PR3: превью клика заклинанием — ТОЛЬКО из ядра (PreviewCast →
+// GameLoop.PreviewSpellClick → Combat.PlanCast — тот же расчёт, что
+// исполнит клик). Аргументы — ровно как в cb.onClick. Синхронный вызов
+// (Blazor WASM); если он недоступен — асинхронный, кадр подхватит кэш.
+function previewCast(x, y, fx, fy, fz) {
+  if (!dotnet || !mirror.selectedSpell) return null;
+  const px = Number.isFinite(fx) ? fx : x;
+  const py = Number.isFinite(fy) ? fy : y;
+  const pz = Number.isFinite(fz) ? fz : 0.05;
+  const key = `${mirror.stateSeq}|${x},${y}|${px},${py}|${pz}`;
+  if (_castPreview.key === key) return _castPreview.value;
+  if (typeof dotnet.invokeMethod === 'function') {
+    try {
+      const v = dotnet.invokeMethod('PreviewCast', x, y, px, py, pz) || null;
+      _castPreview = { key, value: v, pending: '' };
+      return v;
+    } catch { /* синхронный вызов недоступен — ниже асинхронный */ }
+  }
+  if (_castPreview.pending !== key && typeof dotnet.invokeMethodAsync === 'function') {
+    _castPreview.pending = key;
+    dotnet.invokeMethodAsync('PreviewCast', x, y, px, py, pz).then((v) => {
+      if (_castPreview.pending !== key) return;
+      _castPreview = { key, value: v || null, pending: '' };
+      ui?.updateAim?.();
+    }).catch(() => { /* мост закрыт */ });
+  }
+  return null;
+}
 
 const mirror = {
   spells: {},
@@ -55,7 +90,7 @@ const mirror = {
   log: [],
   canMove: false,
   selectedSpell: null,
-  shapePreview: {},
+  stateSeq: 0, // номер снимка: кэш превью каста живёт до следующего state
   turn: 0,
 };
 
@@ -100,7 +135,9 @@ class ShadowActor {
     this.armor = dto.armor;
     this.ap = dto.ap;
     this.movePerAp = dto.movePerAp;
+    this.moveBudgetM = Number.isFinite(dto.moveBudgetM) ? dto.moveBudgetM : dto.movePerAp;
     this.godMode = !!dto.godMode;
+    this.crouched = !!dto.crouched;
     this.heightM = dto.heightM;
     this.spells = dto.spells || [];
   }
@@ -151,7 +188,6 @@ class ShadowWorld {
     this.weather = 'clear';
     this.nextWeather = 'rain';
     this.wind = { dx: 1, dy: 0, name: 'Восток', arrow: '→' };
-    this.lastEnvEvents = [];
   }
 
   get(x, y) {
@@ -171,33 +207,15 @@ class ShadowWorld {
     return !t.tile?.solid;
   }
 
-  // Порт World.canEnter: ходьба и прыжок.
-  canEnter(x, y, mode = 'walk') {
-    if (mode === 'walk') return this.canWalk(x, y);
-    if (mode === 'jump') {
-      if (this.actorAt(x, y)) return false;
-      const t = this.get(x, y);
-      if (!t || t.destroyed) return false;
-      if (this.canWalk(x, y)) return true;
-      return !!t.tile?.solid;
-    }
-    return false;
-  }
-
-  actorAt(x, y) {
-    return this.actors.find((a) => a.x === x && a.y === y) || null;
-  }
-
-  actorsAt(x, y) {
-    return this.actors.filter((a) => a.x === x && a.y === y);
-  }
-
   allActors() {
     return this.actors.slice();
   }
 
   // Зоны хода у ShadowWorld НЕТ (PR5): зона только из DivOS.Core
   // (state → DTO → js/zoneOutline.js). Не добавлять JS-reach/moveZone.
+  // Правила проходимости/занятости — тоже только в ядре: canEnter/actorAt/
+  // actorsAt удалены как мёртвые (живой граф импортов их не вызывал;
+  // контракт — test/state_delta.test.mjs). Тень = клетки + актёры + погода.
 }
 
 // ---- Callbacks для ui.js -----------------------------------
@@ -205,7 +223,7 @@ class ShadowWorld {
 const cb = {
   getPlayer: () => heroShadow,
   canMove: () => mirror.canMove,
-  onClick: (x, y, fx, fy, shift) => {
+  onClick: (x, y, fx, fy, shift, fz) => {
     // God-панель: активный режим перехватывает клик (спавн по клетке,
     // убрать/управлять — по врагу в клетке), обычный ход не выполняется.
     if (adminMode) {
@@ -220,7 +238,8 @@ const cb = {
         : dotnet?.invokeMethodAsync('GodControlEnemy', foe.id);
     }
     return dotnet?.invokeMethodAsync('OnClick', x, y,
-      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y, !!shift);
+      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y, !!shift,
+      Number.isFinite(fz) ? fz : 0.05);
   },
   onSpell: (id) => dotnet?.invokeMethodAsync('OnSpell', id),
   // Перестановка (живые пропы ч.2): вердикт ядра; отказ — предмет вернётся.
@@ -242,7 +261,8 @@ const cb = {
   // Спека стихии из МЕТЫ ядра (фаза B, PR-C): {color, glow, name} — цвета
   // float-логов, частиц и заголовок. null — меты нет (ранние кадры).
   elementSpec: (el) => mirror.elements[el] || null,
-  previewTiles: (x, y) => mirror.shapePreview[`${x},${y}`] || [],
+  getMirror: () => mirror,
+  previewCast,
 };
 
 const WIND_ARROWS = { '1,0': '→', '0,1': '↓', '-1,0': '←', '0,-1': '↑' };
@@ -263,6 +283,13 @@ export function init(containerId, dotnetRef) {
   dotnet = dotnetRef;
   const host = document.getElementById(containerId);
   if (!host) throw new Error(`Нет контейнера #${containerId}`);
+  // Повторный запуск (стартовый экран → уровень, «Заново»): гасим прошлую
+  // сессию — rAF-цикл старого UI, его слушатели window, F8/бейдж, WebGL.
+  try { ui?.dispose?.(); } catch (err) { console.error('[DivOS] dispose прошлой сессии:', err); }
+  ui = null;
+  sessionAc?.abort();
+  sessionAc = new AbortController();
+  const sessionSig = sessionAc.signal;
   gameHost = host;
   host.innerHTML = `
     <div class="dgame">
@@ -333,7 +360,9 @@ export function init(containerId, dotnetRef) {
                 <label class="god-check"><input id="tuneZoneHighlight" type="checkbox" /> Подсветка зоны хода (белая)</label>
                 <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
+                <label class="god-check"><input id="tuneGravityDebug" type="checkbox" /> Отладка гравитации (3D-зоны + отчёт)</label>
                 <label class="god-check"><input id="tuneHoverDebug" type="checkbox" /> Отладка ховера (режим + грань)</label>
+                <label class="god-check"><input id="tuneVisibilityDebug" type="checkbox" /> Отладка видимости</label>
                 <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell (новый) / марш (legacy)</label>
                 <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
               </div>
@@ -348,6 +377,8 @@ export function init(containerId, dotnetRef) {
           <div id="spells" class="dspells"></div>
           <div class="dbuttons">
             <button id="btnJump" class="dbtn" title="Прыжок / спрыгивание (1 АП)">Прыжок</button>
+            <button id="btnPush" class="dbtn" title="Толкнуть проп/актёра (1 АП)">Толкнуть</button>
+            <button id="btnCrouch" class="dbtn" title="Присесть / встать (0 АП)">Присесть</button>
             <button id="btnRest" class="dbtn">Отдых</button>
             <button id="btnPotion" class="dbtn">Зелье</button>
           </div>
@@ -389,7 +420,9 @@ export function init(containerId, dotnetRef) {
   mirror.canMove = false;
   mirror.selectedSpell = null;
   mirror.jumpMode = false;
-  mirror.shapePreview = {};
+  mirror.pushMode = false;
+  mirror.stateSeq = 0;
+  _castPreview = { key: '', value: null, pending: '' };
 
   audio = new SoundEngine();
   applyAudio(); // применить сохранённые настройки громкости
@@ -413,11 +446,13 @@ export function init(containerId, dotnetRef) {
 
   // Звук требует жеста пользователя (как в js/main.js).
   const unlock = () => audio.unlock();
-  document.addEventListener('pointerdown', unlock);
-  document.addEventListener('keydown', unlock);
+  document.addEventListener('pointerdown', unlock, { signal: sessionSig });
+  document.addEventListener('keydown', unlock, { signal: sessionSig });
 
   // Кнопки и ввод мастера
   host.querySelector('#btnJump').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleJump'));
+  host.querySelector('#btnPush').addEventListener('click', () => dotnet.invokeMethodAsync('TogglePush'));
+  host.querySelector('#btnCrouch').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleCrouch'));
   host.querySelector('#btnRest').addEventListener('click', () => dotnet.invokeMethodAsync('Rest'));
   host.querySelector('#btnPotion').addEventListener('click', () => dotnet.invokeMethodAsync('UsePotion'));
   const dmInput = host.querySelector('#dmInput');
@@ -520,6 +555,11 @@ export function init(containerId, dotnetRef) {
     shadowDbgCb.checked = !!ui.view?._shadowDebug;
     shadowDbgCb.addEventListener('change', () => ui.view?.setShadowDebug?.(shadowDbgCb.checked));
   }
+  const gravityDbgCb = godPanelEl.querySelector('#tuneGravityDebug');
+  if (gravityDbgCb) {
+    gravityDbgCb.checked = !!ui.view?._gravityDebug;
+    gravityDbgCb.addEventListener('change', () => ui.view?.setGravityDebug?.(gravityDbgCb.checked));
+  }
   // Shell-ховер (#224, эксперимент): чекбокс — персист view (localStorage).
   const shellCb = godPanelEl.querySelector('#tuneHoverShell');
   if (shellCb) {
@@ -527,6 +567,11 @@ export function init(containerId, dotnetRef) {
     shellCb.addEventListener('change', () => ui.view?.setHoverShell?.(shellCb.checked));
   }
 
+  const visDbgCb = godPanelEl.querySelector('#tuneVisibilityDebug');
+  if (visDbgCb) {
+    visDbgCb.checked = !!ui.view?._visibilityDebug;
+    visDbgCb.addEventListener('change', () => ui.view?.setVisibilityDebug?.(visDbgCb.checked));
+  }
   const hoverDbgCb = godPanelEl.querySelector('#tuneHoverDebug');
   if (hoverDbgCb) {
     hoverDbgCb.checked = !!ui.view?._hoverDebug;
@@ -573,7 +618,7 @@ export function init(containerId, dotnetRef) {
   // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
   // Горячие клавиши: дефолты + переназначение из настроек (SettingsDto.Hotkeys,
   // ключ — действие, значение — e.code). Escape и цифры 1–9 не переназначаются.
-  const HOTKEY_DEFAULTS = { god: 'KeyG', admin: 'KeyP', model: 'KeyM', fullscreen: 'KeyF', jump: 'KeyJ', rest: 'Space' };
+  const HOTKEY_DEFAULTS = { god: 'KeyG', admin: 'KeyP', model: 'KeyM', fullscreen: 'KeyF', jump: 'KeyJ', crouch: 'KeyC', rest: 'Space', push: 'KeyB' };
   const hotkeyFor = (action) => (savedSettings?.hotkeys || {})[action] || HOTKEY_DEFAULTS[action];
   window.addEventListener('keydown', (e) => {
     const tag = e.target?.tagName;
@@ -581,6 +626,8 @@ export function init(containerId, dotnetRef) {
     const code = e.code;
     if (code === hotkeyFor('rest')) { e.preventDefault(); dotnet.invokeMethodAsync('Rest'); return; }
     if (code === hotkeyFor('jump')) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleJump'); return; }
+    if (code === hotkeyFor('push')) { e.preventDefault(); dotnet.invokeMethodAsync('TogglePush'); return; }
+    if (code === hotkeyFor('crouch')) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleCrouch'); return; }
     if (code === hotkeyFor('admin') && !e.repeat) { e.preventDefault(); setAdminOpen?.(!godPanelEl?.classList.contains('show')); return; }
     if (code === hotkeyFor('god') && !e.repeat) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleGodMode'); return; }
     if (code === hotkeyFor('model') && !e.repeat) { e.preventDefault(); showModelSelect(); return; }
@@ -597,7 +644,7 @@ export function init(containerId, dotnetRef) {
     if (n >= 1 && n <= 9 && heroShadow?.spells?.[n - 1]) {
       dotnet.invokeMethodAsync('OnSpell', heroShadow.spells[n - 1]);
     }
-  });
+  }, { signal: sessionSig });
 }
 
 // ---- Метаданные (один раз после init) -----------------------
@@ -611,6 +658,8 @@ export function meta(m) {
   // Фаза B (PR-C): мета доступна рендеру и через мир (view3d читает
   // world.meta.elements — до первого setWorld мир не создан).
   if (shadowWorld) shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles };
+  // Delta cells: заполненные клетки не придут повторно — тайл из новой меты сразу.
+  if (shadowWorld) relinkTileMeta(shadowWorld, mirror.tiles);
 }
 
 // ---- Состояние игры (каждый SyncUi) -------------------------
@@ -674,32 +723,15 @@ function queueDebrisPoses(poses) {
   }, 250);
 }
 
-function applyCell(c) {
-  let cell = shadowWorld.tiles[c.y][c.x];
-  const tileMeta = mirror.tiles[c.id] ?? mirror.tiles[String(c.id)] ?? {
-    id: c.id, name: '?', color: '#5d6b47', solid: false, topM: 0.05,
-  };
-  if (!cell) {
-    cell = { x: c.x, y: c.y, flash: 0, elevation: 0 };
-    shadowWorld.tiles[c.y][c.x] = cell;
-  }
-  cell.id = c.id;
-  cell.elevM = c.elevM || 0;
-  cell.tile = tileMeta;
-  cell.hp = c.hp;
-  cell.destroyed = c.destroyed;
-  cell.cut = c.cut || undefined; // машина состояний (этап 2)
-  cell.oid = c.oid || undefined;
-  cell.field = c.field ? {
-    el: c.field.el,
-    turns: c.field.turns,
-    power: c.field.power,
-    obscure: c.field.obscure,
-    fireBoost: c.field.fireBoost,
-    slow: c.field.slow,
-    dot: c.field.dot,
-    lava: c.field.lava,
-  } : null;
+// Delta cells: ядро шлёт только изменившиеся клетки (cellsFull — полный
+// массив). Неполная тень + дельта или ошибка применения → просим полный
+// снимок; повторный запрос — только после прихода полного.
+let _fullCellsRequested = false;
+function requestFullCells(reason) {
+  if (_fullCellsRequested || !dotnet) return;
+  _fullCellsRequested = true;
+  console.warn(`DivOS state: запрос полного снимка клеток (${reason})`);
+  dotnet.invokeMethodAsync('RequestFullState').catch(() => { _fullCellsRequested = false; });
 }
 
 function applyActor(dto) {
@@ -758,6 +790,7 @@ export function state(s) {
     markBooted(); // boot-контракт: первый УСПЕШНЫЙ снапшот → __DIVOS_BOOTED
   } catch (e) {
     console.error('DivOS state: ошибка применения состояния', e, s);
+    requestFullCells('ошибка применения'); // дельта могла лечь частично
   }
 }
 
@@ -771,7 +804,8 @@ function applyStateInner(s) {
     shadowWorld.actors.length = 0;
     ui.setWorld(shadowWorld);
   }
-  for (const c of s.cells || []) applyCell(c);
+  if (s.cellsFull !== false) _fullCellsRequested = false;
+  if (applyCells(shadowWorld, s, mirror.tiles)) requestFullCells('дельта в неполную тень');
   // Сетка высот из ядра: строим ТОЛЬКО при новой версии (старую держим —
   // может приехать пуш без грида). world._coreHeightGrid потребляет
   // terrainSmooth.getSmoothGrid — физика и рендер на данных ядра.
@@ -800,10 +834,24 @@ function applyStateInner(s) {
   mirror.canMove = !!s.canMove;
   mirror.selectedSpell = s.selectedSpell;
   mirror.jumpMode = !!s.jumpMode;
+  mirror.pushMode = !!s.pushMode;
   mirror.coreBuild = s.coreBuild || null; // сборка работающего ядра (бейдж сверяет с build.json)
   gameHost?.querySelector('#btnJump')?.classList.toggle('active', !!s.jumpMode);
-  mirror.shapePreview = s.shapePreview || {};
+  gameHost?.querySelector('#btnPush')?.classList.toggle('active', !!s.pushMode);
+  const crouchBtn = gameHost?.querySelector('#btnCrouch');
+  if (crouchBtn) {
+    crouchBtn.classList.toggle('active', !!heroShadow?.crouched);
+    crouchBtn.textContent = heroShadow?.crouched ? 'Встать' : 'Присесть';
+  }
+  mirror.stateSeq++;
   mirror.turn = s.turn;
+  mirror.peaceful = !!s.peaceful;
+  const dgame = gameHost?.querySelector('.dgame');
+  const wasPeaceful = !!dgame?.classList.contains('peaceful');
+  dgame?.classList.toggle('peaceful', !!s.peaceful);
+  // Скрытие .ddm меняет высоту канваса: без resize луч ховера и aspect камеры
+  // остаются от старого размера — указатель уезжает от курсора.
+  if (wasPeaceful !== !!s.peaceful) ui?.resize?.();
 
   // God-панель появляется только в бог-режиме (hero.godMode из DTO).
   // При выключении — активный режим клика сбрасывается. ВНИМАНИЕ: в снапшоте
@@ -849,8 +897,13 @@ function applyStateInner(s) {
   shadowWorld.wind = { dx: s.wind[0], dy: s.wind[1], name: WIND_NAMES[wk] || 'Восток', arrow: WIND_ARROWS[wk] || '→' };
 
   ui.targeting = s.selectedSpell ? (mirror.spells[s.selectedSpell] || null) : null;
-  ui.spellTiles = (s.spellTiles || []).map((t) => ({ x: t.x, y: t.y }));
+  // Зона каста: круг дальности (м) из ядра (Combat.CastZone); клеточной
+  // подсветки дальности больше нет — контур рисует view3d (js/castZone.js).
+  ui.spellTiles = [];
+  ui.castZone = s.castZone ? { cx: s.castZone.cx, cy: s.castZone.cy, r: s.castZone.r, z: s.castZone.z } : null;
   ui.aoeTiles = [];
+  // Превью под курсором пересчитать по новому снимку (PreviewCast).
+  if (s.selectedSpell) ui.updateAim?.();
   if (s.selectedSpell) {
     ui.moveTiles = [];
   } else {
@@ -873,7 +926,7 @@ function applyStateInner(s) {
   // zoneOnObject — тоже зона ядра (PlatformZone): без него refresh() шёл в
   // локальный highlightMove (теперь он ничего не считает — PR5).
   const willUseCoreMoveZone = !!(s.canMove && s.heroId && !s.selectedSpell
-    && (s.jumpMode || s.moveZoneType || s.zoneOnObject));
+    && (s.jumpMode || (!s.peaceful && (s.moveZoneType || s.zoneOnObject))));
   if (willUseCoreMoveZone) ui._externalZone = true;
   else if (!s.selectedSpell) ui._externalZone = false;
   ui.refresh();
@@ -937,7 +990,7 @@ function applyStateInner(s) {
     ui.moveJumpKeys = jumpKeys;
     ui.moveClimbKeys = climbKeys;
     ui.view?._syncMoveHighlight?.(ui.moveZone, ui.moveHoverKeys, jumpKeys, climbKeys, { externalZone: true });
-  } else if (s.moveZoneType && !s.selectedSpell && !s.jumpMode) {
+  } else if (!s.peaceful && s.moveZoneType && !s.selectedSpell && !s.jumpMode) {
     ui._externalZone = true;
     const jumpKeys = [];
     const climbKeys = (s.moveClimbCells || []).map((t) => `${t.x},${t.y}`);
@@ -1045,9 +1098,10 @@ export function fx(f) {
     if (!actor) return;
     ui.effects.push({ kind: f.kind, actor, x: actor.x, y: actor.y, el: f.el || 'physical', life });
   } else if (f.kind === 'beam') {
-    ui.effects.push({ kind: 'beam', x: f.x, y: f.y, tx: f.tx, ty: f.ty, color: f.color || '#fff', life });
+    // PR10: дробные точки геометрии каста + высоты (z/tz; null — по умолчанию вида).
+    ui.effects.push({ kind: 'beam', x: f.x, y: f.y, z: f.z ?? undefined, tx: f.tx, ty: f.ty, tz: f.tz ?? undefined, color: f.color || '#fff', life });
   } else if (f.kind === 'burst') {
-    ui.effects.push({ kind: 'burst', x: f.x, y: f.y, color: f.color || '#fff', radius: f.radius || 1, life });
+    ui.effects.push({ kind: 'burst', x: f.x, y: f.y, z: f.z ?? undefined, color: f.color || '#fff', radius: f.radius || 1, life });
   } else if (f.kind === 'death') {
     ui.effects.push({ kind: 'death', x: f.x, y: f.y, color: f.color || '#fff', life });
   }
@@ -1072,10 +1126,14 @@ export function float(f) {
 // Урон уже применён в C# — это чистая анимация.
 export function shot(s) {
   if (!ui) return;
+  // PR10: от точки стояния кастера (fromZ — его высота + грудь) к точке
+  // удара геометрии (toZ — рельеф в точке); без высот — прежние 0.55.
+  const z0 = Number.isFinite(s.fromZ) ? s.fromZ : 0.55;
+  const z1 = Number.isFinite(s.toZ) ? s.toZ : z0;
   const fxObj = {
-    kind: 'shot', x: s.fromX, y: s.fromY, z: 0.55,
+    kind: 'shot', x: s.fromX, y: s.fromY, z: z0,
     color: s.color || '#e8e8e8', el: s.el || 'physical', life: 1, hold: true,
-    tx: s.toX, ty: s.toY,
+    tx: s.toX, ty: s.toY, tz: z1,
   };
   ui.effects.push(fxObj);
   const dist = Math.max(Math.abs(s.toX - s.fromX), Math.abs(s.toY - s.fromY), 1);
@@ -1085,12 +1143,14 @@ export function shot(s) {
     i += 1;
     fxObj.x = s.fromX + (s.toX - s.fromX) * (i / steps);
     fxObj.y = s.fromY + (s.toY - s.fromY) * (i / steps);
+    const t = i / steps;
+    fxObj.z = z0 + (z1 - z0) * t + 4 * 0.35 * t * (1 - t);
     if (i >= steps) {
       fxObj.hold = false;
       clearInterval(timer);
       // Взрыв по прибытии (радиус от ядра): расширяющаяся сфера + звук.
       if (s.radius >= 1) {
-        ui.effects.push({ kind: 'burst', x: s.toX, y: s.toY, color: s.color || '#ffb347', radius: s.radius, life: 1 });
+        ui.effects.push({ kind: 'burst', x: s.toX, y: s.toY, z: Number.isFinite(s.toZ) ? s.toZ : undefined, color: s.color || '#ffb347', radius: s.radius, life: 1 });
         audio?.sfx?.('explosion');
       }
     }
@@ -1179,7 +1239,7 @@ function showHelp() {
       <div class="ds-modal-card">
         <h2>Как играть</h2>
         <ul class="ds-help-list">
-          <li><b>Ход:</b> у героя 3 действия (АП). Перемещение — 1 АП, атака — 1 АП, заклинание — 1–2 АП. Кнопка <b>Прыжок</b> — режим прыжка на ящики/бочки или спрыгивание с высоты (1 АП), Escape — отмена.</li>
+          <li><b>Ход:</b> у героя 3 действия (АП). Перемещение — 1 АП, атака — 1 АП, заклинание — 1–2 АП. Кнопка <b>Прыжок</b> — режим прыжка на ящики/бочки или спрыгивание с высоты (1 АП), Escape — отмена. <b>Присесть</b> (C) — 0 АП: ниже рост и глаза, ходьба вдвое короче.</li>
           <li><b>Комбинации стихий</b> — суть игры. Нанесите один элемент, потом второй на ту же клетку:
             <ul>
               <li>Огонь + Вода = <b>Пар</b> (обзор падает, огонь бьёт сильнее)</li>

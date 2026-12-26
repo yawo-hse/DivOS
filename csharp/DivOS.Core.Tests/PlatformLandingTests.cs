@@ -32,8 +32,8 @@ public class PlatformLandingTests
         Assert.True(crate?.Tile?.Solid == true);
         var spawned = ActorFactory.CreateCreature("goblin", 4, 2);
         spawned.World = w; w.AddActor(spawned);
-        spawned.SetPos(4.5, 2.5, w, null);   // как GodSpawnEnemy на объекте
-        Assert.Equal(4.5, spawned.PosFx, 6);
+        spawned.SetPos(4.0, 2.0, w, null);   // как GodSpawnEnemy на объекте: центр тайла (единая сетка)
+        Assert.Equal(4.0, spawned.PosFx, 6);
         Assert.Equal(World.FootLift(crate), spawned.Z, 6);
     }
 
@@ -63,8 +63,8 @@ public class PlatformLandingTests
         var hero = Hero(w, 5, 2);
         combat.SelectJump();
         combat.HandleClick(6, 2); // fx/fy = NaN → дефолт
-        Assert.Equal(6.5, hero.PosFx);
-        Assert.Equal(2.5, hero.PosFy);
+        Assert.Equal(6.0, hero.PosFx); // центр тайла (единая сетка; было 6.5 — угол меша)
+        Assert.Equal(2.0, hero.PosFy);
     }
 
     [Fact]
@@ -75,15 +75,15 @@ public class PlatformLandingTests
         var hero = Hero(w, 5, 2); // пол рядом с ящиком (4,2)
         double surfaceZ = World.FootLift(w.Get(4, 2));
         Assert.True(surfaceZ > 0.7, "ящик — поверхность для лазания");
-        combat.HandleClick(4, 2, 4.7, 2.3); // лазание в точку клика
+        combat.HandleClick(4, 2, 4.3, 2.3); // лазание в точку клика (тайл 4 = [3.5, 4.5))
         Assert.Equal(4, hero.X);
         Assert.Equal(2, hero.Y);
         // Единый Z: ноги на визуальной крыше (не TopM + FLOOR, как раньше)
         Assert.Equal(surfaceZ, hero.Z, 6);
         Assert.Equal(PlatformSurface.SurfaceM(w.Get(4, 2).Tile), hero.Z, 6);
         // Точка клика сохранена: внутри клетки, не угол
-        Assert.True(hero.BoardFx > 4 && hero.BoardFx < 5, $"BoardFx={hero.BoardFx}");
-        Assert.False(Near(hero.BoardFx, 4) && Near(hero.BoardFy, 2), "посадка не в угол клетки");
+        Assert.True(hero.BoardFx > 3.5 && hero.BoardFx < 4.5, $"BoardFx={hero.BoardFx}");
+        Assert.True(Near(hero.BoardFx, 4.3) && Near(hero.BoardFy, 2.3), "посадка в точку клика, не в центр/угол");
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public class PlatformLandingTests
         var b = Hero(w, 3, 4); // пол рядом с ящиком (3,3)
         double surfaceZ = World.FootLift(w.Get(4, 2));
         combat.SelectJump();
-        combat.HandleClick(4, 2, 4.5, 2.5);
+        combat.HandleClick(4, 2, 4.0, 2.0); // центр тайла (единая сетка)
         Assert.Equal(surfaceZ, a.Z, 6);
         combat2Climb(w, b, 3, 3);
         Assert.Equal(World.FootLift(w.Get(3, 3)), b.Z, 6);

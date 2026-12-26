@@ -21,6 +21,8 @@ public class Actor
 
     // Единственная правда позиции — дробные метры поля (центр клетки c = c.0).
     // Клетка-якорь и микро-координата производные; писать их напрямую нельзя.
+    // Якорь — ВИЗУАЛЬНЫЙ тайл: World.CellOfBoard (тайл c = [c−½, c+½), меш в
+    // cellPos(c)); до «единой сетки» (2026-12-25) был Floor — полклетки сдвига.
     double _fx;
     double _fy;
 
@@ -28,24 +30,33 @@ public class Actor
     public double PosFx => _fx;
     public double PosFy => _fy;
 
+    /// <summary>ЕДИНСТВЕННАЯ запись позиции: смена клетки двигает эпоху
+    /// занятости (ленивый индекс World.ActorAt, Occupancy.cs).</summary>
+    void SetPosRaw(double fx, double fy)
+    {
+        int ox = World.CellOfBoard(_fx), oy = World.CellOfBoard(_fy);
+        _fx = fx; _fy = fy;
+        if (World.CellOfBoard(_fx) != ox || World.CellOfBoard(_fy) != oy) OccupancyEpoch.Touch();
+    }
+
     public int X
     {
-        get => (int)Math.Floor(_fx);
+        get => World.CellOfBoard(_fx);
         set
         {
             if (value == X) return;
-            _fx = value;
+            SetPosRaw(value, _fy);
             World?.BumpNavVersion();
         }
     }
 
     public int Y
     {
-        get => (int)Math.Floor(_fy);
+        get => World.CellOfBoard(_fy);
         set
         {
             if (value == Y) return;
-            _fy = value;
+            SetPosRaw(_fx, value);
             World?.BumpNavVersion();
         }
     }
@@ -57,7 +68,7 @@ public class Actor
     public double BoardFx => _fx;
     public double BoardFy => _fy;
 
-    /// <summary>Якорь всегда floor(PosF*). Метод оставлен: knockback и откат
+    /// <summary>Якорь всегда CellOfBoard(PosF*). Метод оставлен: knockback и откат
     /// вызывали его, когда клетка и микро писались раздельно.</summary>
     public void EnsureMicroAnchor() { }
 
@@ -65,9 +76,9 @@ public class Actor
     /// клетке; иначе центр клетки (старый EnsureMicroAnchor).</summary>
     public void RestoreBoard(int cellX, int cellY, double mx, double my)
     {
-        _fx = MicroGrid.BoardFromMicro(mx);
-        _fy = MicroGrid.BoardFromMicro(my);
-        if (X != cellX || Y != cellY) { _fx = cellX; _fy = cellY; }
+        double fx = MicroGrid.BoardFromMicro(mx), fy = MicroGrid.BoardFromMicro(my);
+        if (World.CellOfBoard(fx) != cellX || World.CellOfBoard(fy) != cellY) { fx = cellX; fy = cellY; }
+        SetPosRaw(fx, fy);
     }
     public bool IsPlayer;
     public string Team;
@@ -86,7 +97,12 @@ public class Actor
     public Dictionary<string, int> Items;
     public List<string> Spells;
     public Dictionary<string, StatusInstance> Statuses;
-    public bool IsDead; public int Facing; public double Z; public double? HeightM;
+    /// <summary>Мёртв (смена двигает эпоху занятости — ActorAt видит только живых).</summary>
+    public bool IsDead { get => _isDead; set { if (_isDead == value) return; _isDead = value; OccupancyEpoch.Touch(); } }
+    bool _isDead;
+    public int Facing; public double Z; public double? HeightM;
+    /// <summary>Присед: рост/глаза ниже, бюджет ходьбы ×0.5. Переключение — 0 АП.</summary>
+    public bool Crouched;
     public Dictionary<string, double> Vulnerability = new();
     public Dictionary<string, double> Resistance = new();
     public CreatureTemplate TemplateData;
@@ -117,6 +133,7 @@ public class Actor
         // центрирует (микро-ходьбы по верхам нет).
         _fx = opts.X;
         _fy = opts.Y;
+        OccupancyEpoch.Touch(); // новый актёр (в список мира попадёт отдельно — тоже Touch)
         IsPlayer = opts.IsPlayer;
         Team = opts.Team ?? (IsPlayer ? "player" : "enemy");
         IsAlly = opts.IsAlly || (Team == "player" && !IsPlayer);
@@ -153,6 +170,9 @@ public class Actor
             return Math.Max(1, (int)Math.Round(MoveSpeed * slow, MidpointRounding.AwayFromZero));
         }
     }
+
+    /// <summary>Бюджет ходьбы за 1 АП в метрах: в приседе половина MovePerAp.</summary>
+    public double MoveBudgetM => Crouched ? MovePerAp * 0.5 : MovePerAp;
 
     public double StatusPower(string key) { return Statuses.TryGetValue(key, out var s) ? s.Power : 1; }
 
@@ -242,8 +262,8 @@ public class Actor
     {
         int fromCellX = X;
         int fromCellY = Y;
-        int x = (int)Math.Floor(nfx);
-        int y = (int)Math.Floor(nfy);
+        int x = World.CellOfBoard(nfx);
+        int y = World.CellOfBoard(nfy);
         // Непрерывная крыша пропов (этап A): Z ноги из ТОЧКИ посадки — если
         // точка на живом пропе, стоим на его крыше; иначе клетка (рельеф/объект).
         double toZ = world != null ? world.GroundZ(nfx, nfy) : (Z);
@@ -266,8 +286,12 @@ public class Actor
             {
                 var p = route[i];
                 bool last = i == route.Count - 1;
-                double fx = last ? nfx : p.X;
-                double fy = last ? nfy : p.Y;
+                // Старт маршрута — ТЕКУЩАЯ точка актёра, а не центр клетки: в
+                // единой сетке центр клетки (X, Y) может лежать вне тела пропа,
+                // на котором стоит актёр (Z первой точки «проваливался» на пол).
+                bool first = i == 0;
+                double fx = last ? nfx : first ? _fx : p.X;
+                double fy = last ? nfy : first ? _fy : p.Y;
                 // Этап B (Z-путь): высота КАЖДОЙ точки маршрута — из ТОЧКИ
                 // (GroundZ), а не FootLift клетки: на крыше пропа путь идёт
                 // по крыше (0.85), а не по клеточной крыше (0.83) — герой не
@@ -278,7 +302,7 @@ public class Actor
             PlayMove(points);
             Facing = FacingTo(x, y);
         }
-        _fx = nfx; _fy = nfy; Z = toZ;
+        SetPosRaw(nfx, nfy); Z = toZ;
         MoveStamp++;
         Anim["act"] = 1;
         // Позиция изменилась → зона хода (и кеш зон мира) больше не действительна:
@@ -309,8 +333,7 @@ public class Actor
         Facing = FacingTo(cellX, cellY);
         // Посадка в точку (клик, зажатый в клетку) — как шаг на земле; без
         // точки — центр клетки (см. DoJump), раньше был угол (cellX).
-        _fx = landFx;
-        _fy = landFy;
+        SetPosRaw(landFx, landFy);
         Z = landZ;
         MoveStamp++;
         Anim["act"] = 1;

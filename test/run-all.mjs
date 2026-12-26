@@ -30,6 +30,21 @@ const tests = [
   'test/zone_shapes.test.mjs',
   'test/terrain_smooth.test.mjs',
   'test/zone_visual_contract.test.mjs',
+  // PR3: превью заклинаний = вердикт ядра (PreviewCast / PlanCast).
+  'test/spell_preview_contract.test.mjs',
+  // Дальность заклинаний в метрах: контур зоны каста.
+  'test/cast_zone.test.mjs',
+  // PR11: заливка зоны хода с дырками (UI-001), контур «Перестановки».
+  'test/zone_fill.test.mjs',
+  // Повторный init моста: dispose прошлой сессии, слушатели на сигнале.
+  'test/session_lifecycle.test.mjs',
+  // Подпись над курсором: холст по тексту + перенос, без обрезки.
+  'test/label_layout.test.mjs',
+  // HOVER-005: сплошное останавливает луч указателя (без прострела).
+  'test/hover_opaque.test.mjs',
+  // Экстракция view3d.js: mixin-модули, спецификаторы ?v=, храповик размера.
+  'test/view3d_split.test.mjs',
+  'test/state_delta.test.mjs',
   'test/hover_pick.test.mjs',
   'test/hover2.test.mjs',
   'test/hover3.test.mjs',

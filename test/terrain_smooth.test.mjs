@@ -438,6 +438,30 @@ console.log('17) «сначала земля, потом жидкость»: л�
   check('плоский пол — FLOOR_TOP', Math.abs(ground(0.5, 0.5) - 0.05) < 1e-9);
 }
 
+console.log('17б) ящик на холме: земля под клеткой = сглаженная рампа, не плита');
+{
+  const { BoardView } = await import('../js/view3d.js');
+  const bv = Object.create(BoardView.prototype);
+  const W = 5, H = 5;
+  const elevOf = (x, y) => (x === 2 && y === 2 ? 1.2 : 0);
+  const cellAt = (x, y) => ({
+    x, y, id: 0, destroyed: false,
+    elevM: elevOf(x, y),
+    tile: (x === 2 && y === 2) ? { ...TILES.CRATE } : { color: '#5d6b47', solid: false },
+  });
+  bv.world = {
+    w: W, h: H,
+    get: (x, y) => (x >= 0 && y >= 0 && x < W && y < H ? cellAt(x, y) : null),
+    _smoothGrid: { g: cornerHeights(W, H, elevOf), w: W, h: H },
+  };
+  const ground = bv._makeGroundSampler();
+  const slab = bv._cellSig(2, 2).h;
+  const crateGround = ground(2.0, 2.0);
+  check('ящик на холме: земля ≠ плита FLOOR+1.2', crateGround < slab - 0.3,
+    `ground=${crateGround.toFixed(3)} slab=${slab.toFixed(3)}`);
+  check('_cellSmoothed: ящик → true', bv._cellSmoothed(2, 2) === true);
+}
+
 console.log('18) жидкости на рельефе: зеркало драпируется по сглаженной земле');
 {
   const { BoardView } = await import('../js/view3d.js');

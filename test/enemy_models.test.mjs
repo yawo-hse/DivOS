@@ -7,6 +7,7 @@ import {
   validateAllSpecs, validateSpec,
 } from '../js/enemyModels.js';
 import { HERO_MODELS } from '../js/heroModel.js';
+import { view3dSource } from './view3d_source.mjs';
 
 let ok = 0, bad = 0;
 function expect(cond, msg) {
@@ -79,7 +80,7 @@ expect(
   const fs = await import('node:fs');
   const THREE = await import('../js/vendor/three.module.js');
   const { BoardView } = await import('../js/view3d.js');
-  const viewSrc = fs.readFileSync(new URL('../js/view3d.js', import.meta.url), 'utf8');
+  const viewSrc = view3dSource();
   const ragSrc = fs.readFileSync(new URL('../js/ragdoll.js', import.meta.url), 'utf8');
 
   expect(viewSrc.includes("from './enemyAccessories.js'"),
@@ -180,7 +181,7 @@ expect(
 
   // Wiring: view3d подключает skinned-врагов тем же пайплайном, что героя.
   const fs2 = await import('node:fs');
-  const viewSrc = fs2.readFileSync(new URL('../js/view3d.js', import.meta.url), 'utf8');
+  const viewSrc = view3dSource();
   const accSrc = fs2.readFileSync(new URL('../js/enemyAccessories.js', import.meta.url), 'utf8');
   expect(viewSrc.includes('this._enemyGltfs'), 'view3d: нет кэша _enemyGltfs');
   expect(viewSrc.includes('getEnemySpec(t)?.visual') || viewSrc.includes('getEnemySpec(a.template)?.visual'),

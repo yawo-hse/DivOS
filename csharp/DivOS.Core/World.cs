@@ -14,8 +14,15 @@ public class World
 {
     public int W;
     public int H;
+    /// <summary>Клетки по строкам (публичный API: DM, тесты). Состав
+    /// неизменен после конструктора — клетки не заменяются, мутируется только
+    /// их содержимое. Get читает плотный _cells (те же объекты).</summary>
     public List<List<Cell>> Tiles = new();
-    public List<Actor> Actors = new();
+    /// <summary>Плотное хранилище (план «большие карты», остаток): _cells[y*W+x]
+    /// — те же объекты Cell, что в Tiles; одна индексация вместо двух списков.</summary>
+    Cell[] _cells = new Cell[0];
+    /// <summary>Актёры мира (ActorList: мутации двигают эпоху занятости).</summary>
+    public ActorList Actors = new();
     public List<object> Effects = new();
     public WindDir Wind;
     public string Weather = "clear";
@@ -32,6 +39,16 @@ public class World
 
     /// <summary>На карте есть рельеф ( ElevM > 0 ) — зоны и клики идут через PlatformZone.</summary>
     public bool HasTerrain { get; private set; }
+    /// <summary>Мирный полигон: свободное исследование без раундов и лимита зоны хода.</summary>
+    public bool ExplorePeaceful { get; set; }
+    public const double BaseGravity = 9.82;
+    /// <summary>Множитель g под ногами (1 = норма; зона «gravity» из заклинания).</summary>
+    public double GravityScaleAt(double fx, double fy)
+    {
+        var f = Get((int)Math.Floor(fx + 1e-9), (int)Math.Floor(fy + 1e-9))?.FieldOf("gravity");
+        if (f != null && f.Turns > 0 && f.GravityScale != 0) return f.GravityScale;
+        return 1.0;
+    }
 
     public World(string[] map, string[] elevRows = null)
     {
@@ -86,6 +103,8 @@ public class World
             }
             Tiles.Add(row);
         }
+        _cells = new Cell[W * H];
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) _cells[y * W + x] = Tiles[y][x];
     }
 
     private static string FindTileKeyById(int id) { foreach (var kv in TILES) if (kv.Value.Id == id) return kv.Key; return null; }
@@ -95,7 +114,7 @@ public class World
         return ch switch { '.' or '0' => 0, '#' or '1' => 1, '~' or '2' => 2, 'o' or '3' => 3, 'c' or '4' => 4, 'b' or '5' => 5, '*' or '6' => 6, 'i' or '7' => 7, '=' or '8' => 8, '^' or '9' => 9, 'L' or 'l' => 10, 'H' or 'h' => 11, _ => 0 };
     }
 
-    public Cell Get(int x, int y) { if (x < 0 || y < 0 || x >= W || y >= H) return null; return Tiles[y][x]; }
+    public Cell Get(int x, int y) { if (x < 0 || y < 0 || x >= W || y >= H) return null; return _cells[y * W + x]; }
     public bool IsSolid(int x, int y) { var t = Get(x, y); if (t == null || t.Destroyed) return true; return t.Tile?.Solid == true; }
     public bool CanWalk(int x, int y) { var t = Get(x, y); if (t == null || t.Destroyed) return false; return t.Tile?.Solid != true; }
 
@@ -165,8 +184,107 @@ public class World
         return result;
     }
 
-    public Actor ActorAt(int x, int y) { foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) return a; return null; }
-    public List<Actor> ActorsAt(int x, int y) { var result = new List<Actor>(); foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) result.Add(a); return result; }
+    /// <summary>Диагностика масштаба (PR-Measure): число вызовов ActorAt/ActorsAt
+    /// с создания мира — каждый вызов сейчас линейный перебор Actors. Поведение
+    /// не меняет; baseline для индекса занятости (ScaleBaselineTests).</summary>
+    public long DiagActorAtCalls;
+    /// <summary>Диагностика: перестроек индекса занятости с создания мира.</summary>
+    public long DiagOccupancyRebuilds;
+
+    /// <summary>Первый живой актёр клетки в порядке Actors (ленивый индекс, Occupancy.cs).</summary>
+    public Actor ActorAt(int x, int y)
+    {
+        DiagActorAtCalls++;
+        Actor r;
+        if (x < 0 || y < 0 || x >= W || y >= H) r = ActorAtScan(x, y); // вне карты — редкость, перебор
+        else
+        {
+            EnsureOccupancy();
+            var l = _occ[y * W + x];
+            r = l != null && l.Count > 0 ? l[0] : null;
+        }
+        if (VerifyOccupancyIndex) VerifyOccupancy(x, y, r);
+        return r;
+    }
+
+    /// <summary>Все живые актёры клетки в порядке Actors (копия списка).</summary>
+    public List<Actor> ActorsAt(int x, int y)
+    {
+        DiagActorAtCalls++;
+        List<Actor> result;
+        if (x < 0 || y < 0 || x >= W || y >= H) result = ActorsAtScan(x, y);
+        else
+        {
+            EnsureOccupancy();
+            var l = _occ[y * W + x];
+            result = l != null ? new List<Actor>(l) : new List<Actor>();
+        }
+        if (VerifyOccupancyIndex)
+        {
+            var s = ActorsAtScan(x, y);
+            bool same = s.Count == result.Count;
+            for (int i = 0; same && i < s.Count; i++) same = ReferenceEquals(s[i], result[i]);
+            if (!same) OccupancyMismatch($"ActorsAt({x},{y}): индекс {result.Count}, перебор {s.Count}");
+        }
+        return result;
+    }
+
+    /// <summary>Эталон (прежний алгоритм): линейный перебор. Для сверки и тестов.</summary>
+    public Actor ActorAtScan(int x, int y) { foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) return a; return null; }
+    public List<Actor> ActorsAtScan(int x, int y) { var result = new List<Actor>(); foreach (var a in Actors) if (!a.IsDead && a.X == x && a.Y == y) result.Add(a); return result; }
+
+    /// <summary>Сверять каждый ответ индекса с перебором (xUnit включает на весь прогон).
+    /// Расхождение — исключение (и счётчик: исключение могли проглотить).</summary>
+    public static bool VerifyOccupancyIndex;
+    static long _occMismatches;
+    public static long OccupancyMismatches => System.Threading.Interlocked.Read(ref _occMismatches);
+
+    List<Actor>[] _occ;
+    readonly List<int> _occUsed = new List<int>();
+    long _occEpoch = -1;
+    int _occCount = -1, _occW = -1, _occH = -1;
+
+    void EnsureOccupancy()
+    {
+        long ep = OccupancyEpoch.Value;
+        if (_occ != null && ep == _occEpoch && Actors.Count == _occCount && _occW == W && _occH == H) return;
+        if (_occ == null || _occW != W || _occH != H)
+        {
+            _occ = new List<Actor>[W * H];
+            _occUsed.Clear();
+            _occW = W; _occH = H;
+        }
+        else
+        {
+            foreach (int i in _occUsed) _occ[i].Clear();
+            _occUsed.Clear();
+        }
+        foreach (var a in Actors)
+        {
+            if (a == null || a.IsDead) continue;
+            int x = a.X, y = a.Y;
+            if (x < 0 || y < 0 || x >= W || y >= H) continue;
+            int i = y * W + x;
+            var l = _occ[i];
+            if (l == null) _occ[i] = l = new List<Actor>(2);
+            if (l.Count == 0) _occUsed.Add(i);
+            l.Add(a);
+        }
+        _occEpoch = ep; _occCount = Actors.Count;
+        DiagOccupancyRebuilds++;
+    }
+
+    void VerifyOccupancy(int x, int y, Actor r)
+    {
+        var s = ActorAtScan(x, y);
+        if (!ReferenceEquals(s, r)) OccupancyMismatch($"ActorAt({x},{y}): индекс {r?.Name ?? "null"}#{r?.Id}, перебор {s?.Name ?? "null"}#{s?.Id}");
+    }
+
+    static void OccupancyMismatch(string msg)
+    {
+        System.Threading.Interlocked.Increment(ref _occMismatches);
+        throw new InvalidOperationException("Индекс занятости разошёлся с перебором: " + msg);
+    }
     public List<Actor> AllActors() { var result = new List<Actor>(); foreach (var a in Actors) if (!a.IsDead) result.Add(a); return result; }
 
     public Actor NearestActor(int x, int y, Func<Actor, bool> filter, int maxR = 12)
@@ -178,7 +296,75 @@ public class World
 
     public Actor AddActor(Actor a) { Actors.Add(a); BumpNavVersion(); return a; }
     public void RemoveActor(Actor a) { a.IsDead = true; Actors.Remove(a); BumpNavVersion(); }
-    public void SetField(Cell tile, Field field) { tile.Field = field; }
+
+    /// <summary>Снять ВСЕ поля с клетки.</summary>
+    public void ClearFields(Cell tile) { tile.Fields = null; }
+
+    /// <summary>Поле клетки по стихии (первое совпадение) — единый вход для
+    /// читателей после перехода на набор полей.</summary>
+    public static Field FieldOf(Cell tile, string el) { return tile?.FieldOf(el); }
+
+    /// <summary>Скопировать набор полей клетки (снимки/перенос пропа).</summary>
+    public static List<Field> CloneFields(Cell tile)
+    {
+        if (tile?.Fields == null) return null;
+        var list = new List<Field>(tile.Fields.Count);
+        foreach (var f in tile.Fields) list.Add(f.Clone());
+        return list;
+    }
+
+    /// <summary>Наложить поле: существующая стихия усиливается (срок/мощь,
+    /// флаги обновляются по новому — пар = вода c Obscure), новая —
+    /// ДОБАВЛЯЕТСЯ к набору (вода + гравитация живут вместе). null — очистить всё.</summary>
+    public void SetField(Cell tile, Field field)
+    {
+        if (field == null) { tile.Fields = null; return; }
+        if (tile.Fields == null) { tile.Fields = new List<Field> { field }; return; }
+        var ex = tile.FieldOf(field.El);
+        if (ex != null)
+        {
+            ex.Turns = Math.Max(ex.Turns, field.Turns);
+            ex.Power += 1;
+            // Флаги карточки комбо/заклинания обязательны к переносу: без
+            // этого «вода→пар» усиливал воду, не становясь завесой.
+            if (field.Obscure) ex.Obscure = true;
+            if (field.FireBoost) ex.FireBoost = true;
+            if (field.Slow) ex.Slow = true;
+            if (field.Dot != null) ex.Dot = field.Dot;
+            if (field.Lava) ex.Lava = true;
+            if (field.Spread != 0) ex.Spread = field.Spread;
+            if (field.Density > 0) ex.Density = field.Density;
+            if (field.GravityScale != 0) ex.GravityScale = field.GravityScale;
+            return;
+        }
+        tile.Fields.Add(field);
+    }
+
+    /// <summary>ЗАМЕНИТЬ поле стихии (старое гаснет): конверсии реакций —
+    /// лёд→вода, вода→пар. Не найдено — добавить как новое.</summary>
+    public void ReplaceField(Cell tile, string el, Field field)
+    {
+        if (tile.Fields == null) { tile.Fields = new List<Field> { field }; return; }
+        var idx = _IndexOfEl(tile, el);
+        if (idx < 0) { tile.Fields.Add(field); return; }
+        tile.Fields[idx] = field;
+    }
+
+    /// <summary>Снять поле стихии (тушение огня дождём/водой, испарение яда
+    /// в пламя). Нет такого — ничего.</summary>
+    public void RemoveField(Cell tile, string el)
+    {
+        if (tile.Fields == null) return;
+        var idx = _IndexOfEl(tile, el);
+        if (idx >= 0) tile.Fields.RemoveAt(idx);
+    }
+
+    private static int _IndexOfEl(Cell tile, string el)
+    {
+        if (tile.Fields == null) return -1;
+        for (int i = 0; i < tile.Fields.Count; i++) if (tile.Fields[i].El == el) return i;
+        return -1;
+    }
 
     public object PushDestructible(int x, int y, int dx, int dy, int steps = 1, bool impulse = false)
     {
@@ -194,7 +380,7 @@ public class World
         // тела физики. Клетка вернётся осадкой (RelocateSettle → якорь).
         _DetachProp(src, oid);
         // ВНИМАНИЕ, конвенции: JS-сцена рисует центр клетки x в поле x (целое),
-        // клики дают fx = x (floor(fx) = x). Команда пуша — в КОНВЕНЦИИ JS:
+        // тайл x = [x−½, x+½) (единая сетка, CellOfBoard). Команда пуша — в КОНВЕНЦИИ JS:
         // fx = cx (целое), иначе тело садится на границу клеток и осадка
         // округляет в СОСЕДНЮЮ клетку (систематический +полклетки сдвиг).
         PropCommands.Add(new PropCommand { Kind = "push", Oid = oid, Fx = cx, Fy = cy, Impulse = impulse });
@@ -246,9 +432,9 @@ public class World
         double? best = null;
         foreach (var p in _propPoses.Values)
         {
-            double dx = Math.Min(p.Fx + p.Half, t.X + 1) - Math.Max(p.Fx - p.Half, t.X);
+            double dx = Math.Min(p.Fx + p.Half, t.X + 0.5) - Math.Max(p.Fx - p.Half, t.X - 0.5); // тайл [c−½, c+½)
             if (dx <= 0) continue;
-            double dy = Math.Min(p.Fy + p.Half, t.Y + 1) - Math.Max(p.Fy - p.Half, t.Y);
+            double dy = Math.Min(p.Fy + p.Half, t.Y + 0.5) - Math.Max(p.Fy - p.Half, t.Y - 0.5);
             if (dy <= 0) continue;
             if (dx * dy < 0.25) continue;
             if (best == null || p.Roof > best) best = p.Roof;
@@ -263,7 +449,7 @@ public class World
     {
         var roof = PropRoofAt(fx, fy);
         if (roof != null) return roof.Value;
-        var t = Get((int)Math.Floor(fx), (int)Math.Floor(fy));
+        var t = Get(World.CellOfBoard(fx), World.CellOfBoard(fy));
         return FootLift(t);
     }
 
@@ -288,7 +474,7 @@ public class World
     /// null — точка свободна.</summary>
     public Actor PointOccupiedAt(double fx, double fy, double z, Actor self)
     {
-        int cx = (int)Math.Floor(fx), cy = (int)Math.Floor(fy);
+        int cx = World.CellOfBoard(fx), cy = World.CellOfBoard(fy);
         foreach (var a in Actors)
         {
             if (a == null || a.IsDead || ReferenceEquals(a, self)) continue;
@@ -311,7 +497,7 @@ public class World
     /// (fallback: CanStand клетки, как до этапа B).</summary>
     public bool PropBodyBlocksPoint(double fx, double fy)
     {
-        var t = Get((int)Math.Floor(fx), (int)Math.Floor(fy));
+        var t = Get(World.CellOfBoard(fx), World.CellOfBoard(fy));
         if (t == null || !Props.IsMovableProp(t) || t.Oid <= 0) return false;
         if (!_propPoses.ContainsKey(t.Oid)) return false;
         return PropRoofAt(fx, fy) == null; // тело ушло с точки — поверхности нет
@@ -412,7 +598,7 @@ public class World
     // (_AnchorAirborne). Команды пуша ядро шлёт в JS напрямую (PropCommands →
     // state.propCmds), дифф-канал моста больше не существует.
 
-    private sealed class AirborneProp { public int Id; public TileDef Tile; public int Hp; public Field Field; }
+    private sealed class AirborneProp { public int Id; public TileDef Tile; public int Hp; public List<Field> Fields; }
     private readonly Dictionary<int, AirborneProp> _airborne = new();
 
     /// <summary>Команды ядра → JS-физика (дренируются в state.propCmds).</summary>
@@ -421,8 +607,8 @@ public class World
 
     private void _DetachProp(Cell from, int oid)
     {
-        _airborne[oid] = new AirborneProp { Id = from.Id, Tile = from.Tile, Hp = from.Hp, Field = from.Field };
-        from.Id = TILES["FLOOR"].Id; from.Tile = TILES["FLOOR"]; from.Hp = 0; from.Field = null; from.Oid = 0;
+        _airborne[oid] = new AirborneProp { Id = from.Id, Tile = from.Tile, Hp = from.Hp, Fields = CloneFields(from) };
+        from.Id = TILES["FLOOR"].Id; from.Tile = TILES["FLOOR"]; from.Hp = 0; from.Fields = null; from.Oid = 0;
     }
 
     private bool _AnchorAirborne(int oid, int tx, int ty)
@@ -432,7 +618,7 @@ public class World
         if (to == null || to.Destroyed || to.Tile?.Solid == true) return false;
         if (Props.IsMovableProp(to) && to.Oid != oid) return false; // занято другим пропом
         if (ActorAt(tx, ty) != null) return false;                  // под актёром клетку не занимаем
-        to.Id = ap.Id; to.Tile = ap.Tile; to.Hp = ap.Hp; to.Field = ap.Field; to.Oid = oid;
+        to.Id = ap.Id; to.Tile = ap.Tile; to.Hp = ap.Hp; to.Fields = ap.Fields; to.Oid = oid;
         _airborne.Remove(oid);
         return true;
     }
@@ -457,7 +643,7 @@ public class World
         var from = _CellByOid(oid);
         if (from == null) return false;
         if (from.Cut) return false; // культя — статичное низкое укрытие (этап 2)
-        int tx = (int)Math.Floor(fx), ty = (int)Math.Floor(fy);
+        int tx = World.CellOfBoard(fx), ty = World.CellOfBoard(fy);
         if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
         var to = Get(tx, ty);
         if (to == null) return false;
@@ -478,7 +664,7 @@ public class World
     /// другим пропом или вне карты.</summary>
     public bool RelocateSettle(int oid, double fx, double fy)
     {
-        int tx = (int)Math.Floor(fx), ty = (int)Math.Floor(fy);
+        int tx = World.CellOfBoard(fx), ty = World.CellOfBoard(fy);
         if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
         // Проп в воздухе: осадка ЯКОРИТ клетку (единственный источник клетки).
         if (_airborne.ContainsKey(oid)) return _AnchorAirborne(oid, tx, ty);
@@ -498,9 +684,9 @@ public class World
     private bool _RelocateDestructible(int fx, int fy, int tx, int ty)
     {
         var from = Get(fx, fy); var to = Get(tx, ty); if (from == null || to == null || from.Tile?.Destructible != true) return false; if (!CanWalk(tx, ty) || ActorAt(tx, ty) != null) return false;
-        int snapId = from.Id; var snapTile = from.Tile; int snapHp = from.Hp; Field snapField = from.Field;
-        from.Id = TILES["FLOOR"].Id; from.Tile = TILES["FLOOR"]; from.Hp = 0; from.Field = null;
-        to.Id = snapId; to.Tile = snapTile; to.Hp = snapHp; to.Field = snapField;
+        int snapId = from.Id; var snapTile = from.Tile; int snapHp = from.Hp; var snapFields = CloneFields(from);
+        from.Id = TILES["FLOOR"].Id; from.Tile = TILES["FLOOR"]; from.Hp = 0; from.Fields = null;
+        to.Id = snapId; to.Tile = snapTile; to.Hp = snapHp; to.Fields = snapFields;
         if (Props.IsMovableProp(to)) Props.TransferPropId(from, to); return true;
     }
 
@@ -536,7 +722,7 @@ public class World
             }
             // Разрушение (или культю добили): клетка очищается.
             t.Cut = false;
-            t.Id = 0; t.Tile = TILES["FLOOR"]; t.Hp = 0; t.Field = null; BumpNavVersion(x, y); return true;
+            t.Id = 0; t.Tile = TILES["FLOOR"]; t.Hp = 0; t.Fields = null; BumpNavVersion(x, y); return true;
         }
         return true;
     }
@@ -650,6 +836,175 @@ public class World
         return result;
     }
 
+    // ---- Высота и метры для заклинаний (2026-12-25) ----
+    // Высота точки поля для заклинаний — ОТРИСОВАННЫЙ рельеф (Surface.HeightAt,
+    // зеркало JS renderedSurfaceY по сетке ядра; golden SurfaceTests): правило
+    // дальности рисуется контуром по тому же рельефу (js/castZone.js).
+    public double SpellZ(double px, double py) { return Surface.HeightAt(this, px, py) ?? Surface.FloorTopM; }
+
+    // Высота кастера: рельеф под точкой стояния + подъём над клеткой (крыша
+    // ящика/камня: Z − ElevM клетки; на полу 0).
+    public double SpellZOf(Actor a)
+    {
+        var (fx, fy) = a.StandingBoard();
+        var c = Get(a.X, a.Y);
+        double lift = Math.Max(0, a.Z - (c?.ElevM ?? 0));
+        return SpellZ(fx, fy) + lift;
+    }
+
+    // Дистанция заклинания, м: из точки (ax, ay) на высоте az до точки
+    // (bx, by) на рельефе — евклид в 3D.
+    public double SpellDist(double ax, double ay, double az, double bx, double by)
+    {
+        double dz = SpellZ(bx, by) - az;
+        return Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay) + dz * dz) * Scale.CELL_M;
+    }
+
+    // Клетки зоны заклинания: центр клетки не дальше r метров (3D, по рельефу)
+    // от точки удара (px, py) на рельефе — диск, а не квадрат Chebyshev.
+    public List<Cell> TilesInSpellRadius(double px, double py, double r)
+    {
+        var result = new List<Cell>();
+        double pz = SpellZ(px, py);
+        int x0 = (int)Math.Floor(px - r), x1 = (int)Math.Ceiling(px + r);
+        int y0 = (int)Math.Floor(py - r), y1 = (int)Math.Ceiling(py + r);
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
+        {
+            var t = Get(x, y); if (t == null) continue;
+            if (SpellDist(px, py, pz, x, y) > r + 1e-9) continue;
+            result.Add(t);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// PR9: параметр t ∈ [0, 1] входа отрезка (x0,y0)→(x1,y1) в квадрат
+    /// клетки (cx, cy) = [c − 0.5, c + 0.5]²; null — отрезок клетку не задевает.
+    /// shrink > 0 сжимает квадрат (PR10: касание угла/ребра снаряд не
+    /// останавливает — диагональ проходит между клетками, как Брезенхэм).
+    /// </summary>
+    public static double? SegmentCellEntry(double x0, double y0, double x1, double y1, int cx, int cy, double shrink = 0)
+    {
+        double hw = 0.5 - shrink;
+        double t0 = 0, t1 = 1;
+        bool Slab(double p, double d, double lo, double hi)
+        {
+            if (Math.Abs(d) < 1e-12) return p >= lo && p <= hi;
+            double a = (lo - p) / d, b = (hi - p) / d;
+            if (a > b) { var tmp = a; a = b; b = tmp; }
+            t0 = Math.Max(t0, a); t1 = Math.Min(t1, b);
+            return t0 <= t1;
+        }
+        if (!Slab(x0, x1 - x0, cx - hw, cx + hw)) return null;
+        if (!Slab(y0, y1 - y0, cy - hw, cy + hw)) return null;
+        return t0;
+    }
+
+    /// <summary>
+    /// PR9: конец луча длиной len м (3D по рельефу) из (ax, ay, az) в сторону
+    /// (px, py): сама точка, если она ближе len, иначе первая точка отрезка,
+    /// где дистанция достигает len (шаг 0.05 м + бисекция).
+    /// </summary>
+    public (double X, double Y) SpellRayEnd(double ax, double ay, double az, double px, double py, double len)
+    {
+        double dx = px - ax, dy = py - ay, l2 = Math.Sqrt(dx * dx + dy * dy);
+        if (l2 < 1e-12) return (px, py);
+        int n = Math.Max(1, (int)Math.Ceiling(l2 / 0.05));
+        double prev = 0;
+        for (int i = 1; i <= n; i++)
+        {
+            double t = (double)i / n;
+            if (SpellDist(ax, ay, az, ax + dx * t, ay + dy * t) <= len + 1e-9) { prev = t; continue; }
+            double lo = prev, hi = t;
+            for (int k = 0; k < 40; k++)
+            {
+                double mid = (lo + hi) / 2;
+                if (SpellDist(ax, ay, az, ax + dx * mid, ay + dy * mid) <= len + 1e-9) lo = mid; else hi = mid;
+            }
+            return (ax + dx * lo, ay + dy * lo);
+        }
+        return (px, py);
+    }
+
+    // ---- PR3: честные формы от дробных точек поля ----
+    // Клетка точки поля: центры клеток — целые координаты, клетка c
+    // покрывает [c−½, c+½) (как boardCellAt в JS: Math.round).
+    public static int CellOfBoard(double p) { return (int)Math.Floor(p + 0.5); }
+
+    static bool IsWhole(double v) { return Math.Abs(v - Math.Round(v)) < 1e-9; }
+
+    // Клетки отрезка от точки (x0,y0) до точки (x1,y1): DDA — по одной
+    // клетке на единицу главной оси, 8-связно, первая клетка — клетка
+    // начала, последняя — клетка конца. Целые концы (центры клеток) —
+    // ровно старый Брезенхэм LineTiles (целочисленный клик не меняется).
+    public List<Cell> LineTilesFromBoard(double x0, double y0, double x1, double y1)
+    {
+        if (IsWhole(x0) && IsWhole(y0) && IsWhole(x1) && IsWhole(y1))
+            return LineTiles((int)Math.Round(x0), (int)Math.Round(y0), (int)Math.Round(x1), (int)Math.Round(y1));
+        var result = new List<Cell>();
+        double dx = x1 - x0, dy = y1 - y0;
+        int n = (int)Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy)) - 1e-9);
+        if (n < 1) n = 1;
+        if (n > 400) n = 400;
+        int px = int.MinValue, py = int.MinValue;
+        for (int i = 0; i <= n; i++)
+        {
+            double t = (double)i / n;
+            int cx = CellOfBoard(x0 + dx * t), cy = CellOfBoard(y0 + dy * t);
+            if (cx == px && cy == py) continue;
+            px = cx; py = cy;
+            var c = Get(cx, cy); if (c != null) result.Add(c);
+        }
+        return result;
+    }
+
+    // Честный конус от точки (ox,oy) в сторону точки (ax,ay): все клетки
+    // в range метрах (3D, по рельефу) от точки начала (кроме своей), чей центр лежит в секторе
+    // angleDeg вокруг направления прицела; прямая видимость — как у лучей
+    // ConeTiles: непробиваемая стена закрывает клетки за собой (сама
+    // стена в конус входит). Направление — непрерывное (не 8 румбов).
+    // Нулевой прицел (точка в точке начала) — старый ConeTiles по fallbackDir.
+    public List<Cell> ConeTilesFromBoard(double ox, double oy, double ax, double ay, int angleDeg, int range, int fallbackDir, double oz = double.NaN)
+    {
+        if (double.IsNaN(oz)) oz = SpellZ(ox, oy);
+        double vx = ax - ox, vy = ay - oy;
+        int ocx = CellOfBoard(ox), ocy = CellOfBoard(oy);
+        if (vx * vx + vy * vy < 1e-12) return ConeTiles(ocx, ocy, fallbackDir, angleDeg, range);
+        double aim = Math.Atan2(vy, vx);
+        double half = angleDeg / 2.0;
+        var result = new List<Cell>();
+        for (int y = ocy - range - 1; y <= ocy + range + 1; y++)
+            for (int x = ocx - range - 1; x <= ocx + range + 1; x++)
+            {
+                // Дальность конуса — в метрах (как дальность каста): центр
+                // клетки не дальше range от точки начала; своя клетка — нет.
+                if (x == ocx && y == ocy) continue;
+                if (SpellDist(ox, oy, oz, x, y) > range + 1e-9) continue;
+                var t = Get(x, y); if (t == null) continue;
+                double ang = Math.Atan2(y - oy, x - ox) - aim;
+                while (ang > Math.PI) ang -= 2 * Math.PI;
+                while (ang < -Math.PI) ang += 2 * Math.PI;
+                if (Math.Abs(ang) * 180 / Math.PI > half + 1e-9) continue;
+                if (!ConeSees(ox, oy, x, y)) continue;
+                result.Add(t);
+            }
+        return result;
+    }
+
+    // Видимость клетки из точки: ни одна промежуточная клетка отрезка
+    // (кроме клетки начала и самой цели) — не непробиваемая стена.
+    bool ConeSees(double ox, double oy, int x, int y)
+    {
+        var line = LineTilesFromBoard(ox, oy, x, y);
+        int ocx = CellOfBoard(ox), ocy = CellOfBoard(oy);
+        foreach (var c in line)
+        {
+            if ((c.X == ocx && c.Y == ocy) || (c.X == x && c.Y == y)) continue;
+            if (IsSolid(c.X, c.Y) && c.Tile?.Destructible != true) return false;
+        }
+        return true;
+    }
+
     public double Dist(int ax, int ay, int bx, int by) { return Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)); }
 
     // Зона хода в метрах пути (2.2): Дейкстра, вес ребра = евклид между
@@ -659,18 +1014,18 @@ public class World
         var dist = new Dictionary<(int X, int Y), double>();
         if (Get(sx, sy) == null || maxMeters <= 0) return dist;
         dist[(sx, sy)] = 0;
-        var pq = new List<(int X, int Y, double D)> { (sx, sy, 0) };
+        var pq = new StableMinHeap<(int X, int Y)>(); // порядок как у линейной очереди (StableMinHeap.cs)
+        pq.Push(0, (sx, sy));
         while (pq.Count > 0)
         {
-            int bi = 0;
-            for (int i = 1; i < pq.Count; i++) if (pq[i].D < pq[bi].D) bi = i;
-            var cur = pq[bi]; pq.RemoveAt(bi);
+            var (cX, cY) = pq.Pop(out double cD);
+            var cur = (X: cX, Y: cY, D: cD);
             if (cur.D > dist[(cur.X, cur.Y)] + 1e-9) continue;
             foreach (var n in WalkableNeighbors(cur.X, cur.Y, self))
             {
                 double nd = cur.D + Math.Sqrt(Math.Pow(n.X - cur.X, 2) + Math.Pow(n.Y - cur.Y, 2));
                 if (nd > maxMeters + 1e-9) continue;
-                if (!dist.TryGetValue((n.X, n.Y), out var old) || nd < old - 1e-9) { dist[(n.X, n.Y)] = nd; pq.Add((n.X, n.Y, nd)); }
+                if (!dist.TryGetValue((n.X, n.Y), out var old) || nd < old - 1e-9) { dist[(n.X, n.Y)] = nd; pq.Push(nd, (n.X, n.Y)); }
             }
         }
         return dist;
@@ -775,15 +1130,15 @@ public class World
             }
         const double PAD = 0.85;
         var disks = new List<(double X, double Y, double R)>();
-        // БАЗИС ПРАВИЛА: клетка точки = floor(bx) — борд [x, x+1) → центры (x+0.5).
-        foreach (var kv in dist) disks.Add((kv.Key.X + 0.5, kv.Key.Y + 0.5, budget - kv.Value + PAD));
+        // БАЗИС ПРАВИЛА: клетка точки = CellOfBoard(bx) — тайл [x−½, x+½) → центры (x).
+        foreach (var kv in dist) disks.Add((kv.Key.X, kv.Key.Y, budget - kv.Value + PAD));
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++)
             {
                 int d = Math.Max(Math.Abs(x - sx), Math.Abs(y - sy));
                 if (d < 1 || d > JUMP_REACH) continue;
                 if (!CanEnter(x, y, "jump")) continue;
-                disks.Add((x + 0.5, y + 0.5, PAD));
+                disks.Add((x, y, PAD));
             }
         return (circle ? "circle" : "cells", sfx, sfy, circle ? budget + 0.72 : 0, dist, disks);
     }
@@ -825,6 +1180,16 @@ public class World
     }
 
     public WindDir SetWindFromCast(int ax, int ay, int tx, int ty) { int dx = tx - ax, dy = ty - ay; if (dx == 0 && dy == 0) return Wind; if (Math.Abs(dx) >= Math.Abs(dy)) return SetWind(dx > 0 ? 1 : -1, 0); return SetWind(0, dy > 0 ? 1 : -1); }
+    /// <summary>Таяние по карточке: тайл с MeltTo становится TILES[MeltTo]
+    /// (лёд → вода). Правило данными, без имён сущностей.</summary>
+    public bool TryMelt(Cell t)
+    {
+        var to = t?.Tile?.MeltTo;
+        if (to == null || !TILES.TryGetValue(to, out var def)) return false;
+        SetTileType(t, def);
+        return true;
+    }
+
     public void SetTileType(Cell t, TileDef tileDef) { if (t == null || tileDef == null) return; t.Id = tileDef.Id; t.Tile = tileDef; t.Hp = tileDef.Hp; BumpNavVersion(t.X, t.Y); }
 
     public List<Cell> OrthogonalNeighbors(int x, int y)
@@ -837,48 +1202,65 @@ public class World
     public List<EnvEvent> PropagateFields()
     {
         var events = new List<EnvEvent>(); var snapshot = new List<(Cell t, Field f)>();
-        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { var t = Tiles[y][x]; if (t.Field != null) snapshot.Add((t, t.Field.Clone())); }
+        // Снапшот ВСЕХ полей всех клеток (набор сущностей): реакция конкретной
+        // стихии не должна видеть чужие тики; Clone — реакция меняет набор.
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { var t = Tiles[y][x]; if (t.Fields == null) continue; foreach (var fl in t.Fields) snapshot.Add((t, fl.Clone())); }
         var spawned = new HashSet<string>(); var poisonMoves = new List<(Cell from, Cell to, Field field)>();
         foreach (var pair in snapshot)
         {
-            var t = pair.t; var f = pair.f; if (t.Field != null && t.Field.El != f.El) continue; bool isLava = f.El == "lava" || f.Lava;
+            var t = pair.t; var f = pair.f;
+            if (t.FieldOf(f.El) == null) continue; // поле снято реакцией этого же тика
+            bool isLava = f.El == "lava" || f.Lava;
             if (f.El == "fire" && !isLava)
             {
-                if (t.Tile == TILES["ICE"]) { SetTileType(t, TILES["WATER"]); SetField(t, Physics.MakeField("water", 2, 1, new FieldFlags { Obscure = true, FireBoost = true })); events.Add(new EnvEvent { Kind = "melt", Text = $"Огонь растопил лёд на ({t.X},{t.Y}) в пар", X = t.X, Y = t.Y }); continue; }
-                if (t.Tile == TILES["WATER"]) { SetField(t, Physics.MakeField("water", 2, 1, new FieldFlags { Obscure = true, FireBoost = true })); continue; }
+                if (TryMelt(t)) { ReplaceField(t, f.El, Physics.MakeField("water", 2, 1, new FieldFlags { Obscure = true, FireBoost = true })); events.Add(new EnvEvent { Kind = "melt", Text = $"Огонь растопил лёд на ({t.X},{t.Y}) в пар", X = t.X, Y = t.Y }); continue; }
+                if (t.Tile == TILES["WATER"]) { ReplaceField(t, f.El, Physics.MakeField("water", 2, 1, new FieldFlags { Obscure = true, FireBoost = true })); continue; }
                 foreach (var n in OrthogonalNeighbors(t.X, t.Y))
                 {
                     if (spawned.Contains($"{n.X},{n.Y}")) continue;
-                    if (n.Tile == TILES["OIL"] || n.Field?.El == "oil") { SetField(n, Physics.MakeField("fire", 3, 1, new FieldFlags { Dot = "burn" })); spawned.Add($"{n.X},{n.Y}"); events.Add(new EnvEvent { Kind = "ignite", Text = $"Пламя перекинулось на нефть ({n.X},{n.Y})", X = n.X, Y = n.Y }); }
+                    if (n.Tile == TILES["OIL"] || n.FieldOf("oil") != null) { ReplaceField(n, "oil", Physics.MakeField("fire", 3, 1, new FieldFlags { Dot = "burn" })); spawned.Add($"{n.X},{n.Y}"); events.Add(new EnvEvent { Kind = "ignite", Text = $"Пламя перекинулось на нефть ({n.X},{n.Y})", X = n.X, Y = n.Y }); }
                     else if (n.Tile?.Flammable == true) { string was = n.Tile.Name; DamageTile(n.X, n.Y, 12); if (n.Tile == TILES["FLOOR"]) { SetField(n, Physics.MakeField("fire", 3, 1, new FieldFlags { Dot = "burn" })); spawned.Add($"{n.X},{n.Y}"); events.Add(new EnvEvent { Kind = "burn_obj", Text = $"{was} сгорел, оставив огонь", X = n.X, Y = n.Y }); } }
                 }
                 continue;
             }
             if (isLava)
             {
-                if (t.Tile == TILES["ICE"]) SetTileType(t, TILES["WATER"]);
+                TryMelt(t);
                 bool spreadDone = false;
                 foreach (var n in OrthogonalNeighbors(t.X, t.Y))
                 {
-                    if (n.Tile == TILES["ICE"] || n.Field?.El == "ice") { if (n.Tile == TILES["ICE"]) SetTileType(n, TILES["WATER"]); SetField(n, Physics.MakeField("water", 2, 1)); spawned.Add($"{n.X},{n.Y}"); events.Add(new EnvEvent { Kind = "melt", Text = $"Лава расплавила лёд ({n.X},{n.Y})", X = n.X, Y = n.Y }); }
-                    else if (n.Tile == TILES["WATER"] || (n.Field?.El == "water" && n.Field.Obscure != true)) { SetField(n, Physics.MakeField("water", 3, 1, new FieldFlags { Obscure = true, FireBoost = true })); spawned.Add($"{n.X},{n.Y}"); events.Add(new EnvEvent { Kind = "steam", Text = $"Лава выпарила воду в пар ({n.X},{n.Y})", X = n.X, Y = n.Y }); }
-                    else if (!spreadDone && !spawned.Contains($"{n.X},{n.Y}") && n.Field == null && CanWalk(n.X, n.Y) && n.Tile == TILES["FLOOR"] && f.Turns > 1) { SetField(n, Physics.MakeField("fire", Math.Max(1, f.Turns - 1), 1, new FieldFlags { Dot = "burn", Lava = true })); spawned.Add($"{n.X},{n.Y}"); spreadDone = true; }
+                    if (n.Tile?.MeltTo != null || n.FieldOf("ice") != null) { TryMelt(n); SetField(n, Physics.MakeField("water", 2, 1)); spawned.Add($"{n.X},{n.Y}"); events.Add(new EnvEvent { Kind = "melt", Text = $"Лава расплавила лёд ({n.X},{n.Y})", X = n.X, Y = n.Y }); }
+                    else if (n.Tile == TILES["WATER"] || (n.FieldOf("water")?.Obscure != true && n.FieldOf("water") != null)) { SetField(n, Physics.MakeField("water", 3, 1, new FieldFlags { Obscure = true, FireBoost = true })); spawned.Add($"{n.X},{n.Y}"); events.Add(new EnvEvent { Kind = "steam", Text = $"Лава выпарила воду в пар ({n.X},{n.Y})", X = n.X, Y = n.Y }); }
+                    else if (!spreadDone && !spawned.Contains($"{n.X},{n.Y}") && n.Fields == null && CanWalk(n.X, n.Y) && n.Tile == TILES["FLOOR"] && f.Turns > 1) { SetField(n, Physics.MakeField("fire", Math.Max(1, f.Turns - 1), 1, new FieldFlags { Dot = "burn", Lava = true })); spawned.Add($"{n.X},{n.Y}"); spreadDone = true; }
                 }
                 continue;
             }
             if (f.El == "water" && f.Obscure != true)
             {
-                foreach (var n in OrthogonalNeighbors(t.X, t.Y)) { if (n.Field?.El == "fire" && n.Field.Lava != true) { n.Field = null; spawned.Add($"{n.X},{n.Y}"); } else if (n.Field?.El == "ice" && n.Field.Turns <= 1) { SetField(n, Physics.MakeField("water", 2, 1)); spawned.Add($"{n.X},{n.Y}"); } }
-                var downhill = OrthogonalNeighbors(t.X, t.Y).Where(n => !spawned.Contains($"{n.X},{n.Y}") && n.Field == null && CanWalk(n.X, n.Y) && n.Elevation < t.Elevation).ToList();
+                foreach (var n in OrthogonalNeighbors(t.X, t.Y))
+                {
+                    var nf = n.FieldOf("fire");
+                    if (nf != null && nf.Lava != true) { RemoveField(n, "fire"); spawned.Add($"{n.X},{n.Y}"); }
+                    else
+                    {
+                        var ni = n.FieldOf("ice");
+                        if (ni != null && ni.Turns <= 1) { ReplaceField(n, "ice", Physics.MakeField("water", 2, 1)); spawned.Add($"{n.X},{n.Y}"); }
+                    }
+                }
+                var downhill = OrthogonalNeighbors(t.X, t.Y).Where(n => !spawned.Contains($"{n.X},{n.Y}") && n.Fields == null && CanWalk(n.X, n.Y) && n.Elevation < t.Elevation).ToList();
                 if (downhill.Count > 0) { var dest = downhill[0]; SetField(dest, Physics.MakeField("water", Math.Max(2, f.Turns), 1)); spawned.Add($"{dest.X},{dest.Y}"); }
-                else if (f.Spread > 0) { var flat = OrthogonalNeighbors(t.X, t.Y).Where(n => !spawned.Contains($"{n.X},{n.Y}") && n.Field == null && CanWalk(n.X, n.Y) && n.Elevation <= t.Elevation).ToList(); if (flat.Count > 0) { var dest = flat[0]; SetField(dest, Physics.MakeField("water", Math.Max(2, f.Turns), 1)); spawned.Add($"{dest.X},{dest.Y}"); } }
+                else if (f.Spread > 0) { var flat = OrthogonalNeighbors(t.X, t.Y).Where(n => !spawned.Contains($"{n.X},{n.Y}") && n.Fields == null && CanWalk(n.X, n.Y) && n.Elevation <= t.Elevation).ToList(); if (flat.Count > 0) { var dest = flat[0]; SetField(dest, Physics.MakeField("water", Math.Max(2, f.Turns), 1)); spawned.Add($"{dest.X},{dest.Y}"); } }
                 continue;
             }
-            if (f.El == "ice") { bool hotNear = OrthogonalNeighbors(t.X, t.Y).Any(n => n.Field?.El == "fire" || n.Field?.El == "lava" || n.Field?.Lava == true); if (hotNear) { SetField(t, Physics.MakeField("water", 2, 1)); spawned.Add($"{t.X},{t.Y}"); } continue; }
+            if (f.El == "ice") { bool hotNear = OrthogonalNeighbors(t.X, t.Y).Any(n => n.FieldOf("fire") != null || n.FieldOf("lava") != null || n.FieldOf("ice")?.Lava == true); if (hotNear) { ReplaceField(t, "ice", Physics.MakeField("water", 2, 1)); spawned.Add($"{t.X},{t.Y}"); } continue; }
             if (f.El == "poison") { int nx = t.X + Wind.Dx, ny = t.Y + Wind.Dy; var dest = Get(nx, ny); if (dest != null && CanWalk(nx, ny)) poisonMoves.Add((t, dest, f)); }
         }
-        foreach (var m in poisonMoves) { if (m.from.Field?.El == "poison") m.from.Field = null; }
-        foreach (var m in poisonMoves) { if (m.to.Field?.El == "fire") { SetField(m.to, Physics.MakeField("poison", Math.Max(2, m.field.Turns), 1, new FieldFlags { Dot = "poison" })); events.Add(new EnvEvent { Kind = "poison_wind", Text = $"Ветер сдул ядовитое облако в пламя ({m.to.X},{m.to.Y})", X = m.to.X, Y = m.to.Y }); } else SetField(m.to, Physics.MakeField("poison", m.field.Turns, m.field.Power, new FieldFlags { Dot = m.field.Dot ?? "poison" })); }
+        foreach (var m in poisonMoves) { RemoveField(m.from, "poison"); }
+        foreach (var m in poisonMoves)
+        {
+            if (m.to.FieldOf("fire") != null) { RemoveField(m.to, "fire"); SetField(m.to, Physics.MakeField("poison", Math.Max(2, m.field.Turns), 1, new FieldFlags { Dot = "poison" })); events.Add(new EnvEvent { Kind = "poison_wind", Text = $"Ветер сдул ядовитое облако в пламя ({m.to.X},{m.to.Y})", X = m.to.X, Y = m.to.Y }); }
+            else SetField(m.to, Physics.MakeField("poison", m.field.Turns, m.field.Power, new FieldFlags { Dot = m.field.Dot ?? "poison" }));
+        }
         return events;
     }
 
@@ -889,20 +1271,45 @@ public class World
         var walkable = new List<Cell>(); for (int y = 1; y < H - 1; y++) for (int x = 1; x < W - 1; x++) { var t = Get(x, y); if (t != null && CanWalk(x, y)) walkable.Add(t); }
         List<Cell> PickRandom(List<Cell> arr, int count) { var pool = arr.ToList(); var res = new List<Cell>(); while (pool.Count > 0 && res.Count < count) { int idx = Random.Shared.Next(pool.Count); res.Add(pool[idx]); pool.RemoveAt(idx); } return res; }
         var events = new List<EnvEvent>();
-        if (current == "rain") { var dry = walkable.Where(t => t.Field == null && t.Tile == TILES["FLOOR"]).ToList(); foreach (var t in PickRandom(dry, 3)) { SetField(t, Physics.MakeField("water", 3, 1)); events.Add(new EnvEvent { Kind = "weather_water", X = t.X, Y = t.Y }); } var fires = walkable.Where(t => t.Field?.El == "fire" && t.Field.Lava != true).ToList(); foreach (var t in PickRandom(fires, 2)) t.Field = null; events.Add(new EnvEvent { Kind = "weather", Text = "Дождь поливает поле и образует лужи воды." }); }
-        else if (current == "storm") { var wet = walkable.Where(t => t.Tile == TILES["WATER"] || (t.Field?.El == "water" && t.Field.Obscure != true)).ToList(); var occupied = wet.Where(t => ActorsAt(t.X, t.Y).Count > 0).ToList(); var targets = occupied.Count > 0 ? PickRandom(occupied, 2) : PickRandom(wet, 2); foreach (var t in targets) { t.Flash = 1; foreach (var a in ActorsAt(t.X, t.Y)) { if (a.IsDead) continue; int dmg = Math.Max(1, (int)Math.Round(4 * (a.Armor != 0 ? 0.6 : 1), MidpointRounding.AwayFromZero)); a.TakeDamage(dmg, new DamageMeta { El = "electricity", Source = "weather", Name = "Грозовая молния" }); if (!a.IsDead) Physics.ApplyStatus(a, "stun", 1, 1); events.Add(new EnvEvent { Kind = "weather_hit", Actor = a, Dmg = dmg, X = t.X, Y = t.Y }); } } events.Add(new EnvEvent { Kind = "weather", Text = wet.Count > 0 ? "Гроза бьёт молниями по водным лужам!" : "Грозовые тучи гремят над полем боя." }); }
-        else if (current == "drought") { var fuels = walkable.Where(t => t.Field?.El == "oil" || t.Tile?.Fuel == true).ToList(); var ignited = PickRandom(fuels, 1); foreach (var t in ignited) { if (t.Tile?.Destructible == true) DamageTile(t.X, t.Y, 99); SetField(t, Physics.MakeField("fire", 3, 1, new FieldFlags { Dot = "burn" })); events.Add(new EnvEvent { Kind = "weather_fire", X = t.X, Y = t.Y }); } foreach (var t in walkable) { if (t.Field?.El == "fire") t.Field.Turns = Math.Min(5, t.Field.Turns + 1); } events.Add(new EnvEvent { Kind = "weather", Text = ignited.Count > 0 ? "Палящая жара воспламенила сухие участки поля!" : "Жара усиливает и продлевает огонь на поле." }); }
-        else if (current == "fog") { var candidates = walkable.Where(t => t.Field == null).ToList(); var picked = PickRandom(candidates, 1); if (picked.Count > 0) { var center = picked[0]; foreach (var t in TilesInRadius(center.X, center.Y, 1)) { if (CanWalk(t.X, t.Y) && t.Field == null) SetField(t, Physics.MakeField("water", 3, 1, new FieldFlags { Obscure = true })); } events.Add(new EnvEvent { Kind = "weather_fog", X = center.X, Y = center.Y }); } events.Add(new EnvEvent { Kind = "weather", Text = "Густой туман опустился на часть поля, скрывая обзор." }); }
-        else if (current == "snow") { var wet = walkable.Where(t => t.Tile == TILES["WATER"] || (t.Field?.El == "water" && t.Field.Obscure != true)).ToList(); var pool = wet.Count > 0 ? wet : walkable.Where(t => t.Field == null).ToList(); var frozen = PickRandom(pool, 2); foreach (var t in frozen) { SetField(t, Physics.MakeField("ice", 3, 1)); foreach (var a in ActorsAt(t.X, t.Y)) { if (!a.IsDead) Physics.ApplyStatus(a, "slow", 1, 2); } events.Add(new EnvEvent { Kind = "weather_ice", X = t.X, Y = t.Y }); } events.Add(new EnvEvent { Kind = "weather", Text = "Снег и мороз сковывают клетки ледяной коркой." }); }
+        if (current == "rain") { var dry = walkable.Where(t => t.Fields == null && t.Tile == TILES["FLOOR"]).ToList(); foreach (var t in PickRandom(dry, 3)) { SetField(t, Physics.MakeField("water", 3, 1)); events.Add(new EnvEvent { Kind = "weather_water", X = t.X, Y = t.Y }); } var fires = walkable.Where(t => t.FieldOf("fire")?.Lava != true && t.FieldOf("fire") != null).ToList(); foreach (var t in PickRandom(fires, 2)) RemoveField(t, "fire"); events.Add(new EnvEvent { Kind = "weather", Text = "Дождь поливает поле и образует лужи воды." }); }
+        else if (current == "storm") { var wet = walkable.Where(t => t.Tile == TILES["WATER"] || (t.FieldOf("water")?.Obscure != true && t.FieldOf("water") != null)).ToList(); var occupied = wet.Where(t => ActorsAt(t.X, t.Y).Count > 0).ToList(); var targets = occupied.Count > 0 ? PickRandom(occupied, 2) : PickRandom(wet, 2); foreach (var t in targets) { t.Flash = 1; foreach (var a in ActorsAt(t.X, t.Y)) { if (a.IsDead) continue; int dmg = Math.Max(1, (int)Math.Round(4 * (a.Armor != 0 ? 0.6 : 1), MidpointRounding.AwayFromZero)); a.TakeDamage(dmg, new DamageMeta { El = "electricity", Source = "weather", Name = "Грозовая молния" }); if (!a.IsDead) Physics.ApplyStatus(a, "stun", 1, 1); events.Add(new EnvEvent { Kind = "weather_hit", Actor = a, Dmg = dmg, X = t.X, Y = t.Y }); } } events.Add(new EnvEvent { Kind = "weather", Text = wet.Count > 0 ? "Гроза бьёт молниями по водным лужам!" : "Грозовые тучи гремят над полем боя." }); }
+        else if (current == "drought") { var fuels = walkable.Where(t => t.FieldOf("oil") != null || t.Tile?.Fuel == true).ToList(); var ignited = PickRandom(fuels, 1); foreach (var t in ignited) { if (t.Tile?.Destructible == true) DamageTile(t.X, t.Y, 99); SetField(t, Physics.MakeField("fire", 3, 1, new FieldFlags { Dot = "burn" })); events.Add(new EnvEvent { Kind = "weather_fire", X = t.X, Y = t.Y }); } foreach (var t in walkable) { var ff = t.FieldOf("fire"); if (ff != null) ff.Turns = Math.Min(5, ff.Turns + 1); } events.Add(new EnvEvent { Kind = "weather", Text = ignited.Count > 0 ? "Палящая жара воспламенила сухие участки поля!" : "Жара усиливает и продлевает огонь на поле." }); }
+        else if (current == "fog") { var candidates = walkable.Where(t => t.Fields == null).ToList(); var picked = PickRandom(candidates, 1); if (picked.Count > 0) { var center = picked[0]; foreach (var t in TilesInRadius(center.X, center.Y, 1)) { if (CanWalk(t.X, t.Y) && t.Fields == null) SetField(t, Physics.MakeField("water", 3, 1, new FieldFlags { Obscure = true })); } events.Add(new EnvEvent { Kind = "weather_fog", X = center.X, Y = center.Y }); } events.Add(new EnvEvent { Kind = "weather", Text = "Густой туман опустился на часть поля, скрывая обзор." }); }
+        else if (current == "snow") { var wet = walkable.Where(t => t.Tile == TILES["WATER"] || (t.FieldOf("water")?.Obscure != true && t.FieldOf("water") != null)).ToList(); var pool = wet.Count > 0 ? wet : walkable.Where(t => t.Fields == null).ToList(); var frozen = PickRandom(pool, 2); foreach (var t in frozen) { SetField(t, Physics.MakeField("ice", 3, 1)); foreach (var a in ActorsAt(t.X, t.Y)) { if (!a.IsDead) Physics.ApplyStatus(a, "slow", 1, 2); } events.Add(new EnvEvent { Kind = "weather_ice", X = t.X, Y = t.Y }); } events.Add(new EnvEvent { Kind = "weather", Text = "Снег и мороз сковывают клетки ледяной коркой." }); }
         return new WeatherTickResult { Weather = Weather, NextWeather = NextWeather, Wind = Wind, Events = events };
     }
 
     public List<Cell> TickFields()
     {
         var decayed = new List<Cell>();
-        foreach (var a in Actors) { if (a.IsDead) continue; var t = Get(a.X, a.Y); var f = t?.Field; if (f == null) continue; if (f.El == "fire" || f.El == "lava" || f.Lava) { int dmg = Math.Max(1, (int)Math.Round(2 * (a.Armor != 0 ? 0.5 : 1), MidpointRounding.AwayFromZero)); a.TakeDamage(dmg, new DamageMeta { El = "fire", Source = "field", Name = f.Lava ? "Лава" : "Горящее поле" }); if (!a.IsDead) Physics.ApplyStatus(a, "burn", 1, 1); } else if (f.El == "poison") Physics.ApplyStatus(a, "poison", 1, 1); }
+        // Урон актёру — от КАЖДОГО поля клетки (огонь + яд + …).
+        foreach (var a in Actors)
+        {
+            if (a.IsDead) continue;
+            var t = Get(a.X, a.Y);
+            if (t?.Fields == null) continue;
+            foreach (var f in t.Fields)
+            {
+                if (f.El == "fire" || f.El == "lava" || f.Lava) { int dmg = Math.Max(1, (int)Math.Round(2 * (a.Armor != 0 ? 0.5 : 1), MidpointRounding.AwayFromZero)); a.TakeDamage(dmg, new DamageMeta { El = "fire", Source = "field", Name = f.Lava ? "Лава" : "Горящее поле" }); if (!a.IsDead) Physics.ApplyStatus(a, "burn", 1, 1); }
+                else if (f.El == "poison") Physics.ApplyStatus(a, "poison", 1, 1);
+                if (a.IsDead) break;
+            }
+        }
         LastEnvEvents = PropagateFields();
-        foreach (var row in Tiles) foreach (var t in row) { if (t.Field != null) { t.Field.Turns -= 1; if (t.Field.Turns <= 0) { t.Field = null; decayed.Add(t); } } if (t.Flash > 0) t.Flash -= 0.05; }
+        // Тик ВСЕХ полей; истёкшие уходят из набора по одному.
+        foreach (var row in Tiles) foreach (var t in row)
+        {
+            if (t.Fields != null)
+            {
+                for (int i = t.Fields.Count - 1; i >= 0; i--)
+                {
+                    t.Fields[i].Turns -= 1;
+                    if (t.Fields[i].Turns <= 0) { t.Fields.RemoveAt(i); decayed.Add(t); }
+                }
+                if (t.Fields.Count == 0) t.Fields = null;
+            }
+            if (t.Flash > 0) t.Flash -= 0.05;
+        }
         return decayed;
     }
 

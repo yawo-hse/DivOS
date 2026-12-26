@@ -22,6 +22,9 @@ public interface IUi
     void FlashCombo(int x, int y, string color);
     void FlashStatus(Actor actor, string status);
     void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles);
+    /// <summary>PR10: визуал каста по плану — точка удара/конец луча из
+    /// геометрии (CastPlan.Geo), не центр клетки. По умолчанию — CastEffect.</summary>
+    void CastEffectPlan(Actor actor, Spell spell, CastPlan plan) => CastEffect(actor, spell, plan.ImpactX, plan.ImpactY, plan.Shape);
     void OnActorDeath(Actor actor);
     void SetTargeting(Spell spell);
     void Refresh();

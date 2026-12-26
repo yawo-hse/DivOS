@@ -72,19 +72,26 @@ namespace DivOS.Core
             /// <summary>Доска (метры поля) узла решётки K.</summary>
             public double BoardOf(int k) => k / (double)N;
 
-            /// <summary>Клетка узла решётки: floor(K/N). Для MICRO333 это
-            /// MicroGrid.CellOfMicro(K+1) бит-в-бит; узел на границе клетки
-            /// (бывает только при N кратном 2) принадлежит нижней клетке —
-            /// как floor точки в AnchorCellFromBoard.</summary>
-            public int CellOf(int k) => (int)Math.Floor(k / (double)N);
+            /// <summary>Клетка узла решётки: round(K/N) = World.CellOfBoard
+            /// (тайл c = [c−½, c+½), единая сетка 2026-12-25; был floor —
+            /// узлы у стен сдвигались на полклетки от меша). Для MICRO333 это
+            /// MicroGrid.CellOfMicro(K+1) бит-в-бит; узел на границе тайла
+            /// (бывает только при чётном N) принадлежит верхней клетке —
+            /// как CellOfBoard (половина вверх).</summary>
+            public int CellOf(int k) => (int)Math.Floor(k / (double)N + 0.5);
+
+            /// <summary>Диапазон узлов по оси размера size: доски [−½, size−½)
+            /// — ровно тайлы 0..size−1 (единая сетка).</summary>
+            public int KMin => -(N / 2);
+            public int KMax(int size) => size * N - 1 - N / 2;
 
             /// <summary>Ближайший узел решётки к точке поля. Кламп K ∈
-            /// [0, size*N-1] — как прежний NearestNode (Mx ∈ [1, size*N]).
+            /// [KMin, KMax(size)] — узлы тайлов 0..size−1 (единая сетка).
             /// Округление Math.Round — для MICRO333 поведение бит-в-бит.</summary>
             public (int Kx, int Ky) NearestNode(double bx, double by, int w, int h)
             {
-                int kx = Math.Max(0, Math.Min(w * N - 1, (int)Math.Round(bx * N)));
-                int ky = Math.Max(0, Math.Min(h * N - 1, (int)Math.Round(by * N)));
+                int kx = Math.Max(KMin, Math.Min(KMax(w), (int)Math.Round(bx * N)));
+                int ky = Math.Max(KMin, Math.Min(KMax(h), (int)Math.Round(by * N)));
                 return (kx, ky);
             }
 
@@ -270,14 +277,15 @@ namespace DivOS.Core
             // край тела пропа — это не делает позицию непроходимой).
             cost[(skx, sky)] = 0;
             zOf[(skx, sky)] = world.GroundZ(disc.BoardOf(skx), disc.BoardOf(sky));
-            // очередь с линейным извлечением минимума: фронт ограничен бюджетом (~сотни узлов)
-            var queue = new List<(double D, int Kx, int Ky)> { (0, skx, sky) };
+            // Устойчивая куча (D, порядок вставки): порядок извлечения бит-в-бит
+            // как у прежней очереди с линейным поиском минимума (StableMinHeap.cs),
+            // но O(log фронта) вместо O(фронта) на извлечение.
+            var queue = new StableMinHeap<(int Kx, int Ky)>();
+            queue.Push(0, (skx, sky));
             while (queue.Count > 0)
             {
-                int bi = 0;
-                for (int i = 1; i < queue.Count; i++) if (queue[i].D < queue[bi].D) bi = i;
-                var cur = queue[bi];
-                queue.RemoveAt(bi);
+                var (cKx, cKy) = queue.Pop(out double cD);
+                var cur = (D: cD, Kx: cKx, Ky: cKy);
                 if (cur.D > cost[(cur.Kx, cur.Ky)] + 1e-9) continue;
                 for (int dky = -1; dky <= 1; dky++)
                 {
@@ -285,7 +293,7 @@ namespace DivOS.Core
                     {
                         if (dkx == 0 && dky == 0) continue;
                         int nkx = cur.Kx + dkx, nky = cur.Ky + dky;
-                        if (nkx < 0 || nky < 0 || nkx > w * disc.N - 1 || nky > h * disc.N - 1) continue;
+                        if (nkx < disc.KMin || nky < disc.KMin || nkx > disc.KMax(w) || nky > disc.KMax(h)) continue;
                         if (!disc.NodeOpen(world, nkx, nky, self)) continue;
                         // угловое правило: диагональ «через угол» запрещена —
                         // оба ортогональных партнёра должны быть открыты
@@ -308,7 +316,7 @@ namespace DivOS.Core
                         {
                             cost[(nkx, nky)] = nd;
                             zOf[(nkx, nky)] = nz;
-                            queue.Add((nd, nkx, nky));
+                            queue.Push(nd, (nkx, nky));
                         }
                     }
                 }
@@ -323,6 +331,44 @@ namespace DivOS.Core
         /// перелезть» одним ходом); глубже — climb/jump, отдельные действия.</summary>
         public static double ClimbDomainMax(Actor self) =>
             Combat.HasStickyGloves(self) ? World.CLIMB_GLOVES_MAX_TOP_M : World.CLIMB_NO_GLOVES_MAX_TOP_M;
+
+        /// <summary>
+        /// PR4: точка одного хода ИИ к цели (tfx, tfy) — по ТОЙ ЖЕ зоне, что у
+        /// героя: бюджет MovePerAp метров, узлы Дейкстры, посадка — CanLand
+        /// (LandingRules). Клетку другого актёра не занимаем (клеточная
+        /// эксклюзивность ИИ, как у прежнего StepTowards).
+        /// stopM > 0 (Reach дальнобойного, МЕТРЫ — PR10): если есть узлы, откуда
+        /// до точки цели не дальше stopM (евклид), — из них самый дешёвый по пути (не
+        /// лезть в упор); иначе — ближайший к цели (евклид), при равенстве —
+        /// дешевле. Ход только если приближает хотя бы на minGain метров.
+        /// null — хода нет (тупик, уже вплотную, всё занято).
+        /// </summary>
+        public static (double Fx, double Fy)? PickMoveToward(World world, Actor self, double tfx, double tfy, double stopM = 0, double minGain = 0.05)
+        {
+            var (sx, sy) = self.StandingBoard();
+            var zone = world.MoveZoneMicro(sx, sy, self.MoveBudgetM, self, withLoops: false);
+            double cur = Math.Sqrt((sx - tfx) * (sx - tfx) + (sy - tfy) * (sy - tfy));
+            (double Fx, double Fy)? bestReach = null, bestNear = null;
+            double reachCost = double.MaxValue, nearD = cur - minGain, nearCost = double.MaxValue;
+            foreach (var kv in zone.Cost)
+            {
+                var (px, py) = zone.NodeBoard(kv.Key);
+                double d = Math.Sqrt((px - tfx) * (px - tfx) + (py - tfy) * (py - tfy));
+                if (d > cur - minGain + 1e-9) continue; // не приближает
+                int cx = World.CellOfBoard(px), cy = World.CellOfBoard(py);
+                bool inReach = stopM > 0 && d <= stopM + 1e-9;
+                bool better = inReach
+                    ? kv.Value < reachCost - 1e-9
+                    : d < nearD - 1e-9 || (Math.Abs(d - nearD) <= 1e-9 && kv.Value < nearCost);
+                if (!better) continue;
+                var occ = world.ActorAt(cx, cy);
+                if (occ != null && !ReferenceEquals(occ, self)) continue;
+                if (!zone.CanLand(px, py, world, self)) continue;
+                if (inReach) { reachCost = kv.Value; bestReach = (px, py); }
+                else { nearD = d; nearCost = kv.Value; bestNear = (px, py); }
+            }
+            return bestReach ?? bestNear;
+        }
 
         /// <summary>Зона хода по метрам пути от точки стояния.
         /// withLoops=false — без полигона (быстрая валидация клика).
@@ -346,7 +392,7 @@ namespace DivOS.Core
             {
                 for (int x = 0; x < w; x++)
                 {
-                    int d = Math.Max(Math.Abs(x - (int)Math.Floor(sfx)), Math.Abs(y - (int)Math.Floor(sfy)));
+                    int d = Math.Max(Math.Abs(x - World.CellOfBoard(sfx)), Math.Abs(y - World.CellOfBoard(sfy)));
                     if (d < 1 || d > World.JUMP_REACH) continue;
                     if (!world.CanEnter(x, y, "jump")) continue;
                     z.JumpCells.Add((x, y));
@@ -419,7 +465,10 @@ namespace DivOS.Core
                         }
                         continue;
                     }
-                    holes.Add(ZoneHole.ForCell(t, bx, by, enemy, false));
+                    // UI-001: враг — дырка-диск в ТОЧКЕ тела (World.PointOccupiedAt
+                    // запрещает посадку именно там), а не в центре его клетки.
+                    bool hostile = enemy && (self == null || !occ.IsFriendlyTo(self));
+                    holes.Add(hostile ? ZoneHole.Circle(occ.PosFx, occ.PosFy, World.PointOccR) : ZoneHole.ForCell(t, bx, by, enemy, false));
                     if (eu <= budget + 1.2) circle = false;
                 }
             }
@@ -470,9 +519,12 @@ namespace DivOS.Core
                 double bx = disc.BoardOf(kv.Key.Kx), by = disc.BoardOf(kv.Key.Ky);
                 z.Disks.Add((bx, by, budget - kv.Value + Pad));
             }
+            // Прыжковые клетки дают только площадки (LandingPads) — НЕ круги
+            // поля ходьбы (решение юзера 2026-12-25): круг r=Pad на каждой
+            // прыжковой клетке пола при малом бюджете (slow) торчал за круги
+            // пути — пешком дальше бюджета. Прыжок — режим J.
             foreach (var j in z.JumpCells)
             {
-                z.Disks.Add((j.X, j.Y, Pad));
                 var jt = world.Get(j.X, j.Y);
                 if (jt?.Tile != null && jt.Tile.Jumpable)
                     z.LandingPads.Add(ZoneHole.ForPlatform(jt.Tile, j.X, j.Y));

@@ -12,6 +12,7 @@ public class GameSnapshot
     public string Weather;
     public string NextWeather;
     public int WindDx, WindDy;
+    public int RngSeed;
     public List<ActorSnap> Actors = new();
     public List<CellSnap> Cells = new();
     public HashSet<int> AliveActorIds = new();
@@ -25,6 +26,7 @@ public class GameSnapshot
         public int Hp, MaxHp, Mp, MaxMp, Ap;
         public int Facing;
         public bool IsDead;
+        public bool Crouched;
         public Dictionary<string, StatusInstance> Statuses;
     }
 
@@ -33,7 +35,7 @@ public class GameSnapshot
         public int X, Y;
         public int Id;
         public int Hp;
-        public Field Field;
+        public List<Field> Fields;
         public int Oid;
         public bool Destroyed;
     }

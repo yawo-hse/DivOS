@@ -4,11 +4,11 @@
 // =============================================================
 import { SPELLS, STATUSES, ELEMENTS } from './config.js';
 import { createCreature } from './actors.js';
-import { applySpellToTile, applyStatus, computeDamage, makeField } from './physics.js';
+import { applySpellToTile, applyStatus, computeDamage, makeField, resolveSlam } from './physics.js';
 import { footLift, JUMP_REACH } from './world.js';
 import { buildJumpArcPath, jumpDurationMs, jumpHorizMeters, jumpSegmentClear } from './jumpReach.js';
 import { MOVE_MS_PER_CELL } from './scale.js';
-import { clampMicroInCell } from './microgrid.js';
+import { clampMicroInCell, MICRO } from './microgrid.js';
 
 export class Combat {
   constructor(world, ui) {
@@ -17,6 +17,7 @@ export class Combat {
     this.turn = 0;
     this.selectedSpell = null;
     this.jumpMode = false;
+    this.pushMode = false;
     this.busy = false;
     this.log = [];
     this.over = false;
@@ -102,6 +103,22 @@ export class Combat {
     this.ui?.refresh();
   }
 
+  selectPush() {
+    if (this.busy || this.over) return;
+    this.cancelSpell();
+    this.pushMode = true;
+  }
+
+  cancelPush() {
+    this.pushMode = false;
+  }
+
+  togglePush() {
+    if (this.pushMode) this.cancelPush();
+    else this.selectPush();
+    this.ui?.refresh();
+  }
+
   // fx, fy — дробная точка клика (уровень 2): точечная посадка при ходе,
   // точечный прицел зон у заклинаний.
   handleClick(x, y, fx, fy) {
@@ -111,6 +128,7 @@ export class Combat {
     const tile = this.world.get(x, y);
     if (!tile) return;
     if (this.jumpMode) { this.clickJump(actor, x, y); return; }
+    if (this.pushMode) { this.doPush(actor, x, y); return; }
     if (!this.selectedSpell) { this.clickMoveOrAttack(actor, x, y, fx, fy); return; }
     const spell = SPELLS[this.selectedSpell];
     if (actor.mp < spell.mp) { this.cancelSpell(); return; }
@@ -218,16 +236,60 @@ export class Combat {
     this._scheduleAfterAction(actor, actor._moveMs || MOVE_MS_PER_CELL);
   }
 
+  // Толкнуть проп/актёра из соседней клетки (1 АП, как прыжок).
+  doPush(actor, x, y) {
+    if (actor.ap <= 0) { this.ui?.toast('Нет действий'); return; }
+    const dx = Math.sign(x - actor.x);
+    const dy = Math.sign(y - actor.y);
+    if (dx === 0 && dy === 0) { this.ui?.toast('Себя не толкнуть'); return; }
+    const tile = this.world.get(x, y);
+    if (!tile) { this.ui?.toast('Вне поля'); return; }
+
+    // Актёр на цели: отбрасывание + слэм об препятствие.
+    const victim = this.world.actorAt(x, y);
+    if (victim && !victim.isDead && victim !== actor) {
+      const kr = victim.knockback(dx, dy, 1);
+      if (kr.moved) victim.moveToMicro(kr.to.x * MICRO + 1, kr.to.y * MICRO + 1, this.world, null);
+      const ctx = { world: this.world };
+      const hits = resolveSlam(ctx, victim, kr);
+      if (kr.moved || hits.length) {
+        for (const h of hits) if (h.actor) h.actor.takeDamage(h.dmg, { el: 'physical', source: 'push', name: 'Толчок' });
+        this.addLog(`${actor.name} отбросил ${victim.name}`, 'hit');
+      } else {
+        this.addLog(`${actor.name} толкнул ${victim.name}`, 'hit');
+      }
+      this.spendAp(actor, 1);
+      this.cancelPush();
+      this.resolveDeaths(actor);
+      this.afterAction(actor);
+      return;
+    }
+
+    // Проп: толчок через ядро.
+    if (tile.tile?.solid && tile.tile?.destructible && tile.hp > 0) {
+      const moved = this.world.pushDestructible(tile.x, tile.y, dx, dy, 1);
+      if (moved) {
+        this.addLog(`${actor.name} толкнул ${tile.tile.name}`, 'move');
+        this.spendAp(actor, 1);
+      } else this.ui?.toast('Проп не сдвинется');
+    } else {
+      this.ui?.toast('Ничего толкать тут нельзя');
+    }
+    this.cancelPush();
+  }
+
   _applyFieldEffect(actor, tile) {
-    const f = tile?.field;
-    if (!f || actor.isDead) return;
-    if (f.el === 'fire' || f.el === 'lava') {
-      const dmg = Math.max(1, Math.round(4 * (actor.armor ? 0.5 : 1)));
-      actor.takeDamage(dmg, { el: 'fire', source: 'field', name: 'Горящее поле' });
-      this.ui?.floatDamage(actor, dmg, 'fire');
-      if (!actor.isDead) applyStatus(actor, 'burn', 1, 2);
-    } else if (f.el === 'poison') { applyStatus(actor, 'poison', 1, 2); }
-    else if (f.el === 'earth') { applyStatus(actor, 'slow', 1, 2); }
+    if (!tile?.fields || actor.isDead) return;
+    for (const f of tile.fields) {
+      if (actor.isDead) break;
+      if (f.el === 'fire' || f.el === 'lava') {
+        const dmg = Math.max(1, Math.round(4 * (actor.armor ? 0.5 : 1)));
+        actor.takeDamage(dmg, { el: 'fire', source: 'field', name: 'Горящее поле' });
+        this.ui?.floatDamage(actor, dmg, 'fire');
+        if (!actor.isDead) applyStatus(actor, 'burn', 1, 2);
+      } else if (f.el === 'poison') { applyStatus(actor, 'poison', 1, 2); }
+      else if (f.el === 'earth') { applyStatus(actor, 'slow', 1, 2); }
+    }
   }
 
   castSpell(actor, spell, tx, ty, fx, fy) {
@@ -292,7 +354,7 @@ export class Combat {
     let hitIndex = -1;
     for (let i = 0; i < path.length; i++) {
       const t = path[i];
-      const obscured = t.field?.obscure && !spell.pierceObscure;
+      const obscured = (t.fields?.some((f) => f.obscure) || !!t.field?.obscure) && !spell.pierceObscure;
       const someone = this.world.actorsAt(t.x, t.y).some((a) => a !== actor && !a.isDead);
       const blocked = !t.destroyed && !!t.tile?.solid;
       if (obscured || someone || blocked) { hitIndex = i; break; }
@@ -476,7 +538,7 @@ export class Combat {
     let sceneObjectsDirty = false; let slammed = false; let slamRemaining = 0; let movedActors = false;
     for (const t of tiles) {
       if (!t) continue;
-      if (spell.shape === 'line' && t.field?.obscure && !spell.pierceObscure) break;
+      if (spell.shape === 'line' && (t.fields?.some((f) => f.obscure) || !!t.field?.obscure) && !spell.pierceObscure) break;
       const res = applySpellToTile({ world: this.world, combat: this, origin: { x: actor.x, y: actor.y }, originFacing: actor.facing }, spell, t, t.field, spell.power, { allowCombo: !comboUsed });
       if (res.combo && !comboUsed) {
         comboUsed = true; combo = res.combo;

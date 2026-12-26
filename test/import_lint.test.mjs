@@ -34,6 +34,7 @@ const ALLOW = {
   'js/debris.js': ['TILES'], // ФОЛБЭК: staticHalf* — данные, id-ветки — для тайлов без карточки
   'js/ui.js': ['ELEMENTS', 'WEATHER'], // ФОЛБЭК: elementSpec (мета) первична
   'js/view3d.js': ['ELEMENTS', 'TILES'], // ФОЛБЭК: _elementSpec (мета) первична; TILES — палитра/идентичности
+  'js/view3dProps.js': ['TILES'], // ФОЛБЭК: _makeObjectMesh переехал из view3d.js (экстракция монолита) — тот же доступ к TILES (идентичности тайлов-объектов), не новый
 };
 
 let failed = 0;
