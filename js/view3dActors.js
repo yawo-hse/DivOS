@@ -5,7 +5,7 @@
 // Контракт экстракции — test/view3d_split.test.mjs.
 // =============================================================
 import * as THREE from './vendor/three.module.js';
-import { ACTOR_RIG_REF_M, MOVE_MS_PER_CELL, actorHeightM } from './scale.js';
+import { ACTOR_RIG_REF_M, GRAVITY_ZONE_H, MOVE_MS_PER_CELL, actorHeightM } from './scale.js';
 import { Ragdoll } from './ragdoll.js?v=m193';
 import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m193';
 import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
@@ -140,7 +140,8 @@ export const actorMethods = {
       const hurtAmt = a.anim?.hurt || 0;
       const bob = Math.sin(time * (walking ? 6.5 : jumping ? 3.2 : 2) + phase) * (walking ? 0.04 : jumping ? 0.008 : 0.012);
       const footY = actorFootY(this.world, a, pos, !jumping);
-      const p = this.cellPos(pos.x, pos.y, footY);
+      const levit = this._actorGravityLift(a, pos, footY);
+      const p = this.cellPos(pos.x, pos.y, footY + levit);
 
       // Ragdoll (гибрид «hit-react»): физика ведёт позу на время слэма,
       // затем плавный возврат. Обычная процедурная анимация пропускается.
@@ -288,5 +289,36 @@ export const actorMethods = {
       group.userData.mixer?.stopAllAction?.();
       this._actors.delete(key);
     }
+  },
+
+  /**
+   * Левитация актёра в 3D-зоне гравитации: антигравитация мягко поднимает
+   * персонажа к потолку зоны (парение с покачиванием), выход из зоны —
+   * плавный спуск на землю. Возврат: подъём в метрах (0 = вне зоны).
+   * Чисто визуальный слой над логическим Z ядра — ходы/боёвка не меняются.
+   */
+  _actorGravityLift(a, pos, footY) {
+    const scale = this._cellGravityScale?.(a.x, a.y) ?? 1;
+    const inZone = scale !== 1;
+    const now = Date.now();
+    if (inZone) {
+      if (!a._gravLiftStart) a._gravLiftStart = now;
+      if (!a._gravLiftVal) a._gravLiftVal = 0;
+    } else if (a._gravLiftVal) {
+      // Вышли из зоны: плавный спуск, след не рвём.
+      a._gravLiftVal = Math.max(0, a._gravLiftVal - 0.04);
+      if (a._gravLiftVal <= 0) { a._gravLiftStart = null; return 0; }
+      return a._gravLiftVal;
+    } else return 0;
+    const inverted = scale < 0;
+    const ceil = this._propFootY?.(a.x, a.y) ?? footY;
+    const zoneTop = ceil + GRAVITY_ZONE_H;
+    const lift = Math.max(0, zoneTop - footY - 0.35); // запас над головой
+    if (lift <= 0) return a._gravLiftVal || 0;
+    const prog = Math.min(1, (now - a._gravLiftStart) / 900); // взлетает ~0.9 с
+    const bob = Math.sin(now / 1000 * 1.6 + (a.anim?.bob || 0)) * 0.08;
+    const target = inverted ? lift + bob : Math.max(0, 0.12 * (1 - scale)) + bob * 0.4;
+    a._gravLiftVal = target * prog + (a._gravLiftVal || 0) * (1 - prog);
+    return a._gravLiftVal;
   },
 };

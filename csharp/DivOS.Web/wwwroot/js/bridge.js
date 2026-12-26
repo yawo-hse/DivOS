@@ -360,6 +360,7 @@ export function init(containerId, dotnetRef) {
                 <label class="god-check"><input id="tuneZoneHighlight" type="checkbox" /> Подсветка зоны хода (белая)</label>
                 <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
+                <label class="god-check"><input id="tuneGravityDebug" type="checkbox" /> Отладка гравитации (3D-зоны + отчёт)</label>
                 <label class="god-check"><input id="tuneHoverDebug" type="checkbox" /> Отладка ховера (режим + грань)</label>
                 <label class="god-check"><input id="tuneVisibilityDebug" type="checkbox" /> Отладка видимости</label>
                 <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell (новый) / марш (legacy)</label>
@@ -550,6 +551,11 @@ export function init(containerId, dotnetRef) {
   if (shadowDbgCb) {
     shadowDbgCb.checked = !!ui.view?._shadowDebug;
     shadowDbgCb.addEventListener('change', () => ui.view?.setShadowDebug?.(shadowDbgCb.checked));
+  }
+  const gravityDbgCb = godPanelEl.querySelector('#tuneGravityDebug');
+  if (gravityDbgCb) {
+    gravityDbgCb.checked = !!ui.view?._gravityDebug;
+    gravityDbgCb.addEventListener('change', () => ui.view?.setGravityDebug?.(gravityDbgCb.checked));
   }
   // Shell-ховер (#224, эксперимент): чекбокс — персист view (localStorage).
   const shellCb = godPanelEl.querySelector('#tuneHoverShell');

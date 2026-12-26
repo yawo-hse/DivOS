@@ -6,22 +6,38 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { TILES } from './config.js';
-import { CELL_M, CRATE_MESH_BEVEL_M, FLOOR_TOP_M, TILE_TOPS } from './scale.js';
+import { CELL_M, CRATE_MESH_BEVEL_M, FLOOR_TOP_M, GRAVITY_ZONE_H, TILE_TOPS } from './scale.js';
 import { isMovableProp, isSceneObject } from './props.js';
 import { PropBodySystem } from './propBodies.js';
 import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
 
 export const propMethods = {
-  /** Вектор g в метрах (мировая Y вверх) под телом пропа. */
-  _gravityVectorAt(mx, mz) {
+  /** Множитель g клетки (1 = норма). Поле gravity живёт turns > 0. */
+  _cellGravityScale(x, y) {
+    const f = this.world?.get(x, y)?.field;
+    return (f?.el === 'gravity' && f.turns > 0 && f.gravityScale != null && f.gravityScale !== 0)
+      ? f.gravityScale : 1;
+  },
+
+  /**
+   * Вектор g в метрах (мировая Y вверх) под телом пропа. Зона — 3D-ОБЪЁМ:
+   * по XZ — клетки поля, по Y — столб GRAVITY_ZONE_H над поверхностью;
+   * выше потолка зоны g обычная (проп, вылетевший вверх, тормозится и
+   * падает обратно — «парит у потолка», а не улетает в небо).
+   */
+  _gravityVectorAt(mx, mz, my) {
     const w = this.world;
     if (!w) return { x: 0, y: -9.82, z: 0 };
     const offX = (w.w - 1) / 2, offY = (w.h - 1) / 2;
     const fx = mx / CELL_M + offX, fy = mz / CELL_M + offY;
-    const cell = w.get(Math.floor(fx + 1e-6), Math.floor(fy + 1e-6));
-    const f = cell?.field;
-    const scale = (f?.el === 'gravity' && f.turns > 0 && f.gravityScale != null && f.gravityScale !== 0)
-      ? f.gravityScale : 1;
+    // Клетка = round (тело у центра дрейфует на ~1e-5; floor резал клетку).
+    const scale = this._cellGravityScale(Math.round(fx), Math.round(fy));
+    if (scale !== 1) {
+      const groundY = this._propFootY(fx, fy);
+      if (my != null && my > groundY + GRAVITY_ZONE_H) {
+        return { x: 0, y: -9.82, z: 0 }; // выше потолка зоны — обычная g
+      }
+    }
     return { x: 0, y: -9.82 * scale, z: 0 };
   },
 
@@ -94,6 +110,72 @@ export const propMethods = {
     this._rebuildObjects();
   },
 
+  /** Высота поверхности (м) под точкой поля — потолок 3D-зоны от неё. */
+  _propFootY(fx, fy) {
+    const g = getSmoothGrid(this.world);
+    if (!g) return FLOOR_TOP_M;
+    const sy = renderedSurfaceY(g, fx, fy);
+    return sy != null ? sy : FLOOR_TOP_M;
+  },
+
+  /**
+   * Гравитационное поле наложено/обновлено (пришло из ядра): немедленно
+   * разбудить спящие пропы в 3D-объёме зоны (клетки поля + столб
+   * GRAVITY_ZONE_H над поверхностью) — переворот g сразу поднимает их,
+   * не дожидаясь пинка («наложил и пихал, чтобы увидеть результат»).
+   */
+  onGravityFieldTouched() {
+    const sys = this._ensurePropBodies();
+    if (!sys) return 0;
+    const w = this.world;
+    if (!w) return 0;
+    const offX = (w.w - 1) / 2, offY = (w.h - 1) / 2;
+    let touched = 0;
+    for (const [oid, e] of sys.bodies()) {
+      if (e.held || e.flight) continue;
+      const b = e.body;
+      const fx = b.position.x / CELL_M + offX;
+      const fy = b.position.z / CELL_M + offY;
+      const x = Math.round(fx), y = Math.round(fy);
+      if (this._cellGravityScale(x, y) === 1) continue;
+      const footY = this._propFootY(fx, fy);
+      if (b.position.y > footY + GRAVITY_ZONE_H) continue; // выше потолка зоны
+      b.wakeUp();
+      touched++;
+    }
+    if (touched) this._lastGravityWake = { n: touched, t: performance.now() };
+    return touched;
+  },
+
+  /**
+   * Клетки антигравитации над водой (для renderFrame): [{mx, mz, ceil, k}] —
+   * центр клетки в метрах сцены, потолок зоны, интенсивность |scale-1|.
+   * Кэш на кадр: скан полей раз в ~0.5 с, дешёвый общий список.
+   */
+  _waterGravCells(time) {
+    if (!this._waterMeshes.length) return null;
+    if (!this._gravCellsCache || time - this._gravCellsCache.t > 0.5) {
+      const w = this.world;
+      const offX = (w.w - 1) / 2, offY = (w.h - 1) / 2;
+      const cells = [];
+      for (let x = 0; x < w.w; x++) {
+        for (let y = 0; y < w.h; y++) {
+          const s = this._cellGravityScale(x, y);
+          if (s === 1) continue;
+          cells.push({
+            x, y,
+            mx: (x - offX) * CELL_M,
+            mz: (y - offY) * CELL_M,
+            ceil: this._propFootY(x, y) + GRAVITY_ZONE_H,
+            k: Math.min(1, Math.abs(s - 1)),
+          });
+        }
+      }
+      this._gravCellsCache = { t: time, cells };
+    }
+    return this._gravCellsCache.cells.length ? this._gravCellsCache.cells : null;
+  },
+
   /** Мир постоянных тел пропов (лениво): рельеф + статика по сигнатурам. */
   _ensurePropBodies() {
     const w = this.world?.w, h = this.world?.h;
@@ -117,7 +199,7 @@ export const propMethods = {
       // ящик стартует в плоском heightfield и уезжает от столкновения.
       if (hadHf) this._propBodies.resnapToSurface();
     }
-    this._propBodies._gravityAt = (mx, mz) => this._gravityVectorAt(mx, mz);
+    this._propBodies._gravityAt = (mx, mz, my) => this._gravityVectorAt(mx, mz, my);
     return this._propBodies;
   },
 

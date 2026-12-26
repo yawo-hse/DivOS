@@ -5,7 +5,7 @@
 // Контракт экстракции — test/view3d_split.test.mjs.
 // =============================================================
 import * as THREE from './vendor/three.module.js';
-import { CELL_M } from './scale.js';
+import { CELL_M, GRAVITY_ZONE_H } from './scale.js';
 import { getSmoothGrid } from './terrainSmooth.js?v=m193';
 import { hexColor } from './view3dShared.js';
 
@@ -95,6 +95,43 @@ export const fieldMethods = {
     }
 
     const isLava = !!(f?.lava || el === 'lava');
+
+    // Гравитация — 3D-ОБЪЁМ: полупрозрачный столб до потолка зоны с лёгкой
+    // пульсацией, а не плоская декаль. Поле рисуется и действует по высоте.
+    if (el === 'gravity') {
+      const inverted = (f?.gravityScale ?? 1) < 0;
+      // Shared-геометрии (лениво): маркеров много, диспоуз не нужен на каждый.
+      if (!this._geos.gravCyl) {
+        this._geos.gravCyl = new THREE.CylinderGeometry(0.46, 0.46, GRAVITY_ZONE_H, 14, 1, true);
+        this._geos.gravRing = new THREE.TorusGeometry(0.44, 0.02, 6, 18);
+      }
+      const cyl = new THREE.Mesh(
+        this._geos.gravCyl,
+        new THREE.MeshBasicMaterial({
+          color: inverted ? hexColor('#c9a7ff') : hexColor('#ffd76e'),
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      cyl.position.y = GRAVITY_ZONE_H / 2 + 0.05;
+      cyl.renderOrder = 6;
+      group.add(cyl);
+      const ring = new THREE.Mesh(
+        this._geos.gravRing,
+        new THREE.MeshBasicMaterial({ color: inverted ? hexColor('#b06cff') : hexColor('#ffb347'), transparent: true, opacity: 0.7 }),
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = GRAVITY_ZONE_H + 0.03;
+      ring.renderOrder = 6;
+      group.add(ring);
+      // floating: столб «дышит» (базовый боб в sync + пульс радиуса).
+      group.userData.floating = true;
+      group.userData.gravPulse = { phase: Math.random() * Math.PI * 2, inverted };
+      return group;
+    }
+
     // Напольная декаль (лёд/лава/грязь/лужа стихии) ДРАПИРУЕТСЯ по отрисованной
     // поверхности: плоский бокс на склоне тонул краями в землю / висел над ней.
     // Вершины плоскости = drape(local) относительно центра клетки; группа стоит
