@@ -854,6 +854,18 @@ export class BoardView {
           || (this._moveClimbKeys || []).includes(key2)
           || (this._moveJumpKeys || []).includes(keyB)
           || (this._moveClimbKeys || []).includes(keyB);
+        if (!zk2) {
+          // Мирная карта (нет зоны хода): белый, если можно дойти.
+          // Бесконечное расстояние ходьбы — достаточно canWalk или проходимого соседа.
+          const walkable = this.world.canWalk(hcell.x, hcell.y);
+          let reachable = walkable;
+          if (!walkable) {
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              if (this.world.canWalk(hcell.x + dx, hcell.y + dy)) { reachable = true; break; }
+            }
+          }
+          sv = reachable && !(occ2 && !own2);
+        }
         if (occ2 && !own2) sv = false;
         if (state.targeting) sv = true;
         hcol = sv ? 0xffffff : 0x9aa0a8;
