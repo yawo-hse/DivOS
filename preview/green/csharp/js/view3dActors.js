@@ -6,9 +6,9 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { ACTOR_RIG_REF_M, GRAVITY_ZONE_H, MOVE_MS_PER_CELL, actorHeightM } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-169';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-169';
-import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-169';
+import { Ragdoll } from './ragdoll.js?v=dev-green-170';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-170';
+import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-170';
 import { getHeroModel, loadHeroGltf } from './heroModel.js';
 import { pathLooksLikeJump } from './jumpReach.js';
 import { TILE, actorFootY } from './view3dShared.js';

@@ -7,11 +7,11 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-169';
+import { Ragdoll } from './ragdoll.js?v=dev-green-170';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { hoverRingHeightM } from './boardGeom.js?v=dev-green-169';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-169';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-169';
+import { hoverRingHeightM } from './boardGeom.js?v=dev-green-170';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-170';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-170';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
@@ -925,6 +925,11 @@ export class BoardView {
       this._visibilityFrame = (this._visibilityFrame || 0) + 1;
       if (this._visibilityFrame % 20 === 0) this._visibilityReportEl.textContent = this._visibilityReportText();
     }
+    // Живой отчёт отладки квадов пропов — обновляем в sync.
+    if (this._propQuadDebug && this._propQuadReportEl) {
+      this._propQuadFrame = (this._propQuadFrame || 0) + 1;
+      if (this._propQuadFrame % 20 === 0) this._propQuadReportEl.textContent = this._propQuadReportText();
+    }
     // Бейдж: строка «ядро: …» приходит с первым state — проверяем раз в ~30 кадров.
     this._shadowFrame = (this._shadowFrame || 0) + 1;
     if (this._shadowFrame % 30 === 0) {
@@ -948,6 +953,11 @@ export class BoardView {
     if (this._visibilityDebug && this._visibilityReportEl) {
       this._visibilityFrame = (this._visibilityFrame || 0) + 1;
       if (this._visibilityFrame % 20 === 0) this._visibilityReportEl.textContent = this._visibilityReportText();
+    }
+    // Живой отчёт отладки квадов пропов — тот же ритм.
+    if (this._propQuadDebug && this._propQuadReportEl) {
+      this._propQuadFrame = (this._propQuadFrame || 0) + 1;
+      if (this._propQuadFrame % 20 === 0) this._propQuadReportEl.textContent = this._propQuadReportText();
     }
   }
 }

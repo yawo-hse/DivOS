@@ -4,7 +4,7 @@
 // =============================================================
 import { TILES } from './config.js';
 
-export { platformSurfaceM } from './boardGeom.js?v=dev-green-169';
+export { platformSurfaceM } from './boardGeom.js?v=dev-green-170';
 
 // Фаза B (C2): id-таблица fallback-веток — ЛЕНИВАЯ (строится при первом
 // вызове fallback'а). Мета-first-путь (footShape/platformShape карточки)
