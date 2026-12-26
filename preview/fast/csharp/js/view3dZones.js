@@ -7,12 +7,12 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-172';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-172';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-173';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-173';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-172';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-173';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -89,7 +89,7 @@ export const zoneMethods = {
       if (wy > maxY) maxY = wy;
       corners.push([wx / CELL_M + offX, wz / CELL_M + offY]);
     }
-    return { corners, roof: maxY };
+    return { corners, roof: maxY, topDot: r3(bestDot) };
   },
 
 
@@ -110,11 +110,20 @@ export const zoneMethods = {
       const bq = b.quaternion;
       if (bq) quat.set(bq.x, bq.y, bq.z, bq.w);
       else quat.identity();
+      // Для не-propTop: динамически определяем, является ли выбранная грань
+      // верхней (dot нормали с world up >= 0.9). Если да — используем логику
+      // isPropTop (углы из повернутого бокса), иначе — старый путь dxF/dyF.
+      let usePropTop = q.isPropTop;
+      if (!usePropTop && bq && typeof this._propTopCorners === 'function') {
+        const tc = this._propTopCorners(e);
+        if (tc && tc.topDot >= 0.9) { usePropTop = true; q.isPropTop = true; }
+      }
       // Крыша = самая высокая точка верхней грани повернутого бокса (учёт угла).
-      const corners = q.isPropTop ? this._propTopCorners(e) : null;
+      const corners = usePropTop && typeof this._propTopCorners === 'function'
+        ? this._propTopCorners(e) : null;
       const roof = corners ? corners.roof : b.position.y + e.half;
       // Для не-propTop: старый путь (dxF/dyF от центра клетки, применяется квектор тела).
-      if (!q.isPropTop) {
+      if (!usePropTop) {
         const c = this.cellPos(q.x, q.y, 0);
         const dxF = (b.position.x - c.x) / CELL_M;
         const dyF = (b.position.z - c.z) / CELL_M;
@@ -562,9 +571,13 @@ _clearJumpHighlights() {
       const liveProp = cell?.oid != null ? this._propBodies?.entryOf(cell.oid) : null;
       const meshes = this._addBoardZoneHighlight(loop, liftY, this._moveJumpHl, tier);
       if (liveProp && meshes) {
+        // Углы текущей верхней грани повернутого бокса — квад едет за телом.
+        const tc = liveProp.body ? this._propTopCorners(liveProp) : null;
+        const usePropTop = tc && tc.topDot >= 0.9;
         this._propQuads.set(cell.oid, {
           fill: meshes.fill, ribbon: meshes.ribbon, fieldVerts: meshes.fieldVerts,
-          baseLoop: loop, x, y, fillLift,
+          baseLoop: usePropTop ? tc.corners : loop, x, y, fillLift,
+          isPropTop: usePropTop,
         });
       }
     }
