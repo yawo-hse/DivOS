@@ -9,7 +9,7 @@ import { TILES } from './config.js';
 import { CELL_M, CRATE_MESH_BEVEL_M, FLOOR_TOP_M, GRAVITY_ZONE_H, TILE_TOPS } from './scale.js';
 import { isMovableProp, isSceneObject } from './props.js';
 import { PropBodySystem } from './propBodies.js';
-import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-171';
+import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-172';
 
 export const propMethods = {
   /** Множитель g клетки (1 = норма). Поле gravity живёт turns > 0;
