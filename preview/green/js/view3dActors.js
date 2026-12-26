@@ -6,9 +6,9 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { ACTOR_RIG_REF_M, GRAVITY_ZONE_H, MOVE_MS_PER_CELL, actorHeightM } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-178';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-178';
-import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-178';
+import { Ragdoll } from './ragdoll.js?v=dev-green-179';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-179';
+import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-179';
 import { getHeroModel, loadHeroGltf } from './heroModel.js';
 import { pathLooksLikeJump } from './jumpReach.js';
 import { TILE, actorFootY } from './view3dShared.js';
@@ -115,9 +115,7 @@ export const actorMethods = {
       let group = this._actors.get(key);
       const wantH = actorHeightM(a);
       if (group && (wantKind !== group.userData.modelKind || Math.abs((group.userData.heightM ?? wantH) - wantH) > 1e-3)) {
-        this.board.remove(group);
-        group.userData.mixer?.stopAllAction?.();
-        this._actors.delete(key);
+        this._dropActor(key, group);
         group = null;
       }
       if (!group) {
@@ -157,14 +155,7 @@ export const actorMethods = {
         this._ragdoll.clearAll();
       }
       if (ragdollOn) {
-        const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
-        this._setActorHurtTint(group, hurt, a.color || '#dddddd');
-        const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
-        group.userData.hp.scale.x = Math.max(0.05, ratio);
-        group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
-        group.userData.cell = { x: a.x, y: a.y };
-        group.userData.actorRef = a;
-        group.userData.key = key;
+        this._applyActorState(a, group, key, flashes, hurtAmt);
         this._keepActorPose(a, group);
         continue;
       }
@@ -239,26 +230,33 @@ export const actorMethods = {
         this._updateHeroGltfAnim(group, walking && !jumping, act, dt);
       }
 
-      group.userData.cell = { x: a.x, y: a.y };
-      group.userData.actorRef = a;
-      group.userData.key = key;
-      const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
-      this._setActorHurtTint(group, hurt, a.color || '#dddddd');
-      const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
-      group.userData.hp.scale.x = Math.max(0.05, ratio);
-      group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
+      this._applyActorState(a, group, key, flashes, hurtAmt);
       group.userData.ring.visible = (!!a.isPlayer || !!a.isAlly) && !(this.mode === 'first' && a.isPlayer);
       group.userData.ring.material.color.set(a.isPlayer ? '#ffe28a' : '#5dff9a');
       group.visible = !(this.mode === 'first' && a.isPlayer);
       this._keepActorPose(a, group);
     }
     this._refreshBuildBadge?.(actors);
-    for (const [key, group] of this._actors) {
-      if (!alive.has(key)) {
-        this.board.remove(group);
-        this._actors.delete(key);
-      }
+    for (const [key, group] of [...this._actors]) {
+      if (!alive.has(key)) this._dropActor(key, group);
     }
+  },
+
+  _dropActor(key, group) {
+    this.board.remove(group);
+    group.userData.mixer?.stopAllAction?.();
+    this._actors.delete(key);
+  },
+
+  _applyActorState(a, group, key, flashes, hurtAmt) {
+    const hurt = flashes.some((f) => f.actor === a) || hurtAmt > 0.15;
+    this._setActorHurtTint(group, hurt, a.color || '#dddddd');
+    const ratio = a.maxHp ? Math.max(0, a.hp / a.maxHp) : 1;
+    group.userData.hp.scale.x = Math.max(0.05, ratio);
+    group.userData.hp.material.color.set(ratio > 0.4 ? '#5fd35f' : '#e05a3a');
+    group.userData.cell = { x: a.x, y: a.y };
+    group.userData.actorRef = a;
+    group.userData.key = key;
   },
 
   /** Выбор модели героя: загружает (с кэшированием) и пересоздаёт героя. */
@@ -283,11 +281,9 @@ export const actorMethods = {
   },
 
   _rebuildPlayerActors() {
-    for (const [key, group] of this._actors) {
+    for (const [key, group] of [...this._actors]) {
       if (!group.userData.isPlayer) continue;
-      this.board.remove(group);
-      group.userData.mixer?.stopAllAction?.();
-      this._actors.delete(key);
+      this._dropActor(key, group);
     }
   },
 

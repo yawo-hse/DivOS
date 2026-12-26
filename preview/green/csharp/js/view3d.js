@@ -7,15 +7,15 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-178';
+import { Ragdoll } from './ragdoll.js?v=dev-green-179';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { hoverRingHeightM } from './boardGeom.js?v=dev-green-178';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-178';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-178';
+import { hoverRingHeightM } from './boardGeom.js?v=dev-green-179';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-179';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-179';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
-import { TILE, tileHeight } from './view3dShared.js';
+import { TILE, tileHeight, storeGet, storeSet, tickReport, disposeObject } from './view3dShared.js';
 import { textureMethods } from './view3dTextures.js';
 import { zoneDiagnosticsMethods } from './view3dZoneDiagnostics.js';
 import { debugReportMethods } from './view3dDebugReports.js';
@@ -142,20 +142,15 @@ export class BoardView {
     // границы фрустума — под размер доски (_fitSunToBoard в setWorld).
     this.sunShadows = true;
     // Полоски HP (актёры + пропы): включены по умолчанию; хоткей H, persist.
-    try { this._hpBars = localStorage.getItem('divosHpBars') !== '0'; } catch { this._hpBars = true; }
+    this._hpBars = storeGet('divosHpBars') !== '0';
     // Персист тумблера админки — сильнее дефолта настроек: если юзер
     // выключил тени галкой админки, настройки их не включат обратно.
-    try {
-      const v = localStorage.getItem('divosSunShadows');
-      if (v === '0') this.sunShadows = false;
-      else if (v === '1') this.sunShadows = true;
-    } catch { /* storage может быть закрыт */ }
+    const sunPref = storeGet('divosSunShadows');
+    if (sunPref === '0') this.sunShadows = false;
+    else if (sunPref === '1') this.sunShadows = true;
     sun.castShadow = this.sunShadows;
     // Подсветка зоны доходимости: персист админки, дефолт ВКЛ.
-    this.zoneHighlight = true;
-    try {
-      if (localStorage.getItem('divosZoneHighlight') === '0') this.zoneHighlight = false;
-    } catch { /* storage может быть закрыт */ }
+    this.zoneHighlight = storeGet('divosZoneHighlight') !== '0';
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.02;
@@ -264,9 +259,7 @@ export class BoardView {
     // удаление — отдельный PR после обкатки дефолта.
     this._hoverShellMode = true;
     this.scene.add(this._hoverShell.mesh);
-    try {
-      if (localStorage.getItem('divosHoverShell') === '0') this._hoverShellMode = false;
-    } catch { /* storage может быть закрыт */ }
+    if (storeGet('divosHoverShell') === '0') this._hoverShellMode = false;
     this._hoverShell.setEnabled(this._hoverShellMode);
     this._hover.renderOrder = 6;
     this._hover.visible = false;
@@ -303,9 +296,8 @@ export class BoardView {
     el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:40;font:11px/1.35 ui-monospace,monospace;color:#e8f6ff;background:rgba(8,16,28,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre;max-width:48vw;max-height:42vh;overflow:auto';
     document.body.appendChild(el);
     this._debugBadge = el;
-    this._debug = false;
+    this._debug = storeGet('divosDebug') === '1';
     this._debugLow = new Map();
-    try { this._debug = localStorage.getItem('divosDebug') === '1'; } catch { /* storage может быть закрыт */ }
     this._ac ??= new AbortController();
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'F8') return;
@@ -334,7 +326,7 @@ export class BoardView {
 
   setDebug(on) {
     this._debug = !!on;
-    try { localStorage.setItem('divosDebug', this._debug ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    storeSet('divosDebug', this._debug ? '1' : '0');
     this._refreshBuildBadge([]);
   }
 
@@ -470,11 +462,7 @@ export class BoardView {
   }
 
   _clearBoard() {
-    for (const mesh of this._slabs) {
-      this.board.remove(mesh);
-      mesh.geometry?.dispose?.();
-      mesh.material?.dispose?.();
-    }
+    for (const mesh of this._slabs) disposeObject(mesh, this.board);
     this._slabs = [];
     this._tileOf.clear();
     this._slabKey = '';
@@ -491,16 +479,7 @@ export class BoardView {
   }
 
   _clearObjects() {
-    for (const mesh of this._objMeshes.values()) {
-      this._objects.remove(mesh);
-      mesh.traverse((o) => {
-        if (o.isMesh) {
-          o.geometry?.dispose?.();
-          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
-          else o.material?.dispose?.();
-        }
-      });
-    }
+    for (const mesh of this._objMeshes.values()) disposeObject(mesh, this._objects);
     this._objMeshes.clear();
     this._propSlides.clear();
     this._clearLiquids();
@@ -516,11 +495,7 @@ export class BoardView {
     if (!this._wallDecor) return;
     this._decorVer++;
     this._pickDirty = true;
-    while (this._wallDecor.children.length) {
-      const child = this._wallDecor.children.pop();
-      child.geometry?.dispose?.();
-      child.material?.dispose?.();
-    }
+    while (this._wallDecor.children.length) disposeObject(this._wallDecor.children.pop());
   }
 
   cellPos(x, y, lift = 0) {
@@ -578,7 +553,7 @@ export class BoardView {
     this._hpBars = !!on;
     for (const group of this._actors?.values() || []) if (group.userData?.hp) group.userData.hp.visible = this._hpBars;
     for (const bar of this._propBars?.values() || []) bar.visible = this._hpBars;
-    try { localStorage.setItem('divosHpBars', this._hpBars ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    storeSet('divosHpBars', this._hpBars ? '1' : '0');
   }
 
   toggleHpBars() { this.setHpBars(!this._hpBars); return this._hpBars; }
@@ -591,7 +566,7 @@ export class BoardView {
    */
   setZoneHighlight(on = true) {
     this.zoneHighlight = !!on;
-    try { localStorage.setItem('divosZoneHighlight', this.zoneHighlight ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    storeSet('divosZoneHighlight', this.zoneHighlight ? '1' : '0');
     if (!on) {
       this._clearMoveHighlight();
       this._moveJumpHl.clear();
@@ -900,36 +875,14 @@ export class BoardView {
     // 3D-зоны антигравитации: разбудить пропы в объёме зоны — переворот g
     // сразу поднимает спящие тела (cannon-es не просыпается от силы сам).
     if (this._propBodies) this.onGravityFieldTouched();
-    if (this._gravityDebug && this._gravityReportEl) {
-      this._gravityFrame = (this._gravityFrame || 0) + 1;
-      if (this._gravityFrame % 20 === 0) this._gravityReportEl.textContent = this._gravityReportText();
-    }
+    tickReport(this, '_gravityDebug', '_gravityReportEl', '_gravityFrame', '_gravityReportText');
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
     if (this._shadowCustomPass && this.sunShadows !== false && this.sun?.castShadow) this._renderShadowDepth(); // запасной depth-проход
     if (this.renderer) this.renderer.render(this.scene, this.camera);
-    if (this._shadowDebug && this._shadowReportEl) {
-      this._shadowFrame = (this._shadowFrame || 0) + 1;
-      if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
-      this._drawShadowViewer();
-    }
-    // Живой отчёт отладки ховера — здесь, в sync (урок #215: живой цикл
-    // ui.render зовёт только sync; renderFrame не участвует — отчёт,
-    // обновляемый только в renderFrame, замирал на одном кадре).
-    if (this._hoverDebug && this._hoverReportEl) {
-      this._hoverFrame = (this._hoverFrame || 0) + 1;
-      if (this._hoverFrame % 20 === 0) this._hoverReportEl.textContent = this._hoverReportText();
-    }
-    if (this._visibilityDebug && this._visibilityReportEl) {
-      this._visibilityFrame = (this._visibilityFrame || 0) + 1;
-      if (this._visibilityFrame % 20 === 0) this._visibilityReportEl.textContent = this._visibilityReportText();
-    }
-    // Живой отчёт отладки квадов пропов — обновляем в sync.
-    if (this._propQuadDebug && this._propQuadReportEl) {
-      this._propQuadFrame = (this._propQuadFrame || 0) + 1;
-      if (this._propQuadFrame % 20 === 0) this._propQuadReportEl.textContent = this._propQuadReportText();
-    }
+    if (tickReport(this, '_shadowDebug', '_shadowReportEl', '_shadowFrame', '_shadowReportText')) this._drawShadowViewer();
+    this._syncDebugReports();
     // Бейдж: строка «ядро: …» приходит с первым state — проверяем раз в ~30 кадров.
     this._shadowFrame = (this._shadowFrame || 0) + 1;
     if (this._shadowFrame % 30 === 0) {
@@ -938,27 +891,20 @@ export class BoardView {
     }
   }
 
+  /** Живые отчёты отладки (ховер/видимость/квады) — раз в ~20 кадров. */
+  _syncDebugReports() {
+    // Урок #215: живой цикл ui.render зовёт только sync; renderFrame не участвует —
+    // отчёт, обновляемый только в renderFrame, замирал на одном кадре.
+    tickReport(this, '_hoverDebug', '_hoverReportEl', '_hoverFrame', '_hoverReportText');
+    tickReport(this, '_visibilityDebug', '_visibilityReportEl', '_visibilityFrame', '_visibilityReportText');
+    tickReport(this, '_propQuadDebug', '_propQuadReportEl', '_propQuadFrame', '_propQuadReportText');
+  }
+
   renderFrame() {
     if (this.renderer) this.renderer.render(this.scene, this.camera);
-    // Живой отчёт отладки теней — обновление раз в ~20 кадров.
-    if (this._shadowDebug && this._shadowReportEl) {
-      this._shadowFrame = (this._shadowFrame || 0) + 1;
-      if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
-    }
-    // Живой отчёт отладки ховера (админка) — тот же ритм.
-    if (this._hoverDebug && this._hoverReportEl) {
-      this._hoverFrame = (this._hoverFrame || 0) + 1;
-      if (this._hoverFrame % 20 === 0) this._hoverReportEl.textContent = this._hoverReportText();
-    }
-    if (this._visibilityDebug && this._visibilityReportEl) {
-      this._visibilityFrame = (this._visibilityFrame || 0) + 1;
-      if (this._visibilityFrame % 20 === 0) this._visibilityReportEl.textContent = this._visibilityReportText();
-    }
-    // Живой отчёт отладки квадов пропов — тот же ритм.
-    if (this._propQuadDebug && this._propQuadReportEl) {
-      this._propQuadFrame = (this._propQuadFrame || 0) + 1;
-      if (this._propQuadFrame % 20 === 0) this._propQuadReportEl.textContent = this._propQuadReportText();
-    }
+    // Живые отчёты отладки — обновление раз в ~20 кадров.
+    tickReport(this, '_shadowDebug', '_shadowReportEl', '_shadowFrame', '_shadowReportText');
+    this._syncDebugReports();
   }
 }
 

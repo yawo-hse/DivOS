@@ -6,11 +6,11 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { actorHeightM, FLOOR_TOP_M } from './scale.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-178';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-179';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld, faceCells, propHitMeta,
   slabPickMeta, slabStopsPointer,
-} from './hoverPick.js?v=dev-green-178';
+} from './hoverPick.js?v=dev-green-179';
 import { buildRayBvh } from './rayBvh.js';
 import { layoutLabel } from './labelLayout.js';
 import { TILE, tileHeight } from './view3dShared.js';
@@ -33,6 +33,11 @@ export const hoverMethods = {
    * Плоскость-фоллбек в hitGround осталась только для истинного промаха
    * (луч в небо за краем карты).
    */
+  _transformNormal(hit) {
+    const n = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld) || new THREE.Vector3(0, 1, 0);
+    return { n, ny: n.y, horiz: Math.hypot(n.x, n.z) };
+  },
+
   _terrainSlabHit() {
     // Цели: плиты + декор стен (мерлоны/башни — не прозрачны, отзыв юзера):
     // луч в зубец останавливается и резолвится в клетку стены, а не в пол за ней.
@@ -131,12 +136,6 @@ export const hoverMethods = {
     return null;
   },
 
-  _faceNormalWorld(hit) {
-    if (!hit.face?.normal) return { ny: 0, horiz: 1 };
-    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-    return { ny: n.y, horiz: Math.hypot(n.x, n.z) };
-  },
-
   /**
    * Hover/указатель: луч в актёров, объекты, плиты/стены; затем пол.
    * Работает в тактике, 3-м и 1-м лице.
@@ -154,8 +153,7 @@ export const hoverMethods = {
     if (pickables.length) {
       const hits = this.raycaster.intersectObjects(pickables, true);
       for (const hit of hits) {
-        const n = hit.face?.normal?.clone().transformDirection(hit.object.matrixWorld) || new THREE.Vector3(0, 1, 0);
-        const ny = n.y, horiz = Math.hypot(n.x, n.z);
+        const { n, ny, horiz } = this._transformNormal(hit);
         const root = this._pickHoverRoot(hit);
         if (!root) continue;
         const { fx, fy } = boardPointFromWorld(hit.point.x, hit.point.z, w, h);
@@ -261,22 +259,14 @@ export const hoverMethods = {
     };
     const mkMat = (u) => new THREE.ShaderMaterial({
       uniforms: {
-        uColor: { value: new THREE.Color(0xffffff) },
-        uOpacity: { value: u.opacity },
-        uInner: { value: 0.35 },
-        uOuter: { value: 0.43 },
-        uAA: { value: 0.012 },
-        uMode: { value: u.mode },
-        uFade0: { value: 0.26 },
-        uFade1: { value: 0.38 },
+        uColor: { value: new THREE.Color(0xffffff) }, uOpacity: { value: u.opacity },
+        uInner: { value: 0.35 }, uOuter: { value: 0.43 }, uAA: { value: 0.012 },
+        uMode: { value: u.mode }, uFade0: { value: 0.26 }, uFade1: { value: 0.38 },
       },
       vertexShader: shader.vertex,
       fragmentShader: shader.fragment,
-      // ЧЕСТНАЯ ОККЛЮЗИЯ (отзыв юзера: «ховер виден поверх персонажа»):
-      // depthTest false (m183/#221) рисовал маркер ПОВЕРХ актёров, стен и
-      // рельефа. Теперь маркер честно прячется за персонажем/стеной;
-      // polygonOffset прижимает фрагменты к камере, чтобы маркер,
-      // лежащий ВПЛОТНУЮ на поверхности (фасад, пол), не цфайтил с ней.
+      // ЧЕСТНАЯ ОККЛЮЗИЯ: depthTest true прячет маркер за персонажем/стеной;
+      // polygonOffset держит его вплотную к поверхности без цфайта.
       transparent: true, depthWrite: false, depthTest: true,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
       side: THREE.DoubleSide,
@@ -728,10 +718,6 @@ export const hoverMethods = {
     };
   },
 
-  _hoverSurfaceAt(fx, fy) {
-    return this._makeGroundSampler()(fx, fy);
-  },
-
   _setHoverGeometry(mesh, pos, nrm, idx, radius) {
     // NaN в позиции ломает boundingSphere и WebGL-поток: без guard'а такое
     // «иногда падает» (мышь ушла за сетку). Неконечные вершины отбрасываем.
@@ -827,19 +813,22 @@ export const hoverMethods = {
     return sprite;
   },
 
+  _disposeLabel() {
+    if (!this._label) return;
+    this.scene.remove(this._label);
+    this._label.material.map?.dispose();
+    this._label.material.dispose();
+    this._label = null;
+  },
+
   _syncLabel(text, hover, placement, hoverRingY, actors) {
     if (!text || !hover || typeof document === 'undefined') {
       if (this._label) this._label.visible = false;
       return;
     }
     if (!this._label || this._label.userData.text !== text) {
-      if (this._label) {
-        this.scene.remove(this._label);
-        this._label.material.map?.dispose();
-        this._label.material.dispose();
-      }
-      // Подпись курсора: прежняя плотность (1.6×0.5 м на 256×84 px), ширина —
-      // по тексту, перенос строк шире ~6 м (960 px), без обрезки по бокам.
+      this._disposeLabel();
+      // Подпись курсора: ширина по тексту, перенос строк шире ~6 м (960 px).
       this._label = this._textSprite(text, '#ffffff', { maxW: 960, unitX: 256 / 1.6, unitY: 84 / 0.5 });
       this._label.userData.text = text;
       this._label.renderOrder = 10;

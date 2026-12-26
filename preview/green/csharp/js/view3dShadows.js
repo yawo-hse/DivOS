@@ -5,7 +5,7 @@
 // Контракт экстракции — test/view3d_split.test.mjs.
 // =============================================================
 import * as THREE from './vendor/three.module.js';
-import { TILE } from './view3dShared.js';
+import { TILE, storeSet } from './view3dShared.js';
 
 export const shadowMethods = {
   /**
@@ -14,15 +14,7 @@ export const shadowMethods = {
    * перезаписывает точным фитом (_fitSunToBoard).
    */
   _initSunShadowDefaults() {
-    if (!this.sun?.shadow?.camera) return;
-    const cam = this.sun.shadow.camera;
-    cam.left = -16;
-    cam.right = 16;
-    cam.top = 16;
-    cam.bottom = -16;
-    cam.near = 2;
-    cam.far = 60;
-    cam.updateProjectionMatrix();
+    this._fitSunFrustum(16);
   },
 
   /**
@@ -31,14 +23,18 @@ export const shadowMethods = {
    * диагонали доски + запас на драпированные края и кластеры жидкостей.
    */
   _fitSunToBoard(world) {
-    if (!this.sun?.shadow?.camera || !world) return;
-    const half = (Math.hypot(world.w, world.h) * TILE) / 2 + 3;
+    if (world) this._fitSunFrustum((Math.hypot(world.w, world.h) * TILE) / 2 + 3);
+  },
+
+  _fitSunFrustum(half) {
+    if (!this.sun?.shadow?.camera) return;
     const cam = this.sun.shadow.camera;
     cam.left = -half;
     cam.right = half;
     cam.top = half;
-    cam.bottom = -half; // РЕГРЕССИЯ #204: было `= half` (top===bottom →
-    // проекция вырождена: p5=Infinity, фрустум NaN, карта пуста, теней нет)
+    // РЕГРЕССИЯ #204: было `= half` (top===bottom → проекция вырождена:
+    // p5=Infinity, фрустум NaN, карта пуста, теней нет)
+    cam.bottom = -half;
     cam.near = 2;
     cam.far = 60;
     cam.updateProjectionMatrix();
@@ -188,6 +184,6 @@ export const shadowMethods = {
     this.sunShadows = !!on;
     if (this.sun) this.sun.castShadow = !!on;
     this._applyShadowFlags();
-    try { localStorage.setItem('divosSunShadows', this.sunShadows ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    storeSet('divosSunShadows', this.sunShadows ? '1' : '0');
   },
 };

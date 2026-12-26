@@ -7,19 +7,17 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-178';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-178';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-179';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-179';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
   signedArea, pointInLoop,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-178';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-179';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
-
-// Округление до 3 знака (topDot в _propTopCorners).
-const r3 = (v) => Math.round(v * 1000) / 1000;
+import { r3, disposeObject } from './view3dShared.js';
 
 // Поворот вектора кватернионом (x,y,z,w) без временных THREE-объектов.
 function qRot(qx, qy, qz, qw, x, y, z) {
@@ -66,6 +64,13 @@ export const zoneMethods = {
     this._moveHl.clear();
     this._clearWalkZoneFill();
     this._moveHlKey = '';
+  },
+
+  _addZoneMesh(geo, material, renderOrder) {
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.renderOrder = renderOrder;
+    mesh.raycast = () => {};
+    return mesh;
   },
 
   /** Живой проп, накрывающий клетку ≥25% (этап A): {oid, roof} | null. */
@@ -214,6 +219,13 @@ export const zoneMethods = {
     this._terrainFillMatJump = null;
   },
 
+  /** Одна белая лента в `_moveHl` (renderOrder 6, без raycast). */
+  _addMoveHlMesh(geo, mat, order = 6) {
+    const mesh = this._addZoneMesh(geo, mat, order);
+    this._moveHl.add(mesh);
+    return mesh;
+  },
+
   /** Контур зоны: из снапшота или buildZoneOutline (Core-диски+дырки, без +0.5). */
   _resolveZoneLoops(zone) {
     if (!zone) return [];
@@ -240,9 +252,7 @@ export const zoneMethods = {
       : zone.type === 'circle'
         ? `c:${zone.cx.toFixed(3)},${zone.cy.toFixed(3)},${zone.r.toFixed(3)}`
         : `k:${[...(zone.res?.dist?.keys() || [])].sort().join(';')}`);
-    const jumpPart = (jumpKeys || []).slice().sort().join('|');
-    const climbPart = (climbKeys || []).slice().sort().join('|');
-    const walkPart = (zone?.walkKeys || []).slice().sort().join('|');
+    const sortedKeys = (arr) => (arr || []).slice().sort().join('|');
     const pc = zone?.platformCosts;
     const pcPart = pc && pc.size
       ? [...pc.entries()].map(([k, v]) => `${k}:${v.ap.toFixed(2)}:${v.mode?.[0] || 'w'}`).sort().join(';')
@@ -250,7 +260,7 @@ export const zoneMethods = {
     const gridStamp = getSmoothGrid(this.world)
       ? (this.world?._coreHeightGrid?.ver ?? 'L')
       : 'n';
-    const key = `${zonePart}#j:${jumpPart}#c:${climbPart}#pc:${pcPart}#t:${zone?.terrain ? 1 : 0}#w:${walkPart}#gv:${gridStamp}`;
+    const key = `${zonePart}#j:${sortedKeys(jumpKeys)}#c:${sortedKeys(climbKeys)}#pc:${pcPart}#t:${zone?.terrain ? 1 : 0}#w:${sortedKeys(zone?.walkKeys)}#gv:${gridStamp}`;
     this._moveHlSet = new Set(hoverKeys || []);
     this._moveJumpKeys = jumpKeys || [];
     this._moveClimbKeys = climbKeys || [];
@@ -323,12 +333,7 @@ export const zoneMethods = {
       geo.translate(p.x, p.y, p.z);
       if (!zone.jumpRing) this._rebuildWalkZoneFillDisc(zone.cx, zone.cy, zone.r);
     }
-    if (geo) {
-      const mesh = new THREE.Mesh(geo, this._moveHlMat);
-      mesh.renderOrder = 6;
-      mesh.raycast = () => {};
-      this._moveHl.add(mesh);
-    }
+    if (geo) this._addMoveHlMesh(geo, this._moveHlMat);
     this._rebuildPlatformHighlights(jumpKeys, climbKeys, zone?.walkKeys);
 
     const renderPath = loops.length
@@ -374,11 +379,7 @@ export const zoneMethods = {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, this._moveWalkFillMat);
-    mesh.renderOrder = 5;
-    mesh.raycast = () => {};
-    this._moveWalkFill = mesh;
-    this._moveHl.add(mesh);
+    this._moveWalkFill = this._addMoveHlMesh(geo, this._moveWalkFillMat, 5);
   },
 
   _rebuildWalkZoneFillDisc(cx, cy, r) {
@@ -386,15 +387,11 @@ export const zoneMethods = {
     if (!this._moveWalkFillMat || !Number.isFinite(r) || r <= 0) return;
     const acx = Math.round(cx), acy = Math.round(cy);
     const lift = walkRibbonHeight(this.world.get(acx, acy)) + 0.11;
-    const center = this.cellPos(acx, acy, lift);
     const geo = new THREE.CircleGeometry(r, 48);
     geo.rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(geo, this._moveWalkFillMat);
-    mesh.position.copy(center);
-    mesh.renderOrder = 5;
-    mesh.raycast = () => {};
+    const mesh = this._addMoveHlMesh(geo, this._moveWalkFillMat, 5);
+    mesh.position.copy(this.cellPos(acx, acy, lift));
     this._moveWalkFill = mesh;
-    this._moveHl.add(mesh);
   },
 
   /** Заливка + белая лента по контуру в координатах поля (как зона ходьбы). */
@@ -418,17 +415,13 @@ export const zoneMethods = {
       }
       const fillGeo = new THREE.BufferGeometry();
       fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
-      fill = new THREE.Mesh(fillGeo, tierMats.fill);
-      fill.renderOrder = 6;
-      fill.raycast = () => {};
+      fill = this._addZoneMesh(fillGeo, tierMats.fill, 6);
       parent.add(fill);
     }
     const ribbonGeo = this._ribbonGeometry([loop], 0.05, liftY + 0.02);
     let ribbon = null;
     if (ribbonGeo) {
-      ribbon = new THREE.Mesh(ribbonGeo, tierMats.line);
-      ribbon.renderOrder = 8;
-      ribbon.raycast = () => {};
+      ribbon = this._addZoneMesh(ribbonGeo, tierMats.line, 8);
       parent.add(ribbon);
     }
     return { fill, ribbon, fieldVerts };
@@ -544,10 +537,7 @@ export const zoneMethods = {
       });
       this._terrainFillMatJump = jumpStyle;
     }
-    const mesh = new THREE.Mesh(geo, this._terrainFillMat);
-    mesh.renderOrder = 5;
-    mesh.raycast = () => {};
-    this._moveJumpHl.add(mesh);
+    this._moveJumpHl.add(this._addZoneMesh(geo, this._terrainFillMat, 5));
   },
 
   /** Почти вертикальный подтреугольник заливки (грань стены) — не отображать (допуск tiltDeg). */
@@ -592,9 +582,7 @@ export const zoneMethods = {
       opacity: this._moveHighlightJump ? 0.72 : 0.9,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(geo, lineMat);
-    mesh.renderOrder = 6;
-    mesh.raycast = () => {};
+    const mesh = this._addZoneMesh(geo, lineMat, 6);
     this._moveJumpHl.add(mesh);
     this._terrainRibbonMesh = mesh;
   },
@@ -617,10 +605,7 @@ export const zoneMethods = {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setIndex([0, 1, 2, 0, 2, 3]);
     geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, material);
-    mesh.renderOrder = renderOrder;
-    mesh.raycast = () => {};
-    this._moveJumpHl.add(mesh);
+    this._moveJumpHl.add(this._addZoneMesh(geo, material, renderOrder));
   },
 
   /** Точка внутри замкнутых полилиний (even-odd, координаты поля). */

@@ -6,8 +6,9 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M } from './scale.js';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-178';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-179';
 import { relocateFloorLoops, relocateRingRadius, spellZ } from './castZone.js';
+import { disposeObject } from './view3dShared.js';
 
 export const relocateMethods = {
   /**
@@ -130,7 +131,7 @@ export const relocateMethods = {
     // Контур у пола: точки рельефа в 9 м (3D) от точки взятия — та же формула,
     // что у зоны каста (js/castZone.js); строится раз на взятие.
     const floor = this._relocateGroup.children[0];
-    floor.children.slice().forEach((m) => { floor.remove(m); m.geometry?.dispose?.(); m.material?.dispose?.(); });
+    floor.children.slice().forEach((m) => disposeObject(m, floor));
     const grid = getSmoothGrid(this.world);
     const loops = relocateFloorLoops({ fx: r.srcFx, fy: r.srcFy, fz: r.srcFz }, w, h, grid);
     if (loops.length) {
@@ -169,7 +170,7 @@ export const relocateMethods = {
     if (key === this._relocateRingKey) return;
     this._relocateRingKey = key;
     const group = this._relocateGroup;
-    if (this._relocateRing) { group.remove(this._relocateRing); this._relocateRing.geometry.dispose(); this._relocateRing.material.dispose(); this._relocateRing = null; }
+    if (this._relocateRing) { disposeObject(this._relocateRing, group); this._relocateRing = null; }
     if (!(rad > 0.05)) return;
     const w = this.world.w, h = this.world.h;
     const ring = new THREE.Mesh(
