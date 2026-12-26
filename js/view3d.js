@@ -744,9 +744,6 @@ export class BoardView {
             && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
           const zl = z && z.loops;
           showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
-        } else if (!z) {
-          // Мирная карта (нет активной зоны хода): ховер белый только если можно встать.
-          showHover = this.world.canWalk(hover.x, hover.y) && !(occupied && !ownCell);
         }
         if (occupied && !ownCell) showHover = false;
       }

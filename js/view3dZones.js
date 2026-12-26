@@ -53,8 +53,10 @@ export const zoneMethods = {
   /** Вершины верхней грани повернутого бокса в полевых координатах + высота крыши.
    * Возвращает { corners: [[fx, fy]...4], roof: maxY }. null — нет ориентации. */
   _propTopCorners(e) {
-    const q = e.body.quaternion;
-    if (!q) return null;
+    const bq = e.body.quaternion;
+    if (!bq) return null;
+    // cannon-es кватернион → Three.js (applyQuaternion ждёт Three.Quaternion).
+    const q = new THREE.Quaternion(bq.x, bq.y, bq.z, bq.w);
     const h = e.half;
     const p = e.body.position;
     const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
@@ -420,7 +422,7 @@ _clearJumpHighlights() {
    * @param {THREE.Group} parent
    */
   _addBoardZoneHighlight(loop, liftY, parent, tier = 0) {
-    if (!loop?.length || loop.length < 3) return;
+    if (!loop?.length || loop.length < 3 || !parent) return { fill: null, ribbon: null, fieldVerts: [] };
     const tierMats = this._moveHighlightMaterials(!!this._moveHighlightJump, tier);
     const contour = loop.map((p) => new THREE.Vector2(p[0], p[1]));
     let signed = 0;
