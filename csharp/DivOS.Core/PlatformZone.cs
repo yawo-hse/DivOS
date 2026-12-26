@@ -79,7 +79,7 @@ namespace DivOS.Core
         {
             var res = new List<PlatformCell>();
             if (world == null || actor == null || actor.IsDead || maxAp < 1) return res;
-            double movePerAp = Math.Max(1, actor.MovePerAp);
+            double movePerAp = Math.Max(actor.Crouched ? 0.5 : 1, actor.MoveBudgetM);
             bool gloves = Combat.HasStickyGloves(actor);
             int radius = JumpReach.SearchRadiusCells;
 

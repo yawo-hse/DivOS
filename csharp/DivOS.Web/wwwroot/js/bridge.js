@@ -135,7 +135,9 @@ class ShadowActor {
     this.armor = dto.armor;
     this.ap = dto.ap;
     this.movePerAp = dto.movePerAp;
+    this.moveBudgetM = Number.isFinite(dto.moveBudgetM) ? dto.moveBudgetM : dto.movePerAp;
     this.godMode = !!dto.godMode;
+    this.crouched = !!dto.crouched;
     this.heightM = dto.heightM;
     this.spells = dto.spells || [];
   }
@@ -373,6 +375,7 @@ export function init(containerId, dotnetRef) {
           <div id="spells" class="dspells"></div>
           <div class="dbuttons">
             <button id="btnJump" class="dbtn" title="Прыжок / спрыгивание (1 АП)">Прыжок</button>
+            <button id="btnCrouch" class="dbtn" title="Присесть / встать (0 АП)">Присесть</button>
             <button id="btnRest" class="dbtn">Отдых</button>
             <button id="btnPotion" class="dbtn">Зелье</button>
           </div>
@@ -444,6 +447,7 @@ export function init(containerId, dotnetRef) {
 
   // Кнопки и ввод мастера
   host.querySelector('#btnJump').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleJump'));
+  host.querySelector('#btnCrouch').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleCrouch'));
   host.querySelector('#btnRest').addEventListener('click', () => dotnet.invokeMethodAsync('Rest'));
   host.querySelector('#btnPotion').addEventListener('click', () => dotnet.invokeMethodAsync('UsePotion'));
   const dmInput = host.querySelector('#dmInput');
@@ -604,7 +608,7 @@ export function init(containerId, dotnetRef) {
   // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
   // Горячие клавиши: дефолты + переназначение из настроек (SettingsDto.Hotkeys,
   // ключ — действие, значение — e.code). Escape и цифры 1–9 не переназначаются.
-  const HOTKEY_DEFAULTS = { god: 'KeyG', admin: 'KeyP', model: 'KeyM', fullscreen: 'KeyF', jump: 'KeyJ', rest: 'Space' };
+  const HOTKEY_DEFAULTS = { god: 'KeyG', admin: 'KeyP', model: 'KeyM', fullscreen: 'KeyF', jump: 'KeyJ', crouch: 'KeyC', rest: 'Space' };
   const hotkeyFor = (action) => (savedSettings?.hotkeys || {})[action] || HOTKEY_DEFAULTS[action];
   window.addEventListener('keydown', (e) => {
     const tag = e.target?.tagName;
@@ -612,6 +616,7 @@ export function init(containerId, dotnetRef) {
     const code = e.code;
     if (code === hotkeyFor('rest')) { e.preventDefault(); dotnet.invokeMethodAsync('Rest'); return; }
     if (code === hotkeyFor('jump')) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleJump'); return; }
+    if (code === hotkeyFor('crouch')) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleCrouch'); return; }
     if (code === hotkeyFor('admin') && !e.repeat) { e.preventDefault(); setAdminOpen?.(!godPanelEl?.classList.contains('show')); return; }
     if (code === hotkeyFor('god') && !e.repeat) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleGodMode'); return; }
     if (code === hotkeyFor('model') && !e.repeat) { e.preventDefault(); showModelSelect(); return; }
@@ -820,6 +825,11 @@ function applyStateInner(s) {
   mirror.jumpMode = !!s.jumpMode;
   mirror.coreBuild = s.coreBuild || null; // сборка работающего ядра (бейдж сверяет с build.json)
   gameHost?.querySelector('#btnJump')?.classList.toggle('active', !!s.jumpMode);
+  const crouchBtn = gameHost?.querySelector('#btnCrouch');
+  if (crouchBtn) {
+    crouchBtn.classList.toggle('active', !!heroShadow?.crouched);
+    crouchBtn.textContent = heroShadow?.crouched ? 'Встать' : 'Присесть';
+  }
   mirror.stateSeq++;
   mirror.turn = s.turn;
 
@@ -1209,7 +1219,7 @@ function showHelp() {
       <div class="ds-modal-card">
         <h2>Как играть</h2>
         <ul class="ds-help-list">
-          <li><b>Ход:</b> у героя 3 действия (АП). Перемещение — 1 АП, атака — 1 АП, заклинание — 1–2 АП. Кнопка <b>Прыжок</b> — режим прыжка на ящики/бочки или спрыгивание с высоты (1 АП), Escape — отмена.</li>
+          <li><b>Ход:</b> у героя 3 действия (АП). Перемещение — 1 АП, атака — 1 АП, заклинание — 1–2 АП. Кнопка <b>Прыжок</b> — режим прыжка на ящики/бочки или спрыгивание с высоты (1 АП), Escape — отмена. <b>Присесть</b> (C) — 0 АП: ниже рост и глаза, ходьба вдвое короче.</li>
           <li><b>Комбинации стихий</b> — суть игры. Нанесите один элемент, потом второй на ту же клетку:
             <ul>
               <li>Огонь + Вода = <b>Пар</b> (обзор падает, огонь бьёт сильнее)</li>

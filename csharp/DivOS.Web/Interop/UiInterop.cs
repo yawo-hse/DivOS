@@ -177,7 +177,7 @@ public sealed class UiInterop : IUi
             // withLoops: false — растр контура в Core больше не считается:
             // клиент строит контур из тех же дисков+дырок (js/zoneOutline.js).
             var (hbx, hby) = pactor.StandingBoard();
-            var zone = world.MoveZoneMicro(hbx, hby, pactor.MovePerAp, pactor, withLoops: false);
+            var zone = world.MoveZoneMicro(hbx, hby, pactor.MoveBudgetM, pactor, withLoops: false);
             state.MoveZoneVersion = world.NavVersion;
             state.MoveZoneHoleR = Navigation.HoleR;
             var seen = new HashSet<Point>();
@@ -307,7 +307,8 @@ public sealed class UiInterop : IUi
             Team = a.Team, Template = a.Template ?? "", Color = a.Color,
             Hp = a.Hp, MaxHp = a.MaxHp, Mp = a.Mp, MaxMp = a.MaxMp, Level = a.Level, Xp = a.Xp,
             Str = a.Str, Dex = a.Dex, Int = a.Int, Armor = a.Armor, Ap = a.Ap, MovePerAp = a.MovePerAp,
-            GodMode = a.GodMode, HeightM = a.HeightM ?? 1.75,
+            GodMode = a.GodMode, HeightM = Scale.ActorHeightM(a), Crouched = a.Crouched,
+            MoveBudgetM = a.MoveBudgetM,
             Spells = a.Spells?.ToList() ?? new List<string>(),
             Statuses = a.Statuses?.Keys.ToList() ?? new List<string>(),
             MoveMs = a.MoveMs, MoveStamp = a.MoveStamp,

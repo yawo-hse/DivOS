@@ -57,6 +57,14 @@ public class Combat
     public void SelectJump() { if (Busy || Over) return; CancelSpell(); JumpMode = true; }
     public void CancelJump() { JumpMode = false; }
 
+    /// <summary>Присед / встать: 0 АП. Меняет рост, глаза и бюджет ходьбы.</summary>
+    public void ToggleCrouch(Actor actor)
+    {
+        if (Busy || Over || actor == null || actor.IsDead) return;
+        actor.Crouched = !actor.Crouched;
+        AddLog(actor.Crouched ? $"{actor.Name} приседает" : $"{actor.Name} встаёт", "move");
+    }
+
     public void HandleClick(int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false, double fz = double.NaN)
     {
         if (World == null || Busy || Over) return;
@@ -154,7 +162,7 @@ public class Combat
         double pfx = double.IsNaN(fx) ? x : fx, pfy = double.IsNaN(fy) ? y : fy;
         actor.EnsureMicroAnchor();
         var (sbx, sby) = actor.StandingBoard();
-        var zone = World.MoveZoneMicro(sbx, sby, actor.MovePerAp, actor, withLoops: false);
+        var zone = World.MoveZoneMicro(sbx, sby, actor.MoveBudgetM, actor, withLoops: false);
         // Причина отказа — из того же правила (LandingRules): клик в тело врага
         // в соседней клетке — «занято», а не «далеко»; другой уровень — подсказка.
         if (LandingRules.TryLandToast(World, actor, pfx, pfy, zone, Ui)) DoMove(actor, x, y, fx, fy);
@@ -534,7 +542,7 @@ public class Combat
         bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
         var (ax, ay) = actor.StandingBoard();
         double feet = World.SpellZOf(actor);
-        double az = feet + LaunchM;
+        double az = feet + Scale.LaunchHeightM(actor);
         double px = frac ? ClampToCell(fx, tx) : tx, py = frac ? ClampToCell(fy, ty) : ty;
         double pz = AimZ(tx, ty, px, py, fz);
         double radius = spell.Radius != 0 ? spell.Radius : 1;
@@ -608,7 +616,7 @@ public class Combat
     /// клетка кастера не преграда.
     /// </summary>
     public double ProjectileFlight(Actor actor, Spell spell, double ax, double ay, double ex, double ey, out Actor body, out Cell wall)
-        => ProjectileFlight(actor, spell, ax, ay, World.SpellZOf(actor) + LaunchM, ex, ey, World.SpellZ(ex, ey), out body, out wall);
+        => ProjectileFlight(actor, spell, ax, ay, World.SpellZOf(actor) + Scale.LaunchHeightM(actor), ex, ey, World.SpellZ(ex, ey), out body, out wall);
 
     /// <summary>PR C: полёт по 3D-отрезку. Тело — цилиндр; стена/ящик/завеса —
     /// вход в клетку, если высота луча ниже верха преграды.</summary>
@@ -856,6 +864,7 @@ public class Combat
         actor.Ap = 2;
         var target = World.NearestActor(actor.X, actor.Y, a => a.Team == "enemy" && !a.IsDead, 99);
         if (target == null) { actor.Ap = 0; return; }
+        AiConsiderStance(actor, target);
         int d = Dist(actor, target);
         if (InReach(actor, target)) { SuppressTurnEnd = true; DoAttack(actor, target); SuppressTurnEnd = false; await Wait(Scale.MOVE_MS_PER_CELL); }
         else
@@ -880,8 +889,40 @@ public class Combat
         return AiAct(actor, target).ContinueWith(_ => { actor.Ap = 3; });
     }
 
+    /// <summary>ИИ выбирает присед: сесть, если укрытие заметно режет входящий V
+    /// и из приседа ещё можно драться; иначе встать, чтобы видеть и идти быстрее.</summary>
+    public void AiConsiderStance(Actor actor, Actor target)
+    {
+        if (actor == null || actor.IsDead || World == null) return;
+        bool was = actor.Crouched;
+        actor.Crouched = false;
+        double standThreat = IncomingThreat(actor);
+        bool standSees = target != null && !target.IsDead && (actor.Reach <= 1 ? InReach(actor, target) : AimVisibility(actor, target).Any);
+        actor.Crouched = true;
+        double crouchThreat = IncomingThreat(actor);
+        bool crouchSees = target != null && !target.IsDead && (actor.Reach <= 1 ? InReach(actor, target) : AimVisibility(actor, target).Any);
+        bool hide = crouchThreat + 0.15 < standThreat;
+        bool crouch = hide && (crouchSees || !standSees);
+        actor.Crouched = crouch;
+        if (actor.Crouched != was)
+            AddLog(actor.Crouched ? $"{actor.Name} приседает" : $"{actor.Name} встаёт", "move");
+    }
+
+    double IncomingThreat(Actor actor)
+    {
+        double worst = 0;
+        foreach (var foe in World.Actors)
+        {
+            if (foe == null || foe.IsDead || foe.IsFriendlyTo(actor)) continue;
+            double v = Visibility.Body(World, foe, actor).V;
+            if (v > worst) worst = v;
+        }
+        return worst;
+    }
+
     public async Task AiAct(Actor actor, Actor target)
     {
+        AiConsiderStance(actor, target);
         int d = Dist(actor, target);
         foreach (var sid in actor.Spells ?? new List<string>())
         {

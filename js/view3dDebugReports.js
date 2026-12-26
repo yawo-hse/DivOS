@@ -55,6 +55,7 @@ export const debugReportMethods = {
   _visibilityReportText() {
     const p = this._lastAimPreview || {};
     const g = p.geo || {};
+    const who = this.follow;
     const f = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
     return [
       'ВИДИМОСТЬ',
@@ -62,6 +63,7 @@ export const debugReportMethods = {
       `причина=${p.reason || p.aimHint || '—'}  aimZ=${f(p.aimZ)}`,
       `geo=${g.kind || '—'}  (${f(g.x0)},${f(g.y0)},${f(g.z0)}) → (${f(g.x1)},${f(g.y1)},${f(g.z1)}) r=${f(g.r)}`,
       `затенено клеток: ${(p.shade || []).length}`,
+      `поза=${who?.crouched ? 'присед' : 'стоя'}  рост=${f(who?.heightM)}  бюджет=${f(who?.moveBudgetM ?? who?.movePerAp)}`,
     ].join('\n');
   },
 

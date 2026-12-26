@@ -346,7 +346,7 @@ namespace DivOS.Core
         public static (double Fx, double Fy)? PickMoveToward(World world, Actor self, double tfx, double tfy, double stopM = 0, double minGain = 0.05)
         {
             var (sx, sy) = self.StandingBoard();
-            var zone = world.MoveZoneMicro(sx, sy, self.MovePerAp, self, withLoops: false);
+            var zone = world.MoveZoneMicro(sx, sy, self.MoveBudgetM, self, withLoops: false);
             double cur = Math.Sqrt((sx - tfx) * (sx - tfx) + (sy - tfy) * (sy - tfy));
             (double Fx, double Fy)? bestReach = null, bestNear = null;
             double reachCost = double.MaxValue, nearD = cur - minGain, nearCost = double.MaxValue;

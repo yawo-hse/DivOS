@@ -74,7 +74,9 @@ public class ActorDto
     public int Armor { get; set; }
     public int Ap { get; set; }
     public int MovePerAp { get; set; }
+    public double MoveBudgetM { get; set; }
     public bool GodMode { get; set; }
+    public bool Crouched { get; set; }
     public double HeightM { get; set; }
     public List<string> Spells { get; set; } = new();
     public List<string> Statuses { get; set; } = new();

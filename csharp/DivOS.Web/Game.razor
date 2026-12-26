@@ -492,11 +492,11 @@
     static readonly (string Act, string Label)[] HotkeyActions =
     {
         ("god", "Бог-режим"), ("admin", "Админка"), ("model", "Модель героя"),
-        ("fullscreen", "Полный экран"), ("jump", "Прыжок"), ("rest", "Отдых"),
+        ("fullscreen", "Полный экран"), ("jump", "Прыжок"), ("crouch", "Присесть"), ("rest", "Отдых"),
     };
     // Должно совпадать с HOTKEY_DEFAULTS в bridge.js (не переназначенное действие — дефолт).
     static readonly Dictionary<string, string> HotkeyDefaults = new()
-    { ["god"] = "KeyG", ["admin"] = "KeyP", ["model"] = "KeyM", ["fullscreen"] = "KeyF", ["jump"] = "KeyJ", ["rest"] = "Space" };
+    { ["god"] = "KeyG", ["admin"] = "KeyP", ["model"] = "KeyM", ["fullscreen"] = "KeyF", ["jump"] = "KeyJ", ["crouch"] = "KeyC", ["rest"] = "Space" };
     string? _hotkeyCapture;
     void BeginHotkey(string act) { _hotkeyCapture = act; }
     void CaptureHotkey(KeyboardEventArgs e)
@@ -637,6 +637,14 @@
     {
         try { _game?.ToggleJump(); }
         catch (Exception e) { Console.Error.WriteLine($"DivOS ToggleJump: {e}"); }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task ToggleCrouch()
+    {
+        try { _game?.ToggleCrouch(); }
+        catch (Exception e) { Console.Error.WriteLine($"DivOS ToggleCrouch: {e}"); }
         return Task.CompletedTask;
     }
 

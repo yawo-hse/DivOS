@@ -65,11 +65,19 @@ public static class Scale
         return (EYE_HEIGHT_M / ACTOR_RIG_REF_M) * h;
     }
 
+    /// <summary>Рост в приседе относительно эталона героя 1.75 → 1.1 м.</summary>
+    public const double CROUCH_HEIGHT_M = 1.1;
+    public const double CROUCH_HEIGHT_FACTOR = CROUCH_HEIGHT_M / ACTOR_RIG_REF_M;
+
     public static double ActorHeightM(Actor actor)
     {
-        if (actor?.HeightM != null) return actor.HeightM.Value;
-        return ACTOR_HEIGHT["HERO"] * (actor?.Size ?? 1);
+        double h = actor?.HeightM ?? ACTOR_HEIGHT["HERO"] * (actor?.Size ?? 1);
+        if (actor != null && actor.Crouched) h *= CROUCH_HEIGHT_FACTOR;
+        return h;
     }
+
+    /// <summary>Высота пуска снаряда/луча: грудь, пропорционально текущему росту.</summary>
+    public static double LaunchHeightM(Actor actor) => ActorHeightM(actor) * (1.1 / ACTOR_RIG_REF_M);
 
     // Deprecated alias для TILE_TOPS["STONE"]
     public const double STONE_TOP_M = 2.8;

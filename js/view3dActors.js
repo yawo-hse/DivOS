@@ -5,7 +5,7 @@
 // Контракт экстракции — test/view3d_split.test.mjs.
 // =============================================================
 import * as THREE from './vendor/three.module.js';
-import { ACTOR_RIG_REF_M, MOVE_MS_PER_CELL } from './scale.js';
+import { ACTOR_RIG_REF_M, MOVE_MS_PER_CELL, actorHeightM } from './scale.js';
 import { Ragdoll } from './ragdoll.js?v=m193';
 import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m193';
 import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
@@ -113,7 +113,8 @@ export const actorMethods = {
       alive.add(key);
       const wantKind = this._actorModelKind(a);
       let group = this._actors.get(key);
-      if (group && wantKind !== group.userData.modelKind) {
+      const wantH = actorHeightM(a);
+      if (group && (wantKind !== group.userData.modelKind || Math.abs((group.userData.heightM ?? wantH) - wantH) > 1e-3)) {
         this.board.remove(group);
         group.userData.mixer?.stopAllAction?.();
         this._actors.delete(key);
@@ -121,6 +122,7 @@ export const actorMethods = {
       }
       if (!group) {
         group = this._makeActor(a);
+        group.userData.heightM = wantH;
         this.board.add(group);
         this._actors.set(key, group);
         this._decorateEnemy(a, group); // детальные аксессуары врагов (оружие/одежда/глаза)

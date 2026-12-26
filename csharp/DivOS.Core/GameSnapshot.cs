@@ -26,6 +26,7 @@ public class GameSnapshot
         public int Hp, MaxHp, Mp, MaxMp, Ap;
         public int Facing;
         public bool IsDead;
+        public bool Crouched;
         public Dictionary<string, StatusInstance> Statuses;
     }
 

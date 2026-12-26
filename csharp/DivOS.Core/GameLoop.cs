@@ -22,7 +22,7 @@ public class GameLoop
     public bool CanPlayerAct => !_roundRunning && !Combat.Busy && !Combat.Over
         && Hero != null && !Hero.IsDead
         // Под управлением врага действие доступно, пока активен ОН (у героя могло не остаться АП).
-        && (ControlledActor ?? Hero) is { IsDead: false, Ap: > 0, MovePerAp: > 0 };
+        && (ControlledActor ?? Hero) is { IsDead: false, Ap: > 0, MoveBudgetM: > 0 };
     /// <summary>Действий (АП) за ход у героя/управляемого врага — настройка админки (TuneAp), 1–9.</summary>
     public static int PlayerAp { get; private set; } = 3;
     readonly Func<int, Task> _delay;
@@ -223,6 +223,14 @@ public class GameLoop
 
     public void ToggleSpell(string id) { if (_roundRunning || Combat.Over) return; if (Combat.SelectedSpell == id) Combat.CancelSpell(); else Combat.SelectSpell(id); SyncUi(); }
     public void ToggleJump() { if (_roundRunning || Combat.Over) return; if (Combat.JumpMode) Combat.CancelJump(); else Combat.SelectJump(); SyncUi(); }
+    public void ToggleCrouch()
+    {
+        if (_roundRunning || Combat.Over || Combat.Busy) return;
+        var actor = ControlledActor ?? Hero;
+        if (actor == null || actor.IsDead) return;
+        Combat.ToggleCrouch(actor);
+        SyncUi();
+    }
     public void CancelSpell() { if (_roundRunning) return; Combat.CancelSpell(); Combat.CancelJump(); SyncUi(); }
 
     public void Rest()
@@ -251,7 +259,7 @@ public class GameLoop
         var snap = new GameSnapshot { Turn = Combat.Turn, Weather = World.Weather, NextWeather = World.NextWeather, WindDx = World.Wind?.Dx ?? 1, WindDy = World.Wind?.Dy ?? 0, RngSeed = Combat.RngSeed };
         foreach (var a in World.Actors)
         {
-            snap.Actors.Add(new GameSnapshot.ActorSnap { Actor = a, X = a.X, Y = a.Y, Mx = a.Mx, My = a.My, Z = a.Z, Hp = a.Hp, MaxHp = a.MaxHp, Mp = a.Mp, MaxMp = a.MaxMp, Ap = a.Ap, Facing = a.Facing, IsDead = a.IsDead, Statuses = new Dictionary<string, StatusInstance>(a.Statuses) });
+            snap.Actors.Add(new GameSnapshot.ActorSnap { Actor = a, X = a.X, Y = a.Y, Mx = a.Mx, My = a.My, Z = a.Z, Hp = a.Hp, MaxHp = a.MaxHp, Mp = a.Mp, MaxMp = a.MaxMp, Ap = a.Ap, Facing = a.Facing, IsDead = a.IsDead, Crouched = a.Crouched, Statuses = new Dictionary<string, StatusInstance>(a.Statuses) });
             if (!a.IsDead) snap.AliveActorIds.Add(a.Id);
         }
         for (int y = 0; y < World.H; y++) for (int x = 0; x < World.W; x++)
@@ -275,7 +283,7 @@ public class GameLoop
             var a = asnap.Actor;
             a.RestoreBoard(asnap.X, asnap.Y, asnap.Mx, asnap.My); a.Z = asnap.Z;
             a.Hp = asnap.Hp; a.MaxHp = asnap.MaxHp; a.Mp = asnap.Mp; a.MaxMp = asnap.MaxMp;
-            a.Ap = asnap.Ap; a.Facing = asnap.Facing; a.IsDead = asnap.IsDead; a.JustDied = false;
+            a.Ap = asnap.Ap; a.Facing = asnap.Facing; a.IsDead = asnap.IsDead; a.Crouched = asnap.Crouched; a.JustDied = false;
             a.Statuses = new Dictionary<string, StatusInstance>(asnap.Statuses);
             if (!asnap.IsDead && !World.Actors.Contains(a)) World.Actors.Add(a);
         }

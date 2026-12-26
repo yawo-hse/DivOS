@@ -101,6 +101,8 @@ public class Actor
     public bool IsDead { get => _isDead; set { if (_isDead == value) return; _isDead = value; OccupancyEpoch.Touch(); } }
     bool _isDead;
     public int Facing; public double Z; public double? HeightM;
+    /// <summary>Присед: рост/глаза ниже, бюджет ходьбы ×0.5. Переключение — 0 АП.</summary>
+    public bool Crouched;
     public Dictionary<string, double> Vulnerability = new();
     public Dictionary<string, double> Resistance = new();
     public CreatureTemplate TemplateData;
@@ -168,6 +170,9 @@ public class Actor
             return Math.Max(1, (int)Math.Round(MoveSpeed * slow, MidpointRounding.AwayFromZero));
         }
     }
+
+    /// <summary>Бюджет ходьбы за 1 АП в метрах: в приседе половина MovePerAp.</summary>
+    public double MoveBudgetM => Crouched ? MovePerAp * 0.5 : MovePerAp;
 
     public double StatusPower(string key) { return Statuses.TryGetValue(key, out var s) ? s.Power : 1; }
 
