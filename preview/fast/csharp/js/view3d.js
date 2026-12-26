@@ -7,11 +7,11 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-173';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-174';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { hoverRingHeightM } from './boardGeom.js?v=dev-fast-173';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-fast-173';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-fast-173';
+import { hoverRingHeightM } from './boardGeom.js?v=dev-fast-174';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-fast-174';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-fast-174';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
