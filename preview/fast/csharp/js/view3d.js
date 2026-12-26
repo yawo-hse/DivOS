@@ -7,11 +7,11 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-165';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-166';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { hoverRingHeightM } from './boardGeom.js?v=dev-fast-165';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-fast-165';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-fast-165';
+import { hoverRingHeightM } from './boardGeom.js?v=dev-fast-166';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-fast-166';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-fast-166';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
@@ -744,9 +744,6 @@ export class BoardView {
             && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
           const zl = z && z.loops;
           showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
-        } else if (!z) {
-          // Мирная карта (нет активной зоны хода): ховер белый только если можно встать.
-          showHover = this.world.canWalk(hover.x, hover.y) && !(occupied && !ownCell);
         }
         if (occupied && !ownCell) showHover = false;
       }
