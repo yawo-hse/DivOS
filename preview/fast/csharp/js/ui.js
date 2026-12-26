@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt } from './boardGeom.js?v=dev-fast-158';
-import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-fast-158';
-import { BoardView } from './view3d.js?v=dev-fast-158';
+import { boardCellAt } from './boardGeom.js?v=dev-fast-159';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-fast-159';
+import { BoardView } from './view3d.js?v=dev-fast-159';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -273,13 +273,16 @@ export class UI {
   cellLabel(t) {
     const parts = [];
     if (t.tile?.name) parts.push(t.tile.name);
-    if (t.field) {
-      const f = t.field;
-      if (f.lava || f.el === 'lava') parts.push('Лава');
-      else if (f.obscure && f.fireBoost) parts.push('Пар');
-      else if (f.obscure && f.el === 'water') parts.push('Туман');
-      else if (f.slow && f.el === 'earth') parts.push('Грязь');
-      else parts.push(this.cb.elementSpec?.(f.el)?.name || ELEMENTS[f.el]?.name || f.el);
+    // Набор полей: подпись перечисляет ВСЕ поля клетки.
+    const fields = t.fields || (t.field ? [t.field] : null);
+    if (fields) {
+      for (const f of fields) {
+        if (f.lava || f.el === 'lava') parts.push('Лава');
+        else if (f.obscure && f.fireBoost) parts.push('Пар');
+        else if (f.obscure && f.el === 'water') parts.push('Туман');
+        else if (f.slow && f.el === 'earth') parts.push('Грязь');
+        else parts.push(this.cb.elementSpec?.(f.el)?.name || ELEMENTS[f.el]?.name || f.el);
+      }
     }
     return parts.join(' · ');
   }

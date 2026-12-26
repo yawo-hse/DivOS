@@ -32,17 +32,21 @@ export function applyCellDto(world, c, tilesMeta) {
   cell.destroyed = c.destroyed;
   cell.cut = c.cut || undefined; // машина состояний (этап 2)
   cell.oid = c.oid || undefined;
-  cell.field = c.field ? {
-    el: c.field.el,
-    turns: c.field.turns,
-    power: c.field.power,
-    obscure: c.field.obscure,
-    fireBoost: c.field.fireBoost,
-    slow: c.field.slow,
-    dot: c.field.dot,
-    lava: c.field.lava,
-    gravityScale: c.field.gravityScale,
-  } : null;
+  // Набор полей (вода + гравитация + …): массив — источник истины, field —
+  // первый элемент (совместимость одиночных читателей).
+  const dtoFields = c.fields || (c.field ? [c.field] : null);
+  cell.fields = dtoFields ? dtoFields.map((f) => ({
+    el: f.el,
+    turns: f.turns,
+    power: f.power,
+    obscure: f.obscure,
+    fireBoost: f.fireBoost,
+    slow: f.slow,
+    dot: f.dot,
+    lava: f.lava,
+    gravityScale: f.gravityScale,
+  })) : null;
+  cell.field = cell.fields?.[0] ?? null;
   return created;
 }
 
