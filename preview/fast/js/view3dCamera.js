@@ -43,10 +43,6 @@ export const cameraMethods = {
     return f * (Math.PI / 4);
   },
 
-  _facingYaw(facing) {
-    return this._facingAngle(facing) + this.yawDrag;
-  },
-
   // Плавное приближение угла по кратчайшей дуге (без переворота через ±PI).
   _easeAngle(current, target, factor) {
     let d = target - current;

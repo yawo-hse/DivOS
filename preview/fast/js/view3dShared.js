@@ -3,8 +3,8 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
-import { meshTop } from './boardGeom.js?v=dev-fast-179';
-import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-179';
+import { meshTop } from './boardGeom.js?v=dev-fast-180';
+import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-180';
 
 export const TILE = CELL_M;
 
@@ -42,4 +42,70 @@ export function actorFootY(world, actor, pos, grounded = true) {
 export function hexColor(hex) {
   try { return new THREE.Color(hex); }
   catch { return new THREE.Color('#888888'); }
+}
+
+/** Округление до 3 знаков (диагностика/квады). */
+export const r3 = (v) => Math.round(v * 1000) / 1000;
+
+export function disposeMaterial(mat) {
+  if (Array.isArray(mat)) { for (const m of mat) m?.dispose?.(); return; }
+  mat?.dispose?.();
+}
+
+/** Освободить дерево объектов (геометрии + материалы); parent — снять с родителя. */
+export function disposeObject(obj, parent = null) {
+  if (!obj) return;
+  if (parent) parent.remove(obj);
+  obj.traverse((o) => { o.geometry?.dispose?.(); disposeMaterial(o.material); });
+}
+
+export function storeGet(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+export function storeSet(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* storage может быть закрыт */ }
+}
+
+/** Один тик живого отчёта отладки (раз в 20 вызовов). */
+export function tickReport(view, flagKey, elKey, frameKey, textKey) {
+  if (!view[flagKey] || !view[elKey]) return false;
+  view[frameKey] = (view[frameKey] || 0) + 1;
+  if (view[frameKey] % 20 === 0) view[elKey].textContent = view[textKey]();
+  return true;
+}
+
+/** Фиксированный div живого отчёта отладки (админка). */
+export function createReportEl(id, bottom, color, bg) {
+  if (typeof document === 'undefined') return null;
+  const el = document.createElement('div');
+  el.id = id;
+  el.style.cssText = `position:fixed;left:8px;bottom:${bottom}px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:${color};background:${bg};padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre`;
+  document.body.appendChild(el);
+  return el;
+}
+
+/** Тумблер отчёта админки: флаг, ensure, показ/скрытие div, текст при вкл. */
+export function setDebugReport(view, flag, elKey, ensure, textKey, on) {
+  view[flag] = !!on;
+  view[ensure]();
+  const el = view[elKey];
+  if (el) el.hidden = !view[flag];
+  if (view[flag] && el) el.textContent = view[textKey]();
+}
+
+/** Процедурная canvas-текстура THREE (sRGB; опционально RepeatWrapping). */
+export function makeCanvasTexture(w, h, draw, { wrap = false, repX = 1, repY = 1 } = {}) {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d'), c);
+  const tex = new THREE.CanvasTexture(c);
+  if (wrap) {
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    if (repX !== 1 || repY !== 1) tex.repeat.set(repX, repY);
+  }
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }

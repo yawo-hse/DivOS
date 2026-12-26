@@ -11,11 +11,11 @@ import {
   LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isSceneObject } from './props.js';
-import { meshTop } from './boardGeom.js?v=dev-fast-179';
+import { meshTop } from './boardGeom.js?v=dev-fast-180';
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-179';
-import { tileHeight, hexColor } from './view3dShared.js';
+} from './terrainSmooth.js?v=dev-fast-180';
+import { tileHeight, hexColor, disposeObject } from './view3dShared.js';
 
 export const terrainMethods = {
   _buildEnvironment() {
@@ -77,36 +77,26 @@ export const terrainMethods = {
 
     const ridgeTex = this._makeMountainSpriteTexture();
     const cloudTex = this._makeCloudSpriteTexture();
+    const addSprites = (count, parent, map, opacity, setup) => {
+      for (let i = 0; i < count; i++) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, opacity, depthWrite: false }));
+        setup(sp, i, (i / count) * Math.PI * 2);
+        sp.raycast = () => {};
+        parent.add(sp);
+      }
+    };
     // Ближние облака над хребтом — их видно и сверху, и из-за стены.
-    for (let i = 0; i < 10; i++) {
-      const ang = (i / 10) * Math.PI * 2 + 0.3;
+    addSprites(10, this.env, cloudTex, 0.82, (cl, i, ang) => {
       const dist = 15.5 + (i % 3) * 1.4;
-      const cl = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: cloudTex,
-        transparent: true,
-        opacity: 0.82,
-        depthWrite: false,
-      }));
       cl.scale.set(7 + (i % 3) * 2.2, 2.6, 1);
-      cl.position.set(Math.cos(ang) * dist, 6.2 + (i % 3) * 0.7, Math.sin(ang) * dist * 0.82);
-      cl.raycast = () => {};
-      this.env.add(cl);
-    }
+      cl.position.set(Math.cos(ang + 0.3) * dist, 6.2 + (i % 3) * 0.7, Math.sin(ang + 0.3) * dist * 0.82);
+    });
     // Дальний ряд гор и облаков — для вида от первого и третьего лица.
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * Math.PI * 2;
+    addSprites(12, this._overheadMountains, ridgeTex, 0.9, (sp, i, ang) => {
       const dist = 28 + (i % 3) * 5;
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: ridgeTex,
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-      }));
       sp.scale.set(16 + (i % 3) * 4, 7 + (i % 2) * 2, 1);
       sp.position.set(Math.cos(ang) * dist, 2.4, Math.sin(ang) * dist);
-      sp.raycast = () => {};
-      this._overheadMountains.add(sp);
-    }
+    });
   },
 
   _addCloseMountains() {
@@ -320,11 +310,7 @@ export const terrainMethods = {
     // (ч.4 «Свободного мира»: единый владелец) — мемо по elevM-сигнатуре,
     // ручного сброса больше не нужно.
 
-    for (const mesh of this._slabs) {
-      this.board.remove(mesh);
-      mesh.geometry?.dispose?.();
-      mesh.material?.dispose?.();
-    }
+    for (const mesh of this._slabs) disposeObject(mesh, this.board);
     this._slabs = [];
     this._tileOf.clear();
 
@@ -641,8 +627,10 @@ export const terrainMethods = {
       return t && !t.destroyed && t.tile?.id === 1; // STONE — CORE-канонический id (Config.cs)
     };
     const corners = new Set([`0,0`, `${w - 1},0`, `0,${h - 1}`, `${w - 1},${h - 1}`]);
-    const addDeco = (mesh, x, y, z) => {
+    const addDeco = (geo, mat, x, y, z, rotY = 0) => {
+      const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(x, y, z);
+      if (rotY) mesh.rotation.y = rotY;
       mesh.raycast = () => {};
       this._wallDecor.add(mesh);
     };
@@ -653,29 +641,20 @@ export const terrainMethods = {
         const wallTop = TILE_TOPS.STONE;
         const p = this.cellPos(x, y, wallTop);
         if (corners.has(`${x},${y}`)) {
-          const tower = new THREE.Mesh(towerGeo, wallMat);
-          addDeco(tower, p.x, wallTop + 0.35, p.z);
-          const roof = new THREE.Mesh(roofGeo, roofMat);
-          addDeco(roof, p.x, wallTop + 2.0, p.z);
-          const torch = new THREE.Mesh(torchGeo, torchMat);
-          const inwardX = x === 0 ? 0.55 : -0.55;
-          const inwardZ = y === 0 ? 0.55 : -0.55;
-          addDeco(torch, p.x + inwardX, wallTop + 1.1, p.z + inwardZ);
+          addDeco(towerGeo, wallMat, p.x, wallTop + 0.35, p.z);
+          addDeco(roofGeo, roofMat, p.x, wallTop + 2.0, p.z);
+          addDeco(torchGeo, torchMat,
+            p.x + (x === 0 ? 0.55 : -0.55), wallTop + 1.1, p.z + (y === 0 ? 0.55 : -0.55));
           continue;
         }
         // Зубцы по внешнему краю: щель между ними читается как бойница
-        if (y === 0 || y === h - 1) {
+        const vertical = !(y === 0 || y === h - 1);
+        if (!vertical) {
           const zEdge = y === 0 ? -0.34 : 0.34;
-          addDeco(new THREE.Mesh(merlonGeo, wallMat), p.x - 0.22, p.y + 0.2, p.z + zEdge);
-          addDeco(new THREE.Mesh(merlonGeo, wallMat), p.x + 0.22, p.y + 0.2, p.z + zEdge);
+          for (const dx of [-0.22, 0.22]) addDeco(merlonGeo, wallMat, p.x + dx, p.y + 0.2, p.z + zEdge);
         } else if (x === 0 || x === w - 1) {
           const xEdge = x === 0 ? -0.34 : 0.34;
-          const m1 = new THREE.Mesh(merlonGeo, wallMat);
-          m1.rotation.y = Math.PI / 2;
-          addDeco(m1, p.x + xEdge, p.y + 0.2, p.z - 0.22);
-          const m2 = new THREE.Mesh(merlonGeo, wallMat);
-          m2.rotation.y = Math.PI / 2;
-          addDeco(m2, p.x + xEdge, p.y + 0.2, p.z + 0.22);
+          for (const dz of [-0.22, 0.22]) addDeco(merlonGeo, wallMat, p.x + xEdge, p.y + 0.2, p.z + dz, Math.PI / 2);
         }
       }
     }

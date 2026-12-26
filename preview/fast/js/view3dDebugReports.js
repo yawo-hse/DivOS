@@ -7,6 +7,7 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, GRAVITY_ZONE_H } from './scale.js';
+import { createReportEl, setDebugReport, disposeObject } from './view3dShared.js';
 
 export const debugReportMethods = {
   /**
@@ -15,20 +16,14 @@ export const debugReportMethods = {
    * видно, где рвётся цепочка.
    */
   setShadowDebug(on) {
-    this._shadowDebug = !!on;
-    if (this._sunShadowHelper) this._sunShadowHelper.visible = this._shadowDebug;
-    this._ensureShadowReport();
-    if (this._shadowReportEl) this._shadowReportEl.hidden = !this._shadowDebug;
-    if (this._shadowDebug) this._shadowReportEl.textContent = this._shadowReportText();
+    if (this._sunShadowHelper) this._sunShadowHelper.visible = !!on;
+    setDebugReport(this, '_shadowDebug', '_shadowReportEl', '_ensureShadowReport', '_shadowReportText', on);
   },
 
   _ensureShadowReport() {
-    if (this._shadowReportEl || typeof document === 'undefined') return;
-    const el = document.createElement('div');
-    el.id = 'divos-shadow-report';
-    el.style.cssText = 'position:fixed;left:8px;bottom:96px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#ffe9b8;background:rgba(34,22,4,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
-    document.body.appendChild(el);
-    this._shadowReportEl = el;
+    if (!this._shadowReportEl) {
+      this._shadowReportEl = createReportEl('divos-shadow-report', 96, '#ffe9b8', 'rgba(34,22,4,.92)');
+    }
   },
 
   /**
@@ -38,19 +33,13 @@ export const debugReportMethods = {
    * фича → окно отладки в админке.
    */
   setVisibilityDebug(on) {
-    this._visibilityDebug = !!on;
-    this._ensureVisibilityReport();
-    if (this._visibilityReportEl) this._visibilityReportEl.hidden = !this._visibilityDebug;
-    if (this._visibilityDebug && this._visibilityReportEl) this._visibilityReportEl.textContent = this._visibilityReportText();
+    setDebugReport(this, '_visibilityDebug', '_visibilityReportEl', '_ensureVisibilityReport', '_visibilityReportText', on);
   },
 
   _ensureVisibilityReport() {
-    if (this._visibilityReportEl || typeof document === 'undefined') return;
-    const el = document.createElement('div');
-    el.id = 'divos-visibility-report';
-    el.style.cssText = 'position:fixed;left:8px;bottom:204px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#d4e8ff;background:rgba(8,16,36,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
-    document.body.appendChild(el);
-    this._visibilityReportEl = el;
+    if (!this._visibilityReportEl) {
+      this._visibilityReportEl = createReportEl('divos-visibility-report', 204, '#d4e8ff', 'rgba(8,16,36,.92)');
+    }
   },
 
   _visibilityReportText() {
@@ -74,19 +63,13 @@ export const debugReportMethods = {
    * AGENTS.md: сложная фича → окно отладки в админке.
    */
   setGravityDebug(on) {
-    this._gravityDebug = !!on;
-    this._ensureGravityReport();
-    if (this._gravityReportEl) this._gravityReportEl.hidden = !this._gravityDebug;
-    if (this._gravityDebug && this._gravityReportEl) this._gravityReportEl.textContent = this._gravityReportText();
+    setDebugReport(this, '_gravityDebug', '_gravityReportEl', '_ensureGravityReport', '_gravityReportText', on);
   },
 
   _ensureGravityReport() {
-    if (this._gravityReportEl || typeof document === 'undefined') return;
-    const el = document.createElement('div');
-    el.id = 'divos-gravity-report';
-    el.style.cssText = 'position:fixed;left:8px;bottom:258px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#e9d4ff;background:rgba(28,10,44,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
-    document.body.appendChild(el);
-    this._gravityReportEl = el;
+    if (!this._gravityReportEl) {
+      this._gravityReportEl = createReportEl('divos-gravity-report', 258, '#e9d4ff', 'rgba(28,10,44,.92)');
+    }
   },
 
   _gravityReportText() {
@@ -127,10 +110,7 @@ export const debugReportMethods = {
   },
 
   setHoverDebug(on) {
-    this._hoverDebug = !!on;
-    this._ensureHoverReport();
-    if (this._hoverReportEl) this._hoverReportEl.hidden = !this._hoverDebug;
-    if (this._hoverDebug && this._hoverReportEl) this._hoverReportEl.textContent = this._hoverReportText();
+    setDebugReport(this, '_hoverDebug', '_hoverReportEl', '_ensureHoverReport', '_hoverReportText', on);
   },
 
   /**
@@ -140,19 +120,13 @@ export const debugReportMethods = {
    * рисуется на боковой части вместо верхней.
    */
   setPropQuadDebug(on) {
-    this._propQuadDebug = !!on;
-    this._ensurePropQuadReport();
-    if (this._propQuadReportEl) this._propQuadReportEl.hidden = !this._propQuadDebug;
-    if (this._propQuadDebug && this._propQuadReportEl) this._propQuadReportEl.textContent = this._propQuadReportText();
+    setDebugReport(this, '_propQuadDebug', '_propQuadReportEl', '_ensurePropQuadReport', '_propQuadReportText', on);
   },
 
   _ensurePropQuadReport() {
-    if (this._propQuadReportEl || typeof document === 'undefined') return;
-    const el = document.createElement('div');
-    el.id = 'divos-prop-quad-report';
-    el.style.cssText = 'position:fixed;left:8px;bottom:312px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#ffd4a8;background:rgba(46,26,8,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
-    document.body.appendChild(el);
-    this._propQuadReportEl = el;
+    if (!this._propQuadReportEl) {
+      this._propQuadReportEl = createReportEl('divos-prop-quad-report', 312, '#ffd4a8', 'rgba(46,26,8,.92)');
+    }
   },
 
   _propQuadReportText() {
@@ -189,12 +163,9 @@ export const debugReportMethods = {
   },
 
   _ensureHoverReport() {
-    if (this._hoverReportEl || typeof document === 'undefined') return;
-    const el = document.createElement('div');
-    el.id = 'divos-hover-report';
-    el.style.cssText = 'position:fixed;left:8px;bottom:150px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#c8ffd4;background:rgba(6,30,14,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
-    document.body.appendChild(el);
-    this._hoverReportEl = el;
+    if (!this._hoverReportEl) {
+      this._hoverReportEl = createReportEl('divos-hover-report', 150, '#c8ffd4', 'rgba(6,30,14,.92)');
+    }
   },
 
   _hoverReportText() {
@@ -392,11 +363,7 @@ export const debugReportMethods = {
 
   _disposeShadowViewer() {
     if (!this._shadowViewer) return;
-    this._shadowViewer.scene.traverse((o) => {
-      o.geometry?.dispose?.();
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
-      mats.forEach((m) => m?.dispose?.());
-    });
+    disposeObject(this._shadowViewer.scene);
     this._shadowViewer = null;
     this._shadowViewerTex = null;
   },
