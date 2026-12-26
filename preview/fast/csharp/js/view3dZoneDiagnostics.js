@@ -6,9 +6,9 @@
 // (с ?v=): иной query = второй экземпляр модуля в браузере (свой кэш сетки).
 // =============================================================
 import { CELL_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-175';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-176';
 import * as THREE from './vendor/three.module.js';
-import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-fast-175';
+import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-fast-176';
 
 // Округление до 3 знака для диагностических значений (модульный уровень —
 // видно во всех блоках, включая props).
