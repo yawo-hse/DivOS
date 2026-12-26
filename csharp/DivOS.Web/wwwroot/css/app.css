@@ -372,7 +372,8 @@ a { color: #9ec1ff; }
     pointer-events: auto;
     max-width: 330px;
     width: auto;
-    max-height: none;
+    max-height: 85vh;
+    overflow-y: auto;
     padding: 1rem 1.1rem;
 }
 .dadmin-head {

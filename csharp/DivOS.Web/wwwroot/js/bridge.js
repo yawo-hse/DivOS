@@ -362,6 +362,7 @@ export function init(containerId, dotnetRef) {
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
                 <label class="god-check"><input id="tuneGravityDebug" type="checkbox" /> Отладка гравитации (3D-зоны + отчёт)</label>
                 <label class="god-check"><input id="tuneHoverDebug" type="checkbox" /> Отладка ховера (режим + грань)</label>
+                <label class="god-check"><input id="tunePropQuadDebug" type="checkbox" /> Отладка квадов пропов (верхняя грань)</label>
                 <label class="god-check"><input id="tuneVisibilityDebug" type="checkbox" /> Отладка видимости</label>
                 <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell (новый) / марш (legacy)</label>
                 <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
@@ -576,6 +577,11 @@ export function init(containerId, dotnetRef) {
   if (hoverDbgCb) {
     hoverDbgCb.checked = !!ui.view?._hoverDebug;
     hoverDbgCb.addEventListener('change', () => ui.view?.setHoverDebug?.(hoverDbgCb.checked));
+  }
+  const propQuadDbgCb = godPanelEl.querySelector('#tunePropQuadDebug');
+  if (propQuadDbgCb) {
+    propQuadDbgCb.checked = !!ui.view?._propQuadDebug;
+    propQuadDbgCb.addEventListener('change', () => ui.view?.setPropQuadDebug?.(propQuadDbgCb.checked));
   }
   const shadowNativeCb = godPanelEl.querySelector('#tuneShadowNative');
   if (shadowNativeCb) {

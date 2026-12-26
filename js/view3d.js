@@ -925,6 +925,11 @@ export class BoardView {
       this._visibilityFrame = (this._visibilityFrame || 0) + 1;
       if (this._visibilityFrame % 20 === 0) this._visibilityReportEl.textContent = this._visibilityReportText();
     }
+    // Живой отчёт отладки квадов пропов — обновляем в sync.
+    if (this._propQuadDebug && this._propQuadReportEl) {
+      this._propQuadFrame = (this._propQuadFrame || 0) + 1;
+      if (this._propQuadFrame % 20 === 0) this._propQuadReportEl.textContent = this._propQuadReportText();
+    }
     // Бейдж: строка «ядро: …» приходит с первым state — проверяем раз в ~30 кадров.
     this._shadowFrame = (this._shadowFrame || 0) + 1;
     if (this._shadowFrame % 30 === 0) {
@@ -948,6 +953,11 @@ export class BoardView {
     if (this._visibilityDebug && this._visibilityReportEl) {
       this._visibilityFrame = (this._visibilityFrame || 0) + 1;
       if (this._visibilityFrame % 20 === 0) this._visibilityReportEl.textContent = this._visibilityReportText();
+    }
+    // Живой отчёт отладки квадов пропов — тот же ритм.
+    if (this._propQuadDebug && this._propQuadReportEl) {
+      this._propQuadFrame = (this._propQuadFrame || 0) + 1;
+      if (this._propQuadFrame % 20 === 0) this._propQuadReportEl.textContent = this._propQuadReportText();
     }
   }
 }
