@@ -49,6 +49,7 @@ Workflows живут в **`main`**: превью срабатывают на п�
 - `preview-dev-fast.yml` / `preview-dev-green.yml` — пуш **`dev`**: сборка WASM, `pages-site`, **сразу deploy** на Pages (green — с тестами до сборки). Ветки `dev` и `main` разрешены в окружении `github-pages`.
 - `pages-publish.yml` — только **`workflow_dispatch`**: ручная выкладка всего `pages-site`.
 - Общая сборка WASM/static: `tools/ci/pages-assemble.sh`; подмешивание превью на проде: `tools/ci/merge-preview-trees.sh`.
+- **JS-тесты опциональны при ручном запуске workflow**: все три workflow (`ci.yml`, `deploy-pages.yml`, `preview-dev-green.yml`) принимают вход `run_js_tests` (boolean, по умолчанию `true`). Если агент уже локально прогнал `node test/run-all.mjs` перед пушем в `dev`, при ручном запуске cloud-репа можно выставить `run_js_tests = false`, чтобы не прогонять их второй раз. При обычном пуше в `main`/`dev` тесты остаются обязательными.
 ## Отладка фич в админке (правило для всех агентов)
 
 **Любая сложная новая фича** (визуальный конвейер, расчёт геометрии, режимы
