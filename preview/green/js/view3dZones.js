@@ -7,12 +7,12 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-168';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-168';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-169';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-169';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-168';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-169';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -51,7 +51,9 @@ export const zoneMethods = {
   },
 
   /** Вершины верхней грани повернутого бокса в полевых координатах + высота крыши.
-   * Возвращает { corners: [[fx, fy]...4], roof: maxY }. null — нет ориентации. */
+   * Ищет грань, нормаль которой после поворота наиболее близка к мировому вверху
+   * (0,1,0) — так квад «встать на» рисуется на реальной верхней части пропа,
+   * а не на фиксированной локальной крышке (Y=+h). */
   _propTopCorners(e) {
     const bq = e.body.quaternion;
     if (!bq) return null;
@@ -60,12 +62,26 @@ export const zoneMethods = {
     const h = e.half;
     const p = e.body.position;
     const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
-    const local = [
-      [-h, h, -h], [h, h, -h], [h, h, h], [-h, h, h],
+    const up = new THREE.Vector3(0, 1, 0);
+    // 6 локальных граней: {normal, corners:[[lx,ly,lz]x4]}
+    const faces = [
+      { n: new THREE.Vector3(0, 1, 0), c: [[-h, h, -h], [h, h, -h], [h, h, h], [-h, h, h]] },   // Топ
+      { n: new THREE.Vector3(0, -1, 0), c: [[-h, -h, -h], [h, -h, -h], [h, -h, h], [-h, -h, h]] }, // Низ
+      { n: new THREE.Vector3(-1, 0, 0), c: [[-h, -h, -h], [-h, -h, h], [-h, h, h], [-h, h, -h]] }, // Лево
+      { n: new THREE.Vector3(1, 0, 0), c: [[h, -h, -h], [h, h, -h], [h, h, h], [h, -h, h]] },      // Право
+      { n: new THREE.Vector3(0, 0, -1), c: [[-h, -h, -h], [-h, h, -h], [h, h, -h], [h, -h, -h]] }, // Зад
+      { n: new THREE.Vector3(0, 0, 1), c: [[-h, -h, h], [h, -h, h], [h, h, h], [-h, h, h]] },      // Вперед
     ];
+    // Выбираем грань с нормалью, наиболее близкой к вверху (dot с (0,1,0)).
+    let bestFace = null, bestDot = -Infinity;
+    for (const f of faces) {
+      const nWorld = f.n.clone().applyQuaternion(q);
+      const dot = nWorld.dot(up);
+      if (dot > bestDot) { bestDot = dot; bestFace = f; }
+    }
     const corners = [];
     let maxY = -Infinity;
-    for (const [lx, ly, lz] of local) {
+    for (const [lx, ly, lz] of bestFace.c) {
       const v = new THREE.Vector3(lx, ly, lz).applyQuaternion(q);
       const wx = p.x + v.x;
       const wz = p.z + v.z;
@@ -95,8 +111,8 @@ export const zoneMethods = {
       if (bq) quat.set(bq.x, bq.y, bq.z, bq.w);
       else quat.identity();
       // Крыша = самая высокая точка верхней грани повернутого бокса (учёт угла).
-      const tc = q.isPropTop ? this._propTopCorners(e) : null;
-      const roof = tc ? tc.roof : b.position.y + e.half;
+      const corners = q.isPropTop ? this._propTopCorners(e) : null;
+      const roof = corners ? corners.roof : b.position.y + e.half;
       // Для не-propTop: старый путь (dxF/dyF от центра клетки, применяется квектор тела).
       if (!q.isPropTop) {
         const c = this.cellPos(q.x, q.y, 0);
@@ -134,32 +150,35 @@ export const zoneMethods = {
         }
         continue;
       }
-      // isPropTop: baseLoop уже содержит углы верхней грани в полевых координатах
-      // (из _propTopCorners). Применяем поворот тела к смещению от центра тела
-      // и устанавливаем высоту крыши.
+      // isPropTop: baseLoop содержит углы верхней грани в полевых координатах
+      // (из _propTopCorners). Применяем текущие углы верхней грани к fieldVerts,
+      // сопоставляя каждый угол с ближайшим текущим углом (_propTopCorners).
+
+      // Ближайший текущий угол верхней грани для каждого fieldVert.
+      const nearestCorner = (fx, fz) => {
+        let bestIdx = 0, bestD = Infinity;
+        for (let j = 0; j < tc.corners.length; j++) {
+          const d = Math.hypot(fx - corners.corners[j][0], fz - corners.corners[j][1]);
+          if (d < bestD) { bestD = d; bestIdx = j; }
+        }
+        return corners.corners[bestIdx];
+      };
+
       const pos = q.fill?.geometry?.attributes?.position;
-      if (pos && q.fieldVerts) {
-        const centerX = b.position.x / CELL_M + offX;
-        const centerZ = b.position.z / CELL_M + offY;
+      if (pos && q.fieldVerts && corners) {
         for (let i = 0; i < q.fieldVerts.length; i++) {
           const [fx, fz] = q.fieldVerts[i];
-          const lx = fx - centerX, lz = fz - centerZ;
-          v.set(lx * CELL_M, 0, lz * CELL_M);
-          v.applyQuaternion(quat);
-          const wld = this.cellPos(centerX + v.x / CELL_M, centerZ + v.z / CELL_M, roof + q.fillLift);
+          const [nfx, nfz] = nearestCorner(fx, fz);
+          const wld = this.cellPos(nfx, nfz, roof + q.fillLift);
           pos.setXYZ(i, wld.x, wld.y, wld.z);
         }
         pos.needsUpdate = true;
         q.fill.geometry.computeBoundingSphere();
       }
-      if (q.ribbon && q.baseLoop) {
-        const centerX = b.position.x / CELL_M + offX;
-        const centerZ = b.position.z / CELL_M + offY;
+      if (q.ribbon && q.baseLoop && corners) {
         const pts3 = q.baseLoop.map(([fx, fz]) => {
-          const lx = fx - centerX, lz = fz - centerZ;
-          v.set(lx * CELL_M, 0, lz * CELL_M);
-          v.applyQuaternion(quat);
-          const w = this.cellPos(centerX + v.x / CELL_M, centerZ + v.z / CELL_M, roof + q.fillLift + 0.02);
+          const [nfx, nfz] = nearestCorner(fx, fz);
+          const w = this.cellPos(nfx, nfz, roof + q.fillLift + 0.02);
           return new THREE.Vector3(w.x, w.y, w.z);
         });
         const loop = pts3.map((w) => [w.x / CELL_M + offX, w.z / CELL_M + offY]);
