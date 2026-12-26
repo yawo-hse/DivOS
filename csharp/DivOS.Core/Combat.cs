@@ -238,17 +238,10 @@ public class Combat
         var victim = World.ActorAt(x, y);
         if (victim != null && !victim.IsDead && victim != actor)
         {
-            var kr = victim.KnockbackResult(dx, dy, 1);
-            if (kr.Moved)
-            {
-                victim.SetPos(kr.To.X, kr.To.Y, World, null);
-                World.BumpNavVersionMove(victim.X, victim.Y, victim.X, victim.Y);
-            }
-            var ctx = new SpellCtx { World = World, Combat = this, Origin = new Point(actor.X, actor.Y) };
-            var hits = Physics.ResolveSlam(ctx, victim, kr);
-            // ResolveSlam уже применил урон/стан самому актеру и 피해 по пути.
+            var (moved, hits, slammed) = Physics.ApplyKnockback(World, this, victim, dx, dy, 1);
+            // ApplyKnockback уже применил урон/стан через ResolveSlam.
             // Здесь только фиксируем урон в лог/float для отображения.
-            if (kr.Moved || hits.Count > 0)
+            if (moved || hits.Count > 0)
             {
                 foreach (var h in hits)
                 {
