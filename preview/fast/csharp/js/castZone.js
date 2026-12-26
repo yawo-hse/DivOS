@@ -20,6 +20,7 @@
 // =============================================================
 
 import { renderedSurfaceY } from './terrainSmooth.js';
+import { gridLoops } from './zoneMarching.js';
 
 /** Верх плиты пола, м — высота ровного поля (C# Surface.FloorTopM). */
 export const FLOOR_Z = 0.05;
@@ -133,77 +134,16 @@ export function fieldLoops(f, bbox, w, h, step = CAST_STEP) {
   if (maxX <= minX || maxY <= minY) return [];
   const nx = Math.ceil((maxX - minX) / step) + 1;
   const ny = Math.ceil((maxY - minY) / step) + 1;
-  const X = (i) => minX + i * step;
-  const Y = (j) => minY + j * step;
   const F = new Float64Array(nx * ny);
   let any = false;
   for (let j = 0; j < ny; j++) {
+    const py = minY + j * step;
     for (let i = 0; i < nx; i++) {
-      const v = f(X(i), Y(j));
+      const v = f(minX + i * step, py);
       F[j * nx + i] = v;
       if (v > 0) any = true;
     }
   }
   if (!any) return [];
-
-  const segs = [];
-  const lerp = (p, q, a, b) => p + (q - p) * (a / (a - b));
-  for (let j = 0; j < ny - 1; j++) {
-    for (let i = 0; i < nx - 1; i++) {
-      const a = F[j * nx + i], b = F[j * nx + i + 1];
-      const c = F[(j + 1) * nx + i + 1], d = F[(j + 1) * nx + i];
-      const idx = (a > 0 ? 1 : 0) | (b > 0 ? 2 : 0) | (c > 0 ? 4 : 0) | (d > 0 ? 8 : 0);
-      if (idx === 0 || idx === 15) continue;
-      // Точки на рёбрах считаются из ОБЩИХ вершин одинаково для обеих
-      // соседних ячеек — концы сегментов совпадают бит-в-бит.
-      const top = () => [lerp(X(i), X(i + 1), a, b), Y(j)];
-      const right = () => [X(i + 1), lerp(Y(j), Y(j + 1), b, c)];
-      const bottom = () => [lerp(X(i), X(i + 1), d, c), Y(j + 1)];
-      const left = () => [X(i), lerp(Y(j), Y(j + 1), a, d)];
-      const add = (p, q) => segs.push([p(), q()]);
-      const centerIn = (a + b + c + d) / 4 > 0;
-      switch (idx) {
-        case 1: case 14: add(left, top); break;
-        case 2: case 13: add(top, right); break;
-        case 3: case 12: add(left, right); break;
-        case 4: case 11: add(right, bottom); break;
-        case 6: case 9: add(top, bottom); break;
-        case 7: case 8: add(left, bottom); break;
-        case 5: if (centerIn) { add(top, right); add(left, bottom); } else { add(left, top); add(right, bottom); } break;
-        case 10: if (centerIn) { add(left, top); add(right, bottom); } else { add(top, right); add(left, bottom); } break;
-        default: break;
-      }
-    }
-  }
-
-  // Сборка сегментов в замкнутые петли.
-  const keyOf = (p) => `${p[0].toFixed(6)},${p[1].toFixed(6)}`;
-  const byKey = new Map();
-  segs.forEach((s, si) => {
-    for (const k of [keyOf(s[0]), keyOf(s[1])]) {
-      let l = byKey.get(k); if (!l) { l = []; byKey.set(k, l); }
-      l.push(si);
-    }
-  });
-  const used = new Uint8Array(segs.length);
-  const loops = [];
-  for (let si = 0; si < segs.length; si++) {
-    if (used[si]) continue;
-    used[si] = 1;
-    const startKey = keyOf(segs[si][0]);
-    const poly = [segs[si][0], segs[si][1]];
-    for (let g = 0; g < 200000; g++) {
-      const end = poly[poly.length - 1];
-      const endKey = keyOf(end);
-      if (endKey === startKey) { poly.pop(); break; }
-      let next = -1;
-      for (const cand of byKey.get(endKey) || []) if (!used[cand]) { next = cand; break; }
-      if (next < 0) break;
-      used[next] = 1;
-      const s = segs[next];
-      poly.push(keyOf(s[0]) === endKey ? s[1] : s[0]);
-    }
-    if (poly.length >= 3) loops.push(poly);
-  }
-  return loops;
+  return gridLoops(F, nx, ny, { minX, minY, step, iso: 0, minPoints: 3 });
 }
