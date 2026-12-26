@@ -6,24 +6,18 @@ import { existsSync } from 'fs';
 import { execFileSync } from 'child_process';
 
 const tests = [
-  // Регрессия: телекинез/слэм не должны запирать ход героя. Гоняется до остальных.
-  'test/telekinesis_turn.test.mjs',
   'test/microgrid.test.mjs',
-  'test/smoke.mjs',
   'test/bridge_syntax.test.mjs',
   'test/bridge_ui_shell.test.mjs',
   'test/blazor_dev_static.test.mjs',
   'test/game_boot_modules.test.mjs',
   'test/audio_master.test.mjs',
-  'test/mechanics.test.mjs',
   'test/jump_reach.test.mjs',
   'test/ragdoll_floor.test.mjs',
   'test/ragdoll_flip.test.mjs',
   'test/pose_guard.test.mjs',
   'test/hero_model.test.mjs',
   'test/enemy_models.test.mjs',
-  'test/neural_net.test.mjs',
-  'test/map_editor.test.mjs',
   'test/zone_outline.test.mjs',
   'test/zone_debug.test.mjs',
   'test/nav_blazor_contract.test.mjs',

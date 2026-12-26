@@ -46,9 +46,10 @@ check('willUseCoreMoveZone', /willUseCoreMoveZone/.test(bridge));
 check('willUseCoreMoveZone покрывает zoneOnObject',
   /willUseCoreMoveZone\s*=[^;]*zoneOnObject/.test(bridge));
 
-console.log('6) живой граф bridge не грузит замороженное JS-ядро');
+console.log('6) живой граф bridge не грузит удалённое legacy JS-ядро');
 {
-  const FROZEN = ['js/world.js', 'js/combat.js', 'js/actors.js', 'js/physics.js', 'js/dm.js'];
+  const FROZEN = ['js/world.js', 'js/combat.js', 'js/actors.js', 'js/physics.js', 'js/dm.js', 'js/editorUI.js', 'js/mapEditor.js', 'js/neuralNet.js'];
+  for (const fz of FROZEN) check(`${fz} удалён из репо`, !existsSync(fz));
   const seen = new Set();
   const queue = [];
   const add = (from, spec) => {
@@ -68,9 +69,7 @@ console.log('6) живой граф bridge не грузит заморожен�
   for (const fz of FROZEN) check(`нет ${fz} в живом графе`, !seen.has(fz));
 
   // Тень без правил (масштабирование, остаток): canEnter/actorAt/actorsAt
-  // удалены из ShadowWorld как мёртвые. Живой код их не зовёт; единственный
-  // вызов в живом графе — jumpReach.jumpSegmentClear, нужный только
-  // замороженному combat.js (живые модули его не импортируют).
+  // удалены из ShadowWorld как мёртвые. Живой код их не зовёт.
   check('у ShadowWorld нет canEnter/actorAt/actorsAt', !/^\s*(canEnter|actorAt|actorsAt)\s*\(/m.test(shadowCls));
   const noComments = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   for (const f of [...seen, 'x/bridge.js']) {
@@ -83,13 +82,12 @@ console.log('6) живой граф bridge не грузит заморожен�
   }
 }
 
-console.log('7) boardGeom.js — единый источник геометрии (world.js реэкспортирует)');
+console.log('7) boardGeom.js — единый источник геометрии (standalone)');
 {
   const geom = await import('../js/boardGeom.js');
-  const world = await import('../js/world.js');
-  const names = Object.keys(geom);
-  check('boardGeom экспортирует геометрию', names.includes('boardCellAt') && names.includes('platformSurfaceM') && names.length >= 10);
-  for (const n of names) check(`world.${n} === boardGeom.${n}`, world[n] === geom[n]);
+  check('boardGeom экспортирует геометрию', geom.boardCellAt !== undefined && geom.platformSurfaceM !== undefined && Object.keys(geom).length >= 10);
+  check('boardGeom.groundLevel/groundOccupant/walkRibbonHeight',
+    typeof geom.groundLevel === 'function' && typeof geom.groundOccupant === 'function' && typeof geom.walkRibbonHeight === 'function');
 }
 
 if (failed) {

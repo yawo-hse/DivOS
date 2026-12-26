@@ -5,9 +5,38 @@
 // ровный кружок в плоскости грани; переход пол↔стена непрерывен («перелаз»);
 // работает даже за краем карты (плоскость земли).
 import { BoardView } from '../js/view3d.js';
-import { World } from '../js/world.js';
-import { STARTER_MAP } from '../js/config.js';
+import { STARTER_MAP, TILES } from '../js/config.js';
 import * as THREE from '../js/vendor/three.module.js';
+
+// Минимальная клеточная сетка из STARTER_MAP (без удалённого JS-ядра World).
+function makeStarterWorld() {
+  const CHAR_TILE = {
+    '.': 0, '0': 0, '#': 1, '1': 1, '~': 2, '2': 2, 'o': 3, '3': 3,
+    'c': 4, '4': 4, 'b': 5, '5': 5, '*': 6, '6': 6, 'i': 7, '7': 7,
+    '=': 8, '8': 8, '^': 9, '9': 9, 'L': 10, 'l': 10, 'H': 11, 'h': 11,
+  };
+  const byId = new Map(Object.values(TILES).map((t) => [t.id, t]));
+  const w = STARTER_MAP[0].length, h = STARTER_MAP.length;
+  let nextPropId = 1;
+  const tiles = [];
+  for (let y = 0; y < h; y++) {
+    const row = [];
+    for (let x = 0; x < w; x++) {
+      const id = CHAR_TILE[STARTER_MAP[y][x]] ?? 0;
+      const tile = byId.get(id) ?? TILES.FLOOR;
+      const cell = {
+        x, y, id, tile, fields: null, field: null, hp: tile.hp ?? 0, destroyed: false,
+        elevation: 0, elevM: 0, oid: undefined,
+      };
+      if (tile.movable) cell.oid = nextPropId++;
+      row.push(cell);
+    }
+    tiles.push(row);
+  }
+  const get = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? null : tiles[y][x]);
+  const canWalk = (x, y) => { const c = get(x, y); return !!c && !c.destroyed && !c.tile?.solid; };
+  return { w, h, tiles, get, canWalk };
+}
 
 let failed = 0;
 const check = (name, cond, extra = '') => {
@@ -16,7 +45,7 @@ const check = (name, cond, extra = '') => {
 };
 
 // ── Стенд: реальная сборка плит/объектов STARTER_MAP, меши «в сцене» ──
-const world = new World(STARTER_MAP);
+const world = makeStarterWorld();
 const bv = Object.create(BoardView.prototype);
 bv.world = world;
 bv.mode = 'tactical';
@@ -28,6 +57,7 @@ bv._objects = new THREE.Group(); bv._objMeshes = new Map();
 bv._liquids = new THREE.Group(); bv._liquidMeshes = []; bv._waterMeshes = []; bv._liquidKey = '';
 bv._slabKey = null;
 bv._propSlides = new Map();
+bv._slabsVer = 0; bv._objsVer = 0; bv._decorVer = 0;
 bv._fieldColors = new Map(); bv._fieldMeshes = new Map(); bv._markers = new Map();
 bv._textures = {};
 bv._geos = { sphere: new THREE.SphereGeometry(0.3, 8, 6), cylinder: new THREE.CylinderGeometry(0.3, 0.3, 1, 8) };
@@ -39,6 +69,7 @@ bv._makeCrystalMaterial = () => new THREE.MeshLambertMaterial();
 bv._makeOilMaterial = () => new THREE.MeshLambertMaterial();
 bv._makeIceMaterial = () => new THREE.MeshLambertMaterial();
 bv._rebuildSlabs();
+bv._slabsVer++; bv._objsVer++;
 bv.raycaster = new THREE.Raycaster();
 bv._hoverRay = new THREE.Raycaster();
 bv._ndc = new THREE.Vector2(0, 0);

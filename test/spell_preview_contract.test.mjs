@@ -2,7 +2,6 @@
 // UI не считает дальность/формы сам (setTargeting/inLine/angleBetween
 // удалены); bridge спрашивает ядро с теми же аргументами, что у клика.
 import { readFileSync } from 'node:fs';
-import { World } from '../js/world.js';
 import { STARTER_MAP } from '../js/config.js';
 
 let failed = 0;
@@ -56,7 +55,7 @@ console.log('4) UI.updateAim: вердикт ядра → клетки, подп
     getPlayer: () => null,
     previewCast: (...a) => { calls.push(a); return answer; },
   });
-  u.setWorld(new World(STARTER_MAP));
+  u.setWorld({ w: STARTER_MAP[0].length, h: STARTER_MAP.length, get: () => ({}) });
   u.targeting = { id: 'fireball', name: 'Огненный шар', range: 6 };
   u.hover = { x: 9, y: 7, fx: 9.4, fy: 6.6, kind: 'ground' };
 

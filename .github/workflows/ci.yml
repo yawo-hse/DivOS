@@ -31,6 +31,6 @@ jobs:
 
       - name: node test/run-all.mjs
         if: github.event_name != 'workflow_dispatch' || inputs.run_js_tests == 'true'
-        # Первым внутри run-all идёт test/telekinesis_turn.test.mjs
+        # Регрессия телекинеза/слэма теперь покрыта xUnit (C# Core)
         # (ход героя после телекинеза и слэма).
         run: node test/run-all.mjs

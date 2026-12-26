@@ -10,7 +10,6 @@
 //  - меши синхронятся с телами каждый тик;
 //  - view3d._spawnExplosionDebris — тонкий хук (16 обломков из boom-эффекта).
 import { BoardView } from '../js/view3d.js';
-import { World } from '../js/world.js';
 import { TILES } from '../js/config.js';
 import { DebrisSystem, propStaticHalf } from '../js/debris.js';
 import { FIXED_DT } from '../js/physics3d.js';
@@ -57,22 +56,8 @@ const step = (sys, seconds, world = null, opts = {}) => {
   for (let i = 0; i < n; i++) sys.update(FIXED_DT, world, opts);
 };
 
-// ---------- 1. Факт взрыва в World ----------
-console.log('1) world.explosions — факт события');
-const w8 = new World(Array.from({ length: 9 }, () => '.'.repeat(9)));
-w8.tiles[4][4].id = TILES.BARREL.id;
-w8.tiles[4][4].tile = TILES.BARREL;
-w8.tiles[4][4].hp = 1;
-w8.damageTile(4, 4, 50);
-check('взрыв пушит факт с seq', w8.explosions.length === 1 && w8.explosions[0].seq === 1
-  && w8.explosions[0].x === 4 && w8.explosions[0].y === 4, JSON.stringify(w8.explosions));
-check('взрыв так же льёт нефть соседям (клеточные правила не тронуты)',
-  w8.get(3, 4).field?.el === 'oil' || w8.get(5, 4).field?.el === 'oil');
-w8.tiles[6][6].id = TILES.BARREL.id;
-w8.tiles[6][6].tile = TILES.BARREL;
-w8.tiles[6][6].hp = 1;
-w8.damageTile(6, 6, 50);
-check('второй взрыв — второй seq', w8.explosions.length === 2 && w8.explosions[1].seq === 2);
+// Факт взрыва в ядре (explosions seq + нефть соседям) перенесён в C# тесты:
+// csharp/DivOS.Core.Tests/ExplosionFactTests.cs и SmokeTests.Barrel_Explosion_Spills_Oil.
 
 // ---------- 2. Физика: полёт, отскок, сон, дробные координаты ----------
 console.log('2) физика снопа щепок');

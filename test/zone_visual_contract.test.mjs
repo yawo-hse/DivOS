@@ -5,7 +5,7 @@ import {
 import { FLOOR_TOP_M, TILE_TOPS } from '../js/scale.js';
 import { holeForTile, platformSpec } from '../js/zoneShapes.js';
 import { hoverBoardPosition, shouldHighlightPlatform } from '../js/hoverPlacement.js';
-import { boardCellAt, hoverRingHeightM, platformSurfaceM, walkRibbonHeight } from '../js/world.js';
+import { boardCellAt, hoverRingHeightM, platformSurfaceM, walkRibbonHeight } from '../js/boardGeom.js';
 import { CRATE_MESH_BEVEL_M } from '../js/scale.js';
 import { TILES } from '../js/config.js';
 
@@ -109,36 +109,29 @@ console.log('5) externalZone не затирает зону');
 console.log('6) jump highlight meshes (как зона ходьбы)');
 {
   const { UI } = await import('../js/ui.js');
-  const { World } = await import('../js/world.js');
-  const { createHero } = await import('../js/actors.js');
-  const { STARTER_MAP } = await import('../js/config.js');
   const canvas = { clientWidth: 400, clientHeight: 300, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }), getContext: () => ({ setTransform() {} }) };
-  const w = new World(STARTER_MAP);
-  const hero = createHero('mage', 5, 6); // рядом с бочкой (6,5) на STARTER_MAP
-  w.addActor(hero);
+  const hero = { x: 5, y: 6 };
+  const tileAt = (x, y) => ((x === 4 && y === 2) ? TILES.CRATE : TILES.FLOOR);
+  const w = {
+    w: 20, h: 14,
+    get: (x, y) => {
+      const tile = tileAt(x, y);
+      return { x, y, id: tile.id, tile, destroyed: false, elevM: 0 };
+    },
+    canWalk: () => true,
+  };
   const u = new UI(canvas, {}, { getPlayer: () => hero, canMove: () => true });
   u.setWorld(w);
   // PR5: UI зону/прыжки сам не считает — без DTO ядра подсветки нет.
   u.highlightMove(hero);
   check('highlightMove без DTO — пусто (нет теневой зоны)', u.moveJumpKeys.length === 0 && u.moveZone == null);
-  // Прыжковые клетки — как их кладёт ядро (DTO moveJumpCells); здесь из
-  // JS-мира фикстуры: Chebyshev 1..2 + canEnter('jump').
-  for (let y = 0; y < w.h; y++) for (let x = 0; x < w.w; x++) {
-    const d = Math.max(Math.abs(x - hero.x), Math.abs(y - hero.y));
-    if (d >= 1 && d <= 2 && w.canEnter(x, y, 'jump')) u.moveJumpKeys.push(`${x},${y}`);
-  }
-  const nJump = u.moveJumpKeys.length;
-  check('есть прыжковые клетки (DTO)', nJump > 0);
+  // Прыжковые клетки — как их кладёт ядро (DTO moveJumpCells).
+  u.moveJumpKeys = ['4,2', '4,3', '5,4'];
   u.view._syncMoveHighlight(null, [], u.moveJumpKeys, []);
   check('view3d строит меши прыжка', u.view._moveJumpHl.children.length >= 2);
-  const barrelKey = u.moveJumpKeys.find((k) => {
-    const [x, y] = k.split(',').map(Number);
-    return w.get(x, y)?.tile?.jumpable;
-  }) || u.moveJumpKeys[0];
-  const [jx, jy] = barrelKey.split(',').map(Number);
-  const bid = w.get(jx, jy)?.tile?.id ?? 5;
-  u.view.world = { w: w.w, h: w.h, get: () => ({ id: bid, tile: null }) };
-  u.view._rebuildPlatformHighlights([barrelKey], []);
+  const crateKey = u.moveJumpKeys[0];
+  u.view.world = { w: w.w, h: w.h, get: () => ({ id: TILES.CRATE.id, tile: null, destroyed: false, elevM: 0 }) };
+  u.view._rebuildPlatformHighlights([crateKey], []);
   check('plain cell.id — подсветка без tile.jumpable', u.view._moveJumpHl.children.length >= 2);
 }
 

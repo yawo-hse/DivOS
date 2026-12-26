@@ -4,7 +4,7 @@ import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, smoothSurfaceY, getSmoothGrid,
 } from '../js/terrainSmooth.js';
 import { FLOOR_TOP_M } from '../js/scale.js';
-import { hoverRingHeightM, walkRibbonHeight } from '../js/world.js';
+import { hoverRingHeightM, walkRibbonHeight } from '../js/boardGeom.js';
 import { TILES } from '../js/config.js';
 import { cellsOutline } from '../js/zoneShapes.js';
 import { renderedSurfaceY } from '../js/terrainSmooth.js';
@@ -1254,7 +1254,7 @@ console.log('16c2) единый луч: грань стены/объекта н�
 console.log('16e) все клетки — земля: грунт под стеной (вью+сэмплер), семантика groundLevel/groundOccupant');
 {
   const { BoardView } = await import('../js/view3d.js');
-  const worldMod = await import('../js/world.js?v=m193');
+  const worldMod = await import('../js/boardGeom.js?v=m193');
   const { TILES } = await import('../js/config.js');
   const THREE = await import('../js/vendor/three.module.js');
 
