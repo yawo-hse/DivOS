@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt } from './boardGeom.js?v=dev-green-153';
-import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-green-153';
-import { BoardView } from './view3d.js?v=dev-green-153';
+import { boardCellAt } from './boardGeom.js?v=dev-green-154';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-green-154';
+import { BoardView } from './view3d.js?v=dev-green-154';
 
 export class UI {
   constructor(canvas, els, callbacks) {
@@ -445,7 +445,7 @@ export class UI {
   renderHero(hero) {
     const el = this.els.hero; if (!el || !hero) return;
     const cls = this.cb.getClassName();
-    el.innerHTML = `<div class="hero-name">${this.esc(hero.name)} <span class="lv">Lv ${hero.level}</span>${hero.godMode ? ' <span class="god-badge">∞ Бог</span>' : ''}</div><div class="bar"><div class="bar-fill hp" style="width:${(hero.hp / hero.maxHp) * 100}%">${hero.hp}/${hero.maxHp}</div></div><div class="bar"><div class="bar-fill mp" style="width:${hero.maxMp ? (hero.mp / hero.maxMp) * 100 : 0}%">${hero.mp}/${hero.maxMp}</div></div><div class="bar"><div class="bar-fill xp" style="width:${(hero.xp / hero.xpToNext()) * 100}%">Опыт ${hero.xp}/${hero.xpToNext()}</div></div><div class="stats"><span>Сила ${hero.str}</span><span>Ловк ${hero.dex}</span><span>Инт ${hero.int}</span><span>Броня ${hero.armor}</span></div><div class="ap">Действия: ${hero.ap}/3</div><div class="class-tag">${this.esc(cls)}</div>`;
+    el.innerHTML = `<div class="hero-name">${this.esc(hero.name)} <span class="lv">Lv ${hero.level}</span>${hero.godMode ? ' <span class="god-badge">∞ Бог</span>' : ''}${hero.crouched ? ' <span class="god-badge">присед</span>' : ''}</div><div class="bar"><div class="bar-fill hp" style="width:${(hero.hp / hero.maxHp) * 100}%">${hero.hp}/${hero.maxHp}</div></div><div class="bar"><div class="bar-fill mp" style="width:${hero.maxMp ? (hero.mp / hero.maxMp) * 100 : 0}%">${hero.mp}/${hero.maxMp}</div></div><div class="bar"><div class="bar-fill xp" style="width:${(hero.xp / hero.xpToNext()) * 100}%">Опыт ${hero.xp}/${hero.xpToNext()}</div></div><div class="stats"><span>Сила ${hero.str}</span><span>Ловк ${hero.dex}</span><span>Инт ${hero.int}</span><span>Броня ${hero.armor}</span></div><div class="ap">Действия: ${hero.ap}/3</div><div class="class-tag">${this.esc(cls)}</div>`;
   }
 
   renderSpells(hero) {
