@@ -7,11 +7,11 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-166';
+import { Ragdoll } from './ragdoll.js?v=dev-green-167';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { hoverRingHeightM } from './boardGeom.js?v=dev-green-166';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-166';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-166';
+import { hoverRingHeightM } from './boardGeom.js?v=dev-green-167';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-167';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-167';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
@@ -744,6 +744,19 @@ export class BoardView {
             && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
           const zl = z && z.loops;
           showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
+        } else if (!z) {
+          // Мирная карта (нет активной зоны хода): белый ховер, если можно дойти.
+          // В мирном режиме бесконечное расстояние ходьбы. Достаточно canWalk
+          // на самой клетке ИЛИ наличие проходящего соседа (можно дойти до
+          // основания стены/ящика и встать рядом).
+          const walkable = this.world.canWalk(hover.x, hover.y);
+          let reachable = walkable;
+          if (!walkable) {
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              if (this.world.canWalk(hover.x + dx, hover.y + dy)) { reachable = true; break; }
+            }
+          }
+          showHover = reachable && !(occupied && !ownCell);
         }
         if (occupied && !ownCell) showHover = false;
       }
