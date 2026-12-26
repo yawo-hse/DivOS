@@ -28,29 +28,30 @@ export function microAt(cellX, cellY, ix, iy) {
 /** Дробная точка поля → микро-позиция внутри клетки (cellX, cellY),
  *  БЕЗ квантования в узел — непрерывная посадка (уровень 2.1): герой
  *  встаёт ровно в точку клика, а не в один из узлов 3×3.
- *  Кламп по границам КЛЕТКИ (в долях клетки) чуть-чуть внутрь — якорная
- *  клетка (floor дробной позиции) всегда остаётся (cellX, cellY). */
+ *  Кламп по границам ТАЙЛА [c−½, c+½) чуть-чуть внутрь — якорная
+ *  клетка (round дробной позиции, единая сетка) всегда остаётся (cellX, cellY). */
 export function clampMicroInCell(cellX, cellY, fx, fy) {
   const EPS = 1e-3;
-  // Точка внутри [c, c+1) — как есть (центр остаётся точным); за границей —
-  // чуть внутрь клетки, чтобы якорь floor(fx) был ровно (cellX/cellY).
+  // Точка внутри тайла [c−½, c+½) — как есть; за границей — чуть внутрь,
+  // чтобы якорь round(fx) был ровно (cellX/cellY).
   const cl = (v, c) => {
-    if (v < c) return c + EPS;
-    if (v > c + 1 - EPS) return c + 1 - EPS;
+    if (v < c - 0.5) return c - 0.5 + EPS;
+    if (v > c + 0.5 - EPS) return c + 0.5 - EPS;
     return v;
   };
   const fxc = cl(fx, cellX), fyc = cl(fy, cellY);
   return { mx: fxc * MICRO + 1, my: fyc * MICRO + 1 };
 }
 
-/** Клетка микро-координаты — по ДРОБНОЙ ПОЗИЦИИ на поле (визуально-верно):
- *  узел/позиция m стоит в board = (m-1)/MICRO, якорь = floor(board).
- *  Так позиция внутри клетки c (fx ∈ [c, c+1)) всегда даёт якорь c. */
-export function cellOfMicro(m) { return Math.floor((m - 1) / MICRO); }
+/** Клетка микро-координаты — по ДРОБНОЙ ПОЗИЦИИ на поле (единая сетка,
+ *  2026-12-25): узел/позиция m стоит в board = (m-1)/MICRO, якорь =
+ *  round(board) — тайл c = [c−½, c+½), там его меш (cellPos). Узлы
+ *  3c, 3c+1, 3c+2 (c−⅓, c, c+⅓) — клетка c. Был floor — полклетки сдвига. */
+export function cellOfMicro(m) { return Math.floor((m - 1) / MICRO + 0.5); }
 
 /** Клетка микро-позиции. */
 export function cellOf(mx, my) {
-  return { x: Math.floor((mx - 1) / MICRO), y: Math.floor((my - 1) / MICRO) };
+  return { x: cellOfMicro(mx), y: cellOfMicro(my) };
 }
 
 /** Индекс узла на решётке (m mod 3; центр = 1). Только для ЦЕЛОЧИСЛЕННЫХ
