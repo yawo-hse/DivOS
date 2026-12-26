@@ -6,6 +6,7 @@
 // Правило AGENTS.md: сложная фича → окно отладки в админке.
 // =============================================================
 import * as THREE from './vendor/three.module.js';
+import { CELL_M, GRAVITY_ZONE_H } from './scale.js';
 
 export const debugReportMethods = {
   /**
@@ -64,6 +65,64 @@ export const debugReportMethods = {
       `geo=${g.kind || '—'}  (${f(g.x0)},${f(g.y0)},${f(g.z0)}) → (${f(g.x1)},${f(g.y1)},${f(g.z1)}) r=${f(g.r)}`,
       `затенено клеток: ${(p.shade || []).length}`,
       `поза=${who?.crouched ? 'присед' : 'стоя'}  рост=${f(who?.heightM)}  бюджет=${f(who?.moveBudgetM ?? who?.movePerAp)}`,
+    ].join('\n');
+  },
+
+  /**
+   * Отладка гравитационных зон (админка): живой отчёт 3D-полей — сколько
+   * зон, сколько пропов внутри и в покое, кто левитирует. Правило
+   * AGENTS.md: сложная фича → окно отладки в админке.
+   */
+  setGravityDebug(on) {
+    this._gravityDebug = !!on;
+    this._ensureGravityReport();
+    if (this._gravityReportEl) this._gravityReportEl.hidden = !this._gravityDebug;
+    if (this._gravityDebug && this._gravityReportEl) this._gravityReportEl.textContent = this._gravityReportText();
+  },
+
+  _ensureGravityReport() {
+    if (this._gravityReportEl || typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.id = 'divos-gravity-report';
+    el.style.cssText = 'position:fixed;left:8px;bottom:258px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#e9d4ff;background:rgba(28,10,44,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
+    document.body.appendChild(el);
+    this._gravityReportEl = el;
+  },
+
+  _gravityReportText() {
+    const w = this.world;
+    if (!w) return 'ГРАВИТАЦИЯ: мир не задан';
+    const zones = [];
+    for (let x = 0; x < w.w; x++) {
+      for (let y = 0; y < w.h; y++) {
+        const s = this._cellGravityScale?.(x, y) ?? 1;
+        if (s !== 1) zones.push({ x, y, s });
+      }
+    }
+    const sys = this._propBodies;
+    let props = 0, awake = 0, lifted = 0;
+    if (sys) {
+      for (const [oid, e] of sys.bodies()) {
+        if (e.held || e.flight) continue;
+        const b = e.body;
+        const offX = (w.w - 1) / 2, offY = (w.h - 1) / 2;
+        const s = this._cellGravityScale?.(
+          Math.round(b.position.x / CELL_M + offX),
+          Math.round(b.position.z / CELL_M + offY),
+        ) ?? 1;
+        if (s === 1) continue;
+        props++;
+        if (b.sleepState !== 2) awake++;
+        if (b.position.y > 1) lifted++;
+      }
+    }
+    const inv = zones.filter((z) => z.s < 0).length;
+    return [
+      'ГРАВИТАЦИЯ (3D-зоны)',
+      `зон: ${zones.length}  перевёрнутых: ${inv}`,
+      `пропов в зоне: ${props}  бодрых: ${awake}  поднялось: ${lifted}`,
+      `последний wake: ${this._lastGravityWake ? this._lastGravityWake.n + ' шт' : '—'}`,
+      `высота зоны: ${GRAVITY_ZONE_H} м`,
     ].join('\n');
   },
 

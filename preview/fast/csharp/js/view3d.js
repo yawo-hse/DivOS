@@ -7,11 +7,11 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-157';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-158';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { hoverRingHeightM } from './boardGeom.js?v=dev-fast-157';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-fast-157';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-fast-157';
+import { hoverRingHeightM } from './boardGeom.js?v=dev-fast-158';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-fast-158';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-fast-158';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
@@ -114,6 +114,8 @@ export class BoardView {
     this._relocate = null; // { oid, srcFx, srcFy, srcFz, h, aimFx, aimFy, sx, sy }
     this._relocateGroup = null;
     this._waterMeshes = [];
+    this._gravCellsCache = null;
+    this._gravReport = { zones: 0, lifts: 0, awake: 0 };
     this._liquids = new THREE.Group();
     this._liquidMeshes = [];
     this._liquidKey = '';
@@ -630,6 +632,16 @@ export class BoardView {
           const top = groundAt(x, y); // рельеф: tileHeight топил облако под холм
           marker.position.y = top + 0.06 + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
         }
+        if (marker.userData.gravPulse && marker.userData.cell) {
+          // Пульс 3D-столба гравитации: лёгкое «дыхание» радиуса/прозрачности.
+          const gp = marker.userData.gravPulse;
+          const pulse = Math.sin(time * 2.4 + gp.phase) * 0.5 + 0.5;
+          const cyl = marker.children.find((c) => c.geometry?.type === 'CylinderGeometry');
+          if (cyl) {
+            cyl.material.opacity = 0.12 + pulse * 0.1;
+            cyl.scale.x = cyl.scale.z = 1 + pulse * 0.06;
+          }
+        }
       }
     }
     if (this._textures.water) {
@@ -639,8 +651,11 @@ export class BoardView {
     // Волна только вверх-вниз в пределах зазора над полом.
     // Пол на FLOOR_TOP_M (0.05), вода на 0.08: амплитуда больше ~0.02
     // уводит вершины под землю, и в луже появляются дыры. У нефти волны нет.
+    // Антигравитация над водой поднимает поверхность столбом к потолку зоны
+    // («вода взлетела»): подъём тает к краям зоны и по высоте клетки.
     if (this._waterMeshes.length) {
       const floorClear = FLOOR_TOP_M + 0.012;
+      const gcells = this._waterGravCells(time);
       for (const m of this._waterMeshes) {
         const geo = m.geometry;
         const arr = geo.attributes.position.array;
@@ -653,6 +668,19 @@ export class BoardView {
           const ripple = Math.sin(time * 2.2 + dx * 3 + dz * 3) * 0.008
             + Math.sin(time * 1.4 + dx * 5 - dz * 4) * 0.004;
           arr[i + 1] = Math.max(floorClear, base[i + 1] + ripple);
+          if (gcells) {
+            let near = null;
+            for (const gc of gcells) {
+              const d2 = (dx - gc.mx) ** 2 + (dz - gc.mz) ** 2;
+              if (!near || d2 < near.d2) near = { d2, gc };
+            }
+            if (near && near.d2 < 1.2) {
+              const fall = Math.max(0, 1 - Math.sqrt(near.d2) / 1.1); // тает к краю зоны
+              const surge = near.gc.k * fall;
+              arr[i + 1] += (near.gc.ceil - 0.1 - arr[i + 1]) * surge * 0.04; // взлетает к потолку
+              arr[i + 1] += Math.sin(time * 3 + dx * 4 + dz * 4) * 0.05 * surge; // живая рябь подъёма
+            }
+          }
         }
         geo.attributes.position.needsUpdate = true;
       }
@@ -844,6 +872,13 @@ export class BoardView {
     }
     this._syncPropMeshes();
     try { this._syncPropQuads(); } catch (err) { console.error('prop quads:', err); }
+    // 3D-зоны антигравитации: разбудить пропы в объёме зоны — переворот g
+    // сразу поднимает спящие тела (cannon-es не просыпается от силы сам).
+    if (this._propBodies) this.onGravityFieldTouched();
+    if (this._gravityDebug && this._gravityReportEl) {
+      this._gravityFrame = (this._gravityFrame || 0) + 1;
+      if (this._gravityFrame % 20 === 0) this._gravityReportEl.textContent = this._gravityReportText();
+    }
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
