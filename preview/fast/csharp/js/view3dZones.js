@@ -7,12 +7,12 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-156';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-156';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-157';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-157';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-156';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-157';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -46,55 +46,53 @@ export const zoneMethods = {
     return best;
   },
 
-  /** Кадро-трекинг квадов на живых пропах: полный кватернион тела (pitch/roll/yaw). */
+  /** Кадро-трекинг квадов на живых пропах: смещение за телом + полный кватернион. */
   _syncPropQuads() {
     if (!this._propQuads || !this._propQuads.size) return;
     if (!this._propQuadQ) this._propQuadQ = new THREE.Quaternion();
     if (!this._propQuadV) this._propQuadV = new THREE.Vector3();
-    if (!this._propQuadBp) this._propQuadBp = new THREE.Vector3();
     const quat = this._propQuadQ;
     const v = this._propQuadV;
-    const bp = this._propQuadBp;
     const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
-    const bodyField = (bx, bz) => [bx / CELL_M + offX, bz / CELL_M + offY];
-    const fieldToWorldOnRoof = (fx, fy, roofY, lift, bpx, bpz, bodyQ) => {
-      const [bfx, bfy] = bodyField(bpx, bpz);
-      v.set((fx - bfx) * CELL_M, roofY + lift - bp.y, (fy - bfy) * CELL_M);
-      return v.applyQuaternion(bodyQ).add(bp);
-    };
     for (const [oid, q] of this._propQuads) {
       const e = this._propBodies?.entryOf(oid);
       if (!e || !e.body) continue;
       const b = e.body;
-      const bq = b.quaternion;
-      if (!bq) continue;
-      quat.set(bq.x, bq.y, bq.z, bq.w);
-      bp.set(b.position.x, b.position.y, b.position.z);
+      const c = this.cellPos(q.x, q.y, 0);
+      const dxF = (b.position.x - c.x) / CELL_M;
+      const dyF = (b.position.z - c.z) / CELL_M;
       const roof = b.position.y + e.half;
-      const [bfx, bfy] = bodyField(b.position.x, b.position.z);
-      if (q.propFx == null) {
-        q.propFx = bfx;
-        q.propFy = bfy;
-      }
-      const fxAt = (fx, fy) => [bfx + (fx - q.propFx), bfy + (fy - q.propFy)];
+      const bq = b.quaternion;
+      if (bq) quat.set(bq.x, bq.y, bq.z, bq.w);
+      else quat.identity();
+      const worldOf = (fx, fy, z) => {
+        const w = this.cellPos(fx, fy, z);
+        v.set(w.x - b.position.x, w.y - b.position.y, w.z - b.position.z);
+        v.applyQuaternion(quat);
+        return { x: b.position.x + v.x, y: b.position.y + v.y, z: b.position.z + v.z };
+      };
       const pos = q.fill?.geometry?.attributes?.position;
-      if (pos) {
+      if (pos && q.fieldVerts) {
         for (let i = 0; i < q.fieldVerts.length; i++) {
           const p = q.fieldVerts[i];
-          const [afx, afy] = fxAt(p[0], p[1]);
-          fieldToWorldOnRoof(afx, afy, roof, q.fillLift, b.position.x, b.position.z, quat);
-          pos.setXYZ(i, v.x, v.y, v.z);
+          const wld = worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift);
+          pos.setXYZ(i, wld.x, wld.y, wld.z);
         }
         pos.needsUpdate = true;
         q.fill.geometry.computeBoundingSphere();
       }
-      if (q.ribbon) {
-        const loop = q.baseLoop.map((p) => {
-          const [afx, afy] = fxAt(p[0], p[1]);
-          fieldToWorldOnRoof(afx, afy, roof, q.fillLift + 0.02, b.position.x, b.position.z, quat);
-          return [v.x / CELL_M + offX, v.z / CELL_M + offY];
-        });
-        const geo = this._ribbonGeometry([loop], 0.05, 0);
+      if (q.ribbon && q.baseLoop) {
+        const pts3 = q.baseLoop.map((p) => worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift + 0.02));
+        const loop = pts3.map((w) => [w.x / CELL_M + offX, w.z / CELL_M + offY]);
+        const liftAt = (px, py) => {
+          let best = pts3[0], bestD = Infinity;
+          for (let i = 0; i < loop.length; i++) {
+            const d = (loop[i][0] - px) ** 2 + (loop[i][1] - py) ** 2;
+            if (d < bestD) { bestD = d; best = pts3[i]; }
+          }
+          return best.y;
+        };
+        const geo = this._ribbonGeometry([loop], 0.05, liftAt);
         if (geo) { q.ribbon.geometry.dispose?.(); q.ribbon.geometry = geo; }
       }
     }

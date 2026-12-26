@@ -9,7 +9,7 @@ import { TILES } from './config.js';
 import { CELL_M, CRATE_MESH_BEVEL_M, FLOOR_TOP_M, TILE_TOPS } from './scale.js';
 import { isMovableProp, isSceneObject } from './props.js';
 import { PropBodySystem } from './propBodies.js';
-import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-156';
+import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-157';
 
 export const propMethods = {
   /** Вектор g в метрах (мировая Y вверх) под телом пропа. */
