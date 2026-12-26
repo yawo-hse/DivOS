@@ -7,12 +7,12 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-172';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-172';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-173';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-173';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-172';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-173';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -92,6 +92,25 @@ export const zoneMethods = {
     return { corners, roof: maxY, topDot: r3(bestDot) };
   },
 
+  /**
+   * Соответствие вершины fieldVerts → индекс угла верхней грани.
+   * Сохраняется один раз при регистрации quad — при повороте ящика
+   * два старых угла не схлопываются в один текущий.
+   */
+  qFieldCornerMap(fieldVerts, corners) {
+    const map = new Int32Array(fieldVerts.length);
+    for (let i = 0; i < fieldVerts.length; i++) {
+      const [fx, fz] = fieldVerts[i];
+      let bestIdx = 0, bestD = Infinity;
+      for (let j = 0; j < corners.length; j++) {
+        const d = Math.hypot(fx - corners[j][0], fz - corners[j][1]);
+        if (d < bestD) { bestD = d; bestIdx = j; }
+      }
+      map[i] = bestIdx;
+    }
+    return map;
+  },
+
 
   /** Кадро-трекинг квадов на живых пропов: смещение за телом + полный кватернион.
    * Для isPropTop-квадов углы уже взяты из повернутого бокса (_propTopCorners) —
@@ -161,32 +180,23 @@ export const zoneMethods = {
       }
       // isPropTop: baseLoop содержит углы верхней грани в полевых координатах
       // (из _propTopCorners). Применяем текущие углы верхней грани к fieldVerts,
-      // сопоставляя каждый угол с ближайшим текущим углом (_propTopCorners).
+      // сопоставляя каждый угол с сохранённым при регистрации (cornerMap).
 
-      // Ближайший текущий угол верхней грани для каждого fieldVert.
-      const nearestCorner = (fx, fz) => {
-        let bestIdx = 0, bestD = Infinity;
-        for (let j = 0; j < tc.corners.length; j++) {
-          const d = Math.hypot(fx - corners.corners[j][0], fz - corners.corners[j][1]);
-          if (d < bestD) { bestD = d; bestIdx = j; }
-        }
-        return corners.corners[bestIdx];
-      };
+      const cornerMap = q.cornerMap || null;
 
       const pos = q.fill?.geometry?.attributes?.position;
-      if (pos && q.fieldVerts && corners) {
+      if (pos && q.fieldVerts && corners && cornerMap) {
         for (let i = 0; i < q.fieldVerts.length; i++) {
-          const [fx, fz] = q.fieldVerts[i];
-          const [nfx, nfz] = nearestCorner(fx, fz);
+          const [nfx, nfz] = corners.corners[cornerMap[i]];
           const wld = this.cellPos(nfx, nfz, roof + q.fillLift);
           pos.setXYZ(i, wld.x, wld.y, wld.z);
         }
         pos.needsUpdate = true;
         q.fill.geometry.computeBoundingSphere();
       }
-      if (q.ribbon && q.baseLoop && corners) {
-        const pts3 = q.baseLoop.map(([fx, fz]) => {
-          const [nfx, nfz] = nearestCorner(fx, fz);
+      if (q.ribbon && q.baseLoop && corners && cornerMap) {
+        const pts3 = q.baseLoop.map(([fx, fz], i) => {
+          const [nfx, nfz] = corners.corners[i % corners.corners.length];
           const w = this.cellPos(nfx, nfz, roof + q.fillLift + 0.02);
           return new THREE.Vector3(w.x, w.y, w.z);
         });
@@ -574,10 +584,16 @@ _clearJumpHighlights() {
         // Углы текущей верхней грани повернутого бокса — квад едет за телом.
         const tc = liveProp.body ? this._propTopCorners(liveProp) : null;
         const usePropTop = tc && tc.topDot >= 0.9;
+        // Сохраняем соответствие вершины → индекс угла грани ОДИН РАЗ при
+        // регистрации (а не «по близости» каждый кадр — при повороте ящика
+        // два старых угла могли попасть в один текущий и квад вырождался).
+        const cornerMap = usePropTop && tc
+          ? qFieldCornerMap(meshes.fieldVerts, tc.corners)
+          : null;
         this._propQuads.set(cell.oid, {
           fill: meshes.fill, ribbon: meshes.ribbon, fieldVerts: meshes.fieldVerts,
           baseLoop: usePropTop ? tc.corners : loop, x, y, fillLift,
-          isPropTop: usePropTop,
+          isPropTop: usePropTop, cornerMap,
         });
       }
     }

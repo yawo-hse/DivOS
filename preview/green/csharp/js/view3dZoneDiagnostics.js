@@ -6,9 +6,9 @@
 // (с ?v=): иной query = второй экземпляр модуля в браузере (свой кэш сетки).
 // =============================================================
 import { CELL_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-172';
+import { Ragdoll } from './ragdoll.js?v=dev-green-173';
 import * as THREE from './vendor/three.module.js';
-import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-green-172';
+import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-green-173';
 
 export const zoneDiagnosticsMethods = {
   /**
@@ -123,18 +123,17 @@ export const zoneDiagnosticsMethods = {
     const pc = this._movePlatformCosts;
     // Пропы: данные о телах и квадах (для диагностики «квад на боковой грани»).
     const props = [];
-    if (this._propBodies && this._propQuads) {
+    if (this._propBodies && typeof this._propBodies.bodies === 'function') {
       const up = new THREE.Vector3(0, 1, 0);
-      for (const [oid, quad] of this._propQuads) {
-        const e = this._propBodies.entryOf(oid);
+      for (const [oid, e] of this._propBodies.bodies()) {
         if (!e || !e.body) continue;
         const b = e.body;
         const bq = b.quaternion;
         const q = bq ? new THREE.Quaternion(bq.x, bq.y, bq.z, bq.w) : null;
         const tc = this._propTopCorners ? this._propTopCorners(e) : null;
         let topDot = null;
+        let isPropTop = null;
         if (q && tc) {
-          // нормаль текущей выбранной грани в мире: перебираем 6 граней, как в _propTopCorners
           const h = e.half;
           const faces = [
             new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0),
@@ -147,7 +146,10 @@ export const zoneDiagnosticsMethods = {
             best = Math.max(best, nw.dot(up));
           }
           topDot = r3(best);
+          isPropTop = best >= 0.9;
         }
+        // Текущий флаг quad, если есть запись в реестре квадов.
+        const quadFlag = this._propQuads ? this._propQuads.get(oid)?.isPropTop : null;
         props.push({
           oid,
           kind: e.kind ?? null,
@@ -155,7 +157,7 @@ export const zoneDiagnosticsMethods = {
           pos: [r3(b.position.x), r3(b.position.y), r3(b.position.z)],
           quat: bq ? [r3(bq.x), r3(bq.y), r3(bq.z), r3(bq.w)] : null,
           roof: tc ? r3(tc.roof) : (bq ? r3(b.position.y + e.half) : null),
-          isPropTop: quad.isPropTop ?? null,
+          isPropTop: quadFlag ?? isPropTop,
           topDotWorldUp: topDot,
           topCorners: tc ? tc.corners.map(([x, z]) => [r3(x), r3(z)]) : null,
         });
