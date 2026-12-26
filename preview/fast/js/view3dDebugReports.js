@@ -36,6 +36,35 @@ export const debugReportMethods = {
    * диапазон зажима, базис, клетка hover. Правило AGENTS.md: сложная
    * фича → окно отладки в админке.
    */
+  setVisibilityDebug(on) {
+    this._visibilityDebug = !!on;
+    this._ensureVisibilityReport();
+    if (this._visibilityReportEl) this._visibilityReportEl.hidden = !this._visibilityDebug;
+    if (this._visibilityDebug && this._visibilityReportEl) this._visibilityReportEl.textContent = this._visibilityReportText();
+  },
+
+  _ensureVisibilityReport() {
+    if (this._visibilityReportEl || typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.id = 'divos-visibility-report';
+    el.style.cssText = 'position:fixed;left:8px;bottom:204px;z-index:40;font:11px/1.4 ui-monospace,monospace;color:#d4e8ff;background:rgba(8,16,36,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
+    document.body.appendChild(el);
+    this._visibilityReportEl = el;
+  },
+
+  _visibilityReportText() {
+    const p = this._lastAimPreview || {};
+    const g = p.geo || {};
+    const f = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
+    return [
+      'ВИДИМОСТЬ',
+      `ok=${p.ok ? 'да' : 'нет'}  шанс=${Number.isFinite(p.hitChance) && p.hitChance >= 0 ? Math.round(p.hitChance * 100) + '%' : '—'}`,
+      `причина=${p.reason || p.aimHint || '—'}  aimZ=${f(p.aimZ)}`,
+      `geo=${g.kind || '—'}  (${f(g.x0)},${f(g.y0)},${f(g.z0)}) → (${f(g.x1)},${f(g.y1)},${f(g.z1)}) r=${f(g.r)}`,
+      `затенено клеток: ${(p.shade || []).length}`,
+    ].join('\n');
+  },
+
   setHoverDebug(on) {
     this._hoverDebug = !!on;
     this._ensureHoverReport();

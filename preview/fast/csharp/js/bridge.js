@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-152';
+import { UI } from '../js/ui.js?v=dev-fast-153';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-152';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-152';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-153';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-153';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 import { applyCells, relinkTileMeta } from '../js/cellDelta.js';
@@ -57,22 +57,23 @@ let _castPreview = { key: '', value: null, pending: '' };
 // GameLoop.PreviewSpellClick → Combat.PlanCast — тот же расчёт, что
 // исполнит клик). Аргументы — ровно как в cb.onClick. Синхронный вызов
 // (Blazor WASM); если он недоступен — асинхронный, кадр подхватит кэш.
-function previewCast(x, y, fx, fy) {
+function previewCast(x, y, fx, fy, fz) {
   if (!dotnet || !mirror.selectedSpell) return null;
   const px = Number.isFinite(fx) ? fx : x;
   const py = Number.isFinite(fy) ? fy : y;
-  const key = `${mirror.stateSeq}|${x},${y}|${px},${py}`;
+  const pz = Number.isFinite(fz) ? fz : 0.05;
+  const key = `${mirror.stateSeq}|${x},${y}|${px},${py}|${pz}`;
   if (_castPreview.key === key) return _castPreview.value;
   if (typeof dotnet.invokeMethod === 'function') {
     try {
-      const v = dotnet.invokeMethod('PreviewCast', x, y, px, py) || null;
+      const v = dotnet.invokeMethod('PreviewCast', x, y, px, py, pz) || null;
       _castPreview = { key, value: v, pending: '' };
       return v;
     } catch { /* синхронный вызов недоступен — ниже асинхронный */ }
   }
   if (_castPreview.pending !== key && typeof dotnet.invokeMethodAsync === 'function') {
     _castPreview.pending = key;
-    dotnet.invokeMethodAsync('PreviewCast', x, y, px, py).then((v) => {
+    dotnet.invokeMethodAsync('PreviewCast', x, y, px, py, pz).then((v) => {
       if (_castPreview.pending !== key) return;
       _castPreview = { key, value: v || null, pending: '' };
       ui?.updateAim?.();
@@ -220,7 +221,7 @@ class ShadowWorld {
 const cb = {
   getPlayer: () => heroShadow,
   canMove: () => mirror.canMove,
-  onClick: (x, y, fx, fy, shift) => {
+  onClick: (x, y, fx, fy, shift, fz) => {
     // God-панель: активный режим перехватывает клик (спавн по клетке,
     // убрать/управлять — по врагу в клетке), обычный ход не выполняется.
     if (adminMode) {
@@ -235,7 +236,8 @@ const cb = {
         : dotnet?.invokeMethodAsync('GodControlEnemy', foe.id);
     }
     return dotnet?.invokeMethodAsync('OnClick', x, y,
-      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y, !!shift);
+      Number.isFinite(fx) ? fx : x, Number.isFinite(fy) ? fy : y, !!shift,
+      Number.isFinite(fz) ? fz : 0.05);
   },
   onSpell: (id) => dotnet?.invokeMethodAsync('OnSpell', id),
   // Перестановка (живые пропы ч.2): вердикт ядра; отказ — предмет вернётся.
@@ -356,6 +358,7 @@ export function init(containerId, dotnetRef) {
                 <label class="god-check"><input id="tuneSunShadows" type="checkbox" /> Тени от солнца</label>
                 <label class="god-check"><input id="tuneShadowDebug" type="checkbox" /> Отладка теней (фрустум + отчёт)</label>
                 <label class="god-check"><input id="tuneHoverDebug" type="checkbox" /> Отладка ховера (режим + грань)</label>
+                <label class="god-check"><input id="tuneVisibilityDebug" type="checkbox" /> Отладка видимости</label>
                 <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell (новый) / марш (legacy)</label>
                 <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
               </div>
@@ -550,6 +553,11 @@ export function init(containerId, dotnetRef) {
     shellCb.addEventListener('change', () => ui.view?.setHoverShell?.(shellCb.checked));
   }
 
+  const visDbgCb = godPanelEl.querySelector('#tuneVisibilityDebug');
+  if (visDbgCb) {
+    visDbgCb.checked = !!ui.view?._visibilityDebug;
+    visDbgCb.addEventListener('change', () => ui.view?.setVisibilityDebug?.(visDbgCb.checked));
+  }
   const hoverDbgCb = godPanelEl.querySelector('#tuneHoverDebug');
   if (hoverDbgCb) {
     hoverDbgCb.checked = !!ui.view?._hoverDebug;
@@ -1105,7 +1113,8 @@ export function shot(s) {
     i += 1;
     fxObj.x = s.fromX + (s.toX - s.fromX) * (i / steps);
     fxObj.y = s.fromY + (s.toY - s.fromY) * (i / steps);
-    fxObj.z = z0 + (z1 - z0) * (i / steps);
+    const t = i / steps;
+    fxObj.z = z0 + (z1 - z0) * t + 4 * 0.35 * t * (1 - t);
     if (i >= steps) {
       fxObj.hold = false;
       clearInterval(timer);
