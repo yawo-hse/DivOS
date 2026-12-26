@@ -225,6 +225,7 @@ public class GameLoop
 
     public void ToggleSpell(string id) { if (_roundRunning || Combat.Over) return; if (Combat.SelectedSpell == id) Combat.CancelSpell(); else Combat.SelectSpell(id); SyncUi(); }
     public void ToggleJump() { if (_roundRunning || Combat.Over) return; if (Combat.JumpMode) Combat.CancelJump(); else Combat.SelectJump(); SyncUi(); }
+    public void TogglePush() { if (_roundRunning || Combat.Over) return; if (Combat.PushMode) Combat.CancelPush(); else Combat.SelectPush(); SyncUi(); }
     public void ToggleCrouch()
     {
         if (_roundRunning || Combat.Over || Combat.Busy) return;

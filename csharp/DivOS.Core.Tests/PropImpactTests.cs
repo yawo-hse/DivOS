@@ -150,6 +150,87 @@ public class PropImpactTests
         Assert.True(w.Get(3, 2)?.Tile?.Destructible == true, "ящик остался на месте (стена остановила)");
     }
 
+    // ---- Толчок пропа игрой (PushMode, базовое действие) ----
+    // Карта Map: "#.bc...#" → ящик 'c' в клетке (3,2), бочка 'b' в (2,2).
+
+    [Fact]
+    public void HandleClick_Push_Crate_Moves_It()
+    {
+        // Герой (3,1) над ящиком (3,2) → толкаем на юг в (3,3) — пусто.
+        var w = new World(Map);
+        var crate = w.Get(3, 2);
+        Assert.True(crate?.Tile?.Destructible == true);
+        var hero = Spawn(w, 3, 1, "Герой");
+        hero.IsPlayer = true; hero.Ap = 3; hero.Team = "player"; hero.World = w;
+        var combat = new Combat(w, new NoopUi());
+        combat.TogglePush();
+        Assert.True(combat.PushMode);
+        combat.HandleClick(3, 2);
+        Assert.False(combat.PushMode); // режим сброшен после толчка
+        Assert.Equal(2, hero.Ap); // 1 АП потрачен
+        Assert.False(w.Get(3, 2)?.Tile?.Destructible == true, "стартовая клетка ящика освобождена");
+        // Ядро шлет команду push в JS; осадка якорит клетку тела.
+        var cmds = w.DrainPropCommands();
+        Assert.Single(cmds);
+        Assert.Equal("push", cmds[0].Kind);
+        Assert.True(cmds[0].Oid > 0);
+        Assert.True(w.RelocateSettle(cmds[0].Oid, 3.2, 3.2), "осадка якорит тело в (3,3)");
+        Assert.True(w.Get(3, 3)?.Tile?.Destructible == true, "ящик переместился на юг в (3,3)");
+    }
+
+    [Fact]
+    public void HandleClick_Push_Blocked_By_Wall_No_Ap()
+    {
+        // Ящик (5,2), юг — стена (5,3): толчок не сдвигает, АП не тратится.
+        var map = new[]
+        {
+            "########",
+            "#......#",
+            "#....c.#", // ящик 'c' в (5,2)
+            "#...##.#", // стена '#' в (5,3)
+            "########",
+        };
+        var w = new World(map);
+        var crate = w.Get(5, 2);
+        Assert.True(crate?.Tile?.Destructible == true);
+        var hero = Spawn(w, 5, 1, "Герой");
+        hero.IsPlayer = true; hero.Ap = 3; hero.Team = "player"; hero.World = w;
+        var combat = new Combat(w, new NoopUi());
+        combat.TogglePush();
+        combat.HandleClick(5, 2);
+        Assert.False(combat.PushMode);
+        Assert.Equal(3, hero.Ap); // АП не потрачен — стена заблокировала
+        Assert.True(w.Get(5, 2)?.Tile?.Destructible == true, "ящик на месте");
+        Assert.Empty(w.DrainPropCommands());
+    }
+
+    [Fact]
+    public void HandleClick_Push_Actor_Knockback()
+    {
+        // Герой (3,1), цель (3,2), (3,3) пусто — актер отбрасывается на юг.
+        var map = new[]
+        {
+            "########",
+            "#......#",
+            "#...a .#", // цель (3,2), герой (3,1) над ней
+            "#......#",
+            "########",
+        };
+        var w = new World(map);
+        var hero = Spawn(w, 3, 1, "Герой");
+        hero.IsPlayer = true; hero.Ap = 3; hero.Team = "player"; hero.World = w;
+        var victim = Spawn(w, 3, 2, "Цель");
+        victim.Hp = 10; victim.World = w;
+        var combat = new Combat(w, new NoopUi());
+        combat.TogglePush();
+        combat.HandleClick(3, 2);
+        Assert.Equal(2, hero.Ap); // 1 АП потрачен
+        Assert.False(combat.PushMode);
+        // Актер отброшен на юг в (3,3)
+        Assert.Equal(3, victim.X);
+        Assert.Equal(3, victim.Y);
+    }
+
     [Fact]
     public void Explosion_Push_Into_Actor_Cell_Stops_At_Actor()
     {

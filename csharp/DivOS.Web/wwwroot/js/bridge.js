@@ -377,6 +377,7 @@ export function init(containerId, dotnetRef) {
           <div id="spells" class="dspells"></div>
           <div class="dbuttons">
             <button id="btnJump" class="dbtn" title="Прыжок / спрыгивание (1 АП)">Прыжок</button>
+            <button id="btnPush" class="dbtn" title="Толкнуть проп/актёра (1 АП)">Толкнуть</button>
             <button id="btnCrouch" class="dbtn" title="Присесть / встать (0 АП)">Присесть</button>
             <button id="btnRest" class="dbtn">Отдых</button>
             <button id="btnPotion" class="dbtn">Зелье</button>
@@ -419,6 +420,7 @@ export function init(containerId, dotnetRef) {
   mirror.canMove = false;
   mirror.selectedSpell = null;
   mirror.jumpMode = false;
+  mirror.pushMode = false;
   mirror.stateSeq = 0;
   _castPreview = { key: '', value: null, pending: '' };
 
@@ -449,6 +451,7 @@ export function init(containerId, dotnetRef) {
 
   // Кнопки и ввод мастера
   host.querySelector('#btnJump').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleJump'));
+  host.querySelector('#btnPush').addEventListener('click', () => dotnet.invokeMethodAsync('TogglePush'));
   host.querySelector('#btnCrouch').addEventListener('click', () => dotnet.invokeMethodAsync('ToggleCrouch'));
   host.querySelector('#btnRest').addEventListener('click', () => dotnet.invokeMethodAsync('Rest'));
   host.querySelector('#btnPotion').addEventListener('click', () => dotnet.invokeMethodAsync('UsePotion'));
@@ -615,7 +618,7 @@ export function init(containerId, dotnetRef) {
   // Хоткеи: цифры — заклинания, пробел — отдых, Esc — отмена заклинания.
   // Горячие клавиши: дефолты + переназначение из настроек (SettingsDto.Hotkeys,
   // ключ — действие, значение — e.code). Escape и цифры 1–9 не переназначаются.
-  const HOTKEY_DEFAULTS = { god: 'KeyG', admin: 'KeyP', model: 'KeyM', fullscreen: 'KeyF', jump: 'KeyJ', crouch: 'KeyC', rest: 'Space' };
+  const HOTKEY_DEFAULTS = { god: 'KeyG', admin: 'KeyP', model: 'KeyM', fullscreen: 'KeyF', jump: 'KeyJ', crouch: 'KeyC', rest: 'Space', push: 'KeyB' };
   const hotkeyFor = (action) => (savedSettings?.hotkeys || {})[action] || HOTKEY_DEFAULTS[action];
   window.addEventListener('keydown', (e) => {
     const tag = e.target?.tagName;
@@ -623,6 +626,7 @@ export function init(containerId, dotnetRef) {
     const code = e.code;
     if (code === hotkeyFor('rest')) { e.preventDefault(); dotnet.invokeMethodAsync('Rest'); return; }
     if (code === hotkeyFor('jump')) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleJump'); return; }
+    if (code === hotkeyFor('push')) { e.preventDefault(); dotnet.invokeMethodAsync('TogglePush'); return; }
     if (code === hotkeyFor('crouch')) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleCrouch'); return; }
     if (code === hotkeyFor('admin') && !e.repeat) { e.preventDefault(); setAdminOpen?.(!godPanelEl?.classList.contains('show')); return; }
     if (code === hotkeyFor('god') && !e.repeat) { e.preventDefault(); dotnet.invokeMethodAsync('ToggleGodMode'); return; }
@@ -830,8 +834,10 @@ function applyStateInner(s) {
   mirror.canMove = !!s.canMove;
   mirror.selectedSpell = s.selectedSpell;
   mirror.jumpMode = !!s.jumpMode;
+  mirror.pushMode = !!s.pushMode;
   mirror.coreBuild = s.coreBuild || null; // сборка работающего ядра (бейдж сверяет с build.json)
   gameHost?.querySelector('#btnJump')?.classList.toggle('active', !!s.jumpMode);
+  gameHost?.querySelector('#btnPush')?.classList.toggle('active', !!s.pushMode);
   const crouchBtn = gameHost?.querySelector('#btnCrouch');
   if (crouchBtn) {
     crouchBtn.classList.toggle('active', !!heroShadow?.crouched);

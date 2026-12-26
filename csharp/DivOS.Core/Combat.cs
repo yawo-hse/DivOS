@@ -17,6 +17,9 @@ public class Combat
     public int Turn = 0; public string SelectedSpell = null;
     /// <summary>Режим прыжка: клик по карте — только DoJump (не ходьба).</summary>
     public bool JumpMode = false;
+    /// <summary>Режим толчка: клик по клетке с пропом/актёром — толкает его
+    /// от актёра к цели (1 АП, как прыжок).</summary>
+    public bool PushMode = false;
     public bool Busy = false; public List<LogEntry> Log = new();
     public bool Over = false; public string Outcome = null;
     public bool SuppressTurnEnd = false;
@@ -52,10 +55,16 @@ public class Combat
         ResolveDeaths(null);
     }
 
-    public void SelectSpell(string id) { if (Busy || Over) return; CancelJump(); var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer); if (actor == null) return; if (!actor.KnowsSpell(id)) return; var spell = SPELLS[id]; if (actor.Mp < spell.Mp) { Ui?.Toast("Недостаточно маны"); return; } SelectedSpell = id; Ui?.SetTargeting(spell); }
+    public void SelectSpell(string id) { if (Busy || Over) return; CancelJump(); CancelPush(); var actor = PlayerActorOverride ?? World.Actors.Find(a => a.IsPlayer); if (actor == null) return; if (!actor.KnowsSpell(id)) return; var spell = SPELLS[id]; if (actor.Mp < spell.Mp) { Ui?.Toast("Недостаточно маны"); return; } SelectedSpell = id; Ui?.SetTargeting(spell); }
     public void CancelSpell() { SelectedSpell = null; Ui?.SetTargeting(null); }
     public void SelectJump() { if (Busy || Over) return; CancelSpell(); JumpMode = true; }
     public void CancelJump() { JumpMode = false; }
+
+    /// <summary>Режим толчка: клик по пропу/актёру — толкает его от актёра к цели.</summary>
+    public void SelectPush() { if (Busy || Over) return; CancelSpell(); CancelJump(); PushMode = true; }
+    public void CancelPush() { PushMode = false; }
+
+    public void TogglePush() { if (Busy || Over) return; if (PushMode) CancelPush(); else SelectPush(); }
 
     /// <summary>Присед / встать: 0 АП. Меняет рост, глаза и бюджет ходьбы.</summary>
     public void ToggleCrouch(Actor actor)
@@ -72,6 +81,7 @@ public class Combat
         if (actor == null) return;
         var tile = World.Get(x, y); if (tile == null) return;
         if (JumpMode) { ClickJump(actor, x, y, fx, fy); return; }
+        if (PushMode) { ClickPush(actor, x, y, fx, fy); return; }
         if (SelectedSpell == null) { ClickMoveOrAttack(actor, x, y, fx, fy, shift); return; }
         var spell = SPELLS[SelectedSpell];
         if (actor.Mp < spell.Mp) { CancelSpell(); return; }
@@ -211,6 +221,69 @@ public class Combat
         if (!JumpReach.SegmentClear(World, actor, x, y)) { Ui?.Toast("На пути препятствие"); return; }
         if (!World.CanJumpTo(actor, x, y)) { Ui?.Toast("Сюда нельзя прыгнуть"); return; }
         DoJump(actor, x, y, fx, fy);
+    }
+
+    /// <summary>Клик в режиме толчка: толкает проп или актёра из соседней
+    /// клетки в направлении от актёра к цели (1 АП).</summary>
+    public void ClickPush(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
+    {
+        if (!ExplorePeaceful && actor.Ap <= 0 && actor != PlayerActorOverride) { Ui?.Toast("Нет действий"); return; }
+        var dx = Math.Sign(x - actor.X);
+        var dy = Math.Sign(y - actor.Y);
+        if (dx == 0 && dy == 0) { Ui?.Toast("Себя не толкнуть"); return; } // 자신의 клетка — не цель
+        var tile = World.Get(x, y);
+        if (tile == null) { Ui?.Toast("Вне поля"); return; }
+
+        // Актёр на цели: отбрасывание + слэм об препятствие.
+        var victim = World.ActorAt(x, y);
+        if (victim != null && !victim.IsDead && victim != actor)
+        {
+            var kr = victim.KnockbackResult(dx, dy, 1);
+            if (kr.Moved)
+            {
+                victim.SetPos(kr.To.X, kr.To.Y, World, null);
+                World.BumpNavVersionMove(victim.X, victim.Y, victim.X, victim.Y);
+            }
+            var ctx = new SpellCtx { World = World, Combat = this, Origin = new Point(actor.X, actor.Y) };
+            var hits = Physics.ResolveSlam(ctx, victim, kr);
+            // ResolveSlam уже применил урон/стан самому актеру и 피해 по пути.
+            // Здесь только фиксируем урон в лог/float для отображения.
+            if (kr.Moved || hits.Count > 0)
+            {
+                foreach (var h in hits)
+                {
+                    if (h.Actor != null) Ui?.FloatDamageAt(h.Actor.X, h.Actor.Y, h.Dmg, "physical");
+                }
+                AddLog($"{actor.Name} отбросил {victim.Name}", "hit");
+            }
+            else
+            {
+                AddLog($"{actor.Name} толкнул {victim.Name}", "hit");
+            }
+            SpendAp(actor, 1);
+            CancelPush();
+            ResolveDeaths(actor);
+            AfterAction(actor);
+            return;
+        }
+
+        // Проп: толчок через ядро (PushDestructible шлёт PropCommand в JS).
+        var prop = tile;
+        if (prop.Tile?.Solid == true && prop.Tile?.Destructible == true && prop.Hp > 0)
+        {
+            var moved = World.PushDestructible(prop.X, prop.Y, dx, dy, 1);
+            if (moved != null)
+            {
+                AddLog($"{actor.Name} толкнул {prop.Tile.Name}", "move");
+                SpendAp(actor, 1);
+            }
+            else Ui?.Toast("Проп не сдвинется");
+        }
+        else
+        {
+            Ui?.Toast("Ничего толкать тут нельзя");
+        }
+        CancelPush();
     }
 
     public static bool HasStickyGloves(Actor actor) { return actor != null && actor.Items.TryGetValue("stickyGloves", out int n) && n > 0; }

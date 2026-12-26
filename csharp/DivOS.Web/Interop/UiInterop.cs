@@ -98,7 +98,7 @@ public sealed class UiInterop : IUi
             Wind = world.Wind != null ? new[] { world.Wind.Dx, world.Wind.Dy } : new[] { 1, 0 },
             HeroClass = game.HeroClass, HeroId = game.Hero?.Id ?? 0,
             ControlledId = game.ControlledActor?.Id ?? 0,
-            SelectedSpell = game.Combat.SelectedSpell, JumpMode = game.Combat.JumpMode, DmStatus = game.Dm?.Status ?? "scripted",
+            SelectedSpell = game.Combat.SelectedSpell, JumpMode = game.Combat.JumpMode, PushMode = game.Combat.PushMode, DmStatus = game.Dm?.Status ?? "scripted",
             CoreBuild = WebBuild.Label,
         };
 

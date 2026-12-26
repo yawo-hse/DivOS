@@ -160,7 +160,7 @@ public class GameStateDto
     public int W { get; set; } public int H { get; set; } public int Turn { get; set; } public bool CanMove { get; set; } public bool Over { get; set; } public string Outcome { get; set; }
     /// <summary>Мирная карта: без раундов и подсветки зоны хода.</summary>
     public bool Peaceful { get; set; }
-    public string Weather { get; set; } public string NextWeather { get; set; } public int[] Wind { get; set; } public string HeroClass { get; set; } public int HeroId { get; set; } public string SelectedSpell { get; set; } public bool JumpMode { get; set; } public string DmStatus { get; set; }
+    public string Weather { get; set; } public string NextWeather { get; set; } public int[] Wind { get; set; } public string HeroClass { get; set; } public int HeroId { get; set; } public string SelectedSpell { get; set; } public bool JumpMode { get; set; } public bool PushMode { get; set; } public string DmStatus { get; set; }
     /// <summary>Id врага под управлением игрока (GodControlEnemy), 0 — нет.</summary>
     public int ControlledId { get; set; }
     /// <summary>Актёр стоит на объекте (Z над полом): зона считается от поверхности, земляная зона подавлена.</summary>
