@@ -11,10 +11,10 @@ import {
   LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isSceneObject } from './props.js';
-import { meshTop } from './boardGeom.js?v=dev-fast-154';
+import { meshTop } from './boardGeom.js?v=dev-fast-155';
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-154';
+} from './terrainSmooth.js?v=dev-fast-155';
 import { tileHeight, hexColor } from './view3dShared.js';
 
 export const terrainMethods = {
@@ -173,7 +173,10 @@ export const terrainMethods = {
     const w = this.world?.w, h = this.world?.h;
     if (!this.world || x < 0 || y < 0 || x >= w || y >= h) return false;
     const t = this.world.get(x, y);
-    if (!t || t.tile?.solid) return false;
+    if (!t) return false;
+    // Объектные клетки (ящик/бочка) на склоне — та же рампа, что у пола
+    // (урок луж на холме: плоская плита = «квадрат» под объектом).
+    if (t.tile?.solid && !isSceneObject(t)) return false;
     if (this._cellSig(x, y).color !== this._floorColor()) return false;
     const elevAt = (gx, gy) => {
       if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;

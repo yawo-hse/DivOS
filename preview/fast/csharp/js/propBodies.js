@@ -79,8 +79,8 @@ export class PropBodySystem {
   }
 
   /** Мир/рельеф по сигнатуре (вызывать при смене грида, НЕ каждый кадр). */
-  ensureWorld(w, h, surfaceAt) {
-    const sig = `${w}|${h}|${surfaceAt ? 'hf' : 'pl'}`;
+  ensureWorld(w, h, surfaceAt, hfRev = '') {
+    const sig = `${w}|${h}|${surfaceAt ? 'hf' : 'pl'}|${hfRev}`;
     if (!this._world) {
       this._world = new CANNON.World({ gravity: new CANNON.Vec3(0, -G, 0), allowSleep: true });
       this._world.broadphase = new CANNON.NaiveBroadphase();
@@ -110,6 +110,20 @@ export class PropBodySystem {
     this._hf = Engine.staticHeightfield(this._world, data, 1);
     this._hf.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this._hf.position.set(-w / 2, 0, h / 2);
+  }
+
+  /** После пересборки heightfield: посадить пропы на новую поверхность. */
+  resnapToSurface() {
+    if (!this._surfaceAt) return;
+    for (const rec of this._bodies.values()) {
+      if (rec.held) continue;
+      const b = rec.body;
+      const sy = this._surfaceAt(b.position.x, b.position.z) ?? 0.05;
+      b.position.y = sy + rec.half;
+      b.velocity.set(0, 0, 0);
+      b.angularVelocity.set(0, 0, 0);
+      b.sleep();
+    }
   }
 
   /**
