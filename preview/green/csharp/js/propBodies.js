@@ -221,6 +221,9 @@ export class PropBodySystem {
 
   bodyOf(oid) { return this._bodies.get(oid)?.body || null; }
 
+  /** Все записи тел: iterable [oid, entry] для внешних сканов (гравитация). */
+  bodies() { return this._bodies.entries(); }
+
   /** Осевшие тела для рендера-трекинга: [{ oid, body, half }] (не held, не полёт). */
   restingEntries() {
     const out = [];
@@ -589,6 +592,11 @@ export class PropBodySystem {
     return out;
   }
 
+  /**
+   * Локальная гравитация зоны: сила поверх мировой (компенсация g мира) +
+   * ПРОБУЖДЕНИЕ спящих тел — cannon-es интегрирует только AWAKE, прямая
+   * запись силы его не будит; без wakeUp пропы «видели» зону только после толчка.
+   */
   _applyZoneGravity() {
     if (!this._gravityAt || !this._world) return;
     const wg = this._world.gravity.y;
@@ -596,8 +604,12 @@ export class PropBodySystem {
       if (e.held || e.flight) continue;
       const b = e.body;
       if (b.type !== CANNON.Body.DYNAMIC) continue;
-      const g = this._gravityAt(b.position.x, b.position.z);
+      const g = this._gravityAt(b.position.x, b.position.z, b.position.y);
+      if (g.y !== wg) b.wakeUp();
       b.force.set(b.mass * g.x, b.mass * (g.y - wg), b.mass * g.z);
+      // Зона с перевёрнутой g: лёгкий вертикальный drag — тело не
+      // разгоняется бесконечно, парение у потолка остаётся спокойным.
+      if (g.y > 0) b.velocity.y *= 0.985;
     }
   }
 
