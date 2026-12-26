@@ -7,12 +7,12 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-174';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-174';
+import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-fast-175';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-175';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-174';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-175';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -181,8 +181,14 @@ export const zoneMethods = {
       // isPropTop: baseLoop содержит углы верхней грани в полевых координатах
       // (из _propTopCorners). Применяем текущие углы верхней грани к fieldVerts,
       // сопоставляя каждый угол с сохранённым при регистрации (cornerMap).
+      // Если cornerMap ещё не создан (quad сконвертирован в isPropTop на ходу),
+      // строим его один раз и кэшируем.
 
-      const cornerMap = q.cornerMap || null;
+      let cornerMap = q.cornerMap || null;
+      if (!cornerMap && corners && q.fieldVerts) {
+        cornerMap = this.qFieldCornerMap(q.fieldVerts, corners.corners);
+        q.cornerMap = cornerMap;
+      }
 
       const pos = q.fill?.geometry?.attributes?.position;
       if (pos && q.fieldVerts && corners && cornerMap) {
