@@ -63,9 +63,61 @@ export function walkRibbonHeight(t) {
  * Совпадает с верхом меша в view3d.js (_makeCrate / _makeBarrel / …).
  * По tile.id — plain-объекты из Blazor-mirror без ссылок на TILES.*.
  */
+/**
+ * Политика слоёв оверлеев: насколько оверлей поднят над базовой поверхностью.
+ * Базовая поверхность считается отдельно (groundLevel / walkRibbonHeight /
+ * platformSurfaceM / renderedSurfaceY / spellZ); здесь — только смещения слоя.
+ */
+export const OVERLAY_LIFT = {
+  fill: 0.03,                 // заливка зоны над рельефом/платформой/крышей пропа
+  ribbonAboveFill: 0.02,      // контурная лента над заливкой квада
+  outlineRibbon: 0.12,        // контур зоны хода над землёй / fallback ленты
+  flatWalkFill: 0.11,         // плоская заливка зоны хода над полом / диском
+  terrainOutlineDelta: 0.108, // дельта ленты рельефа поверх fillLift
+  terrainOutline: 0.138,      // итог ленты рельефа при fillLift=fill (0.03 + 0.108)
+  castZoneRibbon: 0.08,       // контур зоны каста и сферы перестановки
+  aimGeoRibbon: 0.10,         // линия и лента прицела заклинаний
+  hoverNormal: 0.03,          // отступ ховер-кольца вдоль нормали
+  hoverRingPlatform: 0.05,    // кольцо ховера над платформой
+  hoverRingGround: 0.10,      // кольцо ховера над грунтом
+  labelAboveRing: 0.35,       // подпись над кольцом курсора
+  labelAboveProp: 0.42,       // подпись над пропом
+  labelAboveActor: 0.38,      // подпись над актёром
+  labelAboveWall: 0.55,       // подпись над стеной
+  instMove: 0.05,             // инстанс-подсветка клеток движения
+  instSpell: 0.07,            // инстанс-подсветка клеток заклинания
+  instAoe: 0.09,              // инстанс-подсветка клеток зоны поражения
+  instShade: 0.11,            // тень прицеливания
+  fieldMarker: 0.06,          // базовая высота маркера поля над грунтом
+  gravityCylinder: 0.05,      // центр столба гравитации над полом
+  gravityRing: 0.03,          // верхнее кольцо столба гравитации
+  lavaSphere: 0.08,           // сфера лавы над декалью
+};
+
+/** Порядок рендера полупрозрачных оверлеев (чем больше — тем позже/поверх). */
+export const OVERLAY_ORDER = {
+  liquid: 1,
+  fill: 5,
+  outline: 6,
+  platformFill: 6,
+  flushQuad: 7,
+  aimGeo: 7,
+  platformRibbon: 8,
+  hoverMarker: 8,
+  relocate: 9,
+  hoverShell: 9,
+  label: 10,
+};
+
+/** Политика polygonOffset против z-fighting оверлея с собственной поверхностью. */
+export const OVERLAY_POLYGON_OFFSET = {
+  factor: -2,
+  units: -4,
+};
+
 /** Кольцо hover чуть выше заливки зоны прыжка (~+0.012 / лента ~+0.032). */
-export const HOVER_RING_ABOVE_PLATFORM_M = 0.05;
-export const HOVER_RING_ABOVE_GROUND_M = 0.1;
+export const HOVER_RING_ABOVE_PLATFORM_M = OVERLAY_LIFT.hoverRingPlatform;
+export const HOVER_RING_ABOVE_GROUND_M = OVERLAY_LIFT.hoverRingGround;
 
 export function platformSurfaceM(tile) {
   if (!tile) return FLOOR_TOP_M;

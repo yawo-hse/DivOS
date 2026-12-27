@@ -6,8 +6,8 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { walkRibbonHeight } from './boardGeom.js?v=dev-fast-182';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-fast-182';
+import { OVERLAY_LIFT, OVERLAY_ORDER, walkRibbonHeight } from './boardGeom.js?v=dev-fast-183';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-fast-183';
 import { castZoneLoops, spellGeoAxis, spellGeoLoops, spellZ } from './castZone.js';
 import { disposeObject } from './view3dShared.js';
 
@@ -23,7 +23,7 @@ export const castZoneMethods = {
         lift = typeof liftAt === 'function' ? liftAt(p[0], p[1]) : liftAt;
       } else {
         const t = this.world.get(Math.floor(p[0]), Math.floor(p[1]));
-        lift = (t ? walkRibbonHeight(t) : FLOOR_TOP_M) + 0.12;
+        lift = (t ? walkRibbonHeight(t) : FLOOR_TOP_M) + OVERLAY_LIFT.outlineRibbon;
       }
       const c = this.cellPos(p[0], p[1], lift);
       pos.push(c.x, c.y, c.z);
@@ -73,8 +73,8 @@ export const castZoneMethods = {
     this._castZoneMesh = null;
     const loops = castZoneLoops(zone, w, h, grid);
     if (!loops.length) return;
-    const liftAt = (px, py) => spellZ(grid, px, py) + 0.08;
-    this._castZoneMesh = this._ribbonMesh(loops, 0.045, liftAt, color, 0.85, 6);
+    const liftAt = (px, py) => spellZ(grid, px, py) + OVERLAY_LIFT.castZoneRibbon;
+    this._castZoneMesh = this._ribbonMesh(loops, 0.045, liftAt, color, 0.85, OVERLAY_ORDER.outline);
     this.scene.add(this._castZoneMesh);
   },
 
@@ -92,10 +92,10 @@ export const castZoneMethods = {
     this._aimGeoGroup = null;
     if (!geo) return;
     const group = new THREE.Group();
-    const liftAt = (px, py) => spellZ(grid, px, py) + 0.1;
+    const liftAt = (px, py) => spellZ(grid, px, py) + OVERLAY_LIFT.aimGeoRibbon;
     const loops = spellGeoLoops(geo, w, h, grid);
     if (loops.some((l) => l.length >= 2)) {
-      group.add(this._ribbonMesh(loops, 0.055, liftAt, color, 0.95, 7));
+      group.add(this._ribbonMesh(loops, 0.055, liftAt, color, 0.95, OVERLAY_ORDER.aimGeo));
     }
     const axis = spellGeoAxis(geo);
     if (axis.length >= 2) {
