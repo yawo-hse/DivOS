@@ -29,6 +29,16 @@ jobs:
         with:
           node-version: 20
 
+      # Трещотки дисциплины кода (dev-инструменты: jscpd, knip, tsc).
+      # В артефакт Pages не попадают; пороги — tools/ci/budget.json.
+      - name: Dev-инструменты дисциплины (npm ci)
+        if: github.event_name != 'workflow_dispatch' || inputs.run_js_tests == 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Трещотки дисциплины кода
+        if: github.event_name != 'workflow_dispatch' || inputs.run_js_tests == 'true'
+        run: node tools/ci/check-discipline.mjs
+
       - name: node test/run-all.mjs
         if: github.event_name != 'workflow_dispatch' || inputs.run_js_tests == 'true'
         # Регрессия телекинеза/слэма теперь покрыта xUnit (C# Core)

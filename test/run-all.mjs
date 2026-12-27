@@ -61,6 +61,8 @@ const tests = [
   'test/meta_parity.test.mjs',
   // Этап 4: js/config.js сгенерирован tools/gen-config.mjs (актуальность).
   'test/config_generated.test.mjs',
+  // Реестр настроек (визуал + физика): Tuning.cs → js/tuning.js.
+  'test/tuning.test.mjs',
   'test/import_lint.test.mjs',
   'test/c2_meta_only.test.mjs',
   // CI-вертикаль: boot-контракт моста для tools/ci/boot-probe.mjs.

@@ -88,3 +88,41 @@ Workflows живут в **`main`**: превью срабатывают на п�
 
 Зачем: живой отчёт рантайма позволяет находить проблемы без пересборки и
 гаданий — так были найдены причины пустых теней (вырожденный фрустум).
+
+## Реестр настроек (визуал и физика) и дисциплина кода
+
+### Реестр настроек: `csharp/DivOS.Core/Tuning.cs` → `js/tuning.js`
+
+Единственный источник параметров, которые юзер крутит в админке: только
+**визуал и физика** (геймплейные константы — АП, урон — сюда не входят).
+
+- Меняем `Tuning.cs` → фикстура `test/fixtures/golden-tuning.json`
+  (`DIVOS_WRITE_GOLDEN=1 dotnet test --filter TuningGoldenTests`, затем проверить
+  `TuningGoldenTests` без переменной) → `node tools/gen-tuning.mjs`.
+- `js/tuning.js` — СГЕНЕРИРОВАННЫЙ файл, руками не правят; `test/tuning.test.mjs`
+  проверяет актуальность (`--check`). Код читает `tuneValue('группа.ключ')`.
+- В `boardGeom.js` `OVERLAY_LIFT` — геттеры к реестру (живые в рантайме);
+  в `propBodies.js` константы физики — функции-геттеры от `tuneValue`.
+- Админка → «Тюнинг (визуал и физика)»: панель строится из реестра
+  (`initTuningPanel` в `bridge.js`), переопределения — в `localStorage`
+  (`divos_tuning`), не трогают снапшоты/Core.
+- **Процесс фиксации:** юзер жмёт «Скопировать для агента» → в буфере markdown
+  вида `- visual.overlay.fill: 0.03 -> 0.05 (OVERLAY_LIFT, visual)` + `build` +
+  `comment`. Агент меняет `Default` в `Tuning.cs` → обновляет фикстуру →
+  `node tools/gen-tuning.mjs` → если `TouchesGolden`, осознанно обновляет
+  golden → тесты → коммит.
+
+### Дисциплина кода: `node tools/ci/check-discipline.mjs`
+
+Трещотки (пороги — `tools/ci/budget.json`, превышение = красный CI; обновление
+порога — осознанная правка с комментарием в PR, как golden):
+
+1. бюджет строк по областям (`lines`);
+2. доля дублей `jscpd` (`duplicationPct`, мин. 12 строк / 80 токенов);
+3. типизация: файлы с `// @ts-check` не уменьшаются, `tsc --noEmit` по ним,
+   новые `js/*.js` обязаны быть сразу с `// @ts-check` (`strictFiles`/`legacyUntyped`);
+4. мёртвый код `knip` (`knipBaseline` в `js/`).
+
+Dev-зависимости в корневом `package.json` (`jscpd`, `knip`, `typescript`) —
+только для CI/агентов (`npm ci`); в игру и артефакт Pages не попадают.
+Обновить пороги после осознанного изменения: `node tools/ci/check-discipline.mjs --write`.

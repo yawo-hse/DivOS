@@ -1,0 +1,6 @@
+{
+  "entry": ["js/view3d.js", "js/ui.js", "js/tuning.js"],
+  "project": ["js/**/*.js", "!js/vendor/**"],
+  "ignore": ["js/vendor/**"],
+  "ignoreDependencies": ["jscpd", "knip", "typescript"]
+}

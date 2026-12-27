@@ -2,6 +2,7 @@
 **/bin/
 **/obj/
 tools/__pycache__/
+node_modules/
 
 # Локальный приёмник zone-debug-relay (tools/zone-debug-relay.mjs)
 .client-debug/
@@ -11,3 +12,6 @@ csharp/DivOS.Web/wwwroot/js/*
 !csharp/DivOS.Web/wwwroot/js/bridge.js
 csharp/DivOS.Web/wwwroot/assets/
 csharp/DivOS.Web/wwwroot/audio/
+
+# Временные отчёты tools/ci/check-discipline.mjs
+.ci-tmp/
