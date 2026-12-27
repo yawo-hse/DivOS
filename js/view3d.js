@@ -21,7 +21,7 @@ import * as textureMod from './view3dTextures.js';
 import * as zoneDiagnosticsMod from './view3dZoneDiagnostics.js';
 import * as debugReportMod from './view3dDebugReports.js';
 import * as cameraMod from './view3dCamera.js';
-import { hoverMethods } from './view3dHover.js';
+import * as hoverMod from './view3dHover.js';
 import * as terrainMod from './view3dTerrain.js';
 import * as propMod from './view3dProps.js';
 import * as relocateMod from './view3dRelocate.js';
@@ -936,7 +936,7 @@ export class BoardView {
 // Функции-модули (пункт 3, вариант A): экспорт — функции fn(view, ...).
 // Тонкие делегаты устанавливаются на BoardView.prototype по именам экспортов;
 // реализация остаётся в модуле, this-контекст и внешние вызовы прежние.
-const DELEGATE_MODULES = [textureMod, zoneDiagnosticsMod, castZoneMod, shadowMod, debugReportMod, relocateMod, fieldMod, fxMod, cameraMod, actorMod, actorModelMod, propMod, terrainMod, zoneMod];
+const DELEGATE_MODULES = [textureMod, zoneDiagnosticsMod, castZoneMod, shadowMod, debugReportMod, relocateMod, fieldMod, fxMod, cameraMod, actorMod, actorModelMod, propMod, terrainMod, zoneMod, hoverMod];
 for (const mod of DELEGATE_MODULES) {
   for (const [name, fn] of Object.entries(mod)) {
     if (typeof fn !== 'function' || Object.prototype.hasOwnProperty.call(BoardView.prototype, name)) continue;
@@ -948,6 +948,3 @@ for (const mod of DELEGATE_MODULES) {
   }
 }
 
-// Экстракция монолита: методы, вынесенные в модули, подмешиваются в прототип
-// (имена и this-контекст прежние; инстанс-стабы в тестах работают как раньше).
-Object.assign(BoardView.prototype, hoverMethods);
