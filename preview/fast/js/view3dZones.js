@@ -9,17 +9,18 @@ import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
 import {
   OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET, platformSurfaceM, walkRibbonHeight,
-} from './boardGeom.js?v=dev-fast-186';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-186';
+} from './boardGeom.js?v=dev-fast-187';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-187';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
   signedArea, pointInLoop,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-186';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-187';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
 import { r3, disposeObject } from './view3dShared.js';
+import { tuneValue } from './tuning.js';
 
 // Поворот вектора кватернионом (x,y,z,w) без временных THREE-объектов.
 function qRot(qx, qy, qz, qw, x, y, z) {
@@ -182,9 +183,11 @@ export const zoneMethods = {
       if (!e || !e.body) continue;
       const b = e.body, bq = b.quaternion;
       if (bq) quat.set(bq.x, bq.y, bq.z, bq.w); else quat.identity();
-      let useTop = q.isPropTop;
+      // Реестр настроек: flat отключает наклон по грани (режим отладки/тюнинга).
+      const tiltMode = tuneValue('visual.propQuadTiltMode');
+      let useTop = q.isPropTop && tiltMode === 0;
       let tc = useTop && hasTop ? this._propTopCorners(e) : null;
-      if (!useTop && bq && hasTop) {
+      if (!useTop && bq && hasTop && tiltMode === 0) {
         tc = this._propTopCorners(e);
         if (tc && tc.topDot >= 0.9) { useTop = true; q.isPropTop = true; }
       }

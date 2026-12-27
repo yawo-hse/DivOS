@@ -8,17 +8,18 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-186';
+import { UI } from '../js/ui.js?v=dev-fast-187';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-186';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-186';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-187';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-187';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 import { applyCells, relinkTileMeta } from '../js/cellDelta.js';
+import { TUNING, TUNING_VALUES, applyTuning, tuningOverrides, tuningClipboardText } from '../js/tuning.js';
 
 let ui = null;
 // Сигнал игровой сессии: модуль живёт всю вкладку, а init() зовётся на КАЖДЫЙ
@@ -383,6 +384,15 @@ export function init(containerId, dotnetRef) {
                 <label class="god-check"><input id="tuneHoverShell" type="checkbox" /> Ховер: shell (новый) / марш (legacy)</label>
                 <label class="god-check"><input id="tuneShadowNative" type="checkbox" /> Свой depth-пасс вместо three (запасной)</label>
               </div>
+              <h4>Тюнинг (визуал и физика)</h4>
+              <div class="dadmin-col">
+                <div class="dadmin-row">
+                  <button id="tuneReset" class="dbtn sm" title="Сбросить все переопределения">Сбросить всё</button>
+                  <button id="tuneCopy" class="dbtn sm" title="Скопировать изменённые параметры в буфер (markdown)">Скопировать для агента</button>
+                </div>
+                <textarea id="tuneComment" rows="1" placeholder="Комментарий агенту (необязательно)" style="width:100%;box-sizing:border-box;font:11px ui-monospace,monospace"></textarea>
+                <div id="tuningList" class="dadmin-col"></div>
+              </div>
             </section>
           </div>
         </div>
@@ -442,6 +452,7 @@ export function init(containerId, dotnetRef) {
   _castPreview = { key: '', value: null, pending: '' };
 
   audio = new SoundEngine();
+  loadTuning(); // переопределения из localStorage ДО создания сцены
   applyAudio(); // применить сохранённые настройки громкости
   ui = new UI(canvas, els, cb);
   ui.setWorld(shadowWorld);
@@ -579,6 +590,10 @@ export function init(containerId, dotnetRef) {
     const val = godPanelEl.querySelector('#tuneAnimVal');
     if (val) val.textContent = `${Number(savedSettings.animSpeed).toFixed(2)}×`;
   }
+  // ---- Тюнинг (визуал и физика): панель строится из реестра Tuning.cs ----
+  // Переопределения живут в localStorage (divos_tuning) и не попадают в бой:
+  // только визуал/физика; геймплейные константы в реестр не входят.
+  initTuningPanel();
   host.querySelector('#btnDebug').addEventListener('click', () => ui.view?.setDebug?.(!ui.view._debug));
   // Диагностика зоны хода → буфер обмена (баг-репорт «зона плоская/под холмом»).
   host.querySelector('#btnZoneDump').addEventListener('click', async () => {
@@ -1227,6 +1242,114 @@ function showHelp() {
 // Сохраняются между сессиями. applyAudio вызывается из Game.razor
 // после загрузки и после сохранения настроек; в init() — повторно,
 // когда SoundEngine уже создан.
+
+const LS_TUNING = 'divos_tuning';
+
+function loadTuning() {
+  try { applyTuning(JSON.parse(lsGet(LS_TUNING) || '{}')); } catch { /* битый JSON */ }
+}
+
+function saveTuning() {
+  const o = {};
+  for (const it of tuningOverrides()) o[it.key] = it.value;
+  lsSet(LS_TUNING, JSON.stringify(o));
+}
+
+/** Панель тюнинга в админке: группы, слайдеры/селекты, сброс, копия для агента. */
+function initTuningPanel() {
+  if (!godPanelEl) return;
+  const list = godPanelEl.querySelector('#tuningList');
+  if (!list) return;
+  const groups = [];
+  const byGroup = new Map();
+  for (const p of TUNING) {
+    if (!byGroup.has(p.group)) { byGroup.set(p.group, []); groups.push(p.group); }
+    byGroup.get(p.group).push(p);
+  }
+  const rows = new Map();
+  const sync = () => {
+    for (const [key, row] of rows) {
+      const p = row.p;
+      const v = TUNING_VALUES[key];
+      if (p.type === 'enum') {
+        row.input.value = String(v);
+      } else if (p.type === 'int') {
+        row.input.value = String(v);
+        row.val.textContent = String(v);
+      } else {
+        row.input.value = String(v);
+        row.val.textContent = Number(v).toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+      }
+      row.wrap.classList.toggle('tuning-changed', v !== p.default);
+    }
+  };
+  const commit = (key, raw) => {
+    applyTuning({ [key]: raw });
+    saveTuning();
+    sync();
+    if (ui?.view?._syncPropQuads) ui.view._syncPropQuads();
+    ui?.refresh?.();
+  };
+  for (const g of groups) {
+    const h = document.createElement('h5');
+    h.textContent = g;
+    h.style.cssText = 'margin:8px 0 2px;font:600 11px ui-sans-serif,sans-serif;opacity:.75';
+    list.appendChild(h);
+    for (const p of byGroup.get(g)) {
+      const wrap = document.createElement('label');
+      wrap.className = 'god-num wide tuning-row';
+      wrap.title = `${p.key} — ${p.hint}`;
+      const cap = document.createElement('span');
+      cap.textContent = p.hint;
+      cap.style.cssText = 'flex:1 1 auto;white-space:normal;line-height:1.2';
+      let input, val = null;
+      if (p.type === 'enum') {
+        input = document.createElement('select');
+        (p.enumValues || []).forEach((label, i) => {
+          const o = document.createElement('option');
+          o.value = String(i); o.textContent = label;
+          input.appendChild(o);
+        });
+        input.addEventListener('change', () => commit(p.key, Number(input.value)));
+        wrap.appendChild(cap); wrap.appendChild(input);
+      } else {
+        input = document.createElement('input');
+        input.type = 'range';
+        input.min = String(p.min); input.max = String(p.max); input.step = String(p.step || 0.01);
+        input.value = String(p.default);
+        input.addEventListener('input', () => commit(p.key, Number(input.value)));
+        val = document.createElement('span');
+        val.style.cssText = 'min-width:3.2em;text-align:right';
+        wrap.appendChild(cap); wrap.appendChild(input); wrap.appendChild(val);
+      }
+      rows.set(p.key, { p, wrap, input, val });
+      list.appendChild(wrap);
+    }
+  }
+  sync();
+  godPanelEl.querySelector('#tuneReset')?.addEventListener('click', () => {
+    const o = {};
+    for (const p of TUNING) o[p.key] = p.default;
+    applyTuning(o);
+    lsSet(LS_TUNING, '{}');
+    sync();
+    if (ui?.view?._syncPropQuads) ui.view._syncPropQuads();
+    ui?.refresh?.();
+    toast('Тюнинг: сброшено к дефолтам');
+  });
+  godPanelEl.querySelector('#tuneCopy')?.addEventListener('click', async () => {
+    const build = document.querySelector('meta[name="divos-build"]')?.content || 'dev';
+    const comment = godPanelEl.querySelector('#tuneComment')?.value || '';
+    const text = tuningClipboardText({ build, comment });
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`Тюнинг: скопировано (${tuningOverrides().length} параметров)`);
+    } catch {
+      console.log('[DivOS-Tuning]\n' + text);
+      toast('Тюнинг: в консоли (F12) — копирование недоступно');
+    }
+  });
+}
 
 let savedSettings = null;
 

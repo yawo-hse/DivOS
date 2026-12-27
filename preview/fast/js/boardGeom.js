@@ -1,3 +1,4 @@
+// @ts-check
 // =============================================================
 // DivOS — геометрия клетки/поверхности для ЖИВОГО графа (Blazor bridge →
 // ui.js / view3d.js / hoverPick.js / zoneShapes.js).
@@ -7,6 +8,7 @@
 // живого графа; legacy js/world.js удалён на этапе 1 рефакторинга.
 // =============================================================
 import { FLOOR_TOP_M, STONE_TOP_M, TILE_TOPS } from './scale.js';
+import { tuneValue } from './tuning.js';
 
 export function meshTop(t) {
   if (!t || t.destroyed) return FLOOR_TOP_M;
@@ -69,26 +71,28 @@ export function walkRibbonHeight(t) {
  * platformSurfaceM / renderedSurfaceY / spellZ); здесь — только смещения слоя.
  */
 export const OVERLAY_LIFT = {
-  fill: 0.03,                 // заливка зоны над рельефом/платформой/крышей пропа
-  ribbonAboveFill: 0.02,      // контурная лента над заливкой квада
-  outlineRibbon: 0.12,        // контур зоны хода над землёй / fallback ленты
-  flatWalkFill: 0.11,         // плоская заливка зоны хода над полом / диском
-  terrainOutlineDelta: 0.108, // дельта ленты рельефа поверх fillLift
-  terrainOutline: 0.138,      // итог ленты рельефа при fillLift=fill (0.03 + 0.108)
-  castZoneRibbon: 0.08,       // контур зоны каста и сферы перестановки
-  aimGeoRibbon: 0.10,         // линия и лента прицела заклинаний
-  hoverNormal: 0.03,          // отступ ховер-кольца вдоль нормали
-  hoverRingPlatform: 0.05,    // кольцо ховера над платформой
-  hoverRingGround: 0.10,      // кольцо ховера над грунтом
-  labelAboveRing: 0.35,       // подпись над кольцом курсора
-  labelAboveProp: 0.42,       // подпись над пропом
-  labelAboveActor: 0.38,      // подпись над актёром
-  labelAboveWall: 0.55,       // подпись над стеной
+  // Значения по умолчанию — из реестра настроек (Tuning.cs → js/tuning.js);
+  // геттеры позволяют панели тюнинга менять их в рантайме без пересборки.
+  get fill() { return tuneValue('visual.overlay.fill'); },                               // заливка зоны над рельефом/платформой/крышей пропа
+  get ribbonAboveFill() { return tuneValue('visual.overlay.ribbonAboveFill'); },        // контурная лента над заливкой квада
+  get outlineRibbon() { return tuneValue('visual.overlay.outlineRibbon'); },            // контур зоны хода над землёй / fallback ленты
+  get flatWalkFill() { return tuneValue('visual.overlay.flatWalkFill'); },              // плоская заливка зоны хода над полом / диском
+  get terrainOutlineDelta() { return tuneValue('visual.overlay.terrainOutlineDelta'); },// дельта ленты рельефа поверх fillLift
+  get terrainOutline() { return this.fill + this.terrainOutlineDelta; },                // итог ленты рельефа при fillLift=fill
+  get castZoneRibbon() { return tuneValue('visual.overlay.castZoneRibbon'); },          // контур зоны каста и сферы перестановки
+  get aimGeoRibbon() { return tuneValue('visual.overlay.aimGeoRibbon'); },              // линия и лента прицела заклинаний
+  get hoverNormal() { return tuneValue('visual.overlay.hoverNormal'); },                // отступ ховер-кольца вдоль нормали
+  get hoverRingPlatform() { return tuneValue('visual.overlay.hoverRingPlatform'); },    // кольцо ховера над платформой
+  get hoverRingGround() { return tuneValue('visual.overlay.hoverRingGround'); },        // кольцо ховера над грунтом
+  get labelAboveRing() { return tuneValue('visual.overlay.labelAboveRing'); },          // подпись над кольцом курсора
+  get labelAboveProp() { return tuneValue('visual.overlay.labelAboveProp'); },          // подпись над пропом
+  get labelAboveActor() { return tuneValue('visual.overlay.labelAboveActor'); },        // подпись над актёром
+  get labelAboveWall() { return tuneValue('visual.overlay.labelAboveWall'); },          // подпись над стеной
   instMove: 0.05,             // инстанс-подсветка клеток движения
   instSpell: 0.07,            // инстанс-подсветка клеток заклинания
   instAoe: 0.09,              // инстанс-подсветка клеток зоны поражения
   instShade: 0.11,            // тень прицеливания
-  fieldMarker: 0.06,          // базовая высота маркера поля над грунтом
+  get fieldMarker() { return tuneValue('visual.overlay.fieldMarker'); },                // базовая высота маркера поля над грунтом
   gravityCylinder: 0.05,      // центр столба гравитации над полом
   gravityRing: 0.03,          // верхнее кольцо столба гравитации
   lavaSphere: 0.08,           // сфера лавы над декалью
