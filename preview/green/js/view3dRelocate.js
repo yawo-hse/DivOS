@@ -6,12 +6,19 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M } from './scale.js';
-import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=dev-green-188';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-188';
-import { relocateFloorLoops, relocateRingRadius, spellZ } from './castZone.js';
+import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=dev-green-189';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-189';
+import { RELOCATE_M, relocateFloorLoops, relocateRingRadius, spellZ } from './castZone.js';
 import { disposeObject } from './view3dShared.js';
 
 export const relocateMethods = {
+  /** Радиус сферы «Перестановки», м: мета ядра (spells.relocate.range) первична;
+   *  RELOCATE_M — фолбэк до прихода меты (headless/ранние кадры). */
+  _relocateRange() {
+    const r = this.world?.meta?.spells?.['relocate']?.range;
+    return Number.isFinite(r) && r > 0 ? r : RELOCATE_M;
+  },
+
   /**
    * Взять предмет (клик по пропу с выбранным заклинанием). pick: {oid, x, y}.
    * Тело становится кинематическим; возвращает true, если перенос начался.
@@ -60,7 +67,7 @@ export const relocateMethods = {
     else this._relocateUpdateGhost();
   },
 
-  /** Сфера достижимости: центр — точка взятия; радиус — Range заклинания (9 м). */
+  /** Сфера достижимости: центр — точка взятия; радиус — Range заклинания. */
   relocateInfo() {
     const r = this._relocate;
     if (!r) return null;
@@ -69,12 +76,13 @@ export const relocateMethods = {
   },
 
   /**
-   * Подтверждение (второй клик): точка клампится в сферу 9 м, тело
+   * Подтверждение (второй клик): точка клампится в сферу Range, тело
    * отпускается — честное падение. Возвращает команду ядру или null.
    */
-  relocateConfirm(REACH_M = 9) {
+  relocateConfirm(reachM = null) {
     const r = this._relocate;
     if (!r) return null;
+    const REACH_M = reachM ?? this._relocateRange();
     const info = this.relocateInfo();
     let fx = info.fx, fy = info.fy, fz = r.h;
     if (info.dist > REACH_M) {
@@ -134,7 +142,7 @@ export const relocateMethods = {
     const floor = this._relocateGroup.children[0];
     floor.children.slice().forEach((m) => disposeObject(m, floor));
     const grid = getSmoothGrid(this.world);
-    const loops = relocateFloorLoops({ fx: r.srcFx, fy: r.srcFy, fz: r.srcFz }, w, h, grid);
+    const loops = relocateFloorLoops({ fx: r.srcFx, fy: r.srcFy, fz: r.srcFz }, w, h, grid, this._relocateRange());
     if (loops.length) {
       const m = new THREE.Mesh(
         this._ribbonGeometry(loops, 0.045, (px, py) => spellZ(grid, px, py) + OVERLAY_LIFT.castZoneRibbon),
@@ -156,7 +164,7 @@ export const relocateMethods = {
     const info = this.relocateInfo();
     const ghost = this._relocateGroup.children[1];
     ghost.position.set((r.aimFx - off) * CELL_M, r.h, (r.aimFy - (h - 1) / 2) * CELL_M);
-    const ok = info.dist <= 9.001;
+    const ok = info.dist <= this._relocateRange() + 0.001;
     ghost.material.color.set(ok ? 0xffffff : 0xff5a4a);
     this._relocateSyncRing(r);
     // Призрак поворачивается за телом (куб/бочка — упрощённый куб).
@@ -164,9 +172,9 @@ export const relocateMethods = {
     if (pose?.quat) ghost.quaternion.set(pose.quat.x, pose.quat.y, pose.quat.z, pose.quat.w);
   },
 
-  /** Кольцо сечения сферы 9 м на высоте призрака (где он может висеть на этой высоте). */
+  /** Кольцо сечения сферы Range на высоте призрака (где он может висеть на этой высоте). */
   _relocateSyncRing(r) {
-    const rad = relocateRingRadius({ fz: r.srcFz }, r.h);
+    const rad = relocateRingRadius({ fz: r.srcFz }, r.h, this._relocateRange());
     const key = `${rad.toFixed(3)}|${r.h.toFixed(3)}`;
     if (key === this._relocateRingKey) return;
     this._relocateRingKey = key;

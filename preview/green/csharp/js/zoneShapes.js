@@ -85,17 +85,7 @@ export function platformSpec(tile) {
   return platformSpecForTile(tile);
 }
 
-/** Площадки прыжка для zoneAllows (паритет C# LandingPads). */
-export function landingPadsFromJumpCells(cells, getTile) {
-  const out = [];
-  for (const c of cells || []) {
-    const tile = getTile(c.x, c.y);
-    if (!tile?.jumpable) continue;
-    out.push({ x: c.x, y: c.y, ...platformSpecForTile(tile) });
-  }
-  return out;
-}
-
+/** Площадки прыжка из DTO ядра (ZoneHoleDto → поля зоны; SSOT — Core). */
 export function landingPadsFromHoleDtos(dtos) {
   return (dtos || []).map((h) => ({
     x: h.x, y: h.y, kind: h.kind, r: h.r,
