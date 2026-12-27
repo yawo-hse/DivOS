@@ -837,6 +837,17 @@ a { color: #9ec1ff; }
 .tuning-row.tuning-changed {
     color: #ffd98a;
 }
+.tuning-reset {
+    flex: 0 0 auto;
+    padding: 0.1rem 0.35rem !important;
+    min-height: 1.4rem !important;
+    line-height: 1.1;
+    opacity: 0.9;
+}
+.tuning-reset:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
 .tuning-row select {
     background: #2b3542;
     border: 1px solid #3a4656;

@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-green-187';
+import { UI } from '../js/ui.js?v=dev-green-188';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-187';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-187';
+import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-green-188';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-188';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 import { applyCells, relinkTileMeta } from '../js/cellDelta.js';
@@ -1267,6 +1267,11 @@ function initTuningPanel() {
     byGroup.get(p.group).push(p);
   }
   const rows = new Map();
+  const refreshTuning = () => {
+    if (ui?.view?._syncPropQuads) ui.view._syncPropQuads();
+    if (ui?.view) ui.view._hoverRingKey = null; // перечитать форму/цвет ховер-маркера
+    ui?.refresh?.();
+  };
   const sync = () => {
     for (const [key, row] of rows) {
       const p = row.p;
@@ -1280,15 +1285,23 @@ function initTuningPanel() {
         row.input.value = String(v);
         row.val.textContent = Number(v).toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
       }
-      row.wrap.classList.toggle('tuning-changed', v !== p.default);
+      const changed = v !== p.default;
+      row.wrap.classList.toggle('tuning-changed', changed);
+      row.reset.disabled = !changed;
+      row.reset.title = changed ? `Сбросить ${p.key} → ${p.default}` : 'Уже значение по умолчанию';
     }
   };
   const commit = (key, raw) => {
     applyTuning({ [key]: raw });
     saveTuning();
     sync();
-    if (ui?.view?._syncPropQuads) ui.view._syncPropQuads();
-    ui?.refresh?.();
+    refreshTuning();
+  };
+  const resetOne = (p) => {
+    applyTuning({ [p.key]: p.default });
+    saveTuning();
+    sync();
+    refreshTuning();
   };
   for (const g of groups) {
     const h = document.createElement('h5');
@@ -1296,7 +1309,7 @@ function initTuningPanel() {
     h.style.cssText = 'margin:8px 0 2px;font:600 11px ui-sans-serif,sans-serif;opacity:.75';
     list.appendChild(h);
     for (const p of byGroup.get(g)) {
-      const wrap = document.createElement('label');
+      const wrap = document.createElement('div');
       wrap.className = 'god-num wide tuning-row';
       wrap.title = `${p.key} — ${p.hint}`;
       const cap = document.createElement('span');
@@ -1322,7 +1335,13 @@ function initTuningPanel() {
         val.style.cssText = 'min-width:3.2em;text-align:right';
         wrap.appendChild(cap); wrap.appendChild(input); wrap.appendChild(val);
       }
-      rows.set(p.key, { p, wrap, input, val });
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'dbtn sm tuning-reset';
+      reset.textContent = '⟲';
+      reset.addEventListener('click', (e) => { e.preventDefault(); resetOne(p); });
+      wrap.appendChild(reset);
+      rows.set(p.key, { p, wrap, input, val, reset });
       list.appendChild(wrap);
     }
   }
@@ -1333,8 +1352,7 @@ function initTuningPanel() {
     applyTuning(o);
     lsSet(LS_TUNING, '{}');
     sync();
-    if (ui?.view?._syncPropQuads) ui.view._syncPropQuads();
-    ui?.refresh?.();
+    refreshTuning();
     toast('Тюнинг: сброшено к дефолтам');
   });
   godPanelEl.querySelector('#tuneCopy')?.addEventListener('click', async () => {

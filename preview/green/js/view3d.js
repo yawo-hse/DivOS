@@ -7,15 +7,16 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-187';
+import { Ragdoll } from './ragdoll.js?v=dev-green-188';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { OVERLAY_LIFT, OVERLAY_ORDER, hoverRingHeightM } from './boardGeom.js?v=dev-green-187';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-187';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-187';
+import { OVERLAY_LIFT, OVERLAY_ORDER, hoverRingHeightM } from './boardGeom.js?v=dev-green-188';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-188';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-188';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
 import { TILE, tileHeight, storeGet, storeSet, tickReport, disposeObject } from './view3dShared.js';
+import { tuneValue } from './tuning.js';
 import { textureMethods } from './view3dTextures.js';
 import { zoneDiagnosticsMethods } from './view3dZoneDiagnostics.js';
 import { debugReportMethods } from './view3dDebugReports.js';
@@ -44,12 +45,12 @@ export class BoardView {
     this.yawDrag = 0;
     this.pitchDrag = 0;
     this.yaw0 = Math.PI / 4;
-    this.pitch0 = 0.92;
-    this.baseDistance = 22;
+    this.pitch0 = tuneValue('visual.camera.pitchTactical');
+    this.baseDistance = tuneValue('visual.camera.baseDistance');
     this.mode = 'tactical';
     this.follow = null;
-    this.followDist = 4.2;
-    this.fpFov = 68;
+    this.followDist = tuneValue('visual.camera.followDist');
+    this.fpFov = tuneValue('visual.camera.fovFirst');
     /** Страж позы (poseGuard.js); снимается в настройках «Использовать position guard». */
     this.poseGuardEnabled = true;
     // Сглаженный угол поворота камеры по направлению героя (facing). В 1-м/3-м
@@ -135,9 +136,14 @@ export class BoardView {
     // 46% после sRGB-конверсии выглядит на ~25% — washout от амбиента.
     // Новые значения держат общую освещённость той же (~2.1, см.
     // _scaleColorLit), но режут тени до ~0.375 шкалы (визуально −36%).
-    const hemi = new THREE.HemisphereLight(0xe8eeff, 0x3a342c, 0.62);
-    const sun = new THREE.DirectionalLight(0xfff6ea, 1.6);
-    sun.position.set(8, 14, 6);
+    const hemi = new THREE.HemisphereLight(0xe8eeff, 0x3a342c, tuneValue('visual.light.hemi'));
+    const sun = new THREE.DirectionalLight(0xfff6ea, tuneValue('visual.light.sun'));
+    sun.position.set(
+      tuneValue('visual.light.sunX'),
+      tuneValue('visual.light.sunY'),
+      tuneValue('visual.light.sunZ'),
+    );
+    this._hemi = hemi;
     // Тени от солнца (запрос юзера): карта теней на направленном свете;
     // границы фрустума — под размер доски (_fitSunToBoard в setWorld).
     this.sunShadows = true;
@@ -152,8 +158,8 @@ export class BoardView {
     // Подсветка зоны доходимости: персист админки, дефолт ВКЛ.
     this.zoneHighlight = storeGet('divosZoneHighlight') !== '0';
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.02;
+    sun.shadow.bias = tuneValue('visual.shadow.bias');
+    sun.shadow.normalBias = tuneValue('visual.shadow.normalBias');
     this.sun = sun;
     this._initSunShadowDefaults();
     // Видимое «условное солнце» (запрос юзера «источник света ты поставил?»):
@@ -182,8 +188,9 @@ export class BoardView {
     // проекции (top===bottom, #204), а не пасса. Свой depth-проход —
     // запасной режим (галка админки, setShadowCustomPass).
     this._shadowCustomPass = false;
-    const fill = new THREE.DirectionalLight(0x9db4ff, 0.16);
+    const fill = new THREE.DirectionalLight(0x9db4ff, tuneValue('visual.light.fill'));
     fill.position.set(-6, 8, -4);
+    this._fill = fill;
     this.scene.add(hemi, sun, fill);
     // Цель направленного света обязана быть в графе сцены (каноничное
     // требование three для DirectionalLight): у не-добавленной цели
@@ -592,8 +599,36 @@ export class BoardView {
     inst.instanceMatrix.needsUpdate = true;
   }
 
+  /** Живые параметры света/теней из панели тюнинга (перечитываются в sync). */
+  _syncLightTuning() {
+    const seen = this._lightTune || (this._lightTune = {});
+    const num = (key, obj, prop) => {
+      const v = tuneValue(key);
+      if (seen[key] !== v) { seen[key] = v; if (obj) obj[prop] = v; }
+    };
+    num('visual.light.hemi', this._hemi, 'intensity');
+    num('visual.light.fill', this._fill, 'intensity');
+    num('visual.light.sun', this.sun, 'intensity');
+    const sx = tuneValue('visual.light.sunX'), sy = tuneValue('visual.light.sunY'), sz = tuneValue('visual.light.sunZ');
+    const sKey = `${sx}|${sy}|${sz}`;
+    if (seen.sunPos !== sKey) {
+      seen.sunPos = sKey;
+      if (this.sun) {
+        this.sun.position.set(sx, sy, sz);
+        if (this._sunDisc) this._sunDisc.position.copy(this.sun.position);
+      }
+    }
+    if (this.sun?.shadow) {
+      const b = tuneValue('visual.shadow.bias');
+      if (seen.bias !== b) { seen.bias = b; this.sun.shadow.bias = b; }
+      const nb = tuneValue('visual.shadow.normalBias');
+      if (seen.normalBias !== nb) { seen.normalBias = nb; this.sun.shadow.normalBias = nb; }
+    }
+  }
+
   sync(state) {
     if (!this.world) return;
+    this._syncLightTuning();
     const time = state.time || 0;
     this._rebuildSlabs();
     for (let y = 0; y < this.world.h; y++) {

@@ -27,17 +27,18 @@ import * as THREE from './vendor/three.module.js';
 // СЕКЦИЯ A вынесена в physics3d.js (сага «Свободный мир» ч.1: обломки —
 // второй потребитель движка; cannon-es знает только тот файл).
 import { Engine } from './physics3d.js';
+import { tuneValue } from './tuning.js';
 
 // Виден в HUD. Меняется вместе с правкой ragdoll: если в игре старая строка,
 // браузер держит закэшированный js/ragdoll.js.
 /** Плейсхолдер в репозитории; на Pages CI подставляет m{номер PR}. */
-export const RAGDOLL_BUILD = 'dev-green-187';
+export const RAGDOLL_BUILD = 'dev-green-188';
 
-const PHYSICS_BASE_S = 0.55;
-const PHYSICS_PER_REMAINING_S = 0.12;
-const BLEND_S = 0.45;        // возврат позы к idle после слэма
+const PHYSICS_BASE_S = () => tuneValue('physics.ragdollBaseS');
+const PHYSICS_PER_REMAINING_S = () => tuneValue('physics.ragdollPerRemainingS');
+const BLEND_S = () => tuneValue('physics.ragdollBlendS');
 const FIXED_DT = 1 / 60;
-const DRIFT_MARGIN = 0.25;   // запас за точку старта/цели перелёта (м)
+const DRIFT_MARGIN = () => tuneValue('physics.ragdollDriftMargin');
 const GROUND_EPS = 0.02;
 
 // =============================================================
@@ -287,8 +288,8 @@ function buildTumbleRig(group) {
 /** Длительность визуала слэма (физика + blend), мс — для блокировки ввода героя. */
 export function slamAnimDurationMs(remaining = 1) {
   const rem = Math.max(1, Number.isFinite(remaining) ? remaining : 1);
-  const dur = Math.min(1.1, PHYSICS_BASE_S + rem * PHYSICS_PER_REMAINING_S);
-  return Math.ceil((dur + BLEND_S) * 1000);
+  const dur = Math.min(1.1, PHYSICS_BASE_S() + rem * PHYSICS_PER_REMAINING_S());
+  return Math.ceil((dur + BLEND_S()) * 1000);
 }
 
 export const Ragdoll = {
@@ -359,7 +360,7 @@ export const Ragdoll = {
     for (const [actor, st] of [...state.actors]) {
       if (!st.group.parent) { teardown(st); state.actors.delete(actor); continue; }
       st.t = (Number.isFinite(st.t) ? st.t : 0) + stepDt;
-      const limit = (Number.isFinite(st.dur) ? st.dur : 0.8) + (st.blendDur || BLEND_S);
+      const limit = (Number.isFinite(st.dur) ? st.dur : 0.8) + (st.blendDur || BLEND_S());
       try {
         if (st.phase === 'physics') {
           syncFromPhysics(st);
@@ -421,7 +422,7 @@ function startSlam(actor, group, payload, restPos) {
 
   // Время физической фазы известно заранее — из него и считаем скорость:
   // v0 = dist/T с компенсацией линейного демпфера (~1.3 эмпирически).
-  const dur = Math.min(1.1, PHYSICS_BASE_S + rem * PHYSICS_PER_REMAINING_S);
+  const dur = Math.min(1.1, PHYSICS_BASE_S() + rem * PHYSICS_PER_REMAINING_S());
   const flight = !!payload.flight; // полёт без препятствия: сбить с ног
   const speed = travel > 0.15
     ? Math.max(1.2, Math.min(5.5, (travel / dur) * 2.6))
@@ -485,7 +486,7 @@ function startSlam(actor, group, payload, restPos) {
     phase: 'physics',
     t: 0,
     dur,
-    blendDur: BLEND_S,
+    blendDur: BLEND_S(),
     blendFrom: null,
   };
   return st;
@@ -534,8 +535,8 @@ function syncFromPhysics(st) {
   // на отскок — визуал не улетает дальше логической траектории.
   const so = follow.startOffset;
   const clampAxis = (d, s) => {
-    const lo = Math.min(s, 0) - DRIFT_MARGIN;
-    const hi = Math.max(s, 0) + DRIFT_MARGIN;
+    const lo = Math.min(s, 0) - DRIFT_MARGIN();
+    const hi = Math.max(s, 0) + DRIFT_MARGIN();
     return Math.max(lo, Math.min(hi, d));
   };
   const dx = clampAxis(bp.x - rest.x, so.x);
@@ -558,7 +559,7 @@ function syncFromPhysics(st) {
 // Кувырок вокруг ног (tumble) заносит меш под пол. Поднимаем группу
 // не больше чем на LIFT_CAP за кадр и на ту же величину — тела, иначе
 // следующий кадр снова ставит группу по физике и модель дёргается.
-const LIFT_CAP = 0.12;
+const LIFT_CAP = () => tuneValue('physics.ragdollLiftCap');
 const _floorBox = new THREE.Box3();
 
 function keepAboveFloor(st) {
@@ -568,7 +569,7 @@ function keepAboveFloor(st) {
   if (_floorBox.isEmpty()) return;
   const sink = floorY - _floorBox.min.y;
   if (sink <= 0.005) return;
-  const lift = Math.min(sink, LIFT_CAP);
+  const lift = Math.min(sink, LIFT_CAP());
   st.group.position.y += lift;
   for (const p of st.pairs) p.body.position.y += lift;
 }
