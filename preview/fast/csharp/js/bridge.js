@@ -8,14 +8,14 @@
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
 
-import { UI } from '../js/ui.js?v=dev-fast-190';
+import { UI } from '../js/ui.js?v=dev-fast-191';
 import { MICRO, microToBoard } from '../js/microgrid.js';
 import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-190';
-import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-190';
+import { landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=dev-fast-191';
+import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-fast-191';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 import { applyCells, relinkTileMeta } from '../js/cellDelta.js';
