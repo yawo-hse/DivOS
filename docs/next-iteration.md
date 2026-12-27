@@ -306,10 +306,11 @@
      Переписаны (пачка 1): `view3dCastZone`, `view3dShadows`, `view3dTextures`,
      `view3dZoneDiagnostics`; (пачка 2): `view3dFields`, `view3dFx`,
      `view3dRelocate`, `view3dDebugReports`; (пачка 3): `view3dCamera`,
-     `view3dActors`, `view3dActorModels`. Делегаты функций-модулей
+     `view3dActors`, `view3dActorModels`; (пачка 4): `view3dProps`,
+     `view3dTerrain`, `view3dZones`. Делегаты функций-модулей
      устанавливаются на `BoardView.prototype` автоматически по именам
      экспортов (`DELEGATE_MODULES` в `view3d.js`), а не ручным списком.
-     Остальные пока на legacy-миксинах `*Methods`.
+     Остался только `view3dHover` на legacy-миксине `*Methods`.
      Импорты общих модулей — с тем же `?v=`.
      Страж — `test/view3d_split.test.mjs`: поддерживает оба контракта,
      модули находятся сами, имя определено ровно в одном месте, один `?v=`
