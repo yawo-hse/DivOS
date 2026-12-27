@@ -6,8 +6,27 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { actorHeightM, eyeHeightM, FLOOR_TOP_M } from './scale.js';
+import { tuneValue } from './tuning.js';
 
 export const cameraMethods = {
+  /** Живые параметры камеры из панели тюнинга (перечитываются при смене). */
+  _syncCameraTuning() {
+    const base = tuneValue('visual.camera.baseDistance');
+    const follow = tuneValue('visual.camera.followDist');
+    const fp = tuneValue('visual.camera.fovFirst');
+    const pitch = tuneValue('visual.camera.pitchTactical');
+    const seen = this._camTune;
+    if (!seen) {
+      this._camTune = { base, follow, fp, pitch };
+      return;
+    }
+    if (seen.base !== base) { seen.base = base; this.baseDistance = base; }
+    if (seen.follow !== follow) { seen.follow = follow; this.followDist = follow; }
+    if (seen.fp !== fp) { seen.fp = fp; this.fpFov = fp; }
+    if (seen.pitch !== pitch) { seen.pitch = pitch; this.pitch0 = pitch; }
+  },
+
+
   setMode(mode) {
     this.mode = mode === 'first' || mode === 'third' ? mode : 'tactical';
     this.yawDrag = 0;
@@ -69,6 +88,7 @@ export const cameraMethods = {
   },
 
   syncCamera() {
+    this._syncCameraTuning();
     const who = this._followPoint();
     if (this.mode === 'first' && who) this._syncFirst(who);
     else if (this.mode === 'third' && who) this._syncThird(who);
@@ -102,7 +122,7 @@ export const cameraMethods = {
       this.target.z + Math.cos(yaw) * Math.cos(pitch) * dist,
     );
     this.camera.lookAt(this.target);
-    this._applyLens(42);
+    this._applyLens(tuneValue('visual.camera.fovTactical'));
   },
 
   _syncFirst(who) {
@@ -140,7 +160,7 @@ export const cameraMethods = {
     );
     this.camera.position.copy(this._pullOutOfWalls(focus, desired));
     this.camera.lookAt(focus.x - backX * 0.9, focus.y + 0.15, focus.z - backZ * 0.9);
-    this._applyLens(52);
+    this._applyLens(tuneValue('visual.camera.fovThird'));
   },
 
   _pullOutOfWalls(from, to) {
@@ -275,8 +295,8 @@ export const cameraMethods = {
     this.yawDrag = 0;
     this.pitchDrag = 0;
     if (this.mode !== 'tactical') {
-      this.followDist = 4.2;
-      this.fpFov = 68;
+      this.followDist = tuneValue('visual.camera.followDist');
+      this.fpFov = tuneValue('visual.camera.fovFirst');
       this.syncCamera();
       return;
     }

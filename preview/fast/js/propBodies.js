@@ -19,12 +19,12 @@ import { tuneValue } from './tuning.js';
 // Значения из реестра настроек (Tuning.cs → js/tuning.js); панель тюнинга
 // меняет их в рантайме без пересборки. НЕ поднимать в локальные const.
 const REST_MS = () => tuneValue('physics.restMs');              // покой → кандидат на репорт клетки
-const REST_V2 = 0.09;       // (0.3 м/с)² — порог линейной скорости покоя
-const REST_W2 = 0.06;       // порог угловой скорости покоя
+const REST_V2 = () => tuneValue('physics.restV2');              // (0.3 м/с)² — порог линейной скорости покоя
+const REST_W2 = () => tuneValue('physics.restW2');              // порог угловой скорости покоя
 const SETTLE_REPORT_MS = () => tuneValue('physics.settleReportMs'); // мс покоя до репорта клетки
 const IMPACT_V = () => tuneValue('physics.impactV');             // порог факта, м/с (решение юзера)
 const DEBOUNCE_MS = () => tuneValue('physics.debounceMs');       // на пару (тело, цель), решение юзера
-const KE_PER_DAMAGE = 120;  // джоулей за 1 ед. честной оценки урона
+const KE_PER_DAMAGE = () => tuneValue('physics.kePerDamage');   // джоулей за 1 ед. честной оценки урона
 const PROXY_R = () => tuneValue('physics.proxyR');               // радиус сферы-прокси актёра
 const PROXY_H = () => tuneValue('physics.proxyH');               // центр прокси над стопами
 const G = () => tuneValue('physics.gravity');
@@ -91,15 +91,19 @@ export class PropBodySystem {
     if (!this._world) {
       this._world = new CANNON.World({ gravity: new CANNON.Vec3(0, -G(), 0), allowSleep: true });
       this._world.broadphase = new CANNON.NaiveBroadphase();
-      this._world.solver.iterations = 10;
-      this._world.defaultContactMaterial.friction = 0.5;
-      this._world.defaultContactMaterial.restitution = 0.15;
+      this._world.solver.iterations = tuneValue('physics.solverIterations');
+      this._world.defaultContactMaterial.friction = tuneValue('physics.friction');
+      this._world.defaultContactMaterial.restitution = tuneValue('physics.restitution');
       // Проп↔статика (стены): честный отскок при падении сверху (решение
       // юзера). Земля/рельеф остаются на default 0.15 — мягкая посадка
       // после снапа прибытия (анти-дрейф).
       this._matProp = new CANNON.Material('prop');
       this._matStatic = new CANNON.Material('static');
-      this._world.addContactMaterial(new CANNON.ContactMaterial(this._matProp, this._matStatic, { friction: 0.4, restitution: 0.3 }));
+      this._contactPropStatic = new CANNON.ContactMaterial(this._matProp, this._matStatic, {
+        friction: tuneValue('physics.propStaticFriction'),
+        restitution: tuneValue('physics.propStaticRestitution'),
+      });
+      this._world.addContactMaterial(this._contactPropStatic);
       Engine.ground(this._world, 0); // страховка под heightfield (края карты)
     }
     if (sig === this._hfSig && this._hf) return;
@@ -497,7 +501,7 @@ export class PropBodySystem {
       const last = this._debounce.get(key);
       if (last != null && now - last < DEBOUNCE_MS()) continue;
       this._debounce.set(key, now);
-      const damage = Math.max(1, Math.round((0.5 * body.mass * speed * speed) / KE_PER_DAMAGE));
+      const damage = Math.max(1, Math.round((0.5 * body.mass * speed * speed) / KE_PER_DAMAGE()));
       this._pendingFacts.push({
         bodyId: `p:${oid}`,
         bodyKind: 'prop',
@@ -555,7 +559,7 @@ export class PropBodySystem {
     }
     const mass = body.mass;
     const speed = body.velocity.length();
-    const damage = Math.max(1, Math.round((0.5 * mass * speed * speed) / KE_PER_DAMAGE));
+    const damage = Math.max(1, Math.round((0.5 * mass * speed * speed) / KE_PER_DAMAGE()));
     this._pendingFacts.push({
       bodyId: `p:${oid}`,
       bodyKind: 'prop',
@@ -618,6 +622,22 @@ export class PropBodySystem {
 
   update(dtSec) {
     if (!this._world) return;
+    // Живые параметры физики из панели тюнинга (трение/упругость/солвер).
+    {
+      const w = this._world;
+      const f = tuneValue('physics.friction');
+      if (w.defaultContactMaterial.friction !== f) w.defaultContactMaterial.friction = f;
+      const r = tuneValue('physics.restitution');
+      if (w.defaultContactMaterial.restitution !== r) w.defaultContactMaterial.restitution = r;
+      const it = tuneValue('physics.solverIterations');
+      if (w.solver.iterations !== it) w.solver.iterations = it;
+      if (this._contactPropStatic) {
+        const cf = tuneValue('physics.propStaticFriction');
+        if (this._contactPropStatic.friction !== cf) this._contactPropStatic.friction = cf;
+        const cr = tuneValue('physics.propStaticRestitution');
+        if (this._contactPropStatic.restitution !== cr) this._contactPropStatic.restitution = cr;
+      }
+    }
     const now = this._now();
     for (const [id, p] of this._actorTargets) {
       const b = this._proxies.get(id);
@@ -631,7 +651,7 @@ export class PropBodySystem {
       if (e.flight) { this._stepFlight(oid, e, dtSec); continue; }
       const v2 = e.body.velocity.lengthSquared();
       const w2 = e.body.angularVelocity.lengthSquared();
-      if (v2 < REST_V2 && w2 < REST_W2) e.restMs += dtSec * 1000;
+      if (v2 < REST_V2() && w2 < REST_W2()) e.restMs += dtSec * 1000;
       else e.restMs = 0;
       if (e.restMs >= SETTLE_REPORT_MS()) {
         const c = this._cellOf(e.body.position);
