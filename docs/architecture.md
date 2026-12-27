@@ -127,7 +127,7 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 | **`bridge.js`** | `init`, `meta`, `state`, `fx`, `shot`, `toast`, `ShadowWorld`, `ShadowActor`, `mirror`, `cb` | Мост C# → JS: строит DOM игры, **тень мира** (`ShadowWorld` — только клетки/актёры/погода, без правил), применяет delta-клетки, строит зоны из DTO ядра (`zoneOutline`/`zoneShapes`), передаёт ввод в C# (`OnClick`, `OnSpell`, …), принимает факты физики обратно. |
 | **`ui.js`** | `UI` | Ввод с канваса, камера (`panBy/zoomBy/orbitBy/rotate`), hover-пикинг (`screenToGrid`), подсветка/цель, панели (`renderHero/renderSpells/renderLog/renderWeather`), **единственный rAF-цикл** (`start` → `update(1/60)` + `render()`), `dispose()`. |
 | **`view3d.js`** | `BoardView` (ядро) | Three.js-сцена: `setWorld`, `sync(state)` (главный кадр), `renderFrame`, менеджмент ресурсов (`dispose`), инстансированные подсветки, баджи/отладка. |
-| **`view3d*.js`** | mixin-объекты `*Methods` | Подмешиваются в `BoardView.prototype` через `Object.assign`: камера, ховер, текстуры, рельеф/стены/жидкости, пропы, поля, зоны хода, зона каста, relocate, тени, актёры/модели, эффекты, диагностика/отчёты. **Нельзя дублировать имена методов**, лимит 900 строк на модуль и 1000 на `view3d.js` (`test/view3d_split.test.mjs`). |
+| **`view3d*.js`** | функции-модули `fn(view, ...)` (переходно — legacy-миксины `*Methods`) | Камера, ховер, текстуры, рельеф/стены/жидкости, пропы, поля, зоны хода, зона каста, relocate, тени, актёры/модели, эффекты, диагностика/отчёты. Реализация — в модулях, публичные методы `BoardView` — тонкие делегаты в `view3d.js`. **Нельзя дублировать имена**, лимит 900 строк на модуль и 1000 на `view3d.js` (`test/view3d_split.test.mjs`). |
 | **`propBodies.js`** | `PropBodySystem` | Постоянные тела Cannon-es для пропов/статики/прокси актёров; heightfield рельефа; зоны гравитации; полёт пропа с ручной детекцией попаданий; осадка → `RelocateSettle`. |
 | **`ragdoll.js`** | `Ragdoll` | Гибридная hit-reaction физика: костный риг героя/врага или `tumble`-фоллбэк, `syncActor`, `startSlam`, возврат в `restPos`. |
 | **`poseGuard.js`** | `capturePoseHome`, `enforceActorPose`, `POSE_RULES` | Стража позы: правила `finite/upright/above-floor/body-above-feet`; вызывается из `view3dActors.js`, сохраняет yaw и клетку. |
@@ -147,7 +147,8 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 ### 3.4 Иерархия и композиция (важно для навигации)
 
 - **C#**: строгая композиция, без наследования игровых классов. Интерфейсы: `IUi`, `IAudio`, `IDirector`. Все остальные — классы/статические сервисы. Частичные/вложенные типы: `World.PropPose`, `World.DebrisPose`, `World.CutFact`, `Navigation.NavDisc`, `Navigation.MicroZone`, `Config.MapDef`.
-- **JS `BoardView`**: это **один класс**, собранный из `view3d.js` + 15 mixin-объектов. Иерархии классов нет; расширение — добавление метода в подходящий mixin. Метод **не** должен существовать в двух местах (тест).
+- **Классы и наследование**: в C# и JS/TS **разрешены** и используются смело, когда это обобщает логику или оправдано целями (решение юзера 2026-12-27). Композиция — предпочтительный паттерн по умолчанию, но не запрет.
+- **JS `BoardView`**: **один класс** (`view3d.js`) + подсистемы в `view3d*.js`. Модули — **функции-модули** `fn(view, ...)` (пункт 3, вариант A), публичные методы `BoardView` — тонкие делегаты в `view3d.js`. Legacy-миксины `*Methods` (`Object.assign`) — только переходный этап для ещё не переписанных модулей; новые туда не добавлять. Имя метода **не** должно существовать в двух местах (тест).
 - **JS UI**: `UI` владеет одним `BoardView`; `view` не знает о C# и DOM-панелях (кроме отладки/DOM-элементов).
 - **`ShadowWorld` / `ShadowActor`** — лёгкие DTO-модели, реализующие ровно тот интерфейс, который нуждается в `UI`/`BoardView` (`get`, `isSolid`, `canWalk`, `allActors`, `renderPos`).
 
@@ -334,7 +335,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 | Раунд, god-режим, снапшоты | `GameLoop.cs` |
 | Мастер/режиссёр | `DM.cs`, `Director.cs` |
 | Новый DTO/поле снапшота | `StateDtos.cs` + `UiInterop.BuildState`/`BuildActor`/`ToCellDto` (+ `MetaBuilder` для меты) → `bridge.js` → `ui.js`/`view3d*` |
-| Новый метод `BoardView` | соответствующий `js/view3d<Theme>.js` (mixin), импорт и `Object.assign` в `view3d.js`; не забыть лимиты строк |
+| Новый метод `BoardView` | функция в соответствующем `js/view3d<Theme>.js` (`fn(view, ...)`) + тонкий делегат в `view3d.js`; не забыть лимиты строк |
 | Новый ховер-пик/разбор грани | `hoverPick.js`, `view3dHover.js` |
 | Новая зона/подсветка | `zoneOutline.js`/`zoneShapes.js` (чистая геометрия) + `view3dZones.js` |
 | Новый эффект/снаряд | `view3dFx.js` + `UiInterop.CastEffectPlan`/`FxDto` |
@@ -461,8 +462,8 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
    дельта не поедет (ловит `CellDeltaTests`).
 6. **Одноразовые факты** (`DrainExplosions/Cuts/Collisions/PropCommands`) дренатся ровно один
    раз в `BuildState`; повторы дедуплицируются на клиенте по `seq`.
-7. **Mixin-модули `view3d`**: один метод — одно место; одинаковый query `?v=`; лимиты строк
-   (`view3d.js ≤ 1000`, модуль ≤ 900).
+7. **Модули `view3d`**: один метод — одно место; одинаковый query `?v=`; лимиты строк
+   (`view3d.js ≤ 1000`, модуль ≤ 900); контракт — функции-модули `fn(view, ...)` + делегаты (legacy `*Methods` — только переходно).
 8. **Тесты обязательны**: `node test/run-all.mjs` (JS-контракты рендера/UI + `dotnet test csharp/DivOS.sln`).
    Запускать **вне песочницы** (`required_permissions:["all"]`), иначе MSBuild зависает.
 
@@ -590,7 +591,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 
 1. **Убрать двойную модель** — Core отдаёт готовую геометрию (полигоны зон, превью каста, затенение) в DTO, JS только рисует. Крупнейший резерв.
 2. **Мёртвый код и дубли** — по аудиту: knip для JS, неиспользуемые private/internal для C#.
-3. **Mixin'ы `view3d*` через прототип → обычные классы или функции-модули** (требуется и для TS).
+3. **Mixin'ы `view3d*` через прототип → функции-модули `fn(view, ...)`** (решение юзера 2026-12-27, вариант A; требуется и для TS). Пачки по 1–5 модулей: функции-модуль + тонкие делегаты в `BoardView`; `Object.assign` удаляется по мере переписывания; страж — `test/view3d_split.test.mjs` (поддерживает оба контракта).
 4. **Source-contract тесты → поведенческие.**
 5. **Замены библиотеками** — только после согласия юзера по каждой (Clipper2 для полигонов, three-mesh-bvh для пикинга, cannon-es уже используется).
 

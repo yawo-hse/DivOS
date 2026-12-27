@@ -17,8 +17,12 @@ import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
 import { TILE, tileHeight, storeGet, storeSet, tickReport, disposeObject, createOverlayMesh, boardOffset } from './view3dShared.js';
 import { tuneValue } from './tuning.js';
-import { textureMethods } from './view3dTextures.js';
-import { zoneDiagnosticsMethods } from './view3dZoneDiagnostics.js';
+import {
+  _makePanoramaTexture, _makeWaterTexture, _makeGroundTexture, _makeTerrainTexture,
+  _makeMountainSpriteTexture, _makeCloudSpriteTexture, _makeStoneTexture, _makeWoodTexture,
+  _makeFoliageTexture, _makeOilTexture,
+} from './view3dTextures.js';
+import { _collectZoneDiagnostics } from './view3dZoneDiagnostics.js';
 import { debugReportMethods } from './view3dDebugReports.js';
 import { cameraMethods } from './view3dCamera.js';
 import { hoverMethods } from './view3dHover.js';
@@ -27,8 +31,11 @@ import { propMethods } from './view3dProps.js';
 import { relocateMethods } from './view3dRelocate.js';
 import { fieldMethods } from './view3dFields.js';
 import { zoneMethods } from './view3dZones.js';
-import { castZoneMethods } from './view3dCastZone.js';
-import { shadowMethods } from './view3dShadows.js';
+import { _ribbonGeometry, _ribbonMesh, _syncCastZone, _syncAimGeo } from './view3dCastZone.js';
+import {
+  _initSunShadowDefaults, _fitSunToBoard, _fitSunFrustum, _applyShadowFlags, _ensureShadowMap,
+  _renderShadowDepth, _heroProbeExpect, setShadowCustomPass, setSunShadows,
+} from './view3dShadows.js';
 import { actorMethods } from './view3dActors.js';
 import { actorModelMethods } from './view3dActorModels.js';
 import { fxMethods } from './view3dFx.js';
@@ -930,12 +937,43 @@ export class BoardView {
     tickReport(this, '_shadowDebug', '_shadowReportEl', '_shadowFrame', '_shadowReportText');
     this._syncDebugReports();
   }
+
+  // ---- Делегаты функций-модулей (пункт 3, вариант A) ----
+  // Прежние имена методов BoardView сохранены; реализация — в модулях.
+
+  // view3dTextures.js
+  _makePanoramaTexture() { return _makePanoramaTexture(this); }
+  _makeWaterTexture() { return _makeWaterTexture(this); }
+  _makeGroundTexture() { return _makeGroundTexture(this); }
+  _makeTerrainTexture() { return _makeTerrainTexture(this); }
+  _makeMountainSpriteTexture() { return _makeMountainSpriteTexture(this); }
+  _makeCloudSpriteTexture() { return _makeCloudSpriteTexture(this); }
+  _makeStoneTexture() { return _makeStoneTexture(this); }
+  _makeWoodTexture() { return _makeWoodTexture(this); }
+  _makeFoliageTexture() { return _makeFoliageTexture(this); }
+  _makeOilTexture() { return _makeOilTexture(this); }
+  _collectZoneDiagnostics() { return _collectZoneDiagnostics(this); }
+
+  // view3dCastZone.js
+  _ribbonGeometry(loops, halfW, liftAt, closed) { return _ribbonGeometry(this, loops, halfW, liftAt, closed); }
+  _ribbonMesh(loops, halfW, liftAt, color, opacity, order) { return _ribbonMesh(this, loops, halfW, liftAt, color, opacity, order); }
+  _syncCastZone(zone, color) { return _syncCastZone(this, zone, color); }
+  _syncAimGeo(geo, color) { return _syncAimGeo(this, geo, color); }
+
+  // view3dShadows.js
+  _initSunShadowDefaults() { return _initSunShadowDefaults(this); }
+  _fitSunToBoard(world) { return _fitSunToBoard(this, world); }
+  _fitSunFrustum(half) { return _fitSunFrustum(this, half); }
+  _applyShadowFlags() { return _applyShadowFlags(this); }
+  _ensureShadowMap() { return _ensureShadowMap(this); }
+  _renderShadowDepth() { return _renderShadowDepth(this); }
+  _heroProbeExpect() { return _heroProbeExpect(this); }
+  setShadowCustomPass(on) { return setShadowCustomPass(this, on); }
+  setSunShadows(on = true) { return setSunShadows(this, on); }
 }
 
 // Экстракция монолита: методы, вынесенные в модули, подмешиваются в прототип
 // (имена и this-контекст прежние; инстанс-стабы в тестах работают как раньше).
-Object.assign(BoardView.prototype, textureMethods);
-Object.assign(BoardView.prototype, zoneDiagnosticsMethods);
 Object.assign(BoardView.prototype, debugReportMethods);
 Object.assign(BoardView.prototype, cameraMethods);
 Object.assign(BoardView.prototype, hoverMethods);
@@ -944,8 +982,6 @@ Object.assign(BoardView.prototype, propMethods);
 Object.assign(BoardView.prototype, relocateMethods);
 Object.assign(BoardView.prototype, fieldMethods);
 Object.assign(BoardView.prototype, zoneMethods);
-Object.assign(BoardView.prototype, castZoneMethods);
-Object.assign(BoardView.prototype, shadowMethods);
 Object.assign(BoardView.prototype, actorMethods);
 Object.assign(BoardView.prototype, actorModelMethods);
 Object.assign(BoardView.prototype, fxMethods);

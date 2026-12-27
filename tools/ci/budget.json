@@ -1,10 +1,10 @@
 {
   "_comment": "Трещотки дисциплины кода DivOS. Обновление порогов — осознанная правка с комментарием в PR (как golden). Проверка: node tools/ci/check-discipline.mjs",
   "lines": {
-    "js": 13659,
+    "js": 13687,
     "core": 8477,
     "web": 1426,
-    "tests-js": 7989,
+    "tests-js": 8006,
     "tests-cs": 9243,
     "tools": 2317
   },
