@@ -11,7 +11,7 @@ import {
   LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isSceneObject } from './props.js';
-import { meshTop } from './boardGeom.js?v=m193';
+import { OVERLAY_ORDER, meshTop } from './boardGeom.js?v=m193';
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, getSmoothGrid,
 } from './terrainSmooth.js?v=m193';
@@ -596,7 +596,7 @@ export const terrainMethods = {
           const mesh = new THREE.Mesh(geo, mat);
           mesh.userData.liquid = kind;
           mesh.userData.basePos = geo.attributes.position.array.slice(0);
-          mesh.renderOrder = 1;
+          mesh.renderOrder = OVERLAY_ORDER.liquid;
           this._liquids.add(mesh);
           this._liquidMeshes.push(mesh);
           if (kind === 'water') this._waterMeshes.push(mesh);

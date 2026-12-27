@@ -88,6 +88,8 @@ console.log('7) boardGeom.js — единый источник геометри�
   check('boardGeom экспортирует геометрию', geom.boardCellAt !== undefined && geom.platformSurfaceM !== undefined && Object.keys(geom).length >= 10);
   check('boardGeom.groundLevel/groundOccupant/walkRibbonHeight',
     typeof geom.groundLevel === 'function' && typeof geom.groundOccupant === 'function' && typeof geom.walkRibbonHeight === 'function');
+  check('boardGeom: OVERLAY_LIFT / OVERLAY_ORDER / OVERLAY_POLYGON_OFFSET экспортированы',
+    geom.OVERLAY_LIFT?.fill === 0.03 && geom.OVERLAY_ORDER?.fill === 5 && geom.OVERLAY_POLYGON_OFFSET?.factor === -2);
 }
 
 if (failed) {

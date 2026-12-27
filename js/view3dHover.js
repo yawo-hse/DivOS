@@ -6,7 +6,9 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { actorHeightM, FLOOR_TOP_M } from './scale.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=m193';
+import {
+  OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET, platformSurfaceM, walkRibbonHeight,
+} from './boardGeom.js?v=m193';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld, faceCells, propHitMeta,
   slabPickMeta, slabStopsPointer,
@@ -268,7 +270,9 @@ export const hoverMethods = {
       // ЧЕСТНАЯ ОККЛЮЗИЯ: depthTest true прячет маркер за персонажем/стеной;
       // polygonOffset держит его вплотную к поверхности без цфайта.
       transparent: true, depthWrite: false, depthTest: true,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+      polygonOffset: true,
+      polygonOffsetFactor: OVERLAY_POLYGON_OFFSET.factor,
+      polygonOffsetUnits: OVERLAY_POLYGON_OFFSET.units,
       side: THREE.DoubleSide,
     });
     this._hoverTerrainRingMat = mkMat({ opacity: 0.55, mode: 0 });
@@ -276,7 +280,7 @@ export const hoverMethods = {
     this._hoverTerrainRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat);
     this._hoverTerrainDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainDiscMat);
     for (const m of [this._hoverTerrainRing, this._hoverTerrainDisc]) {
-      m.renderOrder = 8; // выше оверлеев зоны (см. hoverDisc.renderOrder)
+      m.renderOrder = OVERLAY_ORDER.hoverMarker; // выше оверлеев зоны (см. hoverDisc.renderOrder)
       m.raycast = () => {};
     }
     group.add(this._hoverTerrainRing, this._hoverTerrainDisc);
@@ -398,7 +402,7 @@ export const hoverMethods = {
     const rIn = 0.35, rOut = 0.43;
     const rMid = (rIn + rOut) / 2;
     const canvasRings = [0.21, 0.35, 0.39, 0.43, 0.57];
-    const lift = 0.03, epsN = 0.08, epsUp = 0.12;
+    const lift = OVERLAY_LIFT.hoverNormal, epsN = 0.08, epsUp = 0.12;
     const foldH = 0.12, foldCos = 0.91;
     const maxDist = 1.6 * rMid; // анти-«хвост капли»
     const diagFar = 0.9; // локальные рёбра (боковое огибание ~0.7); «усы» давит снап-проверка фолда (#224)
@@ -831,7 +835,7 @@ export const hoverMethods = {
       // Подпись курсора: ширина по тексту, перенос строк шире ~6 м (960 px).
       this._label = this._textSprite(text, '#ffffff', { maxW: 960, unitX: 256 / 1.6, unitY: 84 / 0.5 });
       this._label.userData.text = text;
-      this._label.renderOrder = 10;
+      this._label.renderOrder = OVERLAY_ORDER.label;
       this.scene.add(this._label);
     }
     const anchor = this._labelAnchorPos(hover, actors);
@@ -839,11 +843,12 @@ export const hoverMethods = {
       this._label.position.copy(anchor);
     } else if (this.labelAtTileCenter) {
       const top = tileHeight(this.world.get(hover.x, hover.y));
-      this._label.position.copy(this.cellPos(hover.x, hover.y, top + 0.55));
+      this._label.position.copy(this.cellPos(hover.x, hover.y, top + OVERLAY_LIFT.labelAboveRing));
     } else {
       const lx = placement?.hx ?? hover.fx ?? hover.x;
       const ly = placement?.hy ?? hover.fy ?? hover.y;
-      const y = (hoverRingY ?? walkRibbonHeight(this.world.get(hover.x, hover.y)) + 0.1) + 0.35;
+      const y = (hoverRingY ?? walkRibbonHeight(this.world.get(hover.x, hover.y)) + OVERLAY_LIFT.hoverRingGround)
+        + OVERLAY_LIFT.labelAboveRing;
       this._label.position.copy(this.cellPos(lx, ly, y));
     }
     this._label.visible = true;
@@ -859,17 +864,17 @@ export const hoverMethods = {
       const a = onCell.find((x) => !x.isPlayer) || onCell[0];
       if (!a) return this.cellPos(hover.x, hover.y, 1.1);
       const rp = a.renderPos?.() || { x: a.x, y: a.y, z: a.z || 0 };
-      return this.cellPos(rp.x, rp.y, actorHeightM(a) + (rp.z || 0) + 0.38);
+      return this.cellPos(rp.x, rp.y, actorHeightM(a) + (rp.z || 0) + OVERLAY_LIFT.labelAboveActor);
     }
     const cell = this.world.get(hover.x, hover.y);
     const tile = this._tileAtCell(hover.x, hover.y);
     if (hover.kind === 'prop' || (tile?.jumpable && hover.pickDirect)) {
-      const y = (tile ? platformSurfaceM(tile) : FLOOR_TOP_M) + 0.42;
+      const y = (tile ? platformSurfaceM(tile) : FLOOR_TOP_M) + OVERLAY_LIFT.labelAboveProp;
       return this.cellPos(hover.x, hover.y, y);
     }
     if (hover.kind === 'wall' || hover.kind === 'slab') {
       const top = tileHeight(cell);
-      return this.cellPos(hover.x, hover.y, top + 0.55);
+      return this.cellPos(hover.x, hover.y, top + OVERLAY_LIFT.labelAboveWall);
     }
     return null;
   },

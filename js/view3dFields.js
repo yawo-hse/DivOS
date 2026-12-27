@@ -6,6 +6,7 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, GRAVITY_ZONE_H } from './scale.js';
+import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=m193';
 import { getSmoothGrid } from './terrainSmooth.js?v=m193';
 import { hexColor } from './view3dShared.js';
 
@@ -60,7 +61,7 @@ export const fieldMethods = {
       this.board.add(marker);
       this._markers.set(key, marker);
     }
-    marker.position.copy(this.cellPos(x, y, top + 0.06));
+    marker.position.copy(this.cellPos(x, y, top + OVERLAY_LIFT.fieldMarker));
   },
 
   /** Пучок полупрозрачных сфер-«пухов» над клеткой (пар, дым). */
@@ -120,10 +121,17 @@ export const fieldMethods = {
       addOne(this._geos.gravCyl, {
         color: inverted ? hexColor('#c9a7ff') : hexColor('#ffd76e'),
         transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false,
-      }, (m) => { m.position.y = GRAVITY_ZONE_H / 2 + 0.05; m.renderOrder = 6; });
+      }, (m) => {
+        m.position.y = GRAVITY_ZONE_H / 2 + OVERLAY_LIFT.gravityCylinder;
+        m.renderOrder = OVERLAY_ORDER.outline;
+      });
       addOne(this._geos.gravRing, {
         color: inverted ? hexColor('#b06cff') : hexColor('#ffb347'), transparent: true, opacity: 0.7,
-      }, (m) => { m.rotation.x = Math.PI / 2; m.position.y = GRAVITY_ZONE_H + 0.03; m.renderOrder = 6; });
+      }, (m) => {
+        m.rotation.x = Math.PI / 2;
+        m.position.y = GRAVITY_ZONE_H + OVERLAY_LIFT.gravityRing;
+        m.renderOrder = OVERLAY_ORDER.outline;
+      });
       // floating: столб «дышит» (базовый боб в sync + пульс радиуса).
       group.userData.floating = true;
       group.userData.gravPulse = { phase: Math.random() * Math.PI * 2, inverted };
@@ -163,7 +171,7 @@ export const fieldMethods = {
 
     if (isLava) {
       addOne(this._geos.sphere, { color: 0xffb347, emissive: 0xff5a1f, emissiveIntensity: 0.7 },
-        (m) => { m.position.y = 0.08; m.scale.set(0.9, 0.4, 0.9); });
+        (m) => { m.position.y = OVERLAY_LIFT.lavaSphere; m.scale.set(0.9, 0.4, 0.9); });
     } else if (el === 'fire') {
       addOne(this._geos.cone, { color: hexColor(spec.glow), emissive: hexColor(spec.color), emissiveIntensity: 0.4 },
         (m) => { m.position.y = 0.2; });

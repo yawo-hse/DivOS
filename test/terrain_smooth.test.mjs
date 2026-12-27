@@ -4,7 +4,7 @@ import {
   cornerHeights, cornerHeightAt, cornerNormalAt, nearTerrain, smoothSurfaceY, getSmoothGrid,
 } from '../js/terrainSmooth.js';
 import { FLOOR_TOP_M } from '../js/scale.js';
-import { hoverRingHeightM, walkRibbonHeight } from '../js/boardGeom.js';
+import { OVERLAY_LIFT, OVERLAY_ORDER, hoverRingHeightM, walkRibbonHeight } from '../js/boardGeom.js';
 import { TILES } from '../js/config.js';
 import { cellsOutline } from '../js/zoneShapes.js';
 import { renderedSurfaceY } from '../js/terrainSmooth.js';
@@ -257,13 +257,13 @@ console.log('10) заливка walk-области: триангуляция с
   const ring = ['0,0', '1,0', '2,0', '0,1', '2,1', '0,2', '1,2', '2,2'];
   bv._addTerrainWalkFill(ring, 0.012);
   check('заливка: один меш триангуляции (дырка внутри)', added.length === 1);
-  check('заливка ниже ленты контура (renderOrder 5)', added.every((m) => m.renderOrder === 5));
+  check('заливка ниже ленты контура (OVERLAY_ORDER.fill)', added.every((m) => m.renderOrder === OVERLAY_ORDER.fill));
   const nVerts = added[0].geometry.attributes.position.count;
   check('заливка триангулирована (≥3 вершины × 3+ треугольника)', nVerts >= 27);
   added.length = 0;
   bv._addTerrainWalkOutline(ring, 0.012);
   check('контур: одна лента', added.length === 1);
-  check('лента выше заливки (renderOrder 6)', added[0].renderOrder === 6);
+  check('лента выше заливки (OVERLAY_ORDER.outline)', added[0].renderOrder === OVERLAY_ORDER.outline);
 }
 
 console.log('11) smoothClosedLoop: плавная дуга из ступенчатого контура');
@@ -665,7 +665,7 @@ console.log('21) край зоны: вне зоны — рампа (стена/�
     check('плато L-зона: лента построена', !!rib);
     const pos = rib.geometry.attributes.position;
     const off = (W - 1) / 2;
-    const lift = 0.03 + 0.108;
+    const lift = OVERLAY_LIFT.terrainOutline;
     let bulge = 0, allDraped = true, worst = 0;
     for (let i = 0; i < pos.count; i++) {
       const fx = pos.getX(i) + off, fy = pos.getZ(i) + off;

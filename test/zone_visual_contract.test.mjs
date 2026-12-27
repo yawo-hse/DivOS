@@ -5,7 +5,11 @@ import {
 import { FLOOR_TOP_M, TILE_TOPS } from '../js/scale.js';
 import { holeForTile, platformSpec } from '../js/zoneShapes.js';
 import { hoverBoardPosition, shouldHighlightPlatform } from '../js/hoverPlacement.js';
-import { boardCellAt, hoverRingHeightM, platformSurfaceM, walkRibbonHeight } from '../js/boardGeom.js';
+import {
+  OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET,
+  HOVER_RING_ABOVE_GROUND_M, HOVER_RING_ABOVE_PLATFORM_M,
+  boardCellAt, hoverRingHeightM, platformSurfaceM, walkRibbonHeight,
+} from '../js/boardGeom.js';
 import { CRATE_MESH_BEVEL_M } from '../js/scale.js';
 import { TILES } from '../js/config.js';
 
@@ -141,6 +145,26 @@ console.log('7) walkRibbonHeight');
   const crateCell = { destroyed: false, tile: TILES.CRATE };
   check('куст — пол', walkRibbonHeight(bushCell) === 0.05);
   check('ящик для ленты — пол', walkRibbonHeight(crateCell) === 0.05);
+}
+
+console.log('8) политика слоёв оверлеев (OVERLAY_LIFT / OVERLAY_ORDER / OVERLAY_POLYGON_OFFSET)');
+{
+  check('OVERLAY_LIFT.fill = 0.03', Math.abs(OVERLAY_LIFT.fill - 0.03) < 1e-9);
+  check('OVERLAY_LIFT.terrainOutline = fill + terrainOutlineDelta',
+    Math.abs(OVERLAY_LIFT.terrainOutline - (OVERLAY_LIFT.fill + OVERLAY_LIFT.terrainOutlineDelta)) < 1e-9);
+  check('HOVER_RING_ABOVE_PLATFORM_M ссылается на OVERLAY_LIFT.hoverRingPlatform',
+    HOVER_RING_ABOVE_PLATFORM_M === OVERLAY_LIFT.hoverRingPlatform && OVERLAY_LIFT.hoverRingPlatform === 0.05);
+  check('HOVER_RING_ABOVE_GROUND_M ссылается на OVERLAY_LIFT.hoverRingGround',
+    HOVER_RING_ABOVE_GROUND_M === OVERLAY_LIFT.hoverRingGround && OVERLAY_LIFT.hoverRingGround === 0.1);
+  check('OVERLAY_ORDER: fill < outline < flushQuad < hoverMarker < relocate < label',
+    OVERLAY_ORDER.fill < OVERLAY_ORDER.outline && OVERLAY_ORDER.outline < OVERLAY_ORDER.flushQuad
+    && OVERLAY_ORDER.flushQuad < OVERLAY_ORDER.hoverMarker && OVERLAY_ORDER.hoverMarker < OVERLAY_ORDER.relocate
+    && OVERLAY_ORDER.relocate < OVERLAY_ORDER.label);
+  check('OVERLAY_ORDER: fill=5 outline=6 flushQuad=7 hoverMarker=8 relocate=9 label=10',
+    OVERLAY_ORDER.fill === 5 && OVERLAY_ORDER.outline === 6 && OVERLAY_ORDER.flushQuad === 7
+    && OVERLAY_ORDER.hoverMarker === 8 && OVERLAY_ORDER.relocate === 9 && OVERLAY_ORDER.label === 10);
+  check('OVERLAY_POLYGON_OFFSET: factor=-2 units=-4',
+    OVERLAY_POLYGON_OFFSET.factor === -2 && OVERLAY_POLYGON_OFFSET.units === -4);
 }
 
 if (failed) {
