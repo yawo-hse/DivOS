@@ -305,7 +305,8 @@
      `BoardView`; `Object.assign` убирается пачками по 1–5 модулей.
      Переписаны (пачка 1): `view3dCastZone`, `view3dShadows`, `view3dTextures`,
      `view3dZoneDiagnostics`; (пачка 2): `view3dFields`, `view3dFx`,
-     `view3dRelocate`, `view3dDebugReports`. Делегаты функций-модулей
+     `view3dRelocate`, `view3dDebugReports`; (пачка 3): `view3dCamera`,
+     `view3dActors`, `view3dActorModels`. Делегаты функций-модулей
      устанавливаются на `BoardView.prototype` автоматически по именам
      экспортов (`DELEGATE_MODULES` в `view3d.js`), а не ручным списком.
      Остальные пока на legacy-миксинах `*Methods`.
