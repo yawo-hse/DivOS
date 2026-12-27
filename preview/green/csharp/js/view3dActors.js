@@ -6,12 +6,12 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { ACTOR_RIG_REF_M, GRAVITY_ZONE_H, MOVE_MS_PER_CELL, actorHeightM } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-189';
-import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-189';
-import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-189';
+import { Ragdoll } from './ragdoll.js?v=dev-green-190';
+import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=dev-green-190';
+import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-green-190';
 import { getHeroModel, loadHeroGltf } from './heroModel.js';
 import { pathLooksLikeJump } from './jumpReach.js';
-import { TILE, actorFootY } from './view3dShared.js';
+import { TILE, actorFootY, boardOffset } from './view3dShared.js';
 
 export const actorMethods = {
   /**
@@ -98,7 +98,8 @@ export const actorMethods = {
           surfaceAt: (mx, mz) => {
             const g = getSmoothGrid(this.world);
             if (!g) return null;
-            return renderedSurfaceY(g, mx + (this.world.w - 1) / 2, mz + (this.world.h - 1) / 2);
+            const { offX, offY } = boardOffset(this.world);
+            return renderedSurfaceY(g, mx + offX, mz + offY);
           },
         });
       } catch (err) {

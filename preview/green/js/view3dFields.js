@@ -6,8 +6,8 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, GRAVITY_ZONE_H } from './scale.js';
-import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=dev-green-189';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-189';
+import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=dev-green-190';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-190';
 import { hexColor } from './view3dShared.js';
 
 export const fieldMethods = {
@@ -186,13 +186,5 @@ export const fieldMethods = {
         (m) => { m.position.y = 0.3; m.scale.set(1.1, 0.65, 1.1); });
     }
     return group;
-  },
-
-  fieldColor(x, y) {
-    return this._fieldColors.get(`${x},${y}`) || null;
-  },
-
-  tileMesh(x, y) {
-    return this._tileOf.get(`${x},${y}`) || null;
   },
 };

@@ -6,9 +6,9 @@
 // (с ?v=): иной query = второй экземпляр модуля в браузере (свой кэш сетки).
 // =============================================================
 import { CELL_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-189';
-import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-green-189';
-import { r3 } from './view3dShared.js';
+import { Ragdoll } from './ragdoll.js?v=dev-green-190';
+import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-green-190';
+import { r3, boardOffset } from './view3dShared.js';
 
 export const zoneDiagnosticsMethods = {
   /**
@@ -28,9 +28,10 @@ export const zoneDiagnosticsMethods = {
     const walkKeys = this._zoneWalkKeys || zone?.walkKeys || [];
     const g = getSmoothGrid(w);
     const core = w._coreHeightGrid || null;
-    const off = (w.w - 1) / 2;
-    const fieldX = (mx) => mx / CELL_M + off;
-    const surfAt = (mx, mz) => (g ? renderedSurfaceY(g, fieldX(mx), fieldX(mz)) : null);
+    const { offX, offY } = boardOffset(w);
+    const fieldX = (mx) => mx / CELL_M + offX;
+    const fieldY = (mz) => mz / CELL_M + offY;
+    const surfAt = (mx, mz) => (g ? renderedSurfaceY(g, fieldX(mx), fieldY(mz)) : null);
 
     // bbox зоны (для клеток/объектов рядом).
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -65,7 +66,7 @@ export const zoneDiagnosticsMethods = {
           ribbonUnder++;
           ribbonWorst = Math.max(ribbonWorst, s - my);
         }
-        if (i % 2 === 0) ribbonPts.push([r3(fieldX(mx)), r3(fieldX(mz)), r3(my), s != null ? r3(s) : null]);
+        if (i % 2 === 0) ribbonPts.push([r3(fieldX(mx)), r3(fieldY(mz)), r3(my), s != null ? r3(s) : null]);
       }
     }
 
@@ -85,7 +86,7 @@ export const zoneDiagnosticsMethods = {
         if (s != null && s - my > 0.02) {
           fill.under++;
           fill.worstUnder = Math.max(fill.worstUnder, r3(s - my));
-          if (fill.underSamples.length < 40) fill.underSamples.push([r3(fieldX(mx)), r3(fieldX(mz)), r3(my), r3(s)]);
+          if (fill.underSamples.length < 40) fill.underSamples.push([r3(fieldX(mx)), r3(fieldY(mz)), r3(my), r3(s)]);
         }
       }
     }

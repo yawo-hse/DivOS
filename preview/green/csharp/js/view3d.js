@@ -7,15 +7,15 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-189';
+import { Ragdoll } from './ragdoll.js?v=dev-green-190';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { OVERLAY_LIFT, OVERLAY_ORDER, hoverRingHeightM } from './boardGeom.js?v=dev-green-189';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-189';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-189';
+import { OVERLAY_LIFT, OVERLAY_ORDER, hoverRingHeightM } from './boardGeom.js?v=dev-green-190';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-190';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-190';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
-import { TILE, tileHeight, storeGet, storeSet, tickReport, disposeObject } from './view3dShared.js';
+import { TILE, tileHeight, storeGet, storeSet, tickReport, disposeObject, createOverlayMesh, boardOffset } from './view3dShared.js';
 import { tuneValue } from './tuning.js';
 import { textureMethods } from './view3dTextures.js';
 import { zoneDiagnosticsMethods } from './view3dZoneDiagnostics.js';
@@ -165,12 +165,11 @@ export class BoardView {
     // Видимое «условное солнце» (запрос юзера «источник света ты поставил?»):
     // яркий unlit-диск в положении источника — виден глазами и служит
     // проверкой свежести сборки; raycast выключен, теней не делает.
-    const sunDisc = new THREE.Mesh(
+    const sunDisc = createOverlayMesh(
       new THREE.SphereGeometry(0.55, 16, 12),
       new THREE.MeshBasicMaterial({ color: 0xfff3c4 }),
     );
     sunDisc.position.copy(sun.position);
-    sunDisc.raycast = () => {};
     this._sunDisc = sunDisc;
     this.scene.add(sunDisc);
     // Helper фрустума тени — в debug-режиме (setDebug).
@@ -231,26 +230,22 @@ export class BoardView {
     // кольцо (шейдер DoubleSide переворачивает нормаль → тёмная полусфера);
     // ховер = UI-маркер, цвет должен быть стабильным как у зоны (эталон).
     this._hover = new THREE.Group();
-    const hoverDisc = new THREE.Mesh(
+    const hoverDisc = createOverlayMesh(
       new THREE.CylinderGeometry(0.4, 0.4, 0.03, 24),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false }),
+      OVERLAY_ORDER.hoverMarker,
     );
-    const hoverRing = new THREE.Mesh(
+    const hoverRing = createOverlayMesh(
       new THREE.RingGeometry(0.36, 0.44, 32),
       // Курсор всегда виден: за гребнем холма/ящиком дуга кольца не тонет
       // (перекрытие «дальней» стороны — главный residual на склонах).
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, depthTest: false }),
+      OVERLAY_ORDER.hoverMarker,
     );
     hoverRing.rotation.x = -Math.PI / 2;
-    hoverDisc.renderOrder = OVERLAY_ORDER.outline;
-    hoverRing.renderOrder = OVERLAY_ORDER.outline;
-    hoverDisc.raycast = () => {};
-    hoverRing.raycast = () => {};
     this._hover.add(hoverDisc, hoverRing);
-    // hoverMarker: выше квадов зоны (flushQuad), ленты контура (outline)
-    // и заливки (fill) — иначе оверлеи зоны рисуются поверх кольца наведения.
-    hoverDisc.renderOrder = OVERLAY_ORDER.hoverMarker;
-    hoverRing.renderOrder = OVERLAY_ORDER.hoverMarker;
+    // hoverMarker: выше квадов зоны (flushQuad) и ленты контура (outline) —
+    // иначе оверлеи зоны рисуются поверх кольца наведения.
     this._hoverFlatParts = [hoverDisc, hoverRing]; // плоский вариант (карты без рельефа)
     this._hoverTerrain = this._makeTerrainHover(); // ЕДИНЫЙ ховер-кружок: живёт В СЦЕНЕ (мировые координаты)
     this.scene.add(this._hoverTerrain);
@@ -506,21 +501,15 @@ export class BoardView {
   }
 
   cellPos(x, y, lift = 0) {
-    const w = this.world?.w || 1;
-    const h = this.world?.h || 1;
-    return new THREE.Vector3(
-      (x - (w - 1) / 2) * TILE,
-      lift,
-      (y - (h - 1) / 2) * TILE,
-    );
+    const { offX, offY } = boardOffset(this.world);
+    return new THREE.Vector3((x - offX) * TILE, lift, (y - offY) * TILE);
   }
 
   worldToCell(wx, wz) {
-    const w = this.world?.w || 1;
-    const h = this.world?.h || 1;
+    const { offX, offY } = boardOffset(this.world);
     return {
-      x: Math.round(wx / TILE + (w - 1) / 2),
-      y: Math.round(wz / TILE + (h - 1) / 2),
+      x: Math.round(wx / TILE + offX),
+      y: Math.round(wz / TILE + offY),
     };
   }
 

@@ -7,7 +7,7 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, GRAVITY_ZONE_H } from './scale.js';
-import { createReportEl, setDebugReport, disposeObject } from './view3dShared.js';
+import { createReportEl, setDebugReport, disposeObject, boardOffset } from './view3dShared.js';
 
 export const debugReportMethods = {
   /**
@@ -88,7 +88,7 @@ export const debugReportMethods = {
       for (const [oid, e] of sys.bodies()) {
         if (e.held || e.flight) continue;
         const b = e.body;
-        const offX = (w.w - 1) / 2, offY = (w.h - 1) / 2;
+        const { offX, offY } = boardOffset(w);
         const s = this._cellGravityScale?.(
           Math.round(b.position.x / CELL_M + offX),
           Math.round(b.position.z / CELL_M + offY),
