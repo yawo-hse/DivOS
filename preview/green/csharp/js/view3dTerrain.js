@@ -1,8 +1,9 @@
 // =============================================================
 // DivOS — BoardView: рельеф: окружение, плиты клеток, сэмплер земли, жидкости, стены замка.
-// Mixin, вынесен из монолита js/view3d.js дословно (имена и this прежние):
-// view3d.js подмешивает объект в BoardView.prototype через Object.assign.
-// Контракт экстракции — test/view3d_split.test.mjs.
+// Функции-модуль (пункт 3, вариант A): экспорт — функции (view, ...).
+// Делегаты с прежними именами — устанавливаются на BoardView.prototype
+// в js/view3d.js по экспортам модуля (DELEGATE_MODULES).
+// Контракт — test/view3d_split.test.mjs.
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M, TILE_TOPS } from './scale.js';
@@ -11,137 +12,136 @@ import {
   LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isSceneObject } from './props.js';
-import { OVERLAY_ORDER, meshTop } from './boardGeom.js?v=dev-green-191';
+import { OVERLAY_ORDER, meshTop } from './boardGeom.js?v=dev-green-192';
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-191';
+} from './terrainSmooth.js?v=dev-green-192';
 import { tileHeight, hexColor, disposeObject, createOverlayMesh, createBufferGeo, boardOffset } from './view3dShared.js';
 
-export const terrainMethods = {
-  _buildEnvironment() {
-    // Скальный утёс под ареной, чтобы замок возвышался над водой
-    this._cliff = createOverlayMesh(
-      new THREE.BoxGeometry(1, 1.9, 1),
-      new THREE.MeshLambertMaterial({ color: 0x3b424d }),
-    );
-    this._cliff.position.set(0, -0.95, 0);
-    this._cliff.scale.set(20.7, 1, 14.7);
-    this.env.add(this._cliff);
+export function _buildEnvironment(view) {
+  // Скальный утёс под ареной, чтобы замок возвышался над водой
+  view._cliff = createOverlayMesh(
+    new THREE.BoxGeometry(1, 1.9, 1),
+    new THREE.MeshLambertMaterial({ color: 0x3b424d }),
+  );
+  view._cliff.position.set(0, -0.95, 0);
+  view._cliff.scale.set(20.7, 1, 14.7);
+  view.env.add(view._cliff);
 
-    if (typeof document === 'undefined') return;
+  if (typeof document === 'undefined') return;
 
-    const skyTex = this._makePanoramaTexture();
-    const waterTex = this._makeWaterTexture();
+  const skyTex = view._makePanoramaTexture();
+  const waterTex = view._makeWaterTexture();
 
-    // Панорамный спрайт-цилиндр/сфера неба, гор, облаков и водных массивов
-    this._skyMat = new THREE.MeshBasicMaterial({
-      map: skyTex,
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-    });
-    const skyDome = createOverlayMesh(new THREE.SphereGeometry(96, 36, 22), this._skyMat);
-    skyDome.position.set(0, 4, 0);
-    this.env.add(skyDome);
+  // Панорамный спрайт-цилиндр/сфера неба, гор, облаков и водных массивов
+  view._skyMat = new THREE.MeshBasicMaterial({
+    map: skyTex,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  const skyDome = createOverlayMesh(new THREE.SphereGeometry(96, 36, 22), view._skyMat);
+  skyDome.position.set(0, 4, 0);
+  view.env.add(skyDome);
 
-    // Равнина вокруг замка и одна река. Океан в виде сверху закрывал весь горизонт.
-    const groundTex = this._makeGroundTexture();
-    const ground = createOverlayMesh(
-      new THREE.CircleGeometry(80, 64),
-      new THREE.MeshLambertMaterial({ map: groundTex, color: 0xffffff }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = 0.02;
-    this.env.add(ground);
+  // Равнина вокруг замка и одна река. Океан в виде сверху закрывал весь горизонт.
+  const groundTex = view._makeGroundTexture();
+  const ground = createOverlayMesh(
+    new THREE.CircleGeometry(80, 64),
+    new THREE.MeshLambertMaterial({ map: groundTex, color: 0xffffff }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = 0.02;
+  view.env.add(ground);
 
-    const riverMap = waterTex.clone();
-    riverMap.repeat.set(1.2, 14);
-    riverMap.needsUpdate = true;
-    const river = createOverlayMesh(
-      new THREE.PlaneGeometry(64, 2.6),
-      new THREE.MeshLambertMaterial({ map: riverMap, color: 0xd8f2ff }),
-    );
-    river.rotation.x = -Math.PI / 2;
-    river.position.set(0, 0.05, -16.5);
-    this.env.add(river);
+  const riverMap = waterTex.clone();
+  riverMap.repeat.set(1.2, 14);
+  riverMap.needsUpdate = true;
+  const river = createOverlayMesh(
+    new THREE.PlaneGeometry(64, 2.6),
+    new THREE.MeshLambertMaterial({ map: riverMap, color: 0xd8f2ff }),
+  );
+  river.rotation.x = -Math.PI / 2;
+  river.position.set(0, 0.05, -16.5);
+  view.env.add(river);
 
-    // Горы (и объёмные, и плоские спрайты) в виде сверху прячем: сверху они мешают полю.
-    this._overheadMountains = new THREE.Group();
-    this._overheadMountains.visible = this.mode !== 'tactical';
-    this.env.add(this._overheadMountains);
-    this._addCloseMountains();
+  // Горы (и объёмные, и плоские спрайты) в виде сверху прячем: сверху они мешают полю.
+  view._overheadMountains = new THREE.Group();
+  view._overheadMountains.visible = view.mode !== 'tactical';
+  view.env.add(view._overheadMountains);
+  view._addCloseMountains();
 
-    const ridgeTex = this._makeMountainSpriteTexture();
-    const cloudTex = this._makeCloudSpriteTexture();
-    const addSprites = (count, parent, map, opacity, setup) => {
-      for (let i = 0; i < count; i++) {
-        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, opacity, depthWrite: false }));
-        setup(sp, i, (i / count) * Math.PI * 2);
-        sp.raycast = () => {};
-        parent.add(sp);
-      }
-    };
-    // Ближние облака над хребтом — их видно и сверху, и из-за стены.
-    addSprites(10, this.env, cloudTex, 0.82, (cl, i, ang) => {
-      const dist = 15.5 + (i % 3) * 1.4;
-      cl.scale.set(7 + (i % 3) * 2.2, 2.6, 1);
-      cl.position.set(Math.cos(ang + 0.3) * dist, 6.2 + (i % 3) * 0.7, Math.sin(ang + 0.3) * dist * 0.82);
-    });
-    // Дальний ряд гор и облаков — для вида от первого и третьего лица.
-    addSprites(12, this._overheadMountains, ridgeTex, 0.9, (sp, i, ang) => {
-      const dist = 28 + (i % 3) * 5;
-      sp.scale.set(16 + (i % 3) * 4, 7 + (i % 2) * 2, 1);
-      sp.position.set(Math.cos(ang) * dist, 2.4, Math.sin(ang) * dist);
-    });
-  },
-
-  _addCloseMountains() {
-    const rockMat = new THREE.MeshLambertMaterial({ color: 0x8ea0b8 });
-    const rockDark = new THREE.MeshLambertMaterial({ color: 0x667892 });
-    const snowMat = new THREE.MeshLambertMaterial({ color: 0xf5f9ff });
-    // x, высота, z, радиус основания — эллипс сразу за прямоугольным утёсом
-    const peaks = [
-      [-13.4, 6.6, 1.2, 2.5],
-      [13.6, 5.8, -1.6, 2.2],
-      [0.6, 7.4, -11.0, 2.7],
-      [-1.4, 6.2, 10.6, 2.3],
-      [-12.6, 8.2, -8.2, 2.9],
-      [12.4, 7.0, 7.8, 2.6],
-      [-7.2, 5.4, -11.2, 2.1],
-      [6.8, 5.6, 10.8, 2.2],
-      [14.8, 5.2, 4.6, 2.0],
-      [-14.6, 6.4, 5.4, 2.3],
-      [5.2, 7.6, -12.0, 2.5],
-      [-6.0, 5.2, 11.6, 2.0],
-    ];
-    for (const [x, h, z, r] of peaks) {
-      const cone = createOverlayMesh(
-        new THREE.ConeGeometry(r, h, 7),
-        (x + z) > 0 ? rockMat : rockDark,
-      );
-      cone.position.set(x, 0.02 + h / 2, z);
-      this._overheadMountains.add(cone);
-      const capH = h * 0.3;
-      const cap = createOverlayMesh(new THREE.ConeGeometry(r * 0.46, capH, 7), snowMat);
-      cap.position.set(x, 0.02 + h - capH * 0.32, z);
-      this._overheadMountains.add(cap);
+  const ridgeTex = view._makeMountainSpriteTexture();
+  const cloudTex = view._makeCloudSpriteTexture();
+  const addSprites = (count, parent, map, opacity, setup) => {
+    for (let i = 0; i < count; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, opacity, depthWrite: false }));
+      setup(sp, i, (i / count) * Math.PI * 2);
+      sp.raycast = () => {};
+      parent.add(sp);
     }
-  },
+  };
+  // Ближние облака над хребтом — их видно и сверху, и из-за стены.
+  addSprites(10, view.env, cloudTex, 0.82, (cl, i, ang) => {
+    const dist = 15.5 + (i % 3) * 1.4;
+    cl.scale.set(7 + (i % 3) * 2.2, 2.6, 1);
+    cl.position.set(Math.cos(ang + 0.3) * dist, 6.2 + (i % 3) * 0.7, Math.sin(ang + 0.3) * dist * 0.82);
+  });
+  // Дальний ряд гор и облаков — для вида от первого и третьего лица.
+  addSprites(12, view._overheadMountains, ridgeTex, 0.9, (sp, i, ang) => {
+    const dist = 28 + (i % 3) * 5;
+    sp.scale.set(16 + (i % 3) * 4, 7 + (i % 2) * 2, 1);
+    sp.position.set(Math.cos(ang) * dist, 2.4, Math.sin(ang) * dist);
+  });
+}
 
-  _cellSig(x, y) {
-    const t = this.world.get(x, y);
-    // Объектные клетки (куст, ящик, бочка, кристалл, вода, нефть) рисуются
-    // как ровное основание — сам объект выставляется отдельной сеткой.
-    const elev = t?.elevM || 0;
-    if (t && (isSceneObject(t) || LIQUID_KINDS.includes(t.tile?.element))) {
-      // Объекты/жидкости стоят НА рельефе: основание = пол + ElevM.
-      const fc = this._floorColor();
-      return { h: FLOOR_TOP_M + elev, color: fc, key: `${FLOOR_TOP_M + elev}|${fc}` };
-    }
-    const h = tileHeight(t) + elev;
-    const color = t?.destroyed ? this._floorColor() : (t?.tile?.color || '#5d6b47');
-    return { h, color, key: `${h}|${color}` };
-  },
+export function _addCloseMountains(view) {
+  const rockMat = new THREE.MeshLambertMaterial({ color: 0x8ea0b8 });
+  const rockDark = new THREE.MeshLambertMaterial({ color: 0x667892 });
+  const snowMat = new THREE.MeshLambertMaterial({ color: 0xf5f9ff });
+  // x, высота, z, радиус основания — эллипс сразу за прямоугольным утёсом
+  const peaks = [
+    [-13.4, 6.6, 1.2, 2.5],
+    [13.6, 5.8, -1.6, 2.2],
+    [0.6, 7.4, -11.0, 2.7],
+    [-1.4, 6.2, 10.6, 2.3],
+    [-12.6, 8.2, -8.2, 2.9],
+    [12.4, 7.0, 7.8, 2.6],
+    [-7.2, 5.4, -11.2, 2.1],
+    [6.8, 5.6, 10.8, 2.2],
+    [14.8, 5.2, 4.6, 2.0],
+    [-14.6, 6.4, 5.4, 2.3],
+    [5.2, 7.6, -12.0, 2.5],
+    [-6.0, 5.2, 11.6, 2.0],
+  ];
+  for (const [x, h, z, r] of peaks) {
+    const cone = createOverlayMesh(
+      new THREE.ConeGeometry(r, h, 7),
+      (x + z) > 0 ? rockMat : rockDark,
+    );
+    cone.position.set(x, 0.02 + h / 2, z);
+    view._overheadMountains.add(cone);
+    const capH = h * 0.3;
+    const cap = createOverlayMesh(new THREE.ConeGeometry(r * 0.46, capH, 7), snowMat);
+    cap.position.set(x, 0.02 + h - capH * 0.32, z);
+    view._overheadMountains.add(cap);
+  }
+}
+
+export function _cellSig(view, x, y) {
+  const t = view.world.get(x, y);
+  // Объектные клетки (куст, ящик, бочка, кристалл, вода, нефть) рисуются
+  // как ровное основание — сам объект выставляется отдельной сеткой.
+  const elev = t?.elevM || 0;
+  if (t && (isSceneObject(t) || LIQUID_KINDS.includes(t.tile?.element))) {
+    // Объекты/жидкости стоят НА рельефе: основание = пол + ElevM.
+    const fc = view._floorColor();
+    return { h: FLOOR_TOP_M + elev, color: fc, key: `${FLOOR_TOP_M + elev}|${fc}` };
+  }
+  const h = tileHeight(t) + elev;
+  const color = t?.destroyed ? view._floorColor() : (t?.tile?.color || '#5d6b47');
+  return { h, color, key: `${h}|${color}` };
+}
 
   /**
    * Клетка рендерится СГЛАЖЕННОЙ (единый источник истины для слэбов и
@@ -151,21 +151,21 @@ export const terrainMethods = {
    * несглаженная плита жидкости выглядела «кубом» под лужей/нефтью, пока
    * соседи — рампой. Декали/зеркала/маркеры кладутся ПОВЕРХ сглаженной земли.
    */
-  _cellSmoothed(x, y) {
-    const w = this.world?.w, h = this.world?.h;
-    if (!this.world || x < 0 || y < 0 || x >= w || y >= h) return false;
-    const t = this.world.get(x, y);
-    if (!t) return false;
-    // Объектные клетки (ящик/бочка) на склоне — та же рампа, что у пола
-    // (урок луж на холме: плоская плита = «квадрат» под объектом).
-    if (t.tile?.solid && !isSceneObject(t)) return false;
-    if (this._cellSig(x, y).color !== this._floorColor()) return false;
-    const elevAt = (gx, gy) => {
-      if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
-      return this.world.get(gx, gy)?.elevM || 0;
-    };
-    return nearTerrain(x, y, w, h, elevAt);
-  },
+export function _cellSmoothed(view, x, y) {
+  const w = view.world?.w, h = view.world?.h;
+  if (!view.world || x < 0 || y < 0 || x >= w || y >= h) return false;
+  const t = view.world.get(x, y);
+  if (!t) return false;
+  // Объектные клетки (ящик/бочка) на склоне — та же рампа, что у пола
+  // (урок луж на холме: плоская плита = «квадрат» под объектом).
+  if (t.tile?.solid && !isSceneObject(t)) return false;
+  if (view._cellSig(x, y).color !== view._floorColor()) return false;
+  const elevAt = (gx, gy) => {
+    if (gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
+    return view.world.get(gx, gy)?.elevM || 0;
+  };
+  return nearTerrain(x, y, w, h, elevAt);
+}
 
   /**
    * Сэмплер ОТРИСОВАННОЙ поверхности земли (per-cell мемо) — ЕДИНЫЙ источник
@@ -198,12 +198,12 @@ export const terrainMethods = {
    * земли — высота плиты. Сэмплер земли и hover всегда видят ГРУНТ клетки,
    * а не верх стоящего на ней объекта.
    */
-  _cellGroundH(x, y) {
-    const t = this.world?.get(x, y);
-    if (!t) return FLOOR_TOP_M;
-    if (t.tile?.solid && !isSceneObject(t)) return FLOOR_TOP_M + (t.elevM || 0);
-    return this._cellSig(x, y).h;
-  },
+export function _cellGroundH(view, x, y) {
+  const t = view.world?.get(x, y);
+  if (!t) return FLOOR_TOP_M;
+  if (t.tile?.solid && !isSceneObject(t)) return FLOOR_TOP_M + (t.elevM || 0);
+  return view._cellSig(x, y).h;
+}
 
   /**
    * Верх СТОЯЩЕГО на земле клетки (полный сэмплер, opts.full): сплошные
@@ -211,440 +211,439 @@ export const terrainMethods = {
    * высота плиты. Нужен пробникам hover по грани: диапазон «пол..верх»
    * должен видеть ВЕРХ стены, а не грунт под ней (#215).
    */
-  _cellStandingTop(x, y) {
-    const t = this.world?.get(x, y);
-    if (t?.tile?.solid) return meshTop(t) + (t.elevM || 0);
-    return this._cellSig(x, y).h;
-  },
+export function _cellStandingTop(view, x, y) {
+  const t = view.world?.get(x, y);
+  if (t?.tile?.solid) return meshTop(t) + (t.elevM || 0);
+  return view._cellSig(x, y).h;
+}
 
-  _makeGroundSampler(zoneSet = null, opts = {}) {
-    // Сетка рельефа — через getSmoothGrid (core-приоритет #240, fallback —
-    // локальный расчёт). Прямое чтение world._smoothGrid давало ПЛОСКУЮ
-    // зону в core-режиме: ядро кладёт сглаженную сетку в _coreSmoothGrid,
-    // _smoothGrid остаётся null → рампа = FLOOR_TOP_M (снапшот 📋 юзера:
-    // fill yMin=yMax=0.08, лента 0.188 при склоне до 0.83).
-    const grid = getSmoothGrid(this.world);
-    const w = this.world?.w, h = this.world?.h;
-    const memo = new Map();
-    const cellInfo = (cx, cy) => {
-      const key = `${cx},${cy}`;
-      let info = memo.get(key);
-      if (!info) {
-        info = {
-          smoothed: this._cellSmoothed(cx, cy),
-          // ПОЛНАЯ поверхность (opts.full — пробники hover по грани): верх
-          // стоящего на земле; по умолчанию — ГРУНТ («все клетки — земля»,
-          // #214): драп/заливка видят землю под стеной/объектом.
-          flat: opts.full ? this._cellStandingTop(cx, cy) : this._cellGroundH(cx, cy),
-        };
-        memo.set(key, info);
-      }
-      return info;
-    };
-    const ramp = (px, py) => {
-      const sy = renderedSurfaceY(grid, px, py);
-      return sy != null ? sy : FLOOR_TOP_M;
-    };
-    return (px, py) => {
-      const cx = Math.floor(px + 0.5), cy = Math.floor(py + 0.5);
-      const inZone = !zoneSet || zoneSet.has(`${cx},${cy}`);
-      // Внутри зоны — честная поверхность (рампа/плита): заливка ДРАПИРУЕТСЯ,
-      // никак не «парит». Кламп m184 здесь поднимал заливку за гребнем на
-      // высоту вершины → щели-«осколки» между ней и дальним склоном (скрин).
-      if (inZone) {
-        // info считается ДО раннего выхода (урок #215: при !grid — плоские
-        // карты — прежний `return ramp` игнорировал flat, и пробник hover
-        // в клетке стены возвращал грунт вместо верха столба).
-        const info = cellInfo(cx, cy);
-        if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) {
-          return info.smoothed ? ramp(px, py)
-            : (Number.isFinite(info.flat) ? info.flat : ramp(px, py));
-        }
+export function _makeGroundSampler(view, zoneSet = null, opts = {}) {
+  // Сетка рельефа — через getSmoothGrid (core-приоритет #240, fallback —
+  // локальный расчёт). Прямое чтение world._smoothGrid давало ПЛОСКУЮ
+  // зону в core-режиме: ядро кладёт сглаженную сетку в _coreSmoothGrid,
+  // _smoothGrid остаётся null → рампа = FLOOR_TOP_M (снапшот 📋 юзера:
+  // fill yMin=yMax=0.08, лента 0.188 при склоне до 0.83).
+  const grid = getSmoothGrid(view.world);
+  const w = view.world?.w, h = view.world?.h;
+  const memo = new Map();
+  const cellInfo = (cx, cy) => {
+    const key = `${cx},${cy}`;
+    let info = memo.get(key);
+    if (!info) {
+      info = {
+        smoothed: view._cellSmoothed(cx, cy),
+        // ПОЛНАЯ поверхность (opts.full — пробники hover по грани): верх
+        // стоящего на земле; по умолчанию — ГРУНТ («все клетки — земля»,
+        // #214): драп/заливка видят землю под стеной/объектом.
+        flat: opts.full ? view._cellStandingTop(cx, cy) : view._cellGroundH(cx, cy),
+      };
+      memo.set(key, info);
+    }
+    return info;
+  };
+  const ramp = (px, py) => {
+    const sy = renderedSurfaceY(grid, px, py);
+    return sy != null ? sy : FLOOR_TOP_M;
+  };
+  return (px, py) => {
+    const cx = Math.floor(px + 0.5), cy = Math.floor(py + 0.5);
+    const inZone = !zoneSet || zoneSet.has(`${cx},${cy}`);
+    // Внутри зоны — честная поверхность (рампа/плита): заливка ДРАПИРУЕТСЯ,
+    // никак не «парит». Кламп m184 здесь поднимал заливку за гребнем на
+    // высоту вершины → щели-«осколки» между ней и дальним склоном (скрин).
+    if (inZone) {
+      // info считается ДО раннего выхода (урок #215: при !grid — плоские
+      // карты — прежний `return ramp` игнорировал flat, и пробник hover
+      // в клетке стены возвращал грунт вместо верха столба).
+      const info = cellInfo(cx, cy);
+      if (!grid || cx < 0 || cy < 0 || cx >= w || cy >= h) {
         return info.smoothed ? ramp(px, py)
-          : (Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M);
+          : (Number.isFinite(info.flat) ? info.flat : ramp(px, py));
       }
-      // Вне зоны: ТА ЖЕ честная рампа (без клампа — отзыв юзера: кламп
-      // делал плоские дуги над склоном у зон-плато). Стены рампа не
-      // поднимает (грунт под столбом), за рельефом честно спрячет окклюзия.
-      return ramp(px, py);
-    };
-  },
+      return info.smoothed ? ramp(px, py)
+        : (Number.isFinite(info.flat) ? info.flat : FLOOR_TOP_M);
+    }
+    // Вне зоны: ТА ЖЕ честная рампа (без клампа — отзыв юзера: кламп
+    // делал плоские дуги над склоном у зон-плато). Стены рампа не
+    // поднимает (грунт под столбом), за рельефом честно спрячет окклюзия.
+    return ramp(px, py);
+  };
+}
 
   // Соседние клетки одного цвета — одна сетка: общие рёбра, без внутренних стенок и щелей.
-  _rebuildSlabs() {
-    if (!this.world) return;
-    const w = this.world.w;
-    const h = this.world.h;
-    // Рельеф есть? Пикинг лучом идёт по плитам пола, а не по плоской плоскости.
-    this._hasTerrain = false;
-    for (let y = 0; y < h && !this._hasTerrain; y++) {
-      for (let x = 0; x < w; x++) {
-        if ((this.world.get(x, y)?.elevM || 0) > 0) { this._hasTerrain = true; break; }
-      }
+export function _rebuildSlabs(view) {
+  if (!view.world) return;
+  const w = view.world.w;
+  const h = view.world.h;
+  // Рельеф есть? Пикинг лучом идёт по плитам пола, а не по плоской плоскости.
+  view._hasTerrain = false;
+  for (let y = 0; y < h && !view._hasTerrain; y++) {
+    for (let x = 0; x < w; x++) {
+      if ((view.world.get(x, y)?.elevM || 0) > 0) { view._hasTerrain = true; break; }
     }
-    const parts = [];
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const sig = this._cellSig(x, y);
-        parts.push(`${x},${y},${sig.key}`);
-      }
+  }
+  const parts = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const sig = view._cellSig(x, y);
+      parts.push(`${x},${y},${sig.key}`);
     }
-    const key = parts.join(';');
-    if (key === this._slabKey) {
-      // Объекты (бочка, ящик) на плите того же цвета/высоты — key не меняется,
-      // но позиция меша в _objMeshes должна обновиться (телекинез и т.п.).
-      this._rebuildObjects();
-      this._rebuildLiquids();
-      return;
-    }
-    this._slabKey = key;
-    // Сглаженная сетка рельефа теперь живёт в terrainSmooth.getSmoothGrid
-    // (ч.4 «Свободного мира»: единый владелец) — мемо по elevM-сигнатуре,
-    // ручного сброса больше не нужно.
+  }
+  const key = parts.join(';');
+  if (key === view._slabKey) {
+    // Объекты (бочка, ящик) на плите того же цвета/высоты — key не меняется,
+    // но позиция меша в _objMeshes должна обновиться (телекинез и т.п.).
+    view._rebuildObjects();
+    view._rebuildLiquids();
+    return;
+  }
+  view._slabKey = key;
+  // Сглаженная сетка рельефа теперь живёт в terrainSmooth.getSmoothGrid
+  // (ч.4 «Свободного мира»: единый владелец) — мемо по elevM-сигнатуре,
+  // ручного сброса больше не нужно.
 
-    for (const mesh of this._slabs) disposeObject(mesh, this.board);
-    this._slabs = [];
-    this._tileOf.clear();
+  for (const mesh of view._slabs) disposeObject(mesh, view.board);
+  view._slabs = [];
+  view._tileOf.clear();
 
-    const groups = new Map();
-    const heightAt = (x, y) => {
-      if (x < 0 || y < 0 || x >= w || y >= h) return 0;
-      return this._cellSig(x, y).h;
-    };
-    // --- Рельеф: визуальное сглаживание (билинейные углы, шаг сетки = 1 м) ---
-    // Логика остаётся ступенчатой (ElevM на центре клетки точен); геометрия
-    // между центрами интерполируется. Сетку строит/кеширует ОБЩИЙ модуль:
-    // одна поверхность для рендера, стопов, ховера и обломков.
-    const grid = getSmoothGrid(this.world);
-    const chGrid = grid ? grid.g : null;
-    const CH = (cx, cy) => (chGrid ? cornerHeightAt(chGrid, w, h, cx, cy) : FLOOR_TOP_M);
-    const CN = (cx, cy) => {
-      if (!chGrid) return new THREE.Vector3(0, 1, 0);
-      const n = cornerNormalAt(chGrid, w, h, cx, cy);
-      return new THREE.Vector3(n.x, n.y, n.z);
-    };
-    const smoothCell = (x, y) => this._cellSmoothed(x, y); // единый источник истины с сэмплером земли
-    const pushQuad4 = (g, vs, ns, uvs, reverse = false) => {
-      const base = g.pos.length / 3;
-      for (const v of vs) g.pos.push(v[0], v[1], v[2]);
-      for (const n of ns) g.nrm.push(n.x, n.y, n.z);
-      for (const uv of uvs) g.uv.push(uv[0], uv[1]);
-      if (reverse) g.idx.push(base, base + 3, base + 2, base, base + 2, base + 1);
-      else g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    };
-    const terrainTex = this._makeTerrainTexture();
-    const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, uScale = 1, vScale = 1, reverse = false, uvRect = null) => {
-      const base = g.pos.length / 3;
-      g.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
-      g.nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
-      if (uvRect) {
-        g.uv.push(uvRect.u0, uvRect.v0, uvRect.u1, uvRect.v0, uvRect.u1, uvRect.v1, uvRect.u0, uvRect.v1);
-      } else {
-        g.uv.push(0, 0, uScale, 0, uScale, vScale, 0, vScale);
+  const groups = new Map();
+  const heightAt = (x, y) => {
+    if (x < 0 || y < 0 || x >= w || y >= h) return 0;
+    return view._cellSig(x, y).h;
+  };
+  // --- Рельеф: визуальное сглаживание (билинейные углы, шаг сетки = 1 м) ---
+  // Логика остаётся ступенчатой (ElevM на центре клетки точен); геометрия
+  // между центрами интерполируется. Сетку строит/кеширует ОБЩИЙ модуль:
+  // одна поверхность для рендера, стопов, ховера и обломков.
+  const grid = getSmoothGrid(view.world);
+  const chGrid = grid ? grid.g : null;
+  const CH = (cx, cy) => (chGrid ? cornerHeightAt(chGrid, w, h, cx, cy) : FLOOR_TOP_M);
+  const CN = (cx, cy) => {
+    if (!chGrid) return new THREE.Vector3(0, 1, 0);
+    const n = cornerNormalAt(chGrid, w, h, cx, cy);
+    return new THREE.Vector3(n.x, n.y, n.z);
+  };
+  const smoothCell = (x, y) => view._cellSmoothed(x, y); // единый источник истины с сэмплером земли
+  const pushQuad4 = (g, vs, ns, uvs, reverse = false) => {
+    const base = g.pos.length / 3;
+    for (const v of vs) g.pos.push(v[0], v[1], v[2]);
+    for (const n of ns) g.nrm.push(n.x, n.y, n.z);
+    for (const uv of uvs) g.uv.push(uv[0], uv[1]);
+    if (reverse) g.idx.push(base, base + 3, base + 2, base, base + 2, base + 1);
+    else g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  const terrainTex = view._makeTerrainTexture();
+  const push = (g, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, uScale = 1, vScale = 1, reverse = false, uvRect = null) => {
+    const base = g.pos.length / 3;
+    g.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
+    g.nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    if (uvRect) {
+      g.uv.push(uvRect.u0, uvRect.v0, uvRect.u1, uvRect.v0, uvRect.u1, uvRect.v1, uvRect.u0, uvRect.v1);
+    } else {
+      g.uv.push(0, 0, uScale, 0, uScale, vScale, 0, vScale);
+    }
+    // Боковые квады собраны по часовой — без reverse FrontSide выкидывает грань,
+    // которая смотрит в камеру, и стена/бочка/куст теряют ближнюю стенку.
+    if (reverse) g.idx.push(base, base + 3, base + 2, base, base + 2, base + 1);
+    else g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const sig = view._cellSig(x, y);
+      let g = groups.get(sig.color);
+      if (!g) {
+        g = { pos: [], nrm: [], uv: [], idx: [] };
+        groups.set(sig.color, g);
       }
-      // Боковые квады собраны по часовой — без reverse FrontSide выкидывает грань,
-      // которая смотрит в камеру, и стена/бочка/куст теряют ближнюю стенку.
-      if (reverse) g.idx.push(base, base + 3, base + 2, base, base + 2, base + 1);
-      else g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    };
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const sig = this._cellSig(x, y);
-        let g = groups.get(sig.color);
-        if (!g) {
-          g = { pos: [], nrm: [], uv: [], idx: [] };
-          groups.set(sig.color, g);
+      const c = view.cellPos(x, y, 0);
+      const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
+      const y1 = sig.h;
+      const ground = sig.color === view._floorColor() && terrainTex;
+      const uvScale = 0.42;
+      const uvRect = ground
+        ? { u0: x0 * uvScale, v0: z1 * uvScale, u1: x1 * uvScale, v1: z0 * uvScale }
+        : null;
+      // ЗЕМЛЯ ВЕЗДЕ (семантика юзера: «все клетки карты — земля; стены —
+      // объект НА земле»): под сплошными клетками (каменная стена),
+      // которые рисуются столбом от соседей до верха, добавляем грунт
+      // (пол + ElevM, цвет/текстура земли) — лучи вниз, подсветка и
+      // драп-кольцо видят землю ПОД стеной, как под ящиком/бочкой.
+      const cellT = view.world.get(x, y);
+      if (cellT?.tile?.solid && !isSceneObject(cellT)) {
+        const fc = view._floorColor();
+        let gF = groups.get(fc);
+        if (!gF) {
+          gF = { pos: [], nrm: [], uv: [], idx: [] };
+          groups.set(fc, gF);
         }
-        const c = this.cellPos(x, y, 0);
-        const x0 = c.x - 0.5, x1 = c.x + 0.5, z0 = c.z - 0.5, z1 = c.z + 0.5;
-        const y1 = sig.h;
-        const ground = sig.color === this._floorColor() && terrainTex;
-        const uvScale = 0.42;
-        const uvRect = ground
-          ? { u0: x0 * uvScale, v0: z1 * uvScale, u1: x1 * uvScale, v1: z0 * uvScale }
-          : null;
-        // ЗЕМЛЯ ВЕЗДЕ (семантика юзера: «все клетки карты — земля; стены —
-        // объект НА земле»): под сплошными клетками (каменная стена),
-        // которые рисуются столбом от соседей до верха, добавляем грунт
-        // (пол + ElevM, цвет/текстура земли) — лучи вниз, подсветка и
-        // драп-кольцо видят землю ПОД стеной, как под ящиком/бочкой.
-        const cellT = this.world.get(x, y);
-        if (cellT?.tile?.solid && !isSceneObject(cellT)) {
-          const fc = this._floorColor();
-          let gF = groups.get(fc);
-          if (!gF) {
-            gF = { pos: [], nrm: [], uv: [], idx: [] };
-            groups.set(fc, gF);
-          }
-          const bh = FLOOR_TOP_M + (cellT.elevM || 0);
-          const gUv = terrainTex
-            ? [[x0 * uvScale, z1 * uvScale], [x1 * uvScale, z1 * uvScale], [x1 * uvScale, z0 * uvScale], [x0 * uvScale, z0 * uvScale]]
-            : [[0, 0], [1, 0], [1, 1], [0, 1]];
-          pushQuad4(gF,
-            [[x0, bh, z1], [x1, bh, z1], [x1, bh, z0], [x0, bh, z0]],
-            [{ x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }],
-            gUv);
-        }
-        if (smoothCell(x, y)) {
-          // Сглаженный верх: 4 угла = среднее рельефа 4 смежных клеток,
-          // нормали по градиенту сетки; центры клеток дают точный ElevM.
-          const hA = CH(x, y), hB = CH(x + 1, y), hC = CH(x + 1, y + 1), hD = CH(x, y + 1);
-          pushQuad4(g,
-            [[x0, hD, z1], [x1, hC, z1], [x1, hB, z0], [x0, hA, z0]],
-            [CN(x, y + 1), CN(x + 1, y + 1), CN(x + 1, y), CN(x, y)],
-            uvRect
-              ? [[uvRect.u0, uvRect.v0], [uvRect.u1, uvRect.v0], [uvRect.u1, uvRect.v1], [uvRect.u0, uvRect.v1]]
-              : [[0, 0], [1, 0], [1, 1], [0, 1]]);
-          // Юбки только к несглаженным соседям (камень/край карты/плита):
-          // сглаженные стыкуются на общих углах без швов.
-          const edges = [
-            [1, 0, x1, z0, x1, z1, 1, 0, hB, hC],
-            [-1, 0, x0, z1, x0, z0, -1, 0, hD, hA],
-            [0, 1, x1, z1, x0, z1, 0, 1, hC, hD],
-            [0, -1, x0, z0, x1, z0, 0, -1, hA, hB],
-          ];
-          const sideN = new THREE.Vector3();
-          for (const [dx, dy, ax, az, bx, bz, nx, nz, ha, hb] of edges) {
-            const gx = x + dx, gy = y + dy;
-            const nIn = gx >= 0 && gy >= 0 && gx < w && gy < h;
-            if (nIn && smoothCell(gx, gy)) continue;
-            const nh = nIn ? this._cellSig(gx, gy).h : 0;
-            if (nh >= Math.min(ha, hb) - 0.001) continue;
-            const vS = Math.max(0.3, Math.max(ha, hb) - nh);
-            sideN.set(nx, 0, nz);
-            pushQuad4(g,
-              [[ax, nh, az], [bx, nh, bz], [bx, hb, bz], [ax, ha, az]],
-              [sideN, sideN, sideN, sideN],
-              [[0, 0], [1, 0], [1, vS], [0, vS]], true);
-          }
-          continue;
-        }
-        push(g, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0, 1, 1, false, uvRect);
-        const sides = [
-          [1, 0, x1, z0, x1, z1, 1, 0],
-          [-1, 0, x0, z1, x0, z0, -1, 0],
-          [0, 1, x1, z1, x0, z1, 0, 1],
-          [0, -1, x0, z0, x1, z0, 0, -1],
+        const bh = FLOOR_TOP_M + (cellT.elevM || 0);
+        const gUv = terrainTex
+          ? [[x0 * uvScale, z1 * uvScale], [x1 * uvScale, z1 * uvScale], [x1 * uvScale, z0 * uvScale], [x0 * uvScale, z0 * uvScale]]
+          : [[0, 0], [1, 0], [1, 1], [0, 1]];
+        pushQuad4(gF,
+          [[x0, bh, z1], [x1, bh, z1], [x1, bh, z0], [x0, bh, z0]],
+          [{ x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }],
+          gUv);
+      }
+      if (smoothCell(x, y)) {
+        // Сглаженный верх: 4 угла = среднее рельефа 4 смежных клеток,
+        // нормали по градиенту сетки; центры клеток дают точный ElevM.
+        const hA = CH(x, y), hB = CH(x + 1, y), hC = CH(x + 1, y + 1), hD = CH(x, y + 1);
+        pushQuad4(g,
+          [[x0, hD, z1], [x1, hC, z1], [x1, hB, z0], [x0, hA, z0]],
+          [CN(x, y + 1), CN(x + 1, y + 1), CN(x + 1, y), CN(x, y)],
+          uvRect
+            ? [[uvRect.u0, uvRect.v0], [uvRect.u1, uvRect.v0], [uvRect.u1, uvRect.v1], [uvRect.u0, uvRect.v1]]
+            : [[0, 0], [1, 0], [1, 1], [0, 1]]);
+        // Юбки только к несглаженным соседям (камень/край карты/плита):
+        // сглаженные стыкуются на общих углах без швов.
+        const edges = [
+          [1, 0, x1, z0, x1, z1, 1, 0, hB, hC],
+          [-1, 0, x0, z1, x0, z0, -1, 0, hD, hA],
+          [0, 1, x1, z1, x0, z1, 0, 1, hC, hD],
+          [0, -1, x0, z0, x1, z0, 0, -1, hA, hB],
         ];
-        for (const [dx, dy, ax, az, bx, bz, nx, nz] of sides) {
-          const nh = heightAt(x + dx, y + dy);
-          if (nh >= y1 - 0.001) continue;
-          push(g, ax, nh, az, bx, nh, bz, bx, y1, bz, ax, y1, az, nx, 0, nz, 1, Math.max(0.3, y1 - nh), true);
+        const sideN = new THREE.Vector3();
+        for (const [dx, dy, ax, az, bx, bz, nx, nz, ha, hb] of edges) {
+          const gx = x + dx, gy = y + dy;
+          const nIn = gx >= 0 && gy >= 0 && gx < w && gy < h;
+          if (nIn && smoothCell(gx, gy)) continue;
+          const nh = nIn ? view._cellSig(gx, gy).h : 0;
+          if (nh >= Math.min(ha, hb) - 0.001) continue;
+          const vS = Math.max(0.3, Math.max(ha, hb) - nh);
+          sideN.set(nx, 0, nz);
+          pushQuad4(g,
+            [[ax, nh, az], [bx, nh, bz], [bx, hb, bz], [ax, ha, az]],
+            [sideN, sideN, sideN, sideN],
+            [[0, 0], [1, 0], [1, vS], [0, vS]], true);
         }
+        continue;
+      }
+      push(g, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0, 1, 1, false, uvRect);
+      const sides = [
+        [1, 0, x1, z0, x1, z1, 1, 0],
+        [-1, 0, x0, z1, x0, z0, -1, 0],
+        [0, 1, x1, z1, x0, z1, 0, 1],
+        [0, -1, x0, z0, x1, z0, 0, -1],
+      ];
+      for (const [dx, dy, ax, az, bx, bz, nx, nz] of sides) {
+        const nh = heightAt(x + dx, y + dy);
+        if (nh >= y1 - 0.001) continue;
+        push(g, ax, nh, az, bx, nh, bz, bx, y1, bz, ax, y1, az, nx, 0, nz, 1, Math.max(0.3, y1 - nh), true);
       }
     }
-    const stoneTex = this._makeStoneTexture();
-    for (const [color, g] of groups) {
-      const geo = createBufferGeo(g.pos, { normal: g.nrm, uv: g.uv, idx: g.idx });
-      geo.computeBoundingSphere();
-      const matOpts = { color: hexColor(color) };
-      if (color === this._floorColor() && terrainTex) {
-        matOpts.map = terrainTex;
-        matOpts.color = new THREE.Color('#ffffff');
-      } else if (color === this._stoneColor() && stoneTex) {
-        matOpts.map = stoneTex;
-        matOpts.color = new THREE.Color('#ffffff');
+  }
+  const stoneTex = view._makeStoneTexture();
+  for (const [color, g] of groups) {
+    const geo = createBufferGeo(g.pos, { normal: g.nrm, uv: g.uv, idx: g.idx });
+    geo.computeBoundingSphere();
+    const matOpts = { color: hexColor(color) };
+    if (color === view._floorColor() && terrainTex) {
+      matOpts.map = terrainTex;
+      matOpts.color = new THREE.Color('#ffffff');
+    } else if (color === view._stoneColor() && stoneTex) {
+      matOpts.map = stoneTex;
+      matOpts.color = new THREE.Color('#ffffff');
+    }
+    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial(matOpts));
+    mesh.userData.slab = true;
+    view.board.add(mesh);
+    view._slabs.push(mesh);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (view._cellSig(x, y).color === color) view._tileOf.set(`${x},${y}`, mesh);
       }
-      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial(matOpts));
-      mesh.userData.slab = true;
-      this.board.add(mesh);
-      this._slabs.push(mesh);
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          if (this._cellSig(x, y).color === color) this._tileOf.set(`${x},${y}`, mesh);
+    }
+  }
+  view._rebuildCastleWalls();
+  view._rebuildObjects();
+  view._rebuildLiquids();
+  // Ховер-перф (#237): статика сменилась → кэши targets/BVH/пика invalidate.
+  view._slabsVer++;
+  view._pickDirty = true;
+}
+
+export function _computeLiquidKey(view) {
+  if (!view.world) return '';
+  const parts = [];
+  for (let y = 0; y < view.world.h; y++) {
+    for (let x = 0; x < view.world.w; x++) {
+      const lk = liquidKindAt(view.world.get(x, y));
+      if (lk) parts.push(`${x},${y}:${lk}`);
+    }
+  }
+  return parts.join(';');
+}
+
+export function _disposeLiquidMeshes(view) {
+  for (const mesh of view._liquidMeshes) {
+    view._liquids.remove(mesh);
+    mesh.geometry?.dispose?.();
+    if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose?.());
+    else mesh.material?.dispose?.();
+  }
+  view._liquidMeshes.length = 0;
+  view._waterMeshes.length = 0;
+}
+
+export function _rebuildLiquids(view) {
+  if (!view.world) return;
+  const key = view._computeLiquidKey();
+  if (key === view._liquidKey) return;
+  view._liquidKey = key;
+  view._disposeLiquidMeshes();
+  const waterTex = view._makeWaterTexture();
+  const oilTex = view._makeOilTexture();
+  const grid = getSmoothGrid(view.world); // core-aware
+  const groundAt = view._makeGroundSampler();
+  for (const kind of LIQUID_KINDS) {
+    const cells = collectLiquidCells(view.world, kind);
+    if (!cells.length) continue;
+    for (const comp of liquidComponents(cells)) {
+      // Кластеры по высоте: соседние жидкие клетки на разных уровнях рельефа
+      // (плита холма vs рампа соседа) в одном зеркале давали вертикальные
+      // «шторы» (скрин m179) — вода не висит на уступе, это разные бассейны.
+      const cellH = comp.map(({ x, y }) => (grid ? groundAt(x, y) : 0));
+      const pools = grid ? splitLiquidClusters(comp, cellH, 0.3) : [comp];
+      for (const pool of pools) {
+        const centers = pool.map(({ x, y }) => view.cellPos(x, y, 0));
+        const pad = 0.95;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const c of centers) {
+          minX = Math.min(minX, c.x);
+          maxX = Math.max(maxX, c.x);
+          minZ = Math.min(minZ, c.z);
+          maxZ = Math.max(maxZ, c.z);
         }
-      }
-    }
-    this._rebuildCastleWalls();
-    this._rebuildObjects();
-    this._rebuildLiquids();
-    // Ховер-перф (#237): статика сменилась → кэши targets/BVH/пика invalidate.
-    this._slabsVer++;
-    this._pickDirty = true;
-  },
-
-  _computeLiquidKey() {
-    if (!this.world) return '';
-    const parts = [];
-    for (let y = 0; y < this.world.h; y++) {
-      for (let x = 0; x < this.world.w; x++) {
-        const lk = liquidKindAt(this.world.get(x, y));
-        if (lk) parts.push(`${x},${y}:${lk}`);
-      }
-    }
-    return parts.join(';');
-  },
-
-  _disposeLiquidMeshes() {
-    for (const mesh of this._liquidMeshes) {
-      this._liquids.remove(mesh);
-      mesh.geometry?.dispose?.();
-      if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose?.());
-      else mesh.material?.dispose?.();
-    }
-    this._liquidMeshes.length = 0;
-    this._waterMeshes.length = 0;
-  },
-
-  _rebuildLiquids() {
-    if (!this.world) return;
-    const key = this._computeLiquidKey();
-    if (key === this._liquidKey) return;
-    this._liquidKey = key;
-    this._disposeLiquidMeshes();
-    const waterTex = this._makeWaterTexture();
-    const oilTex = this._makeOilTexture();
-    const grid = getSmoothGrid(this.world); // core-aware
-    const groundAt = this._makeGroundSampler();
-    for (const kind of LIQUID_KINDS) {
-      const cells = collectLiquidCells(this.world, kind);
-      if (!cells.length) continue;
-      for (const comp of liquidComponents(cells)) {
-        // Кластеры по высоте: соседние жидкие клетки на разных уровнях рельефа
-        // (плита холма vs рампа соседа) в одном зеркале давали вертикальные
-        // «шторы» (скрин m179) — вода не висит на уступе, это разные бассейны.
-        const cellH = comp.map(({ x, y }) => (grid ? groundAt(x, y) : 0));
-        const pools = grid ? splitLiquidClusters(comp, cellH, 0.3) : [comp];
-        for (const pool of pools) {
-          const centers = pool.map(({ x, y }) => this.cellPos(x, y, 0));
-          const pad = 0.95;
-          let minX = Infinity;
-          let maxX = -Infinity;
-          let minZ = Infinity;
-          let maxZ = -Infinity;
-          for (const c of centers) {
-            minX = Math.min(minX, c.x);
-            maxX = Math.max(maxX, c.x);
-            minZ = Math.min(minZ, c.z);
-            maxZ = Math.max(maxZ, c.z);
+        minX -= pad;
+        maxX += pad;
+        minZ -= pad;
+        maxZ += pad;
+        const width = Math.max(0.4, maxX - minX);
+        const depth = Math.max(0.4, maxZ - minZ);
+        const step = 0.12;
+        const geo = new THREE.PlaneGeometry(
+          width, depth,
+          Math.max(6, Math.ceil(width / step)),
+          Math.max(6, Math.ceil(depth / step)),
+        );
+        geo.rotateX(-Math.PI / 2);
+        const liquidLift = kind === 'water' ? 0.022 : 0.018;
+        if (grid) {
+          // Плоскость строилась вокруг ОРИГИНА — переносим к бассейну ДО
+          // сэмплов и alpha (иначе зеркало рисовалось в центре доски).
+          geo.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
+          const lp = geo.attributes.position;
+          // Земля ПОД жидкостью сглажена вместе со всеми (_cellSmoothed без
+          // исключения жидкостей) — зеркало просто ДРАПИРУЕТСЯ по земле:
+          // ни «кубов» плит, ни взвешенных полей/клампов (м180 больше не
+          // нужны — перепадов высот внутри бассейна нет).
+          const { offX, offY } = boardOffset(view.world);
+          for (let i = 0; i < lp.count; i++) {
+            const fx = lp.getX(i) / CELL_M + offX;
+            const fz = lp.getZ(i) / CELL_M + offY;
+            lp.setY(i, groundAt(fx, fz) + liquidLift);
           }
-          minX -= pad;
-          maxX += pad;
-          minZ -= pad;
-          maxZ += pad;
-          const width = Math.max(0.4, maxX - minX);
-          const depth = Math.max(0.4, maxZ - minZ);
-          const step = 0.12;
-          const geo = new THREE.PlaneGeometry(
-            width, depth,
-            Math.max(6, Math.ceil(width / step)),
-            Math.max(6, Math.ceil(depth / step)),
-          );
-          geo.rotateX(-Math.PI / 2);
-          const liquidLift = kind === 'water' ? 0.022 : 0.018;
-          if (grid) {
-            // Плоскость строилась вокруг ОРИГИНА — переносим к бассейну ДО
-            // сэмплов и alpha (иначе зеркало рисовалось в центре доски).
-            geo.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
-            const lp = geo.attributes.position;
-            // Земля ПОД жидкостью сглажена вместе со всеми (_cellSmoothed без
-            // исключения жидкостей) — зеркало просто ДРАПИРУЕТСЯ по земле:
-            // ни «кубов» плит, ни взвешенных полей/клампов (м180 больше не
-            // нужны — перепадов высот внутри бассейна нет).
-            const { offX, offY } = boardOffset(this.world);
-            for (let i = 0; i < lp.count; i++) {
-              const fx = lp.getX(i) / CELL_M + offX;
-              const fz = lp.getZ(i) / CELL_M + offY;
-              lp.setY(i, groundAt(fx, fz) + liquidLift);
-            }
-            geo.computeVertexNormals();
-          } else {
-            geo.translate((minX + maxX) / 2, kind === 'water' ? 0.08 : 0.072, (minZ + maxZ) / 2);
-          }
-          const pos = geo.attributes.position;
-          const cols = new Float32Array(pos.count * 4);
-          for (let i = 0; i < pos.count; i++) {
-            const a = liquidAlpha(liquidField(pos.getX(i), pos.getZ(i), centers));
-            cols[i * 4] = 1;
-            cols[i * 4 + 1] = 1;
-            cols[i * 4 + 2] = 1;
-            cols[i * 4 + 3] = a;
-          }
-          geo.setAttribute('color', new THREE.BufferAttribute(cols, 4));
-          const mat = kind === 'water'
-            ? new THREE.MeshLambertMaterial({
-              color: 0x8ec8ee,
-              map: waterTex,
-              vertexColors: true,
-              transparent: true,
-              depthWrite: true,
-              alphaTest: 0.4,
-              emissive: 0x184a6a,
-              emissiveIntensity: 0.18,
-            })
-            : new THREE.MeshLambertMaterial({
-              color: 0x2a2a32,
-              map: oilTex || undefined,
-              vertexColors: true,
-              transparent: true,
-              depthWrite: true,
-              alphaTest: 0.4,
-              emissive: 0x0a0a12,
-              emissiveIntensity: 0.2,
-            });
-          const mesh = new THREE.Mesh(geo, mat);
-          mesh.userData.liquid = kind;
-          mesh.userData.basePos = geo.attributes.position.array.slice(0);
-          mesh.renderOrder = OVERLAY_ORDER.liquid;
-          this._liquids.add(mesh);
-          this._liquidMeshes.push(mesh);
-          if (kind === 'water') this._waterMeshes.push(mesh);
+          geo.computeVertexNormals();
+        } else {
+          geo.translate((minX + maxX) / 2, kind === 'water' ? 0.08 : 0.072, (minZ + maxZ) / 2);
         }
+        const pos = geo.attributes.position;
+        const cols = new Float32Array(pos.count * 4);
+        for (let i = 0; i < pos.count; i++) {
+          const a = liquidAlpha(liquidField(pos.getX(i), pos.getZ(i), centers));
+          cols[i * 4] = 1;
+          cols[i * 4 + 1] = 1;
+          cols[i * 4 + 2] = 1;
+          cols[i * 4 + 3] = a;
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(cols, 4));
+        const mat = kind === 'water'
+          ? new THREE.MeshLambertMaterial({
+            color: 0x8ec8ee,
+            map: waterTex,
+            vertexColors: true,
+            transparent: true,
+            depthWrite: true,
+            alphaTest: 0.4,
+            emissive: 0x184a6a,
+            emissiveIntensity: 0.18,
+          })
+          : new THREE.MeshLambertMaterial({
+            color: 0x2a2a32,
+            map: oilTex || undefined,
+            vertexColors: true,
+            transparent: true,
+            depthWrite: true,
+            alphaTest: 0.4,
+            emissive: 0x0a0a12,
+            emissiveIntensity: 0.2,
+          });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.liquid = kind;
+        mesh.userData.basePos = geo.attributes.position.array.slice(0);
+        mesh.renderOrder = OVERLAY_ORDER.liquid;
+        view._liquids.add(mesh);
+        view._liquidMeshes.push(mesh);
+        if (kind === 'water') view._waterMeshes.push(mesh);
       }
     }
-  },
+  }
+}
 
   // Декор замка на каменных стенах: зубцы (мерлоны) и угловые башни с факелами
-  _rebuildCastleWalls() {
-    this._clearWallDecor();
-    if (!this.world || !this._wallDecor) return;
-    const w = this.world.w;
-    const h = this.world.h;
-    const stoneTex = this._makeStoneTexture();
-    const wallMat = new THREE.MeshLambertMaterial(
-      stoneTex ? { color: 0xffffff, map: stoneTex } : { color: 0xb7bec8 }
-    );
-    const roofMat = new THREE.MeshLambertMaterial({ color: 0x3f4c68 });
-    const torchMat = new THREE.MeshLambertMaterial({ color: 0xffb347, emissive: 0xff6a2b, emissiveIntensity: 0.7 });
-    const merlonGeo = new THREE.BoxGeometry(0.36, 0.46, 0.28);
-    const towerGeo = new THREE.CylinderGeometry(0.58, 0.68, 1.7, 8);
-    const roofGeo = new THREE.ConeGeometry(0.78, 0.82, 8);
-    const torchGeo = new THREE.SphereGeometry(0.12, 8, 6);
+export function _rebuildCastleWalls(view) {
+  view._clearWallDecor();
+  if (!view.world || !view._wallDecor) return;
+  const w = view.world.w;
+  const h = view.world.h;
+  const stoneTex = view._makeStoneTexture();
+  const wallMat = new THREE.MeshLambertMaterial(
+    stoneTex ? { color: 0xffffff, map: stoneTex } : { color: 0xb7bec8 }
+  );
+  const roofMat = new THREE.MeshLambertMaterial({ color: 0x3f4c68 });
+  const torchMat = new THREE.MeshLambertMaterial({ color: 0xffb347, emissive: 0xff6a2b, emissiveIntensity: 0.7 });
+  const merlonGeo = new THREE.BoxGeometry(0.36, 0.46, 0.28);
+  const towerGeo = new THREE.CylinderGeometry(0.58, 0.68, 1.7, 8);
+  const roofGeo = new THREE.ConeGeometry(0.78, 0.82, 8);
+  const torchGeo = new THREE.SphereGeometry(0.12, 8, 6);
 
-    const isStone = (x, y) => {
-      const t = this.world.get(x, y);
-      return t && !t.destroyed && t.tile?.id === 1; // STONE — CORE-канонический id (Config.cs)
-    };
-    const corners = new Set([`0,0`, `${w - 1},0`, `0,${h - 1}`, `${w - 1},${h - 1}`]);
-    const addDeco = (geo, mat, x, y, z, rotY = 0) => {
-      const mesh = createOverlayMesh(geo, mat);
-      mesh.position.set(x, y, z);
-      if (rotY) mesh.rotation.y = rotY;
-      this._wallDecor.add(mesh);
-    };
+  const isStone = (x, y) => {
+    const t = view.world.get(x, y);
+    return t && !t.destroyed && t.tile?.id === 1; // STONE — CORE-канонический id (Config.cs)
+  };
+  const corners = new Set([`0,0`, `${w - 1},0`, `0,${h - 1}`, `${w - 1},${h - 1}`]);
+  const addDeco = (geo, mat, x, y, z, rotY = 0) => {
+    const mesh = createOverlayMesh(geo, mat);
+    mesh.position.set(x, y, z);
+    if (rotY) mesh.rotation.y = rotY;
+    view._wallDecor.add(mesh);
+  };
 
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        if (!isStone(x, y)) continue;
-        const wallTop = TILE_TOPS.STONE;
-        const p = this.cellPos(x, y, wallTop);
-        if (corners.has(`${x},${y}`)) {
-          addDeco(towerGeo, wallMat, p.x, wallTop + 0.35, p.z);
-          addDeco(roofGeo, roofMat, p.x, wallTop + 2.0, p.z);
-          addDeco(torchGeo, torchMat,
-            p.x + (x === 0 ? 0.55 : -0.55), wallTop + 1.1, p.z + (y === 0 ? 0.55 : -0.55));
-          continue;
-        }
-        // Зубцы по внешнему краю: щель между ними читается как бойница
-        const vertical = !(y === 0 || y === h - 1);
-        if (!vertical) {
-          const zEdge = y === 0 ? -0.34 : 0.34;
-          for (const dx of [-0.22, 0.22]) addDeco(merlonGeo, wallMat, p.x + dx, p.y + 0.2, p.z + zEdge);
-        } else if (x === 0 || x === w - 1) {
-          const xEdge = x === 0 ? -0.34 : 0.34;
-          for (const dz of [-0.22, 0.22]) addDeco(merlonGeo, wallMat, p.x + xEdge, p.y + 0.2, p.z + dz, Math.PI / 2);
-        }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!isStone(x, y)) continue;
+      const wallTop = TILE_TOPS.STONE;
+      const p = view.cellPos(x, y, wallTop);
+      if (corners.has(`${x},${y}`)) {
+        addDeco(towerGeo, wallMat, p.x, wallTop + 0.35, p.z);
+        addDeco(roofGeo, roofMat, p.x, wallTop + 2.0, p.z);
+        addDeco(torchGeo, torchMat,
+          p.x + (x === 0 ? 0.55 : -0.55), wallTop + 1.1, p.z + (y === 0 ? 0.55 : -0.55));
+        continue;
+      }
+      // Зубцы по внешнему краю: щель между ними читается как бойница
+      const vertical = !(y === 0 || y === h - 1);
+      if (!vertical) {
+        const zEdge = y === 0 ? -0.34 : 0.34;
+        for (const dx of [-0.22, 0.22]) addDeco(merlonGeo, wallMat, p.x + dx, p.y + 0.2, p.z + zEdge);
+      } else if (x === 0 || x === w - 1) {
+        const xEdge = x === 0 ? -0.34 : 0.34;
+        for (const dz of [-0.22, 0.22]) addDeco(merlonGeo, wallMat, p.x + xEdge, p.y + 0.2, p.z + dz, Math.PI / 2);
       }
     }
-  },
-};
+  }
+}

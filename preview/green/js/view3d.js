@@ -7,31 +7,31 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-191';
+import { Ragdoll } from './ragdoll.js?v=dev-green-192';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { OVERLAY_LIFT, OVERLAY_ORDER, hoverRingHeightM } from './boardGeom.js?v=dev-green-191';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-191';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-191';
+import { OVERLAY_LIFT, OVERLAY_ORDER, hoverRingHeightM } from './boardGeom.js?v=dev-green-192';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-192';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-192';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
 import { TILE, tileHeight, storeGet, storeSet, tickReport, disposeObject, createOverlayMesh, boardOffset } from './view3dShared.js';
 import { tuneValue } from './tuning.js';
-import { textureMethods } from './view3dTextures.js';
-import { zoneDiagnosticsMethods } from './view3dZoneDiagnostics.js';
-import { debugReportMethods } from './view3dDebugReports.js';
-import { cameraMethods } from './view3dCamera.js';
-import { hoverMethods } from './view3dHover.js';
-import { terrainMethods } from './view3dTerrain.js';
-import { propMethods } from './view3dProps.js';
-import { relocateMethods } from './view3dRelocate.js';
-import { fieldMethods } from './view3dFields.js';
-import { zoneMethods } from './view3dZones.js';
-import { castZoneMethods } from './view3dCastZone.js';
-import { shadowMethods } from './view3dShadows.js';
-import { actorMethods } from './view3dActors.js';
-import { actorModelMethods } from './view3dActorModels.js';
-import { fxMethods } from './view3dFx.js';
+import * as textureMod from './view3dTextures.js';
+import * as zoneDiagnosticsMod from './view3dZoneDiagnostics.js';
+import * as debugReportMod from './view3dDebugReports.js';
+import * as cameraMod from './view3dCamera.js';
+import * as hoverMod from './view3dHover.js';
+import * as terrainMod from './view3dTerrain.js';
+import * as propMod from './view3dProps.js';
+import * as relocateMod from './view3dRelocate.js';
+import * as fieldMod from './view3dFields.js';
+import * as zoneMod from './view3dZones.js';
+import * as castZoneMod from './view3dCastZone.js';
+import * as shadowMod from './view3dShadows.js';
+import * as actorMod from './view3dActors.js';
+import * as actorModelMod from './view3dActorModels.js';
+import * as fxMod from './view3dFx.js';
 
 export class BoardView {
   constructor(canvas) {
@@ -930,22 +930,21 @@ export class BoardView {
     tickReport(this, '_shadowDebug', '_shadowReportEl', '_shadowFrame', '_shadowReportText');
     this._syncDebugReports();
   }
+
 }
 
-// Экстракция монолита: методы, вынесенные в модули, подмешиваются в прототип
-// (имена и this-контекст прежние; инстанс-стабы в тестах работают как раньше).
-Object.assign(BoardView.prototype, textureMethods);
-Object.assign(BoardView.prototype, zoneDiagnosticsMethods);
-Object.assign(BoardView.prototype, debugReportMethods);
-Object.assign(BoardView.prototype, cameraMethods);
-Object.assign(BoardView.prototype, hoverMethods);
-Object.assign(BoardView.prototype, terrainMethods);
-Object.assign(BoardView.prototype, propMethods);
-Object.assign(BoardView.prototype, relocateMethods);
-Object.assign(BoardView.prototype, fieldMethods);
-Object.assign(BoardView.prototype, zoneMethods);
-Object.assign(BoardView.prototype, castZoneMethods);
-Object.assign(BoardView.prototype, shadowMethods);
-Object.assign(BoardView.prototype, actorMethods);
-Object.assign(BoardView.prototype, actorModelMethods);
-Object.assign(BoardView.prototype, fxMethods);
+// Функции-модули (пункт 3, вариант A): экспорт — функции fn(view, ...).
+// Тонкие делегаты устанавливаются на BoardView.prototype по именам экспортов;
+// реализация остаётся в модуле, this-контекст и внешние вызовы прежние.
+const DELEGATE_MODULES = [textureMod, zoneDiagnosticsMod, castZoneMod, shadowMod, debugReportMod, relocateMod, fieldMod, fxMod, cameraMod, actorMod, actorModelMod, propMod, terrainMod, zoneMod, hoverMod];
+for (const mod of DELEGATE_MODULES) {
+  for (const [name, fn] of Object.entries(mod)) {
+    if (typeof fn !== 'function' || Object.prototype.hasOwnProperty.call(BoardView.prototype, name)) continue;
+    Object.defineProperty(BoardView.prototype, name, {
+      value: function (...args) { return fn(this, ...args); },
+      writable: true,
+      configurable: true,
+    });
+  }
+}
+
