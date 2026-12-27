@@ -6,8 +6,8 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { OVERLAY_LIFT, OVERLAY_ORDER, walkRibbonHeight } from './boardGeom.js?v=dev-green-183';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-183';
+import { OVERLAY_LIFT, OVERLAY_ORDER, walkRibbonHeight } from './boardGeom.js?v=dev-green-185';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-185';
 import { castZoneLoops, spellGeoAxis, spellGeoLoops, spellZ } from './castZone.js';
 import { disposeObject } from './view3dShared.js';
 
