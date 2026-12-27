@@ -26,18 +26,20 @@
 // Приёмка: test/hover5.test.mjs (46+), tools/hover-bug-gallery-shell.mjs.
 import * as THREE from './vendor/three.module.js';
 import { OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET } from './boardGeom.js?v=m193';
+import { tuneValue } from './tuning.js';
 
 const K = 26;                    // лучей по стороне экранной сетки (676 ≤ 700)
 const K2 = 20;                   // сетка поверхностного прохода
-const R_IN = 0.35;               // внутренний радиус полосы (= марш #223)
-const R_OUT = 0.43;              // внешний радиус полосы (= марш #223)
-const AA = 0.012;                // сглаживание полосы (= uAA марша)
-const FILL_FADE0 = 0.26;         // затухание заливки (= uFade0 марша)
-const FILL_FADE1 = 0.38;         // (= uFade1 марша)
-const REBUILD_SHIFT = 0.05;      // сдвиг центра → ребилд, м
-const CAM_SHIFT = 0.05;          // сдвиг камеры → ребилд, м
-const GRAZE = 0.45;              // |n·view| ниже → поверхностный проход
-const SURF_LIFT = 2.5;           // старт поверхностного луча над плоскостью (крыши/заслоны)
+// Радиусы/сглаживание — общие с маршем (живые из реестра настроек).
+const R_IN = () => tuneValue('visual.hover.inner');
+const R_OUT = () => tuneValue('visual.hover.outer');
+const AA = () => tuneValue('visual.hover.aa');
+const FILL_FADE0 = () => tuneValue('visual.hover.fillFade0');
+const FILL_FADE1 = () => tuneValue('visual.hover.fillFade1');
+const REBUILD_SHIFT = () => tuneValue('visual.hoverShell.rebuildShift');
+const CAM_SHIFT = () => tuneValue('visual.hoverShell.rebuildShift');
+const GRAZE = () => tuneValue('visual.hoverShell.graze');
+const SURF_LIFT = () => tuneValue('visual.hoverShell.surfLift');
 const MAX_RAYS = 700;            // лимит лучей ЭКРАННОГО прохода (приёмка)
 const MAX_RAYS_TOTAL = 1500;     // честный максимум: 676 экран + 400 сурфас + 400 видимость (п.5 аудита)
 // РАДИАЛЬНЫЙ ПРОХОД (дев-фидбек 89: «идеально круглое кольцо без пикселей»):
@@ -46,7 +48,7 @@ const MAX_RAYS_TOTAL = 1500;     // честный максимум: 676 экр�
 // точные дуги, не хорды квадрата сетки). Лучи честные (_hoverSurfRay).
 const N_A = 72;                  // направлений по азимуту (= марш)
 const RADIAL_RINGS = [0.21, 0.35, 0.39, 0.43, 0.57]; // кольца (= марш #223)
-const RADIAL_MIN_UP = 0.55;      // |n.y| ниже → экран/поверхностный проход
+const RADIAL_MIN_UP = () => tuneValue('visual.hoverShell.radialMinUp');
 const RADIAL_RAYS_CAP = 750;     // 360 down + 360 видимость — контракт теста «пол»
 
 const smoothstep = (a, b, x) => {
@@ -83,7 +85,12 @@ export class HoverShell {
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
         uColor: { value: new THREE.Color(0xffffff) },
-        uOpacity: { value: 0.85 },
+        uOpacity: { value: tuneValue('visual.hoverShell.opacity') },
+        uRIn: { value: R_IN() },
+        uROut: { value: R_OUT() },
+        uAA: { value: AA() },
+        uF0: { value: FILL_FADE0() },
+        uF1: { value: FILL_FADE1() },
       },
       vertexShader: `
         attribute float aBand;
@@ -108,17 +115,17 @@ export class HoverShell {
         // Радиальный проход (vR >= 0): полоса = SDF по РАДИУСУ — идеально
         // круглые кромки (интерполированный радиус между спицами ≈ точный,
         // 72 направления дают провисание хорды < 0.5 мм на r=0.43).
-        const float R_IN = ${(R_IN).toFixed(4)};
-        const float R_OUT = ${(R_OUT).toFixed(4)};
-        const float AA = ${(AA).toFixed(4)};
-        const float F0 = ${(FILL_FADE0).toFixed(4)};
-        const float F1 = ${(FILL_FADE1).toFixed(4)};
+        uniform float uRIn;
+        uniform float uROut;
+        uniform float uAA;
+        uniform float uF0;
+        uniform float uF1;
         void main() {
           float band = vB;
           float fill = vF;
           if (vR >= 0.0) {
-            band = smoothstep(R_IN - AA, R_IN + AA, vR) * (1.0 - smoothstep(R_OUT - AA, R_OUT + AA, vR));
-            fill = 1.0 - smoothstep(F0, F1, vR);
+            band = smoothstep(uRIn - uAA, uRIn + uAA, vR) * (1.0 - smoothstep(uROut - uAA, uROut + uAA, vR));
+            fill = 1.0 - smoothstep(uF0, uF1, vR);
           }
           float a = uOpacity * vA * max(band, fill * 0.6);
           if (a < 0.004) discard;
@@ -167,13 +174,14 @@ export class HoverShell {
 
   _cameraMoved(camPos) {
     if (!this._lastCamPos) return true;
-    return camPos.distanceTo(this._lastCamPos) > CAM_SHIFT;
+    return camPos.distanceTo(this._lastCamPos) > CAM_SHIFT();
   }
 
   /** Поля полосы/заливки + затухание касательности. */
   _fields(d, normal, viewDir) {
-    const gBand = smoothstep(R_IN - AA, R_IN + AA, d) * (1 - smoothstep(R_OUT - AA, R_OUT + AA, d));
-    const gFill = 1 - smoothstep(FILL_FADE0, FILL_FADE1, d);
+    const rIn = R_IN(), rOut = R_OUT(), aa = AA();
+    const gBand = smoothstep(rIn - aa, rIn + aa, d) * (1 - smoothstep(rOut - aa, rOut + aa, d));
+    const gFill = 1 - smoothstep(FILL_FADE0(), FILL_FADE1(), d);
     const grazing = Math.abs(normal.dot(viewDir));
     const fade = 0.5 + 0.5 * Math.min(1, grazing / 0.2);
     return { gBand, gFill, fade };
@@ -219,7 +227,8 @@ export class HoverShell {
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0).normalize();
     const proj = (p) => p.clone().project(cam);
     const cNdc = proj(c);
-    const edgeNdc = proj(c.clone().addScaledVector(right, R_OUT));
+    const rOut = R_OUT(), aa = AA();
+    const edgeNdc = proj(c.clone().addScaledVector(right, rOut));
     let rNdc = Math.hypot(edgeNdc.x - cNdc.x, edgeNdc.y - cNdc.y);
     // След оболочки на ПЛОСКОСТИ поверхности — эллипс ×1/sin вдоль проекции
     // взгляда на касательную плоскость: квадратная сетка вокруг «круглой»
@@ -230,12 +239,12 @@ export class HoverShell {
       cam.getWorldDirection(fwd);
       const fwdPlane = fwd.clone().addScaledVector(nS, -fwd.dot(nS));
       if (fwdPlane.lengthSq() > 1e-6) {
-        const eFwd = proj(c.clone().addScaledVector(fwdPlane.normalize(), R_OUT));
+        const eFwd = proj(c.clone().addScaledVector(fwdPlane.normalize(), rOut));
         rNdc = Math.min(rNdc * 3, Math.max(rNdc, Math.hypot(eFwd.x - cNdc.x, eFwd.y - cNdc.y)));
       }
     }
     const camDist = cam.position.distanceTo(c);
-    const far = camDist + R_OUT + 0.5;
+    const far = camDist + rOut + 0.5;
     const stepNdc = (2 * rNdc) / K;
     const fovRad = (cam.fov * Math.PI) / 180;
     const worldPerNdc = 2 * Math.tan(fovRad / 2) * camDist;
@@ -265,7 +274,7 @@ export class HoverShell {
         }
         if (!h) continue;
         const d = h.point.distanceTo(c);
-        if (d > R_OUT + AA || d < 0.02) continue;
+        if (d > rOut + aa || d < 0.02) continue;
         const viewDir = h.point.clone().sub(cam.position).normalize();
         const { gBand, gFill, fade } = this._fields(d, h.normal, viewDir);
         if (gBand < 0.004 && gFill < 0.004) continue;
@@ -382,11 +391,12 @@ export class HoverShell {
    */
   _surfaceGrid(cam, c, nS) {
     const bv = this.bv;
+    const rOut = R_OUT(), aa = AA(), surfLift = SURF_LIFT();
     const t1 = new THREE.Vector3(0, 1, 0).cross(nS);
     if (t1.lengthSq() < 1e-4) t1.set(1, 0, 0).cross(nS);
     t1.normalize();
     const t2 = new THREE.Vector3().crossVectors(nS, t1).normalize();
-    const step = (2 * R_OUT) / K2;
+    const step = (2 * rOut) / K2;
     const hits = new Array(K2 * K2).fill(null);
     const dn = nS.clone().negate();
     let rays = 0;
@@ -395,11 +405,11 @@ export class HoverShell {
         const B = c.clone()
           .addScaledVector(t1, (i - (K2 - 1) / 2) * step)
           .addScaledVector(t2, (j - (K2 - 1) / 2) * step);
-        const h = bv._hoverSurfRay(B.clone().addScaledVector(nS, SURF_LIFT), dn, SURF_LIFT + 1.2);
+        const h = bv._hoverSurfRay(B.clone().addScaledVector(nS, surfLift), dn, surfLift + 1.2);
         rays++;
         if (!h) continue;
         const d = h.point.distanceTo(c);
-        if (d > R_OUT + AA || d < 0.02) continue;
+        if (d > rOut + aa || d < 0.02) continue;
         // Видимость ОТ КАМЕРЫ: первый луч камеры к точке обязан попадать в
         // саму точку (иначе между ними заслон — точка невидима).
         const p = h.point;
@@ -439,7 +449,7 @@ export class HoverShell {
     const cam = bv.camera;
     const c = hit.point;
     const needRebuild = !this._lastC
-      || c.distanceTo(this._lastC) > REBUILD_SHIFT
+      || c.distanceTo(this._lastC) > REBUILD_SHIFT()
       || this._cameraMoved(cam.position);
     if (!needRebuild && this.mesh.visible) {
       this.info.rays = 0; // кэш
@@ -447,6 +457,13 @@ export class HoverShell {
     }
     this._lastC = c.clone();
     this._lastCamPos = cam.position.clone();
+    // Живые параметры формы из панели тюнинга (uniform-ы шейдера).
+    {
+      const u = this.mat.uniforms;
+      u.uOpacity.value = tuneValue('visual.hoverShell.opacity');
+      u.uRIn.value = R_IN(); u.uROut.value = R_OUT(); u.uAA.value = AA();
+      u.uF0.value = FILL_FADE0(); u.uF1.value = FILL_FADE1();
+    }
 
     const nS = hit.normal.clone().normalize();
     const viewC = cam.position.clone().sub(c).normalize();
@@ -462,7 +479,7 @@ export class HoverShell {
     // РАДИАЛЬНЫЙ ПРОХОД (89): почти горизонтальные поверхности (пол, склоны,
     // крыши) — кольца×направления как у легаси, SDF-полоса по радиусу в
     // шейдере → идеально круглый маркер без «квадратизации» сетки.
-    if (nS.y >= RADIAL_MIN_UP) {
+    if (nS.y >= RADIAL_MIN_UP()) {
       mode = 'radial';
       const rad = this._radialGrid(cam, c, nS);
       rays += rad.rays;
@@ -519,7 +536,7 @@ export class HoverShell {
     // Проход 2: поверхностный — при скользящем ракурсе ИЛИ страховкой от
     // «()» (пустые сектора экранного следа на средних ракурсах, 88).
     let sur = null;
-    const needSurface = grazing < GRAZE || this._hasBandGaps(scr.hits, scr.kk, c);
+    const needSurface = grazing < GRAZE() || this._hasBandGaps(scr.hits, scr.kk, c);
     if (needSurface && rays < MAX_RAYS_TOTAL) {
       sur = this._surfaceGrid(cam, c, nS);
       rays += sur.rays;
@@ -573,7 +590,8 @@ export class HoverShell {
 }
 
 export const HOVER_SHELL_PARAMS = {
-  K, K2, R_IN, R_OUT, AA, FILL_FADE0, FILL_FADE1, REBUILD_SHIFT, GRAZE,
-  SURF_LIFT, MAX_RAYS, MAX_RAYS_TOTAL, N_A, RADIAL_RINGS, RADIAL_MIN_UP,
+  K, K2, R_IN: R_IN(), R_OUT: R_OUT(), AA: AA(), FILL_FADE0: FILL_FADE0(), FILL_FADE1: FILL_FADE1(),
+  REBUILD_SHIFT: REBUILD_SHIFT(), GRAZE: GRAZE(), SURF_LIFT: SURF_LIFT(),
+  MAX_RAYS, MAX_RAYS_TOTAL, N_A, RADIAL_RINGS, RADIAL_MIN_UP: RADIAL_MIN_UP(),
   RADIAL_RAYS_CAP,
 };

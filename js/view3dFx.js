@@ -8,6 +8,7 @@ import * as THREE from './vendor/three.module.js';
 import { DebrisSystem } from './debris.js';
 import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
 import { hexColor } from './view3dShared.js';
+import { tuneValue } from './tuning.js';
 
 export const fxMethods = {
   /** Сноп обломков в клетке (x,y): база — сглаженная поверхность (рельеф). */
@@ -24,12 +25,15 @@ export const fxMethods = {
 
   /** Разрез пропа (этап 2): ВЕРХНЯЯ половина улетает обломками от верха культи. */
   _spawnCutDebris(x, y, topM) {
-    this._burstDebris(x, y, topM, { count: 10, power: 0.8 });
+    this._burstDebris(x, y, topM, {
+      count: tuneValue('visual.fx.cutDebrisCount'),
+      power: tuneValue('visual.fx.cutDebrisPower'),
+    });
   },
 
   /** Обломки взрыва бочки (свободные тела, cannon-es). */
   _spawnExplosionDebris(x, y) {
-    this._burstDebris(x, y, 0.5, { count: 16 });
+    this._burstDebris(x, y, 0.5, { count: tuneValue('visual.fx.explosionDebrisCount') });
   },
 
   _syncFx(state, time) {

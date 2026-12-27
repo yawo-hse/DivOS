@@ -16,6 +16,31 @@ import {
 import { buildRayBvh } from './rayBvh.js';
 import { layoutLabel } from './labelLayout.js';
 import { TILE, tileHeight } from './view3dShared.js';
+import { tuneValue } from './tuning.js';
+
+const HOVER_TERRAIN_VERT = `
+  attribute float aRadius;
+  varying float vR;
+  void main() {
+    vR = aRadius;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+const HOVER_TERRAIN_FRAG = `
+  uniform vec3 uColor; uniform float uOpacity; uniform float uInner; uniform float uOuter;
+  uniform float uAA; uniform float uMode; uniform float uFade0; uniform float uFade1;
+  varying float vR;
+  void main() {
+    float a;
+    if (uMode < 0.5) {
+      float band = smoothstep(uInner - uAA, uInner + uAA, vR)
+        * (1.0 - smoothstep(uOuter - uAA, uOuter + uAA, vR));
+      a = uOpacity * band;
+    } else {
+      a = uOpacity * (1.0 - smoothstep(uFade0, uFade1, vR));
+    }
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(uColor, a);
+  }`;
 
 export const hoverMethods = {
   _setRay(sx, sy) {
@@ -228,42 +253,13 @@ export const hoverMethods = {
    */
   _makeTerrainHover() {
     const group = new THREE.Group();
-    const shader = {
-      vertex: `
-        attribute float aRadius;
-        varying float vR;
-        void main() {
-          vR = aRadius;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragment: `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        uniform float uInner;
-        uniform float uOuter;
-        uniform float uAA;
-        uniform float uMode;
-        uniform float uFade0;
-        uniform float uFade1;
-        varying float vR;
-        void main() {
-          float a;
-          if (uMode < 0.5) {
-            float band = smoothstep(uInner - uAA, uInner + uAA, vR)
-              * (1.0 - smoothstep(uOuter - uAA, uOuter + uAA, vR));
-            a = uOpacity * band;
-          } else {
-            a = uOpacity * (1.0 - smoothstep(uFade0, uFade1, vR));
-          }
-          if (a < 0.004) discard;
-          gl_FragColor = vec4(uColor, a);
-        }`,
-    };
+    const shader = { vertex: HOVER_TERRAIN_VERT, fragment: HOVER_TERRAIN_FRAG };
     const mkMat = (u) => new THREE.ShaderMaterial({
       uniforms: {
         uColor: { value: new THREE.Color(0xffffff) }, uOpacity: { value: u.opacity },
-        uInner: { value: 0.35 }, uOuter: { value: 0.43 }, uAA: { value: 0.012 },
-        uMode: { value: u.mode }, uFade0: { value: 0.26 }, uFade1: { value: 0.38 },
+        uInner: { value: tuneValue('visual.hover.inner') }, uOuter: { value: tuneValue('visual.hover.outer') },
+        uAA: { value: tuneValue('visual.hover.aa') }, uMode: { value: u.mode },
+        uFade0: { value: tuneValue('visual.hover.fillFade0') }, uFade1: { value: tuneValue('visual.hover.fillFade1') },
       },
       vertexShader: shader.vertex,
       fragmentShader: shader.fragment,
@@ -275,8 +271,8 @@ export const hoverMethods = {
       polygonOffsetUnits: OVERLAY_POLYGON_OFFSET.units,
       side: THREE.DoubleSide,
     });
-    this._hoverTerrainRingMat = mkMat({ opacity: 0.55, mode: 0 });
-    this._hoverTerrainDiscMat = mkMat({ opacity: 0.2, mode: 1 });
+    this._hoverTerrainRingMat = mkMat({ opacity: tuneValue('visual.hover.ringOpacity'), mode: 0 });
+    this._hoverTerrainDiscMat = mkMat({ opacity: tuneValue('visual.hover.discOpacity'), mode: 1 });
     this._hoverTerrainRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat);
     this._hoverTerrainDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainDiscMat);
     for (const m of [this._hoverTerrainRing, this._hoverTerrainDisc]) {
@@ -399,17 +395,32 @@ export const hoverMethods = {
    */
   _updateHoverRing(hit) {
     const seg = 72;
-    const rIn = 0.35, rOut = 0.43;
+    const rIn = tuneValue('visual.hover.inner'), rOut = tuneValue('visual.hover.outer');
     const rMid = (rIn + rOut) / 2;
-    const canvasRings = [0.21, 0.35, 0.39, 0.43, 0.57];
+    const canvasRings = [0.21, rIn, 0.39, rOut, 0.57];
     const lift = OVERLAY_LIFT.hoverNormal, epsN = 0.08, epsUp = 0.12;
-    const foldH = 0.12, foldCos = 0.91;
-    const maxDist = 1.6 * rMid; // анти-«хвост капли»
+    const foldH = tuneValue('visual.hover.foldHeight'), foldCos = tuneValue('visual.hover.foldCos');
+    const maxDist = tuneValue('visual.hover.maxDistFactor') * rMid; // анти-«хвост капли»
     const diagFar = 0.9; // локальные рёбра (боковое огибание ~0.7); «усы» давит снап-проверка фолда (#224)
+    // Живые значения из панели тюнинга: шейдерные uniform-ы + прозрачность.
+    const syncMat = (m, opacity) => {
+      if (!m) return;
+      const u = m.uniforms;
+      u.uInner.value = rIn; u.uOuter.value = rOut;
+      u.uAA.value = tuneValue('visual.hover.aa');
+      u.uFade0.value = tuneValue('visual.hover.fillFade0');
+      u.uFade1.value = tuneValue('visual.hover.fillFade1');
+      u.uOpacity.value = opacity;
+    };
+    if (this._hoverTerrainRingMat || this._hoverTerrainDiscMat) {
+      syncMat(this._hoverTerrainRingMat, tuneValue('visual.hover.ringOpacity'));
+      syncMat(this._hoverTerrainDiscMat, tuneValue('visual.hover.discOpacity'));
+    }
     const N = hit.normal.clone().normalize();
     const C = hit.point.clone();
     const key = `${C.x.toFixed(2)}|${C.y.toFixed(2)}|${C.z.toFixed(2)}`
-      + `|${N.x.toFixed(2)}|${N.y.toFixed(2)}|${N.z.toFixed(2)}`;
+      + `|${N.x.toFixed(2)}|${N.y.toFixed(2)}|${N.z.toFixed(2)}`
+      + `|${rIn.toFixed(3)}|${rOut.toFixed(3)}|${foldH.toFixed(3)}|${foldCos.toFixed(3)}|${maxDist.toFixed(3)}|${lift.toFixed(3)}`;
     if (key === this._hoverRingKey) return;
     this._hoverRingKey = key;
     const up = new THREE.Vector3(0, 1, 0);

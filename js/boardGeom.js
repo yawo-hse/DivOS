@@ -88,14 +88,14 @@ export const OVERLAY_LIFT = {
   get labelAboveProp() { return tuneValue('visual.overlay.labelAboveProp'); },          // подпись над пропом
   get labelAboveActor() { return tuneValue('visual.overlay.labelAboveActor'); },        // подпись над актёром
   get labelAboveWall() { return tuneValue('visual.overlay.labelAboveWall'); },          // подпись над стеной
-  instMove: 0.05,             // инстанс-подсветка клеток движения
-  instSpell: 0.07,            // инстанс-подсветка клеток заклинания
-  instAoe: 0.09,              // инстанс-подсветка клеток зоны поражения
-  instShade: 0.11,            // тень прицеливания
+  get instMove() { return tuneValue('visual.overlay.instMove'); },                      // инстанс-подсветка клеток движения
+  get instSpell() { return tuneValue('visual.overlay.instSpell'); },                    // инстанс-подсветка клеток заклинания
+  get instAoe() { return tuneValue('visual.overlay.instAoe'); },                        // инстанс-подсветка клеток зоны поражения
+  get instShade() { return tuneValue('visual.overlay.instShade'); },                    // тень прицеливания
   get fieldMarker() { return tuneValue('visual.overlay.fieldMarker'); },                // базовая высота маркера поля над грунтом
-  gravityCylinder: 0.05,      // центр столба гравитации над полом
-  gravityRing: 0.03,          // верхнее кольцо столба гравитации
-  lavaSphere: 0.08,           // сфера лавы над декалью
+  get gravityCylinder() { return tuneValue('visual.overlay.gravityCylinder'); },        // центр столба гравитации над полом
+  get gravityRing() { return tuneValue('visual.overlay.gravityRing'); },                // верхнее кольцо столба гравитации
+  get lavaSphere() { return tuneValue('visual.overlay.lavaSphere'); },                  // сфера лавы над декалью
 };
 
 /** Порядок рендера полупрозрачных оверлеев (чем больше — тем позже/поверх). */
@@ -115,8 +115,8 @@ export const OVERLAY_ORDER = {
 
 /** Политика polygonOffset против z-fighting оверлея с собственной поверхностью. */
 export const OVERLAY_POLYGON_OFFSET = {
-  factor: -2,
-  units: -4,
+  get factor() { return tuneValue('visual.overlay.polygonOffsetFactor'); },
+  get units() { return tuneValue('visual.overlay.polygonOffsetUnits'); },
 };
 
 /** Кольцо hover чуть выше заливки зоны прыжка (~+0.012 / лента ~+0.032). */
