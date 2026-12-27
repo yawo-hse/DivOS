@@ -11,9 +11,11 @@
 //  4) храповики размера: ядро view3d.js и любой модуль — монолит не
 //     отрастает обратно ни в ядре, ни в отдельном модуле.
 // =============================================================
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { BoardView } from '../js/view3d.js?v=m193';
-import { view3dFamilyFiles } from './view3d_source.mjs';
+
+const JS = new URL('../js/', import.meta.url);
+const view3dFamilyFiles = () => readdirSync(JS).filter((f) => /^view3d[A-Za-z]*\.js$/.test(f)).sort((a, b) => (a === 'view3d.js' ? -1 : b === 'view3d.js' ? 1 : a.localeCompare(b)));
 
 const CORE_MAX_LINES = 1000;
 const MODULE_MAX_LINES = 900;

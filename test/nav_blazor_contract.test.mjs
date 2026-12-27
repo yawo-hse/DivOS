@@ -1,7 +1,9 @@
 // Регрессия: Blazor — единственный игровой клиент; зона только Core + zoneOutline.
 import { readFileSync, existsSync } from 'fs';
 import path from 'path';
-import { view3dSource } from './view3d_source.mjs';
+import * as THREE from '../js/vendor/three.module.js';
+import { BoardView } from '../js/view3d.js';
+import { zoneDebugClear, zoneDebugEntries } from '../js/zoneDebug.js';
 
 let failed = 0;
 function check(name, cond) {
@@ -10,7 +12,6 @@ function check(name, cond) {
 }
 
 const bridge = readFileSync('csharp/DivOS.Web/wwwroot/js/bridge.js', 'utf8');
-const view3d = view3dSource();
 const ui = readFileSync('js/ui.js', 'utf8');
 
 console.log('1) main.js не входит в клиент');
@@ -21,9 +22,26 @@ try {
   check('main.js удалён', true);
 }
 
-console.log('2) view3d без legacy-контура cells/+0.5');
-check('нет _buildSmoothZoneOutline', !view3d.includes('_buildSmoothZoneOutline'));
-check('нет legacy-smooth в логах', !view3d.includes('legacy-smooth+0.5'));
+console.log('2) view3d без legacy-контура cells/+0.5 (поведение)');
+check('нет _buildSmoothZoneOutline', !Object.getOwnPropertyNames(BoardView.prototype).includes('_buildSmoothZoneOutline'));
+{
+  const logs = [];
+  const orig = { info: console.info, warn: console.warn, log: console.log };
+  console.info = (...a) => logs.push(a.join(' ')); console.warn = (...a) => logs.push(a.join(' ')); console.log = (...a) => logs.push(a.join(' '));
+  const v = Object.assign(Object.create(BoardView.prototype), {
+    _moveHl: new THREE.Group(), _moveJumpHl: new THREE.Group(), _moveHlKey: '', _moveHlSet: new Set(),
+    _moveJumpKeys: [], _moveClimbKeys: [], world: { w: 20, h: 14, get: () => ({ elevM: 0, tile: { id: 0, solid: false } }) },
+  });
+  v._rebuildPlatformHighlights = () => {};
+  let entry = null;
+  try {
+    zoneDebugClear();
+    v._syncMoveHighlight({ type: 'poly', ruleCore: true, disks: [{ x: 10, y: 7, r: 2 }], holes: [] }, [], [], []);
+    entry = zoneDebugEntries().at(-1);
+  } finally { console.info = orig.info; console.warn = orig.warn; console.log = orig.log; }
+  check('контур зоны строится через buildZoneOutline (без legacy-пути)', entry?.tag === 'zone:render' && entry.data.loopsFrom === 'buildZoneOutline' && entry.data.renderPath === 'loops');
+  check('нет legacy-smooth в логах рендера зоны', logs.every((l) => !l.includes('legacy-smooth')));
+}
 
 console.log('3) ui не строит зону через world.moveZone');
 check('highlightMove без world.moveZone', !/highlightMove[\s\S]*world\.moveZone/.test(ui));
