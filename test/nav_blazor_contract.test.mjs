@@ -42,6 +42,9 @@ check('highlightMove ничего не считает (нет jumpTargets/canEnt
   !/jumpTargets|canEnter|JUMP_REACH|this\.world\./.test(hm));
 
 console.log('5) bridge: externalZone до refresh');
+check('jump-зона берёт площадки из DTO ядра', /jumpZoneFromState[\s\S]*?landingPadsFromHoleDtos\(s\.moveZoneLandingPads\)/.test(bridge));
+check('jump-зона не сканирует shadowWorld.get(...).tile', !/landingPadsFromJumpCells/.test(bridge));
+check('shadowWorld.meta несёт spells', /spells:\s*mirror\.spells/.test(bridge));
 check('willUseCoreMoveZone', /willUseCoreMoveZone/.test(bridge));
 check('willUseCoreMoveZone покрывает zoneOnObject',
   /willUseCoreMoveZone\s*=[^;]*zoneOnObject/.test(bridge));

@@ -85,6 +85,27 @@ public sealed class UiInterop : IUi
         ClearAnimImpulses(game);
     }
 
+    /// <summary>Прыжковые цели (ходьба/бой, в т.ч. мирная карта): клетки + площадки
+    /// крыш, чтобы клиент не сканировал тень мира для силуэтов (SSOT — ядро).</summary>
+    static void AddJumpTargets(World world, Actor pactor, GameStateDto state, HashSet<Point> seen)
+    {
+        foreach (var j in world.JumpTargets(pactor))
+        {
+            state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
+            if (seen.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
+            var jt = world.Get(j.X, j.Y);
+            if (jt?.Tile != null && jt.Tile.Jumpable)
+            {
+                var pad = ZoneHole.ForPlatform(jt.Tile, j.X, j.Y);
+                state.MoveZoneLandingPads.Add(new ZoneHoleDto
+                {
+                    X = pad.X, Y = pad.Y, Kind = pad.Kind, R = pad.R,
+                    HalfW = pad.HalfW, HalfH = pad.HalfH, CornerR = pad.CornerR,
+                });
+            }
+        }
+    }
+
     // ---- Сборка снимка состояния ----
     internal GameStateDto BuildState(GameLoop game)
     {
@@ -165,11 +186,7 @@ public sealed class UiInterop : IUi
             foreach (var pc in PlatformZone.Costs(world, pactor, 1))
                 state.PlatformCells.Add(new PlatformCellDto { X = pc.X, Y = pc.Y, Ap = pc.Ap, Mode = pc.Mode });
             var seenJump = new HashSet<Point>();
-            foreach (var j in world.JumpTargets(pactor))
-            {
-                state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
-                if (seenJump.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
-            }
+            AddJumpTargets(world, pactor, state, seenJump);
         }
         else if (game.CanPlayerAct && game.Hero != null && !game.Peaceful)
         {
@@ -198,13 +215,7 @@ public sealed class UiInterop : IUi
             state.MoveZoneHoleR = Navigation.HoleR;
             var seen = new HashSet<Point>();
             if (game.Combat.JumpMode)
-            {
-                foreach (var j in world.JumpTargets(pactor)) // высотозависимы (спрыгивание с верхов включено)
-                {
-                    state.MoveJumpCells.Add(new TileRefDto { X = j.X, Y = j.Y });
-                    if (seen.Add(new Point(j.X, j.Y))) state.MoveTiles.Add(new TileRefDto { X = j.X, Y = j.Y });
-                }
-            }
+                AddJumpTargets(world, pactor, state, seen); // высотозависимы (спрыгивание с верхов включено)
             if (onObject)
             {
                 // Актёр стоит НА объекте: origin — поверхность под ногами.
@@ -235,13 +246,18 @@ public sealed class UiInterop : IUi
                         HalfW = h.HalfW, HalfH = h.HalfH, CornerR = h.CornerR,
                     });
                 }
-                foreach (var pad in zone.LandingPads)
+                // В режиме прыжка клиент рисует только прыжковые площадки
+                // (AddJumpTargets): площадки лазания/ходьбы сюда не мешаем.
+                if (!game.Combat.JumpMode)
                 {
-                    state.MoveZoneLandingPads.Add(new ZoneHoleDto
+                    foreach (var pad in zone.LandingPads)
                     {
-                        X = pad.X, Y = pad.Y, Kind = pad.Kind, R = pad.R,
-                        HalfW = pad.HalfW, HalfH = pad.HalfH, CornerR = pad.CornerR,
-                    });
+                        state.MoveZoneLandingPads.Add(new ZoneHoleDto
+                        {
+                            X = pad.X, Y = pad.Y, Kind = pad.Kind, R = pad.R,
+                            HalfW = pad.HalfW, HalfH = pad.HalfH, CornerR = pad.CornerR,
+                        });
+                    }
                 }
                 foreach (var kv in zone.Cost)
                 {

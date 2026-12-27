@@ -1,11 +1,11 @@
 {
   "_comment": "Трещотки дисциплины кода DivOS. Обновление порогов — осознанная правка с комментарием в PR (как golden). Проверка: node tools/ci/check-discipline.mjs",
   "lines": {
-    "js": 13700,
+    "js": 13698,
     "core": 8477,
     "web": 1426,
-    "tests-js": 7999,
-    "tests-cs": 9207,
+    "tests-js": 8003,
+    "tests-cs": 9243,
     "tools": 2316
   },
   "duplicationPct": 0.29,
@@ -63,5 +63,5 @@
     "js/zoneOutline.js",
     "js/zoneShapes.js"
   ],
-  "knipBaseline": 87
+  "knipBaseline": 85
 }

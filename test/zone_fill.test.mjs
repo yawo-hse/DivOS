@@ -72,6 +72,7 @@ console.log('4) контракты view3d');
   check('заливка зоны через triangulateFill(loops) (все дырки)', /triangulateFill\(loops\)/.test(view));
   check('«Перестановка»: нет wireframe-сферы', !/wireframe: true/.test(view));
   check('«Перестановка»: контур у пола + кольцо высоты', /relocateFloorLoops\(/.test(view) && /relocateRingRadius\(/.test(view));
+  check('«Перестановка»: радиус читается из меты, а не из литерала 9', /_relocateRange\s*\(\s*\)/.test(view) && /meta\?\.spells\?\.\['relocate'\]\?\.range/.test(view) && !/9\.001/.test(view));
 }
 
 if (failed) { console.error(`\nzone_fill: ${failed} FAIL`); process.exit(1); }

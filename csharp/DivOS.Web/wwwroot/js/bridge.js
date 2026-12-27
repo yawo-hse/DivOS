@@ -14,7 +14,7 @@ import { SoundEngine } from '../js/sound.js';
 import { HERO_MODELS } from '../js/heroModel.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
 import { zoneAllows, buildZoneOutline } from '../js/zoneOutline.js';
-import { landingPadsFromJumpCells, landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m193';
+import { landingPadsFromHoleDtos } from '../js/zoneShapes.js?v=m193';
 import { zoneDebugPush, installZoneDebugGlobal } from '../js/zoneDebug.js?v=m193';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
@@ -442,7 +442,7 @@ export function init(containerId, dotnetRef) {
   // Размер мира берётся из состояния (Custom maps из редактора могут быть
   // других размеров). До первого state используем размер стартовой карты.
   shadowWorld = new ShadowWorld(20, 14);
-  shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles }; // мета могла прийти раньше (рестарт)
+  shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles, spells: mirror.spells }; // мета могла прийти раньше (рестарт)
   mirror.log = [];
   mirror.canMove = false;
   mirror.selectedSpell = null;
@@ -665,7 +665,7 @@ export function meta(m) {
   markMeta(mirror.tiles); // boot-контракт: __DIVOS_META_OK / __DIVOS_META_TILES
   // Фаза B (PR-C): мета доступна рендеру и через мир (view3d читает
   // world.meta.elements — до первого setWorld мир не создан).
-  if (shadowWorld) shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles };
+  if (shadowWorld) shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles, spells: mirror.spells };
   // Delta cells: заполненные клетки не придут повторно — тайл из новой меты сразу.
   if (shadowWorld) relinkTileMeta(shadowWorld, mirror.tiles);
 }
@@ -779,7 +779,7 @@ function jumpZoneFromState(s) {
   // по jumpKeys (точный список целей из ядра).
   const jumpCells = s.moveJumpCells || [];
   const jumpKeys = cellKeys(jumpCells);
-  const landingPads = landingPadsFromJumpCells(jumpCells, (x, y) => shadowWorld?.get(x, y)?.tile);
+  const landingPads = landingPadsFromHoleDtos(s.moveZoneLandingPads);
   const fx = microToBoard(heroShadow?.mx ?? 0), fy = microToBoard(heroShadow?.my ?? 0);
   let r = 0;
   for (const c of jumpCells) {
@@ -912,7 +912,7 @@ function applyStateInner(s) {
   // Размер мира мог измениться (другая карта из редактора): перестроить тень.
   if (s && s.W && s.H && (shadowWorld.w !== s.W || shadowWorld.h !== s.H)) {
     shadowWorld = new ShadowWorld(s.W, s.H);
-    shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles }; // мета сохраняется при пересборке мира
+    shadowWorld.meta = { elements: mirror.elements, tiles: mirror.tiles, spells: mirror.spells }; // мета сохраняется при пересборке мира
     shadows.clear();
     heroShadow = null;
     shadowWorld.actors.length = 0;
