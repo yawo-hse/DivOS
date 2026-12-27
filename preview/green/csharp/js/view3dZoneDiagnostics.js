@@ -6,8 +6,8 @@
 // (с ?v=): иной query = второй экземпляр модуля в браузере (свой кэш сетки).
 // =============================================================
 import { CELL_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-190';
-import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-green-190';
+import { Ragdoll } from './ragdoll.js?v=dev-green-191';
+import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-green-191';
 import { r3, boardOffset } from './view3dShared.js';
 
 export const zoneDiagnosticsMethods = {
