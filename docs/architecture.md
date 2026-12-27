@@ -141,7 +141,7 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 | **`hoverShell.js` / `hoverPick.js` / `hoverPlacement.js`** | `HoverShell`, `faceCells`, `jumpHoverFromDirectPick` | Ховер-маркер и разбор граней/клеток. |
 | **`rayBvh.js`** | BVH-ускоритель лучей | Быстрый pick по сцене для ховера. |
 | **`liquidMesh.js` / `view3dFields.js`** | `liquidComponents`, `liquidField` | Жидкости (вода/нефть) как отдельные меши и поля. |
-| **`config.js`** | `TILES`, `SPELLS`, `COMBOS`, `ELEMENTS`, `STATUSES`, ... | Fallback-копия данных ядра для headless-тестов рендера/UI; parity-тест сверяет с метой. |
+| **`config.js`** | `TILES`, `SPELLS`, `COMBOS`, `ELEMENTS`, `STATUSES`, ... | **Сгенерирован** `tools/gen-config.mjs` из `test/fixtures/golden-meta.json` + UI-таблиц (`WEATHER`, `CLASSES`, `CREATURES`, `STARTER_MAP`, `SLAM`); руками не правят. Fallback-копия для headless-тестов, parity-тест и `--check` сверяют актуальность. |
 | **`boardGeom.js`, `scale.js`, `castZone.js`, `cellDelta.js`, `props.js`, `jumpReach.js`, `microgrid.js`** | чистая геометрия/конвертации | Общие модули живого рендера; игровых правил не содержат. Legacy JS-ядро (`world.js`/`combat.js`/`actors.js`/`physics.js`/`dm.js`) удалено; `bridge.js` работает через `ShadowWorld`. |
 
 ### 3.4 Иерархия и композиция (важно для навигации)

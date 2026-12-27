@@ -97,18 +97,21 @@ ELEMENTS`), JS-рантайм — мету снапшота (`mirror.tiles` и �
    `test/meta_parity.test.mjs` сверяет ту же фикстуру с `js/config.js`
    ПО КАЖДОМУ ПОЛЮ (числа 1e-9; null ≡ undefined). Дрейф с любой стороны
    краснеет независимо.
-4. **Fallback-копия полна** — `js/config.js` несёт дефолты C#-карточек
-   (`TILE_CORE_DEFAULTS`/`SPELL_CORE_DEFAULTS`): strict-parity без допущений.
-   Значения карточек не меняются — заполняются только пропуски.
+4. **Fallback-копия генерируется** — `js/config.js` создаёт `tools/gen-config.mjs`
+   из `test/fixtures/golden-meta.json` + UI-таблицы
+   (`WEATHER`, `CLASSES`, `CREATURES`, `STARTER_MAP`, `SLAM`); руками не правят.
+   Актуальность проверяет `node tools/gen-config.mjs --check` и
+   `test/config_generated.test.mjs`. Путь изменения: `Config.cs` → golden-дифф →
+   фикстура → `node tools/gen-config.mjs`.
 
 ### Поток при изменении карточки
 
 - Новое поле ЯДРА: классифицировать в MetaBuilder (белый список или Deny с
   комментарием) → добавить одноимённое свойство в DTO → golden-тест падает с
-  путями диффа → обновить фикстуру ОСОЗНАННО → parity потребует строку в
-  config.js. Забыл шаг — красный CI, а не тишина.
-- Изменение ЗНАЧЕНИЯ: править только карточку ядра + фиксстуру (после
-  golden-диффа) + config.js (после parity-диффа).
+  путями диффа → обновить фикстуру ОСОЗНАННО → `node tools/gen-config.mjs`
+  (и `--check`). Забыл шаг — красный CI, а не тишина.
+- Изменение ЗНАЧЕНИЯ: править только карточку ядра → обновить фикстуру (по
+  golden-диффу) → `node tools/gen-config.mjs` (config.js перегенерируется).
 
 ### Остатки (PR-B/C/D — не сделано)
 

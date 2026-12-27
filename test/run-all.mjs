@@ -59,6 +59,8 @@ const tests = [
   'test/cut_prop.test.mjs',
   'test/hp_bars.test.mjs',
   'test/meta_parity.test.mjs',
+  // Этап 4: js/config.js сгенерирован tools/gen-config.mjs (актуальность).
+  'test/config_generated.test.mjs',
   'test/import_lint.test.mjs',
   'test/c2_meta_only.test.mjs',
   // CI-вертикаль: boot-контракт моста для tools/ci/boot-probe.mjs.
