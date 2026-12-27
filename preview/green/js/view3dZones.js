@@ -7,13 +7,15 @@
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
-import { platformSurfaceM, walkRibbonHeight } from './boardGeom.js?v=dev-green-181';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-181';
+import {
+  OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET, platformSurfaceM, walkRibbonHeight,
+} from './boardGeom.js?v=dev-green-182';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-182';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
   signedArea, pointInLoop,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-181';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-182';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -176,7 +178,7 @@ export const zoneMethods = {
           pos.needsUpdate = true;
           q.fill.geometry.computeBoundingSphere();
         }
-        if (q.ribbon && q.baseLoop) pts3 = q.baseLoop.map((p) => worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift + 0.02));
+        if (q.ribbon && q.baseLoop) pts3 = q.baseLoop.map((p) => worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift + OVERLAY_LIFT.ribbonAboveFill));
       } else {
         let cornerMap = q.cornerMap || null;
         if (!cornerMap && tc && q.fieldVerts) {
@@ -196,7 +198,7 @@ export const zoneMethods = {
         if (q.ribbon && q.baseLoop && tc && cornerMap) {
           pts3 = q.baseLoop.map(([,], i) => {
             const [nfx, nfz] = tc.corners[i % tc.corners.length];
-            const w = this.cellPos(nfx, nfz, roof + q.fillLift + 0.02);
+            const w = this.cellPos(nfx, nfz, roof + q.fillLift + OVERLAY_LIFT.ribbonAboveFill);
             return new THREE.Vector3(w.x, w.y, w.z);
           });
         }
@@ -219,8 +221,8 @@ export const zoneMethods = {
     this._terrainFillMatJump = null;
   },
 
-  /** Одна белая лента в `_moveHl` (renderOrder 6, без raycast). */
-  _addMoveHlMesh(geo, mat, order = 6) {
+  /** Одна белая лента в `_moveHl` (renderOrder outline, без raycast). */
+  _addMoveHlMesh(geo, mat, order = OVERLAY_ORDER.outline) {
     const mesh = this._addZoneMesh(geo, mat, order);
     this._moveHl.add(mesh);
     return mesh;
@@ -328,7 +330,7 @@ export const zoneMethods = {
       geo = new THREE.ShapeGeometry(shape, 64);
       geo.rotateX(-Math.PI / 2);
       const cellTop = walkRibbonHeight(this.world.get(Math.round(zone.cx), Math.round(zone.cy)));
-      const lift = (zone.jumpRing ? Math.max(cellTop, zone.originZ || 0) : cellTop) + 0.12;
+      const lift = (zone.jumpRing ? Math.max(cellTop, zone.originZ || 0) : cellTop) + OVERLAY_LIFT.outlineRibbon;
       const p = this.cellPos(zone.cx, zone.cy, lift);
       geo.translate(p.x, p.y, p.z);
       if (!zone.jumpRing) this._rebuildWalkZoneFillDisc(zone.cx, zone.cy, zone.r);
@@ -368,7 +370,7 @@ export const zoneMethods = {
     if (!loops?.length || !this._moveWalkFillMat) return;
     const tris = triangulateFill(loops);
     if (!tris.length) return;
-    const lift = FLOOR_TOP_M + 0.11;
+    const lift = FLOOR_TOP_M + OVERLAY_LIFT.flatWalkFill;
     const pos = [];
     for (const tri of tris) {
       for (const p of tri) {
@@ -386,7 +388,7 @@ export const zoneMethods = {
     this._clearWalkZoneFill();
     if (!this._moveWalkFillMat || !Number.isFinite(r) || r <= 0) return;
     const acx = Math.round(cx), acy = Math.round(cy);
-    const lift = walkRibbonHeight(this.world.get(acx, acy)) + 0.11;
+    const lift = walkRibbonHeight(this.world.get(acx, acy)) + OVERLAY_LIFT.flatWalkFill;
     const geo = new THREE.CircleGeometry(r, 48);
     geo.rotateX(-Math.PI / 2);
     const mesh = this._addMoveHlMesh(geo, this._moveWalkFillMat, 5);
@@ -415,13 +417,13 @@ export const zoneMethods = {
       }
       const fillGeo = new THREE.BufferGeometry();
       fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
-      fill = this._addZoneMesh(fillGeo, tierMats.fill, 6);
+      fill = this._addZoneMesh(fillGeo, tierMats.fill, OVERLAY_ORDER.platformFill);
       parent.add(fill);
     }
-    const ribbonGeo = this._ribbonGeometry([loop], 0.05, liftY + 0.02);
+    const ribbonGeo = this._ribbonGeometry([loop], 0.05, liftY + OVERLAY_LIFT.ribbonAboveFill);
     let ribbon = null;
     if (ribbonGeo) {
-      ribbon = this._addZoneMesh(ribbonGeo, tierMats.line, 8);
+      ribbon = this._addZoneMesh(ribbonGeo, tierMats.line, OVERLAY_ORDER.platformRibbon);
       parent.add(ribbon);
     }
     return { fill, ribbon, fieldVerts };
@@ -432,7 +434,7 @@ export const zoneMethods = {
     this._clearJumpHighlights();
     const keys = [...(walkKeys || []), ...(climbKeys || []), ...(jumpKeys || [])];
     if (!keys.length) return;
-    const fillLift = 0.03;
+    const fillLift = OVERLAY_LIFT.fill;
     if (this._terrainZone && walkKeys?.length) {
       this._addTerrainWalkOutline(walkKeys, fillLift);
       this._addTerrainWalkFill(walkKeys, fillLift);
@@ -493,7 +495,7 @@ export const zoneMethods = {
   },
 
   /** Мягкая заливка walk-области = триангуляция сглаженного контура (та же граница, что у ленты). */
-  _addTerrainWalkFill(walkKeys, fillLift = 0.03) {
+  _addTerrainWalkFill(walkKeys, fillLift = OVERLAY_LIFT.fill) {
     const loops = this._terrainWalkLoops(walkKeys);
     if (!loops.length) return;
     const groundAt = this._makeGroundSampler(new Set(walkKeys));
@@ -532,12 +534,12 @@ export const zoneMethods = {
         depthTest: true,
         side: THREE.DoubleSide,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -4,
+        polygonOffsetFactor: OVERLAY_POLYGON_OFFSET.factor,
+        polygonOffsetUnits: OVERLAY_POLYGON_OFFSET.units,
       });
       this._terrainFillMatJump = jumpStyle;
     }
-    this._moveJumpHl.add(this._addZoneMesh(geo, this._terrainFillMat, 5));
+    this._moveJumpHl.add(this._addZoneMesh(geo, this._terrainFillMat, OVERLAY_ORDER.fill));
   },
 
   /** Почти вертикальный подтреугольник заливки (грань стены) — не отображать (допуск tiltDeg). */
@@ -572,8 +574,8 @@ export const zoneMethods = {
     if (!loops.length) return;
     const groundAt = this._makeGroundSampler(new Set(walkKeys));
     const liftAt = (px, py) => {
-      const h = groundAt(px, py) + fillLift + 0.108;
-      return Number.isFinite(h) ? h : FLOOR_TOP_M + 0.108;
+      const h = groundAt(px, py) + fillLift + OVERLAY_LIFT.terrainOutlineDelta;
+      return Number.isFinite(h) ? h : FLOOR_TOP_M + OVERLAY_LIFT.terrainOutlineDelta;
     };
     const geo = this._ribbonGeometry(loops, 0.05, liftAt);
     const lineMat = new THREE.MeshBasicMaterial({
@@ -582,13 +584,13 @@ export const zoneMethods = {
       opacity: this._moveHighlightJump ? 0.72 : 0.9,
       depthWrite: false,
     });
-    const mesh = this._addZoneMesh(geo, lineMat, 6);
+    const mesh = this._addZoneMesh(geo, lineMat, OVERLAY_ORDER.outline);
     this._moveJumpHl.add(mesh);
     this._terrainRibbonMesh = mesh;
   },
 
   /** Квад пола вровень со сглаженной поверхностью рельефа (склоны — наклонные). */
-  _addTerrainFlushQuad(x, y, lift, material, renderOrder = 7) {
+  _addTerrainFlushQuad(x, y, lift, material, renderOrder = OVERLAY_ORDER.flushQuad) {
     const grid = getSmoothGrid(this.world);
     if (!grid || !material) return;
     const c = this.cellPos(x, y, 0);

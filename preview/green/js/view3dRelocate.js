@@ -6,7 +6,8 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M } from './scale.js';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-181';
+import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=dev-green-182';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-182';
 import { relocateFloorLoops, relocateRingRadius, spellZ } from './castZone.js';
 import { disposeObject } from './view3dShared.js';
 
@@ -116,7 +117,7 @@ export const relocateMethods = {
         new THREE.BoxGeometry(0.86, 0.86, 0.86),
         new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false }),
       );
-      ghost.renderOrder = 9;
+      ghost.renderOrder = OVERLAY_ORDER.relocate;
       ghost.raycast = () => {};
       const group = new THREE.Group();
       group.add(sphere, ghost);
@@ -136,10 +137,10 @@ export const relocateMethods = {
     const loops = relocateFloorLoops({ fx: r.srcFx, fy: r.srcFy, fz: r.srcFz }, w, h, grid);
     if (loops.length) {
       const m = new THREE.Mesh(
-        this._ribbonGeometry(loops, 0.045, (px, py) => spellZ(grid, px, py) + 0.08),
+        this._ribbonGeometry(loops, 0.045, (px, py) => spellZ(grid, px, py) + OVERLAY_LIFT.castZoneRibbon),
         new THREE.MeshBasicMaterial({ color: 0x8fd0ff, transparent: true, opacity: 0.85, depthWrite: false }),
       );
-      m.renderOrder = 9;
+      m.renderOrder = OVERLAY_ORDER.relocate;
       m.raycast = () => {};
       floor.add(m);
     }
@@ -179,7 +180,7 @@ export const relocateMethods = {
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.set((r.srcFx - (w - 1) / 2) * CELL_M, r.h, (r.srcFy - (h - 1) / 2) * CELL_M);
-    ring.renderOrder = 9;
+    ring.renderOrder = OVERLAY_ORDER.relocate;
     ring.raycast = () => {};
     group.add(ring);
     this._relocateRing = ring;

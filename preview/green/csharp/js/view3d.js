@@ -7,11 +7,11 @@
 import * as THREE from './vendor/three.module.js';
 import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-green-181';
+import { Ragdoll } from './ragdoll.js?v=dev-green-182';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { hoverRingHeightM } from './boardGeom.js?v=dev-green-181';
-import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-181';
-import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-181';
+import { OVERLAY_LIFT, OVERLAY_ORDER, hoverRingHeightM } from './boardGeom.js?v=dev-green-182';
+import { hoverBoardPosition } from './hoverPlacement.js?v=dev-green-182';
+import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=dev-green-182';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
@@ -235,15 +235,15 @@ export class BoardView {
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, depthTest: false }),
     );
     hoverRing.rotation.x = -Math.PI / 2;
-    hoverDisc.renderOrder = 6;
-    hoverRing.renderOrder = 6;
+    hoverDisc.renderOrder = OVERLAY_ORDER.outline;
+    hoverRing.renderOrder = OVERLAY_ORDER.outline;
     hoverDisc.raycast = () => {};
     hoverRing.raycast = () => {};
     this._hover.add(hoverDisc, hoverRing);
-    // renderOrder 8: выше квадов зоны (7), ленты контура (6) и заливки (5) —
-    // иначе полупрозрачные оверлеи зоны рисуются поверх кольца наведения.
-    hoverDisc.renderOrder = 8;
-    hoverRing.renderOrder = 8;
+    // hoverMarker: выше квадов зоны (flushQuad), ленты контура (outline)
+    // и заливки (fill) — иначе оверлеи зоны рисуются поверх кольца наведения.
+    hoverDisc.renderOrder = OVERLAY_ORDER.hoverMarker;
+    hoverRing.renderOrder = OVERLAY_ORDER.hoverMarker;
     this._hoverFlatParts = [hoverDisc, hoverRing]; // плоский вариант (карты без рельефа)
     this._hoverTerrain = this._makeTerrainHover(); // ЕДИНЫЙ ховер-кружок: живёт В СЦЕНЕ (мировые координаты)
     this.scene.add(this._hoverTerrain);
@@ -261,7 +261,7 @@ export class BoardView {
     this.scene.add(this._hoverShell.mesh);
     if (storeGet('divosHoverShell') === '0') this._hoverShellMode = false;
     this._hoverShell.setEnabled(this._hoverShellMode);
-    this._hover.renderOrder = 6;
+    this._hover.renderOrder = OVERLAY_ORDER.outline;
     this._hover.visible = false;
     this.scene.add(this._hover);
     // Вертикальный ховер как отдельный маркер упразднён (#222, вариант A):
@@ -366,7 +366,7 @@ export class BoardView {
     const mesh = new THREE.InstancedMesh(this._geos.hl, mat, 400);
     mesh.count = 0;
     mesh.frustumCulled = false;
-    mesh.renderOrder = 5;
+    mesh.renderOrder = OVERLAY_ORDER.fill;
     return mesh;
   }
 
@@ -605,7 +605,7 @@ export class BoardView {
         if (marker.userData.floating && marker.userData.cell) {
           const { x, y } = marker.userData.cell;
           const top = groundAt(x, y); // рельеф: tileHeight топил облако под холм
-          marker.position.y = top + 0.06 + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
+          marker.position.y = top + OVERLAY_LIFT.fieldMarker + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
         }
         if (marker.userData.gravPulse && marker.userData.cell) {
           // Пульс 3D-столба гравитации: лёгкое «дыхание» радиуса/прозрачности.
@@ -671,17 +671,17 @@ export class BoardView {
       }[state.weather] || '#ffffff';
       this._skyMat.color.set(tint);
     }
-    this._paintInstances(this._moveInst, [], 0.05, '#5dff9a');
+    this._paintInstances(this._moveInst, [], OVERLAY_LIFT.instMove, '#5dff9a');
     this._syncMoveHighlight(state.moveZone, state.moveHoverKeys, state.moveJumpKeys, state.moveClimbKeys, {
       externalZone: !!state.externalZone,
     });
-    this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
+    this._paintInstances(this._spellInst, state.spellTiles || [], OVERLAY_LIFT.instSpell, state.aimColor || '#ffffff');
     try { this._syncCastZone(state.castZone, state.aimColor || '#ffffff'); }
     catch (e) { console.warn('castZone', e); }
-    this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aoeColor || state.aimColor || '#ffb347');
+    this._paintInstances(this._aoeInst, state.aoeTiles || [], OVERLAY_LIFT.instAoe, state.aoeColor || state.aimColor || '#ffb347');
     try { this._syncAimGeo(state.aimGeo || null, state.aimColor || '#ffffff'); }
     catch (e) { console.warn('aimGeo', e); }
-    if (this._shadeInst) this._paintInstances(this._shadeInst, state.aimShade || [], 0.11, '#1a1a22');
+    if (this._shadeInst) this._paintInstances(this._shadeInst, state.aimShade || [], OVERLAY_LIFT.instShade, '#1a1a22');
 
     const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
     let hoverPlacement = null;

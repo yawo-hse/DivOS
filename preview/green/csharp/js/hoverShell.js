@@ -25,6 +25,7 @@
 // Честная видимость (решение юзера): за гребнем/объектом разрыв.
 // Приёмка: test/hover5.test.mjs (46+), tools/hover-bug-gallery-shell.mjs.
 import * as THREE from './vendor/three.module.js';
+import { OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET } from './boardGeom.js?v=dev-green-182';
 
 const K = 26;                    // лучей по стороне экранной сетки (676 ≤ 700)
 const K2 = 20;                   // сетка поверхностного прохода
@@ -128,7 +129,9 @@ export class HoverShell {
       // маркер прячется за актёрами/стенами; polygonOffset против цфайта
       // с поверхностью, на которую лента легла ВПЛОТНУЮ (фасад, пол).
       depthTest: true,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+      polygonOffset: true,
+      polygonOffsetFactor: OVERLAY_POLYGON_OFFSET.factor,
+      polygonOffsetUnits: OVERLAY_POLYGON_OFFSET.units,
       depthWrite: false,
       blending: THREE.CustomBlending,
       blendEquation: THREE.AddEquation,
@@ -137,7 +140,7 @@ export class HoverShell {
       side: THREE.DoubleSide,
     });
     this.mesh = new THREE.Mesh(geo, this.mat);
-    this.mesh.renderOrder = 9;
+    this.mesh.renderOrder = OVERLAY_ORDER.hoverShell;
     this.mesh.raycast = () => {};
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
