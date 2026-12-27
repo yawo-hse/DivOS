@@ -9,7 +9,7 @@ import { TILES } from './config.js';
 import { CELL_M, CRATE_MESH_BEVEL_M, FLOOR_TOP_M, GRAVITY_ZONE_H, TILE_TOPS } from './scale.js';
 import { isMovableProp, isSceneObject } from './props.js';
 import { PropBodySystem } from './propBodies.js';
-import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-181';
+import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-182';
 import { disposeObject } from './view3dShared.js';
 
 export const propMethods = {
