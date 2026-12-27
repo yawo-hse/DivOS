@@ -832,3 +832,16 @@ a { color: #9ec1ff; }
     .ds-ed-body { flex-direction: column; }
     .ds-ed-palette { width: auto; flex-direction: row; flex-wrap: wrap; }
 }
+
+/* Тюнинг (визуал и физика): подсветка изменённых параметров */
+.tuning-row.tuning-changed {
+    color: #ffd98a;
+}
+.tuning-row select {
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    border-radius: 6px;
+    color: #d8dce4;
+    font-size: 0.74rem;
+    padding: 0.15rem 0.3rem;
+}

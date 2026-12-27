@@ -6,8 +6,8 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M } from './scale.js';
-import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=dev-green-186';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-186';
+import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=dev-green-187';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-green-187';
 import { relocateFloorLoops, relocateRingRadius, spellZ } from './castZone.js';
 import { disposeObject } from './view3dShared.js';
 

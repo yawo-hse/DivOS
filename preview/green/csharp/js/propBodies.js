@@ -14,17 +14,20 @@
 import * as CANNON from './vendor/cannon-es.js';
 import { Engine, FIXED_DT } from './physics3d.js';
 import { CELL_M } from './scale.js';
+import { tuneValue } from './tuning.js';
 
-const REST_MS = 300;        // покой → кандидат на репорт клетки
+// Значения из реестра настроек (Tuning.cs → js/tuning.js); панель тюнинга
+// меняет их в рантайме без пересборки. НЕ поднимать в локальные const.
+const REST_MS = () => tuneValue('physics.restMs');              // покой → кандидат на репорт клетки
 const REST_V2 = 0.09;       // (0.3 м/с)² — порог линейной скорости покоя
 const REST_W2 = 0.06;       // порог угловой скорости покоя
-const SETTLE_REPORT_MS = 350; // мс покоя до репорта клетки
-const IMPACT_V = 1.5;       // порог факта, м/с (решение юзера)
-const DEBOUNCE_MS = 500;    // на пару (тело, цель), решение юзера
+const SETTLE_REPORT_MS = () => tuneValue('physics.settleReportMs'); // мс покоя до репорта клетки
+const IMPACT_V = () => tuneValue('physics.impactV');             // порог факта, м/с (решение юзера)
+const DEBOUNCE_MS = () => tuneValue('physics.debounceMs');       // на пару (тело, цель), решение юзера
 const KE_PER_DAMAGE = 120;  // джоулей за 1 ед. честной оценки урона
-const PROXY_R = 0.55;       // радиус сферы-прокси актёра
-const PROXY_H = 0.85;       // центр прокси над стопами
-const G = 9.82;
+const PROXY_R = () => tuneValue('physics.proxyR');               // радиус сферы-прокси актёра
+const PROXY_H = () => tuneValue('physics.proxyH');               // центр прокси над стопами
+const G = () => tuneValue('physics.gravity');
 
 /** Полудиагональ/радиус тела по виду пропа (времянка = userData.obj). */
 // «Карточка» удара в полёте (решение юзера 2026-12-24: отклик по типу,
@@ -86,7 +89,7 @@ export class PropBodySystem {
   ensureWorld(w, h, surfaceAt, hfRev = '') {
     const sig = `${w}|${h}|${surfaceAt ? 'hf' : 'pl'}|${hfRev}`;
     if (!this._world) {
-      this._world = new CANNON.World({ gravity: new CANNON.Vec3(0, -G, 0), allowSleep: true });
+      this._world = new CANNON.World({ gravity: new CANNON.Vec3(0, -G(), 0), allowSleep: true });
       this._world.broadphase = new CANNON.NaiveBroadphase();
       this._world.solver.iterations = 10;
       this._world.defaultContactMaterial.friction = 0.5;
@@ -207,12 +210,12 @@ export class PropBodySystem {
     for (const [id, p] of this._actorTargets) {
       let b = this._proxies.get(id);
       if (!b) {
-        b = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, shape: new CANNON.Sphere(PROXY_R) });
+        b = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, shape: new CANNON.Sphere(PROXY_R()) });
         b.userData = { actorId: id };
         this._world.addBody(b);
         this._proxies.set(id, b);
       }
-      b.position.set(p.mx, (p.y ?? 0) + PROXY_H, p.mz);
+      b.position.set(p.mx, (p.y ?? 0) + PROXY_H(), p.mz);
     }
     for (const [id, b] of [...this._proxies]) {
       if (!this._actorTargets.has(id)) { this._world.removeBody(b); this._proxies.delete(id); }
@@ -281,7 +284,7 @@ export class PropBodySystem {
       t: 0,
       T,
       x0: p.x, y0: p.y, z0: p.z,
-      vx: dx / T, vy0: 0.5 * G * T + (ty - p.y) / T, vz: dz / T,
+      vx: dx / T, vy0: 0.5 * G() * T + (ty - p.y) / T, vz: dz / T,
       spinAx: sax / sl, spinAy: say / sl, spinAz: saz / sl,
       spinRate: spinDir * (2 * Math.PI * turns) / T,
       q0x: q.x, q0y: q.y, q0z: q.z, q0w: q.w,
@@ -358,7 +361,7 @@ export class PropBodySystem {
   /** Покой тела (посадка завершена) — для логики подтверждения. */
   resting(oid) {
     const e = this._bodies.get(oid);
-    return !!e && !e.held && e.restMs >= SETTLE_REPORT_MS;
+    return !!e && !e.held && e.restMs >= SETTLE_REPORT_MS();
   }
 
   /**
@@ -421,7 +424,7 @@ export class PropBodySystem {
     if (bestQ) body.quaternion.copy(bestQ);
     const spec = e.spec || bodySpec(e.kind); // карточка — источник, таблица — fallback
     const n = this._hitN;
-    let vx = f.vx, vy = f.vy0 - G * f.t, vz = f.vz;
+    let vx = f.vx, vy = f.vy0 - G() * f.t, vz = f.vz;
     const vn = vx * n.x + vy * n.y + vz * n.z;
     const TAN = 0.85;
     if ((spec.flightImpact || 'damp') === 'bounce') {
@@ -463,7 +466,7 @@ export class PropBodySystem {
     const t = Math.min(f.t, f.T);
     body.position.set(
       f.x0 + f.vx * t,
-      f.y0 + f.vy0 * t - 0.5 * G * t * t,
+      f.y0 + f.vy0 * t - 0.5 * G() * t * t,
       f.z0 + f.vz * t,
     );
     // Кувыркин по 3D (как у динамических пропов), не только yaw.
@@ -482,17 +485,17 @@ export class PropBodySystem {
     }
     // Попадания в актёров (кинематика-кинематика контактов не даёт — считаем
     // вручную по скорости параболы; дебаунс/порог те же, что у контактов).
-    const speed = Math.hypot(f.vx, f.vy0 - G * t, f.vz);
+    const speed = Math.hypot(f.vx, f.vy0 - G() * t, f.vz);
     for (const [id, p] of this._actorTargets) {
       const dxp = body.position.x - p.mx, dzp = body.position.z - p.mz;
-      if (Math.hypot(dxp, dzp) > e.half + PROXY_R) continue;
-      const dy = Math.abs(body.position.y - ((p.y ?? 0) + PROXY_H));
-      if (dy > e.half + PROXY_H) continue;
-      if (speed < IMPACT_V) continue;
+      if (Math.hypot(dxp, dzp) > e.half + PROXY_R()) continue;
+      const dy = Math.abs(body.position.y - ((p.y ?? 0) + PROXY_H()));
+      if (dy > e.half + PROXY_H()) continue;
+      if (speed < IMPACT_V()) continue;
       const now = this._now();
       const key = `${oid}:${id}`;
       const last = this._debounce.get(key);
-      if (last != null && now - last < DEBOUNCE_MS) continue;
+      if (last != null && now - last < DEBOUNCE_MS()) continue;
       this._debounce.set(key, now);
       const damage = Math.max(1, Math.round((0.5 * body.mass * speed * speed) / KE_PER_DAMAGE));
       this._pendingFacts.push({
@@ -537,11 +540,11 @@ export class PropBodySystem {
     const actorId = other?.userData?.actorId;
     if (actorId == null) return;
     const v = Math.abs(e.contact?.getImpactVelocityAlongNormal?.() || 0);
-    if (!(v >= IMPACT_V)) return;
+    if (!(v >= IMPACT_V())) return;
     const now = this._now();
     const key = `${oid}:${actorId}`;
     const last = this._debounce.get(key);
-    if (last != null && now - last < DEBOUNCE_MS) return;
+    if (last != null && now - last < DEBOUNCE_MS()) return;
     this._debounce.set(key, now);
     const c = e.contact;
     const body = entry.body;
@@ -580,7 +583,7 @@ export class PropBodySystem {
     const out = [];
     for (const [oid, e] of this._bodies) {
       if (e.held || e.flight) continue;
-      if (e.restMs < SETTLE_REPORT_MS) continue; // ещё не осел
+      if (e.restMs < SETTLE_REPORT_MS()) continue; // ещё не осел
       const p = e.body.position;
       const fx = p.x / CELL_M + offX, fy = p.z / CELL_M + offY;
       const roof = p.y + e.half;
@@ -618,7 +621,7 @@ export class PropBodySystem {
     const now = this._now();
     for (const [id, p] of this._actorTargets) {
       const b = this._proxies.get(id);
-      if (b) b.position.set(p.mx, (p.y ?? 0) + PROXY_H, p.mz);
+      if (b) b.position.set(p.mx, (p.y ?? 0) + PROXY_H(), p.mz);
     }
     this._applyZoneGravity();
     Engine.step(this._world, FIXED_DT);
@@ -630,7 +633,7 @@ export class PropBodySystem {
       const w2 = e.body.angularVelocity.lengthSquared();
       if (v2 < REST_V2 && w2 < REST_W2) e.restMs += dtSec * 1000;
       else e.restMs = 0;
-      if (e.restMs >= SETTLE_REPORT_MS) {
+      if (e.restMs >= SETTLE_REPORT_MS()) {
         const c = this._cellOf(e.body.position);
         if (!e.lastCell || e.lastCell.fx !== c.fx || e.lastCell.fy !== c.fy) {
           e.lastCell = c;
