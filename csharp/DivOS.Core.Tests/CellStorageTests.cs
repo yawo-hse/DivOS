@@ -27,7 +27,7 @@ public class CellStorageTests
     [Fact]
     public void Get_Returns_Same_Cells_As_Tiles_Starter()
     {
-        var g = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+        var g = TestGame.NewGame();
         g.StartGame("warrior", new GameOptions());
         AssertDenseEqualsTiles(g.World);
     }

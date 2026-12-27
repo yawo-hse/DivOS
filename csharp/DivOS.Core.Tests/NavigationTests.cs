@@ -13,29 +13,10 @@ namespace DivOS.Core.Tests
 {
     public class NavigationTests
     {
-        private static string[] Open14()
-        {
-            var rows = new List<string> { "11111111111111" };
-            for (int y = 1; y < 13; y++) rows.Add("1............1");
-            rows.Add("11111111111111");
-            return rows.ToArray();
-        }
+        private static string[] Open14() => TestGame.Open14();
 
         // стены: (6,5), (7,5), (9,9); враги ставятся тестом
-        private static string[] Wall14()
-        {
-            var grid = new List<char[]>();
-            grid.Add("11111111111111".ToCharArray());
-            for (int y = 1; y < 13; y++)
-            {
-                var row = ("1............1").ToCharArray();
-                if (y == 5) { row[6] = '1'; row[7] = '1'; }
-                if (y == 9) { row[9] = '1'; }
-                grid.Add(row);
-            }
-            grid.Add("11111111111111".ToCharArray());
-            return grid.Select(r => new string(r)).ToArray();
-        }
+        private static string[] Wall14() => TestGame.Wall14();
 
         private static bool PointInLoops(List<List<(double X, double Y)>> loops, double px, double py)
         {

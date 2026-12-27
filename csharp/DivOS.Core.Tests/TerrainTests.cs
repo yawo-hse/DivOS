@@ -148,7 +148,7 @@ public class TerrainTests
     public void PeacefulMap_NoEnemies_RoundsRun_NoInstantVictory()
     {
         var ui = new NoopUi();
-        var game = new GameLoop(ui, new NoopAudio(), _ => Task.CompletedTask);
+        var game = TestGame.WithUi(ui);
         game.StartGame("mage", null, "hills");
         Assert.True(game.Peaceful);
         Assert.True(game.World.HasTerrain);
@@ -166,7 +166,7 @@ public class TerrainTests
     public void PeacefulExplore_MoveKeepsAp_EndsNoRound()
     {
         var ui = new NoopUi();
-        var game = new GameLoop(ui, new NoopAudio(), _ => Task.CompletedTask);
+        var game = TestGame.WithUi(ui);
         game.StartGame("mage", null, "hills");
         var hero = game.Hero;
         var ap0 = hero.Ap;

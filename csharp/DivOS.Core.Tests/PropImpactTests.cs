@@ -96,7 +96,7 @@ public class PropImpactTests
         var w = new World(Map);
         var a = Spawn(w, 4, 2);
         var ui = new FloatRecordingUi();
-        var game = new GameLoop(ui, new NoopAudio());
+        var game = TestGame.WithUi(ui);
         game.World = w;
         game.Combat = new Combat(w, ui);
         var n = game.ApplyPropImpacts(new List<CollisionFact>
@@ -245,27 +245,3 @@ public class PropImpactTests
     }
 }
 
-/// <summary>IUi-заглушка с записью float-текстов урона.</summary>
-public class FloatRecordingUi : IUi
-{
-    public List<(int X, int Y, string Text, string El)> Floats = new();
-    public List<object> Effects { get; } = new();
-    public object View => null;
-    public void Toast(string msg) { }
-    public void AddDMMessage(string text, string source) { }
-    public void SetDMStatus(string status) { }
-    public void FlashActor(Actor actor, string el) { }
-    public void FloatDamage(Actor actor, int dmg, string el) { if (actor != null) Floats.Add((actor.X, actor.Y, dmg.ToString(), el ?? "physical")); }
-    public void FloatDamageAt(int x, int y, int dmg, string el) { Floats.Add((x, y, dmg.ToString(), el ?? "physical")); }
-    public void FlashCombo(int x, int y, string color) { }
-    public void FlashStatus(Actor actor, string status) { }
-    public void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles) { }
-    public void OnActorDeath(Actor actor) { }
-    public void SetTargeting(Spell spell) { }
-    public void Refresh() { }
-    public void RenderLog() { }
-    public void RenderHero() { }
-    public void RenderSpells() { }
-    public void HighlightMove() { }
-    public void EndPlayerTurn() { }
-}

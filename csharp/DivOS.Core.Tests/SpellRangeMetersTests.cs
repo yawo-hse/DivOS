@@ -74,12 +74,6 @@ namespace DivOS.Core.Tests
             Assert.Null(c.CastZone(hero, SPELLS["relocate"])); // своя сфера 9 м от предмета
         }
 
-        private sealed class FastCombat : Combat
-        {
-            public FastCombat(World w, IUi ui) : base(w, ui) { }
-            public override Task Wait(int ms) => Task.CompletedTask;
-        }
-
         [Fact]
         public async Task EnemyCaster_DiagonalBeyondMeters_DoesNotCast()
         {

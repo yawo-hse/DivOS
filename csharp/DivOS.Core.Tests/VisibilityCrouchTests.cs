@@ -14,18 +14,9 @@ namespace DivOS.Core.Tests
 {
     public class VisibilityCrouchTests
     {
-        static string[] Open(params (int X, int Y, char Tile)[] props)
-        {
-            var rows = new List<char[]> { new string('1', 20).ToCharArray() };
-            for (int y = 1; y < 13; y++) rows.Add(("1" + new string('.', 18) + "1").ToCharArray());
-            rows.Add(new string('1', 20).ToCharArray());
-            foreach (var (x, y, tile) in props) rows[y][x] = tile;
-            return rows.Select(r => new string(r)).ToArray();
-        }
-
         static (World w, Actor hero, Combat c) HeroScene(params (int X, int Y, char Tile)[] props)
         {
-            var w = new World(Open(props));
+            var w = new World(TestGame.Open20Props(props));
             var hero = w.AddActor(ActorFactory.CreateHero("mage", 6, 6));
             hero.World = w; hero.Mp = 999; hero.Ap = 3;
             var c = new Combat(w, new NoopUi());
@@ -90,7 +81,7 @@ namespace DivOS.Core.Tests
         [Fact]
         public void Snapshot_RestoresCrouch()
         {
-            var game = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+            var game = TestGame.NewGame();
             game.StartGame("mage");
             game.ToggleCrouch();
             Assert.True(game.Hero.Crouched);
@@ -106,21 +97,15 @@ namespace DivOS.Core.Tests
         {
             // Ящик вплотную к стрелку: стоя луч ещё высокий, в приседе тело ниже крышки,
             // глаза ~1.0 всё ещё видят поверх 0.83.
-            var w = new World(Open((9, 6, 'c')));
+            var w = new World(TestGame.Open20Props((9, 6, 'c')));
             var hero = w.AddActor(ActorFactory.CreateHero("mage", 6, 6));
             hero.World = w; hero.Ap = 3;
             var archer = Foe(w, 10, 6);
             archer.Reach = 4;
-            var c = new FastNoWaitCombat(w, new NoopUi());
+            var c = new FastCombat(w, new NoopUi());
             c.SetSeed(3);
             await c.AiAct(archer, hero);
             Assert.True(archer.Crouched, "стрелок за ящиком должен присесть");
         }
-    }
-
-    class FastNoWaitCombat : Combat
-    {
-        public FastNoWaitCombat(World w, IUi ui) : base(w, ui) { }
-        public override Task Wait(int ms) => Task.CompletedTask;
     }
 }

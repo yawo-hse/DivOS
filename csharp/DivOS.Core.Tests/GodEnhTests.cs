@@ -9,20 +9,7 @@ namespace DivOS.Core.Tests;
 
 public class GodEnhTests
 {
-    static GameLoop NewGame()
-    {
-        return new GameLoop(
-            new NoopUi(),
-            new NoopAudio(),
-            delay: _ => Task.CompletedTask,
-            combatFactory: (w, ui) => new FastCombat(w, ui));
-    }
-
-    class FastCombat : Combat
-    {
-        public FastCombat(World w, IUi ui) : base(w, ui) { }
-        public override Task Wait(int ms) => Task.CompletedTask;
-    }
+    static GameLoop NewGame() => TestGame.NewGame();
 
     // StartGame делает первый снимок — SnapshotCount == 1.
     [Fact]

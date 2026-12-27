@@ -51,7 +51,7 @@ public class ContentCardsTests
     {
         // StartGame берёт спавны из карточки starter_skirmish — расстановка
         // та же, что была захардкожена (поведение не меняется).
-        var loop = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+        var loop = TestGame.NewGame();
         loop.StartGame("mage");
         var enemies = loop.World.AllActors().Where(a => a.Team == "enemy").Select(a => (a.Template, a.X, a.Y)).OrderBy(t => t.X).ThenBy(t => t.Y).ToList();
         var want = new[] { ("goblin", 2, 3), ("goblin", 5, 3), ("archer", 16, 3), ("slime", 7, 9), ("brute", 16, 10), ("mage_foe", 14, 6) }
@@ -196,7 +196,7 @@ public class CampaignRunTests
     {
         var run = CampaignRun.Start(Cid, "mage");
         run.Progress.Level = 3;
-        var loop = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+        var loop = TestGame.NewGame();
         loop.StartEncounter(run.Current, run.Progress);
         Assert.Equal(3, loop.Hero.Level);
         Assert.Equal("mage", loop.HeroClass);

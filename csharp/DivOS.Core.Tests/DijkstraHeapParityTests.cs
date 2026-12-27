@@ -98,7 +98,7 @@ public class DijkstraHeapParityTests
 
     static GameLoop Starter()
     {
-        var g = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+        var g = TestGame.NewGame();
         g.StartGame("warrior", new GameOptions());
         return g;
     }

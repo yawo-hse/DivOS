@@ -56,7 +56,7 @@ public class ScaleBaselineTests
                 if (Math.Abs(x - cx) <= 6 && Math.Abs(y - cy) <= 6) continue; // вне бюджета героя
                 map.AddEnemySpawn("goblin", x, y); placed++;
             }
-        var game = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+        var game = TestGame.NewGame();
         game.StartGameCustom(map, "warrior", new GameOptions());
         return game;
     }
@@ -119,7 +119,7 @@ public class ScaleBaselineTests
     [Fact]
     public void Baseline_Snapshot_And_Zone()
     {
-        var starter = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+        var starter = TestGame.NewGame();
         starter.StartGame("warrior", new GameOptions());
         var rows = new List<Row>
         {
