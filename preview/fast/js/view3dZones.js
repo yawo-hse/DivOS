@@ -9,13 +9,13 @@ import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
 import {
   OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET, platformSurfaceM, walkRibbonHeight,
-} from './boardGeom.js?v=dev-fast-185';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-185';
+} from './boardGeom.js?v=dev-fast-186';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-186';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
   signedArea, pointInLoop,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-185';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-186';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -96,12 +96,22 @@ export const zoneMethods = {
     return best;
   },
 
-  /** Вершины верхней грани повернутого бокса в полевых координатах + высота крыши. */
+  /**
+   * Вершины грани, смотрящей максимально вверх, у повёрнутого пропа:
+   * `corners` — полевые [fx, fz] (для cornerMap/ленты), `corners3D` — мировые
+   * {x, y, z} каждой вершины (наклон грани: квад обязан лечь на неё, а не
+   * остаться плоским по одному скаляру roof).
+   *
+   * Полуразмеры ЯЩИКА анизотропные: карточка CRATE — StaticHalf 0.43/0.40/0.43,
+   * а физическое тело — изотропный бокс 0.40. Для боковой грани (ящик лежит на
+   * боку) e.half=0.40 утопил бы квад на ~3 см внутрь геометрии; поэтому
+   * x/z-полуразмеры берём 0.43. Меш ящика: 0.86×(topM*0.9+bevel)×0.86,
+   * фактический bbox ±0.49 по X/Z (середина скоса) и 0.78 по высоте.
+   */
   _propTopCorners(e) {
     const bq = e.body.quaternion;
     if (!bq) return null;
     const { x: qx, y: qy, z: qz, w: qw } = bq;
-    const h = e.half;
     const p = e.body.position;
     const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
     // Мировые Y-компоненты повернутых локальных осей (dot с up=(0,1,0)).
@@ -113,15 +123,35 @@ export const zoneMethods = {
     for (let i = 0; i < dots.length; i++) {
       if (dots[i] > bestDot) { bestDot = dots[i]; bestFace = BOX_FACES[i]; }
     }
+    // Полуразмеры: у ящика визуальный меш 0.86×0.78×0.86 (ExtrudeGeometry,
+    // bevel 0.06) шире тела-бокса (half 0.40). Крышка скошена → плоская
+    // кромка ±0.43; боковые стенки отвесные на ±0.49 (0.86/2 + bevel).
+    // Верхняя грань: плоскость ±0.43 в X/Z, нормаль — физическая half.
+    // Боковая: нормаль — стенка 0.49 (+эпсилон наружу), в плоскости 0.40/0.43.
+    const isBox = e.kind === 'crate' || e.spec?.shape === 'box';
+    let hx = e.half, hy = e.half, hz = e.half;
+    let outward = 0;
+    if (isBox) {
+      if (bestFace.axis === 1) { hx = 0.43; hy = e.half; hz = 0.43; }
+      else if (bestFace.axis === 0) { hx = 0.49; hy = e.half; hz = 0.43; outward = 0.012; }
+      else { hx = 0.43; hy = e.half; hz = 0.49; outward = 0.012; }
+    }
+    const ax = [0, 0, 0];
+    ax[bestFace.axis] = bestFace.sign;
+    const nrm = outward ? qRot(qx, qy, qz, qw, ax[0], ax[1], ax[2]) : null;
     const corners = [];
+    const corners3D = [];
     let maxY = -Infinity;
     for (const [ux, uy, uz] of bestFace.c) {
-      const v = qRot(qx, qy, qz, qw, ux * h, uy * h, uz * h);
-      const wx = p.x + v[0], wy = p.y + v[1], wz = p.z + v[2];
+      const v = qRot(qx, qy, qz, qw, ux * hx, uy * hy, uz * hz);
+      const wx = p.x + v[0] + (nrm ? nrm[0] * outward : 0);
+      const wy = p.y + v[1] + (nrm ? nrm[1] * outward : 0);
+      const wz = p.z + v[2] + (nrm ? nrm[2] * outward : 0);
       if (wy > maxY) maxY = wy;
+      corners3D.push({ x: wx, y: wy, z: wz });
       corners.push([wx / CELL_M + offX, wz / CELL_M + offY]);
     }
-    return { corners, roof: maxY, topDot: r3(bestDot) };
+    return { corners, corners3D, roof: maxY, topDot: r3(bestDot) };
   },
 
   /** Соответствие вершины fieldVerts → индекс угла верхней грани (один раз при регистрации). */
@@ -161,12 +191,17 @@ export const zoneMethods = {
       const roof = tc ? tc.roof : b.position.y + e.half;
       let pts3 = null;
       if (!useTop) {
+        // Грань не верхняя (проп стоит на ребре/наклонён круто): квад держим
+        // на поле у тела. Поворачиваем только ГОРИЗОНТАЛЬНОЕ смещение (yaw
+        // тела → тест Т4), а высоту не трогаем: в старом worldOf вертикаль
+        // roof+lift−b.position.y≈0.43 м смешивалась с горизонталью и давала
+        // зеркальный наклон квада против пропа.
         const c = this.cellPos(q.x, q.y, 0);
         const dxF = (b.position.x - c.x) / CELL_M, dyF = (b.position.z - c.z) / CELL_M;
         const worldOf = (fx, fy, z) => {
-          const w = this.cellPos(fx, fy, z);
-          v.set(w.x - b.position.x, w.y - b.position.y, w.z - b.position.z).applyQuaternion(quat);
-          return { x: b.position.x + v.x, y: b.position.y + v.y, z: b.position.z + v.z };
+          const w = this.cellPos(fx, fy, 0);
+          v.set(w.x - b.position.x, 0, w.z - b.position.z).applyQuaternion(quat);
+          return { x: b.position.x + v.x, y: z, z: b.position.z + v.z };
         };
         const pos = q.fill?.geometry?.attributes?.position;
         if (pos && q.fieldVerts) {
@@ -187,18 +222,31 @@ export const zoneMethods = {
         }
         const pos = q.fill?.geometry?.attributes?.position;
         if (pos && q.fieldVerts && tc && cornerMap) {
+          // Каждый угол грани получает СВОЮ мировую высоту (наклон крышки):
+          // плоский квад по одному roof наклонялся бы не туда/оставался
+          // горизонтальным на склоне. world — координаты + offX/offY как в
+          // _propTopCorners (ширина/глубина карты), lift — только fillLift.
           for (let i = 0; i < q.fieldVerts.length; i++) {
-            const [nfx, nfz] = tc.corners[cornerMap[i]];
-            const wld = this.cellPos(nfx, nfz, roof + q.fillLift);
-            pos.setXYZ(i, wld.x, wld.y, wld.z);
+            const c3 = tc.corners3D?.[cornerMap[i]];
+            const lift = q.fillLift;
+            if (c3) pos.setXYZ(i, c3.x, c3.y + lift, c3.z);
+            else {
+              const [nfx, nfz] = tc.corners[cornerMap[i]];
+              const wld = this.cellPos(nfx, nfz, roof + lift);
+              pos.setXYZ(i, wld.x, wld.y, wld.z);
+            }
           }
           pos.needsUpdate = true;
           q.fill.geometry.computeBoundingSphere();
         }
         if (q.ribbon && q.baseLoop && tc && cornerMap) {
+          const lift = q.fillLift + OVERLAY_LIFT.ribbonAboveFill;
           pts3 = q.baseLoop.map(([,], i) => {
-            const [nfx, nfz] = tc.corners[i % tc.corners.length];
-            const w = this.cellPos(nfx, nfz, roof + q.fillLift + OVERLAY_LIFT.ribbonAboveFill);
+            const idx = i % tc.corners.length;
+            const c3 = tc.corners3D?.[idx];
+            if (c3) return new THREE.Vector3(c3.x, c3.y + lift, c3.z);
+            const [nfx, nfz] = tc.corners[idx];
+            const w = this.cellPos(nfx, nfz, roof + lift);
             return new THREE.Vector3(w.x, w.y, w.z);
           });
         }

@@ -6,8 +6,8 @@
 // =============================================================
 import * as THREE from './vendor/three.module.js';
 import { CELL_M, GRAVITY_ZONE_H } from './scale.js';
-import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=dev-fast-185';
-import { getSmoothGrid } from './terrainSmooth.js?v=dev-fast-185';
+import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=dev-fast-186';
+import { getSmoothGrid } from './terrainSmooth.js?v=dev-fast-186';
 import { hexColor } from './view3dShared.js';
 
 export const fieldMethods = {

@@ -224,12 +224,12 @@ export class PropBodySystem {
   /** Все записи тел: iterable [oid, entry] для внешних сканов (гравитация). */
   bodies() { return this._bodies.entries(); }
 
-  /** Осевшие тела для рендера-трекинга: [{ oid, body, half }] (не held, не полёт). */
+  /** Осевшие тела для рендера-трекинга: [{ oid, body, half, kind, spec }] (не held, не полёт). */
   restingEntries() {
     const out = [];
     for (const [oid, e] of this._bodies) {
       if (e.held || e.flight) continue;
-      out.push({ oid, body: e.body, half: e.half });
+      out.push({ oid, body: e.body, half: e.half, kind: e.kind, spec: e.spec });
     }
     return out;
   }
