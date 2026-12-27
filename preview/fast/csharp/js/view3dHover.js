@@ -8,14 +8,14 @@ import * as THREE from './vendor/three.module.js';
 import { actorHeightM, FLOOR_TOP_M } from './scale.js';
 import {
   OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET, platformSurfaceM, walkRibbonHeight,
-} from './boardGeom.js?v=dev-fast-189';
+} from './boardGeom.js?v=dev-fast-190';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld, faceCells, propHitMeta,
   slabPickMeta, slabStopsPointer,
-} from './hoverPick.js?v=dev-fast-189';
+} from './hoverPick.js?v=dev-fast-190';
 import { buildRayBvh } from './rayBvh.js';
 import { layoutLabel } from './labelLayout.js';
-import { TILE, tileHeight } from './view3dShared.js';
+import { TILE, tileHeight, boardOffset, createOverlayMesh, createBufferGeo } from './view3dShared.js';
 import { tuneValue } from './tuning.js';
 
 const HOVER_TERRAIN_VERT = `
@@ -116,9 +116,8 @@ export const hoverMethods = {
   pickPoint(sx, sy) {
     const hit = this.hitGround(sx, sy);
     if (!hit) return null;
-    const w = this.world?.w || 1;
-    const h = this.world?.h || 1;
-    return { fx: hit.x / TILE + (w - 1) / 2, fy: hit.z / TILE + (h - 1) / 2, fz: hit.y };
+    const { offX, offY } = boardOffset(this.world);
+    return { fx: hit.x / TILE + offX, fy: hit.z / TILE + offY, fz: hit.y };
   },
 
   pick(sx, sy) {
@@ -273,12 +272,9 @@ export const hoverMethods = {
     });
     this._hoverTerrainRingMat = mkMat({ opacity: tuneValue('visual.hover.ringOpacity'), mode: 0 });
     this._hoverTerrainDiscMat = mkMat({ opacity: tuneValue('visual.hover.discOpacity'), mode: 1 });
-    this._hoverTerrainRing = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat);
-    this._hoverTerrainDisc = new THREE.Mesh(new THREE.BufferGeometry(), this._hoverTerrainDiscMat);
-    for (const m of [this._hoverTerrainRing, this._hoverTerrainDisc]) {
-      m.renderOrder = OVERLAY_ORDER.hoverMarker; // выше оверлеев зоны (см. hoverDisc.renderOrder)
-      m.raycast = () => {};
-    }
+    const order = OVERLAY_ORDER.hoverMarker; // выше оверлеев зоны (см. hoverDisc.renderOrder)
+    this._hoverTerrainRing = createOverlayMesh(new THREE.BufferGeometry(), this._hoverTerrainRingMat, order);
+    this._hoverTerrainDisc = createOverlayMesh(new THREE.BufferGeometry(), this._hoverTerrainDiscMat, order);
     group.add(this._hoverTerrainRing, this._hoverTerrainDisc);
     group.visible = false;
     return group;
@@ -714,8 +710,8 @@ export const hoverMethods = {
     let yMin = null, yMax = null;
     if (this.world && Math.abs(N.y) < 0.55) {
       const smp = this._makeGroundSampler(null, { full: true });
-      const bw = this.world?.w || 1, bh = this.world?.h || 1;
-      const toF = (wx, wz) => [wx / TILE + (bw - 1) / 2, wz / TILE + (bh - 1) / 2];
+      const { offX, offY } = boardOffset(this.world);
+      const toF = (wx, wz) => [wx / TILE + offX, wz / TILE + offY];
       const hl = Math.hypot(N.x, N.z);
       if (hl > 1e-4) {
         const [lx, lz] = toF(C.x + (N.x / hl) * 0.15, C.z + (N.z / hl) * 0.15);
@@ -738,15 +734,12 @@ export const hoverMethods = {
     // «иногда падает» (мышь ушла за сетку). Неконечные вершины отбрасываем.
     if (!pos.length || pos.some((v) => !Number.isFinite(v)) || nrm.some((v) => !Number.isFinite(v))) return;
     mesh.geometry?.dispose?.();
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    const geo = createBufferGeo(pos, { normal: nrm, idx });
     if (radius && radius.length === pos.length / 3) {
       // Радиусный атрибут: форму полосы рисует фрагментный шейдер (SDF),
       // геометрия — только «холст» (решение №3, #223).
       geo.setAttribute('aRadius', new THREE.Float32BufferAttribute(radius, 1));
     }
-    geo.setIndex(idx);
     geo.computeBoundingSphere();
     mesh.geometry = geo;
     mesh.frustumCulled = false; // маркер виден целиком всегда (директива юзера)

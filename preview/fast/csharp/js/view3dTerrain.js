@@ -11,22 +11,21 @@ import {
   LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isSceneObject } from './props.js';
-import { OVERLAY_ORDER, meshTop } from './boardGeom.js?v=dev-fast-189';
+import { OVERLAY_ORDER, meshTop } from './boardGeom.js?v=dev-fast-190';
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-189';
-import { tileHeight, hexColor, disposeObject } from './view3dShared.js';
+} from './terrainSmooth.js?v=dev-fast-190';
+import { tileHeight, hexColor, disposeObject, createOverlayMesh, createBufferGeo, boardOffset } from './view3dShared.js';
 
 export const terrainMethods = {
   _buildEnvironment() {
     // Скальный утёс под ареной, чтобы замок возвышался над водой
-    this._cliff = new THREE.Mesh(
+    this._cliff = createOverlayMesh(
       new THREE.BoxGeometry(1, 1.9, 1),
       new THREE.MeshLambertMaterial({ color: 0x3b424d }),
     );
     this._cliff.position.set(0, -0.95, 0);
     this._cliff.scale.set(20.7, 1, 14.7);
-    this._cliff.raycast = () => {};
     this.env.add(this._cliff);
 
     if (typeof document === 'undefined') return;
@@ -41,32 +40,29 @@ export const terrainMethods = {
       depthWrite: false,
       fog: false,
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(96, 36, 22), this._skyMat);
+    const skyDome = createOverlayMesh(new THREE.SphereGeometry(96, 36, 22), this._skyMat);
     skyDome.position.set(0, 4, 0);
-    skyDome.raycast = () => {};
     this.env.add(skyDome);
 
     // Равнина вокруг замка и одна река. Океан в виде сверху закрывал весь горизонт.
     const groundTex = this._makeGroundTexture();
-    const ground = new THREE.Mesh(
+    const ground = createOverlayMesh(
       new THREE.CircleGeometry(80, 64),
       new THREE.MeshLambertMaterial({ map: groundTex, color: 0xffffff }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = 0.02;
-    ground.raycast = () => {};
     this.env.add(ground);
 
     const riverMap = waterTex.clone();
     riverMap.repeat.set(1.2, 14);
     riverMap.needsUpdate = true;
-    const river = new THREE.Mesh(
+    const river = createOverlayMesh(
       new THREE.PlaneGeometry(64, 2.6),
       new THREE.MeshLambertMaterial({ map: riverMap, color: 0xd8f2ff }),
     );
     river.rotation.x = -Math.PI / 2;
     river.position.set(0, 0.05, -16.5);
-    river.raycast = () => {};
     this.env.add(river);
 
     // Горы (и объёмные, и плоские спрайты) в виде сверху прячем: сверху они мешают полю.
@@ -118,21 +114,17 @@ export const terrainMethods = {
       [5.2, 7.6, -12.0, 2.5],
       [-6.0, 5.2, 11.6, 2.0],
     ];
-    const add = (mesh) => {
-      mesh.raycast = () => {};
-      this._overheadMountains.add(mesh);
-    };
     for (const [x, h, z, r] of peaks) {
-      const cone = new THREE.Mesh(
+      const cone = createOverlayMesh(
         new THREE.ConeGeometry(r, h, 7),
         (x + z) > 0 ? rockMat : rockDark,
       );
       cone.position.set(x, 0.02 + h / 2, z);
-      add(cone);
+      this._overheadMountains.add(cone);
       const capH = h * 0.3;
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.46, capH, 7), snowMat);
+      const cap = createOverlayMesh(new THREE.ConeGeometry(r * 0.46, capH, 7), snowMat);
       cap.position.set(x, 0.02 + h - capH * 0.32, z);
-      add(cap);
+      this._overheadMountains.add(cap);
     }
   },
 
@@ -443,11 +435,7 @@ export const terrainMethods = {
     }
     const stoneTex = this._makeStoneTexture();
     for (const [color, g] of groups) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.nrm, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
-      geo.setIndex(g.idx);
+      const geo = createBufferGeo(g.pos, { normal: g.nrm, uv: g.uv, idx: g.idx });
       geo.computeBoundingSphere();
       const matOpts = { color: hexColor(color) };
       if (color === this._floorColor() && terrainTex) {
@@ -553,9 +541,10 @@ export const terrainMethods = {
             // исключения жидкостей) — зеркало просто ДРАПИРУЕТСЯ по земле:
             // ни «кубов» плит, ни взвешенных полей/клампов (м180 больше не
             // нужны — перепадов высот внутри бассейна нет).
+            const { offX, offY } = boardOffset(this.world);
             for (let i = 0; i < lp.count; i++) {
-              const fx = lp.getX(i) / CELL_M + (this.world.w - 1) / 2;
-              const fz = lp.getZ(i) / CELL_M + (this.world.h - 1) / 2;
+              const fx = lp.getX(i) / CELL_M + offX;
+              const fz = lp.getZ(i) / CELL_M + offY;
               lp.setY(i, groundAt(fx, fz) + liquidLift);
             }
             geo.computeVertexNormals();
@@ -628,10 +617,9 @@ export const terrainMethods = {
     };
     const corners = new Set([`0,0`, `${w - 1},0`, `0,${h - 1}`, `${w - 1},${h - 1}`]);
     const addDeco = (geo, mat, x, y, z, rotY = 0) => {
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = createOverlayMesh(geo, mat);
       mesh.position.set(x, y, z);
       if (rotY) mesh.rotation.y = rotY;
-      mesh.raycast = () => {};
       this._wallDecor.add(mesh);
     };
 
