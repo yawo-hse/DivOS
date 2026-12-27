@@ -9,13 +9,13 @@ import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
 import {
   OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET, platformSurfaceM, walkRibbonHeight,
-} from './boardGeom.js?v=dev-fast-184';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-184';
+} from './boardGeom.js?v=dev-fast-185';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-185';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
   signedArea, pointInLoop,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-184';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-185';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -96,12 +96,7 @@ export const zoneMethods = {
     return best;
   },
 
-  /** Вершины верхней грани повернутого бокса в полевых координатах + высота крыши.
-   *  `roof` — высота грани, которая сейчас смотрит максимально вверх в мире
-   *  (используется для отрисовки оверлея на гране тела).
-   *  `localRoof` — высота локальной верхней грани тела (всегда «крышка»),
-   *  независимо от наклона — используется, чтобы оверлей не утопал в боковую
-   *  поверхность при повороте тела. */
+  /** Вершины верхней грани повернутого бокса в полевых координатах + высота крыши. */
   _propTopCorners(e) {
     const bq = e.body.quaternion;
     if (!bq) return null;
@@ -126,14 +121,7 @@ export const zoneMethods = {
       if (wy > maxY) maxY = wy;
       corners.push([wx / CELL_M + offX, wz / CELL_M + offY]);
     }
-    // Локальная верхняя граница тела (всегда «крышка», не зависит от наклона).
-    let localMaxY = -Infinity;
-    for (const [ux, uy, uz] of BOX_FACES[0].c) {
-      const v = qRot(qx, qy, qz, qw, ux * h, uy * h, uz * h);
-      const wy = p.y + v[1];
-      if (wy > localMaxY) localMaxY = wy;
-    }
-    return { corners, roof: maxY, localRoof: localMaxY, topDot: r3(bestDot) };
+    return { corners, roof: maxY, topDot: r3(bestDot) };
   },
 
   /** Соответствие вершины fieldVerts → индекс угла верхней грани (один раз при регистрации). */
@@ -170,30 +158,27 @@ export const zoneMethods = {
         tc = this._propTopCorners(e);
         if (tc && tc.topDot >= 0.9) { useTop = true; q.isPropTop = true; }
       }
-      const roof = tc ? tc.localRoof : b.position.y + e.half;
+      const roof = tc ? tc.roof : b.position.y + e.half;
       let pts3 = null;
       if (!useTop) {
-        // Квад на поле (не на крыше пропа): не вращаем вертикаль — иначе при
-        // наклоне тела квад наклонится в обратную сторону. Только горизонтальный
-        // смещение тела относительно центра клетки.
         const c = this.cellPos(q.x, q.y, 0);
         const dxF = (b.position.x - c.x) / CELL_M, dyF = (b.position.z - c.z) / CELL_M;
+        const worldOf = (fx, fy, z) => {
+          const w = this.cellPos(fx, fy, z);
+          v.set(w.x - b.position.x, w.y - b.position.y, w.z - b.position.z).applyQuaternion(quat);
+          return { x: b.position.x + v.x, y: b.position.y + v.y, z: b.position.z + v.z };
+        };
         const pos = q.fill?.geometry?.attributes?.position;
         if (pos && q.fieldVerts) {
           for (let i = 0; i < q.fieldVerts.length; i++) {
             const p = q.fieldVerts[i];
-            const wld = this.cellPos(p[0] + dxF, p[1] + dyF, roof + q.fillLift);
+            const wld = worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift);
             pos.setXYZ(i, wld.x, wld.y, wld.z);
           }
           pos.needsUpdate = true;
           q.fill.geometry.computeBoundingSphere();
         }
-        if (q.ribbon && q.baseLoop) {
-          pts3 = q.baseLoop.map((p) => {
-            const w = this.cellPos(p[0] + dxF, p[1] + dyF, roof + q.fillLift + OVERLAY_LIFT.ribbonAboveFill);
-            return new THREE.Vector3(w.x, w.y, w.z);
-          });
-        }
+        if (q.ribbon && q.baseLoop) pts3 = q.baseLoop.map((p) => worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift + OVERLAY_LIFT.ribbonAboveFill));
       } else {
         let cornerMap = q.cornerMap || null;
         if (!cornerMap && tc && q.fieldVerts) {
