@@ -8,11 +8,11 @@ import * as THREE from './vendor/three.module.js';
 import { actorHeightM, FLOOR_TOP_M } from './scale.js';
 import {
   OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET, platformSurfaceM, walkRibbonHeight,
-} from './boardGeom.js?v=dev-green-182';
+} from './boardGeom.js?v=dev-green-183';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld, faceCells, propHitMeta,
   slabPickMeta, slabStopsPointer,
-} from './hoverPick.js?v=dev-green-182';
+} from './hoverPick.js?v=dev-green-183';
 import { buildRayBvh } from './rayBvh.js';
 import { layoutLabel } from './labelLayout.js';
 import { TILE, tileHeight } from './view3dShared.js';
