@@ -47,6 +47,30 @@ export function hexColor(hex) {
 /** Округление до 3 знаков (диагностика/квады). */
 export const r3 = (v) => Math.round(v * 1000) / 1000;
 
+/** Оверлейный меш (лента/квад/призрак): renderOrder + не участвует в raycast. */
+export function createOverlayMesh(geo, mat, renderOrder = null) {
+  const m = new THREE.Mesh(geo, mat);
+  if (renderOrder != null) m.renderOrder = renderOrder;
+  m.raycast = () => {};
+  return m;
+}
+
+/** BufferGeometry из готовых массивов (позиции + опционально normal/uv/индексы). */
+export function createBufferGeo(pos, { normal = null, uv = null, idx = null } = {}) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  if (normal) geo.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  if (uv) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  if (idx) geo.setIndex(idx);
+  return geo;
+}
+
+/** Офсеты центра доски для перевода мир ↔ поле (неквадратные карты: X и Y свои). */
+export function boardOffset(world) {
+  const w = world?.w || 1, h = world?.h || 1;
+  return { offX: (w - 1) / 2, offY: (h - 1) / 2 };
+}
+
 export function disposeMaterial(mat) {
   if (Array.isArray(mat)) { for (const m of mat) m?.dispose?.(); return; }
   mat?.dispose?.();

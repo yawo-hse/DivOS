@@ -9,7 +9,7 @@ import { CELL_M } from './scale.js';
 import { OVERLAY_LIFT, OVERLAY_ORDER } from './boardGeom.js?v=m193';
 import { getSmoothGrid } from './terrainSmooth.js?v=m193';
 import { RELOCATE_M, relocateFloorLoops, relocateRingRadius, spellZ } from './castZone.js';
-import { disposeObject } from './view3dShared.js';
+import { disposeObject, createOverlayMesh, boardOffset } from './view3dShared.js';
 
 export const relocateMethods = {
   /** Радиус сферы «Перестановки», м: мета ядра (spells.relocate.range) первична;
@@ -30,13 +30,12 @@ export const relocateMethods = {
     this._syncPropBodyList();
     const held = sys.hold(pick.oid);
     if (!held) return false;
-    const w = this.world.w, h = this.world.h;
-    const off = (w - 1) / 2, offY = (h - 1) / 2; // Z-ось — свой офсет (неквадратные карты)
+    const { offX, offY } = boardOffset(this.world);
     this._relocate = {
       oid: pick.oid,
-      srcFx: held.x / CELL_M + off, srcFy: held.z / CELL_M + offY, srcFz: held.y,
+      srcFx: held.x / CELL_M + offX, srcFy: held.z / CELL_M + offY, srcFz: held.y,
       h: held.y,
-      aimFx: held.x / CELL_M + off, aimFy: held.z / CELL_M + offY,
+      aimFx: held.x / CELL_M + offX, aimFy: held.z / CELL_M + offY,
       sx: null, sy: null,
     };
     this._relocateEnsureGroup();
@@ -53,8 +52,9 @@ export const relocateMethods = {
     const hit = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
     if (!hit) return;
     const w = this.world.w, h = this.world.h;
-    r.aimFx = THREE.MathUtils.clamp(hit.x / CELL_M + (w - 1) / 2, -0.5, w - 0.5);
-    r.aimFy = THREE.MathUtils.clamp(hit.z / CELL_M + (h - 1) / 2, -0.5, h - 0.5);
+    const { offX, offY } = boardOffset(this.world);
+    r.aimFx = THREE.MathUtils.clamp(hit.x / CELL_M + offX, -0.5, w - 0.5);
+    r.aimFy = THREE.MathUtils.clamp(hit.z / CELL_M + offY, -0.5, h - 0.5);
     this._relocateUpdateGhost();
   },
 
@@ -92,8 +92,8 @@ export const relocateMethods = {
       fz = r.srcFz + (fz - r.srcFz) * k;
     }
     const sys = this._propBodies;
-    const off = (this.world.w - 1) / 2, offY = (this.world.h - 1) / 2;
-    sys.release(r.oid, (fx - off) * CELL_M, fz, (fy - offY) * CELL_M);
+    const { offX, offY } = boardOffset(this.world);
+    sys.release(r.oid, (fx - offX) * CELL_M, fz, (fy - offY) * CELL_M);
     const cmd = {
       oid: r.oid,
       fx: Math.round(fx * 1000) / 1000, fy: Math.round(fy * 1000) / 1000, fz: Math.round(fz * 1000) / 1000,
@@ -108,10 +108,10 @@ export const relocateMethods = {
     const r = this._relocate;
     if (!r) return;
     const sys = this._propBodies;
-    const off = (this.world.w - 1) / 2, offY = (this.world.h - 1) / 2;
+    const { offX, offY } = boardOffset(this.world);
     if (sys) {
       sys.hold(r.oid);
-      sys.release(r.oid, (r.srcFx - off) * CELL_M, r.srcFz, (r.srcFy - offY) * CELL_M);
+      sys.release(r.oid, (r.srcFx - offX) * CELL_M, r.srcFz, (r.srcFy - offY) * CELL_M);
     }
     this._relocateClear();
   },
@@ -121,12 +121,11 @@ export const relocateMethods = {
       // PR11: вместо wireframe-сферы — контур сферы 9 м у пола (по рельефу)
       // и кольцо сечения на высоте призрака (children[0] — группа лент).
       const sphere = new THREE.Group();
-      const ghost = new THREE.Mesh(
+      const ghost = createOverlayMesh(
         new THREE.BoxGeometry(0.86, 0.86, 0.86),
         new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false }),
+        OVERLAY_ORDER.relocate,
       );
-      ghost.renderOrder = OVERLAY_ORDER.relocate;
-      ghost.raycast = () => {};
       const group = new THREE.Group();
       group.add(sphere, ghost);
       group.visible = false;
@@ -135,7 +134,6 @@ export const relocateMethods = {
     }
     this._relocateGroup.visible = true;
     const w = this.world.w, h = this.world.h;
-    const off = (w - 1) / 2;
     const r = this._relocate;
     // Контур у пола: точки рельефа в 9 м (3D) от точки взятия — та же формула,
     // что у зоны каста (js/castZone.js); строится раз на взятие.
@@ -144,13 +142,11 @@ export const relocateMethods = {
     const grid = getSmoothGrid(this.world);
     const loops = relocateFloorLoops({ fx: r.srcFx, fy: r.srcFy, fz: r.srcFz }, w, h, grid, this._relocateRange());
     if (loops.length) {
-      const m = new THREE.Mesh(
+      floor.add(createOverlayMesh(
         this._ribbonGeometry(loops, 0.045, (px, py) => spellZ(grid, px, py) + OVERLAY_LIFT.castZoneRibbon),
         new THREE.MeshBasicMaterial({ color: 0x8fd0ff, transparent: true, opacity: 0.85, depthWrite: false }),
-      );
-      m.renderOrder = OVERLAY_ORDER.relocate;
-      m.raycast = () => {};
-      floor.add(m);
+        OVERLAY_ORDER.relocate,
+      ));
     }
     this._relocateRingKey = '';
     this._relocateUpdateGhost();
@@ -158,12 +154,11 @@ export const relocateMethods = {
 
   _relocateUpdateGhost() {
     if (!this._relocateGroup || !this._relocate) return;
-    const w = this.world.w, h = this.world.h;
-    const off = (w - 1) / 2;
+    const { offX, offY } = boardOffset(this.world);
     const r = this._relocate;
     const info = this.relocateInfo();
     const ghost = this._relocateGroup.children[1];
-    ghost.position.set((r.aimFx - off) * CELL_M, r.h, (r.aimFy - (h - 1) / 2) * CELL_M);
+    ghost.position.set((r.aimFx - offX) * CELL_M, r.h, (r.aimFy - offY) * CELL_M);
     const ok = info.dist <= this._relocateRange() + 0.001;
     ghost.material.color.set(ok ? 0xffffff : 0xff5a4a);
     this._relocateSyncRing(r);
@@ -181,15 +176,14 @@ export const relocateMethods = {
     const group = this._relocateGroup;
     if (this._relocateRing) { disposeObject(this._relocateRing, group); this._relocateRing = null; }
     if (!(rad > 0.05)) return;
-    const w = this.world.w, h = this.world.h;
-    const ring = new THREE.Mesh(
+    const { offX, offY } = boardOffset(this.world);
+    const ring = createOverlayMesh(
       new THREE.RingGeometry(Math.max(0, rad - 0.03), rad + 0.03, 96),
       new THREE.MeshBasicMaterial({ color: 0x8fd0ff, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }),
+      OVERLAY_ORDER.relocate,
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.set((r.srcFx - (w - 1) / 2) * CELL_M, r.h, (r.srcFy - (h - 1) / 2) * CELL_M);
-    ring.renderOrder = OVERLAY_ORDER.relocate;
-    ring.raycast = () => {};
+    ring.position.set((r.srcFx - offX) * CELL_M, r.h, (r.srcFy - offY) * CELL_M);
     group.add(ring);
     this._relocateRing = ring;
   },

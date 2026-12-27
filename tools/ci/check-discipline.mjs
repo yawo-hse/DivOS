@@ -72,7 +72,8 @@ if (!only || only === 'budget') {
     const b = base[name] ?? cur[name];
     const ok = cur[name] <= b || writeBudget;
     check(`${name}: ${cur[name]} ≤ ${b}`, ok, ok ? '' : `+${cur[name] - b} строк — осознанно обновите tools/ci/budget.json`);
-    if (writeBudget && (base[name] == null || cur[name] > base[name])) next[name] = cur[name];
+    // Трещотка вниз: --write подтягивает порог к текущему (в т.ч. уменьшает).
+    if (writeBudget) next[name] = cur[name];
   }
   if (writeBudget) {
     budget.lines = next;

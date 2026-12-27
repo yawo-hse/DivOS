@@ -187,12 +187,4 @@ export const fieldMethods = {
     }
     return group;
   },
-
-  fieldColor(x, y) {
-    return this._fieldColors.get(`${x},${y}`) || null;
-  },
-
-  tileMesh(x, y) {
-    return this._tileOf.get(`${x},${y}`) || null;
-  },
 };

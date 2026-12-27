@@ -19,7 +19,7 @@ import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=m193';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
-import { r3, disposeObject } from './view3dShared.js';
+import { r3, disposeObject, createOverlayMesh, createBufferGeo, boardOffset } from './view3dShared.js';
 import { tuneValue } from './tuning.js';
 
 // Поворот вектора кватернионом (x,y,z,w) без временных THREE-объектов.
@@ -70,10 +70,7 @@ export const zoneMethods = {
   },
 
   _addZoneMesh(geo, material, renderOrder) {
-    const mesh = new THREE.Mesh(geo, material);
-    mesh.renderOrder = renderOrder;
-    mesh.raycast = () => {};
-    return mesh;
+    return createOverlayMesh(geo, material, renderOrder);
   },
 
   /** Живой проп, накрывающий клетку ≥25% (этап A): {oid, roof} | null. */
@@ -81,10 +78,11 @@ export const zoneMethods = {
     const bodies = this._propBodies;
     if (!bodies) return null;
     let best = null;
+    const { offX, offY } = boardOffset(this.world);
     for (const e of bodies.restingEntries()) {
       const p = e.body.position;
-      const fx = p.x / CELL_M + (this.world.w - 1) / 2;
-      const fy = p.z / CELL_M + (this.world.h - 1) / 2;
+      const fx = p.x / CELL_M + offX;
+      const fy = p.z / CELL_M + offY;
       const dx = Math.min(fx + e.half, x + 1) - Math.max(fx - e.half, x);
       if (dx <= 0) continue;
       const dy = Math.min(fy + e.half, y + 1) - Math.max(fy - e.half, y);
@@ -114,7 +112,7 @@ export const zoneMethods = {
     if (!bq) return null;
     const { x: qx, y: qy, z: qz, w: qw } = bq;
     const p = e.body.position;
-    const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
+    const { offX, offY } = boardOffset(this.world);
     // Мировые Y-компоненты повернутых локальных осей (dot с up=(0,1,0)).
     const ryx = 2 * (qx * qy + qw * qz);
     const ryy = 1 - 2 * (qx * qx + qz * qz);
@@ -176,7 +174,7 @@ export const zoneMethods = {
     if (!this._propQuadQ) this._propQuadQ = new THREE.Quaternion();
     if (!this._propQuadV) this._propQuadV = new THREE.Vector3();
     const quat = this._propQuadQ, v = this._propQuadV;
-    const offX = (this.world?.w ?? 1) / 2 - 0.5, offY = (this.world?.h ?? 1) / 2 - 0.5;
+    const { offX, offY } = boardOffset(this.world);
     const hasTop = typeof this._propTopCorners === 'function';
     for (const [oid, q] of this._propQuads) {
       const e = this._propBodies?.entryOf(oid);
@@ -429,8 +427,7 @@ export const zoneMethods = {
         pos.push(c.x, c.y, c.z);
       }
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const geo = createBufferGeo(pos);
     geo.computeVertexNormals();
     this._moveWalkFill = this._addMoveHlMesh(geo, this._moveWalkFillMat, 5);
   },
@@ -466,8 +463,7 @@ export const zoneMethods = {
           fpos.push(c.x, c.y, c.z);
         }
       }
-      const fillGeo = new THREE.BufferGeometry();
-      fillGeo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3));
+      const fillGeo = createBufferGeo(fpos);
       fill = this._addZoneMesh(fillGeo, tierMats.fill, OVERLAY_ORDER.platformFill);
       parent.add(fill);
     }
@@ -571,8 +567,7 @@ export const zoneMethods = {
       }
     }
     if (!pos.length) return;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const geo = createBufferGeo(pos);
     geo.computeVertexNormals();
     const jumpStyle = !!this._moveHighlightJump;
     if (!this._terrainFillMat || this._terrainFillMatJump !== jumpStyle) {
@@ -654,9 +649,7 @@ export const zoneMethods = {
       x0, CH(x, y) + lift, z0,
     ];
     if (pos.some((v) => !Number.isFinite(v))) return;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    const geo = createBufferGeo(pos, { idx: [0, 1, 2, 0, 2, 3] });
     geo.computeBoundingSphere();
     this._moveJumpHl.add(this._addZoneMesh(geo, material, renderOrder));
   },

@@ -9,7 +9,7 @@ import { FLOOR_TOP_M } from './scale.js';
 import { OVERLAY_LIFT, OVERLAY_ORDER, walkRibbonHeight } from './boardGeom.js?v=m193';
 import { getSmoothGrid } from './terrainSmooth.js?v=m193';
 import { castZoneLoops, spellGeoAxis, spellGeoLoops, spellZ } from './castZone.js';
-import { disposeObject } from './view3dShared.js';
+import { disposeObject, createOverlayMesh, createBufferGeo } from './view3dShared.js';
 
 export const castZoneMethods = {
   /**
@@ -40,9 +40,7 @@ export const castZoneMethods = {
         push([a[0] + ox, a[1] + oy]); push([b[0] - ox, b[1] - oy]); push([a[0] - ox, a[1] - oy]);
       }
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    return geo;
+    return createBufferGeo(pos);
   },
 
   /**
@@ -51,13 +49,11 @@ export const castZoneMethods = {
    * Лента лежит у пола (как контур зоны хода) и честно заслоняется стенами.
    */
   _ribbonMesh(loops, halfW, liftAt, color, opacity, order) {
-    const m = new THREE.Mesh(
+    return createOverlayMesh(
       this._ribbonGeometry(loops, halfW, liftAt),
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }),
+      order,
     );
-    m.renderOrder = order;
-    m.raycast = () => {};
-    return m;
   },
 
   _syncCastZone(zone, color) {
@@ -112,12 +108,11 @@ export const castZoneMethods = {
       group.add(line);
     }
     if (geo.kind === 'disk' && geo.r > 0) {
-      const dome = new THREE.Mesh(
+      const dome = createOverlayMesh(
         new THREE.SphereGeometry(geo.r, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2),
         new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.18, depthWrite: false }),
       );
       dome.position.copy(this.cellPos(geo.x0, geo.y0, geo.z0 ?? 0.05));
-      dome.raycast = () => {};
       group.add(dome);
     }
     if (!group.children.length) return;

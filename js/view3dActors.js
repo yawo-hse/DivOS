@@ -11,7 +11,7 @@ import { capturePoseHome, enforceActorPose } from './poseGuard.js?v=m193';
 import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
 import { getHeroModel, loadHeroGltf } from './heroModel.js';
 import { pathLooksLikeJump } from './jumpReach.js';
-import { TILE, actorFootY } from './view3dShared.js';
+import { TILE, actorFootY, boardOffset } from './view3dShared.js';
 
 export const actorMethods = {
   /**
@@ -98,7 +98,8 @@ export const actorMethods = {
           surfaceAt: (mx, mz) => {
             const g = getSmoothGrid(this.world);
             if (!g) return null;
-            return renderedSurfaceY(g, mx + (this.world.w - 1) / 2, mz + (this.world.h - 1) / 2);
+            const { offX, offY } = boardOffset(this.world);
+            return renderedSurfaceY(g, mx + offX, mz + offY);
           },
         });
       } catch (err) {

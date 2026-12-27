@@ -10,7 +10,7 @@ import { CELL_M, CRATE_MESH_BEVEL_M, FLOOR_TOP_M, GRAVITY_ZONE_H, TILE_TOPS } fr
 import { isMovableProp, isSceneObject } from './props.js';
 import { PropBodySystem } from './propBodies.js';
 import { renderedSurfaceY, getSmoothGrid } from './terrainSmooth.js?v=m193';
-import { disposeObject } from './view3dShared.js';
+import { disposeObject, boardOffset } from './view3dShared.js';
 
 export const propMethods = {
   /** Множитель g клетки (1 = норма). Поле gravity живёт turns > 0;
@@ -34,7 +34,7 @@ export const propMethods = {
   _gravityVectorAt(mx, mz, my) {
     const w = this.world;
     if (!w) return { x: 0, y: -9.82, z: 0 };
-    const offX = (w.w - 1) / 2, offY = (w.h - 1) / 2;
+    const { offX, offY } = boardOffset(w);
     const fx = mx / CELL_M + offX, fy = mz / CELL_M + offY;
     // Клетка = round (тело у центра дрейфует на ~1e-5; floor резал клетку).
     const scale = this._cellGravityScale(Math.round(fx), Math.round(fy));
@@ -86,14 +86,6 @@ export const propMethods = {
     return `${x},${y}${cell.cut ? ':cut' : ''}`;
   },
 
-  /** Меш объекта на клетке (для тестов и отладки). */
-  objectMeshAt(x, y) {
-    for (const mesh of this._objMeshes.values()) {
-      if (mesh.userData.cellX === x && mesh.userData.cellY === y) return mesh;
-    }
-    return this._objMeshes.get(`${x},${y}`) || null;
-  },
-
   /**
    * Толчок ящика/бочки (телекинез, взрыв — логическая клетка уже обновлена
    * ядром). Постоянное тело пропа получает баллистическую скорость из ЖИВОЙ
@@ -127,7 +119,7 @@ export const propMethods = {
     if (!sys) return 0;
     const w = this.world;
     if (!w) return 0;
-    const offX = (w.w - 1) / 2, offY = (w.h - 1) / 2;
+    const { offX, offY } = boardOffset(w);
     let touched = 0;
     for (const [oid, e] of sys.bodies()) {
       if (e.held || e.flight) continue;
@@ -154,7 +146,7 @@ export const propMethods = {
     if (!this._waterMeshes.length) return null;
     if (!this._gravCellsCache || time - this._gravCellsCache.t > 0.5) {
       const w = this.world;
-      const offX = (w.w - 1) / 2, offY = (w.h - 1) / 2;
+      const { offX, offY } = boardOffset(w);
       const cells = [];
       for (let x = 0; x < w.w; x++) {
         for (let y = 0; y < w.h; y++) {
@@ -189,9 +181,9 @@ export const propMethods = {
     if (hfKey !== this._bodiesHfKey) {
       const hadHf = this._bodiesHfKey != null;
       this._bodiesHfKey = hfKey;
-      const off = (w - 1) / 2;
+      const { offX, offY } = boardOffset(this.world);
       this._propBodies.ensureWorld(w, h, g
-        ? (mx, mz) => renderedSurfaceY(g, mx / CELL_M + off, mz / CELL_M + (h - 1) / 2)
+        ? (mx, mz) => renderedSurfaceY(g, mx / CELL_M + offX, mz / CELL_M + offY)
         : null, hfKey);
       // Сетка рельефа приехала после первого кадра — пересадить тела, иначе
       // ящик стартует в плоском heightfield и уезжает от столкновения.
@@ -212,7 +204,6 @@ export const propMethods = {
     let sig = '';
     const entries = [];
     const g = getSmoothGrid(this.world);
-    const off = (this.world.w - 1) / 2;
     const surfaceOf = (x, y) => (g ? (renderedSurfaceY(g, x, y) ?? 0.05) : 0.05);
     for (let y = 0; y < this.world.h; y++) {
       for (let x = 0; x < this.world.w; x++) {
