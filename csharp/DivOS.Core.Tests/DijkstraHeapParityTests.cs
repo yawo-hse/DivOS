@@ -215,7 +215,7 @@ public class StableMinHeapTests
     {
         // Гвард: линейный поиск минимума не возвращается в Core.
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../DivOS.Core"));
-        foreach (var f in new[] { "Navigation.cs", "World.cs" })
+        foreach (var f in new[] { "Navigation.cs", "World.Navigation.cs", "World.cs" })
         {
             var src = File.ReadAllText(Path.Combine(root, f));
             Assert.DoesNotContain(".D < queue[bi].D", src);

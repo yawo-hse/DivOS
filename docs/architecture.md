@@ -17,7 +17,7 @@
 ```
 csharp/
   DivOS.Core/        # Чистая игровая логика (netstandard2.1, C# 9) — ИСТОЧНИК ИСТИНЫ
-                     #   34 .cs, ~8 425 строк
+                     #   40 .cs, ~8 328 строк
   DivOS.Web/         # Blazor WASM (net10.0): экраны, интероп C# ↔ JS (8 .cs + 4 .razor, ~2 099 строк)
     wwwroot/js/      # bridge.js — рукописный (1 426 строк); остальные js копируются с корня (MaterializeLinkedWwwroot)
   DivOS.Core.Tests/  # xUnit (net10.0), 55 .cs: 54 класса тестов (455 [Fact]/[Theory]) + TestHelpers.cs, ~9 173 строки
@@ -89,8 +89,8 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 | Класс / статический класс | Файл | Роль и связи |
 |---|---|---|
 | **`GameLoop`** | `GameLoop.cs` | Оркестратор партии: `StartGame` / `StartGameCustom` / `StartEncounter`, `EndPlayerTurnAsync` (раунд врагов), `HandleClick`, `ToggleSpell/Jump/Push/Crouch`, `Rest`, `UsePotion`, `AskDM`, `CaptureSnapshot/GodRewind`, god-команды. Держит `World`, `Combat`, `DM`, `Hero`, `Ui`, `Audio`, `Options`. |
-| **`World`** | `World.cs` | Карта `W×H`, клетки `Cell` (плоский `_cells`), `ActorList`, поля/погода/ветер, навигация (`MoveZoneMicro`, `NavVersion`, `_zoneCache`), `CanWalk/CanStand/CanEnter/CanClimb`, `DamageTile`, `RelocateProp`, `SetPropPoses`/`SetDebrisPoses`, `PropagateFields`/`TickWeather`/`TickFields`; копит факты `Explosions`/`Cuts`/`Collisions`/`PropCommands` до дренажа в `BuildState`. |
-| **`Combat`** | `Combat.cs` | Боевые действия: `HandleClick` → `ClickMoveOrAttack` / `ClickJump` / `ClickPush` / `CastSpell`; `PlanCast` (единый расчёт каста и превью), `ApplyShape`, `SpendAp`, `AfterAction`, `ResolveDeaths`, `AllyTurn`, `EnemyTurn`, `AiAct`, `AiConsiderStance`, `AiMoveToward`. Держит `SelectedSpell`, `JumpMode`, `PushMode`, `Busy`, `Log`, `Turn`, `Over`, `Outcome`. |
+| **`World`** | `World.cs` + `World.Fields.cs` + `World.Props.cs` + `World.Geometry.cs` + `World.Navigation.cs` (partial) | Карта `W×H`, клетки `Cell` (плоский `_cells`), `ActorList` и индекс занятости, `CanWalk/CanStand/CanEnter/CanClimb`; поля/погода/ветер (`World.Fields.cs`), пропы, обломки, взрывы и столкновения (`World.Props.cs`), геометрия форм/лучей/высот (`World.Geometry.cs`), навигация, кеш зон и Дейкстра (`World.Navigation.cs`). Копит факты `Explosions`/`Cuts`/`Collisions`/`PropCommands` до дренажа в `BuildState`. |
+| **`Combat`** | `Combat.cs` + `Combat.Cast.cs` + `Combat.Ai.cs` (partial) | Боевые действия: `HandleClick` → `ClickMoveOrAttack` / `ClickJump` / `ClickPush`, `SpendAp`, `AfterAction`, `ResolveDeaths` (`Combat.cs`); `CastSpell`/`PlanCast` (единый расчёт каста и превью), снаряды, геометрия и `ApplyShape` (`Combat.Cast.cs`); `AllyTurn`, `EnemyTurn`, `AiAct`, `AiConsiderStance`, `AiMoveToward` (`Combat.Ai.cs`). Держит `SelectedSpell`, `JumpMode`, `PushMode`, `Busy`, `Log`, `Turn`, `Over`, `Outcome`. |
 | **`Actor`** | `Actor.cs` | Актёр: `PosFx/PosFy` (единственная правда позиции в метрах), `X/Y` и `Mx/My` производные, статы, инвентарь, станы, `MovePath`, `Anim` (в т.ч. `ragdoll` payload), `KnockbackResult`, `EndTurn`, `TickStatuses`. Фабрики — `ActorFactory.CreateHero/CreateCreature`. |
 | **`Physics`** (static) | `Physics.cs` | Элементальная физика: `MakeField`, `ApplySpellToTile`, `ResolveCombo` (комбо + урон + поля + цепная молния), `ResolveSlam` (урон об препятствие + payload рэгдолла), `ApplyKnockback`, `ComputeDamage`, `ApplyStatus`, `TickStatuses`. |
 | **`Physics` → `SpellCtx`** | `Physics.cs` | Контекст применения заклинания (`World`, `Combat`, `Origin`, `Power`, `Log`). |
@@ -338,9 +338,9 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 |---|---|
 | Заклинание, класс, существо, тип клетки, комбо, статус | `csharp/DivOS.Core/Config.cs` + при необходимости `Content.cs` |
 | Карточка сущности (форма силуэта, модель, статик, тело) | `TileDef`-поля в `Config.cs` (+ фабрика в `view3dProps.js` для нового визуала) |
-| Правила шага/лазания/прыжка/посадки | `World.cs` (`CanWalk/CanStand/CanClimb`), `LandingRules.cs`, `JumpReach.cs`, `PlatformZone.cs`, `Navigation.cs` |
+| Правила шага/лазания/прыжка/посадки | `World.cs` (`CanWalk/CanStand/CanClimb`), `World.Navigation.cs` (`FindPath`), `LandingRules.cs`, `JumpReach.cs`, `PlatformZone.cs`, `Navigation.cs` |
 | Урон/статусы/комбо/слэм | `Physics.cs` |
-| Клик/атака/каст/ход ИИ | `Combat.cs` (`HandleClick`, `Click*`, `PlanCast`, `AiAct`) |
+| Клик/атака/каст/ход ИИ | `Combat.cs` (`HandleClick`, `Click*`), `Combat.Cast.cs` (`PlanCast`, `ApplyShape`), `Combat.Ai.cs` (`AiAct`) |
 | Раунд, god-режим, снапшоты | `GameLoop.cs` |
 | Мастер/режиссёр | `DM.cs`, `Director.cs` |
 | Новый DTO/поле снапшота | `StateDtos.cs` + `UiInterop.BuildState`/`BuildActor`/`ToCellDto` (+ `MetaBuilder` для меты) → `bridge.js` → `ui.js`/`view3d*` |
@@ -559,7 +559,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 
 | Область | Модули | Объём исходников | Статус аудита |
 |---|---|---|---|
-| Core (правила) | `csharp/DivOS.Core/` (34 `.cs`) | 8 425 строк | Источник истины; аудит не требует |
+| Core (правила) | `csharp/DivOS.Core/` (40 `.cs`) | ~8 328 строк | Источник истины; аудит не требует |
 | Web (Blazor + bridge) | `csharp/DivOS.Web/` (12 файлов: 8 `.cs` + 4 `.razor`) + `bridge.js` | 3 525 строк (2 099 Web + 1 426 bridge) | В работе |
 | JS-рендер | `js/*.js` (50 своих, без vendor) | 13 633 строки | Трещотка линий активна; дубли ≤ 0.29% |
 | Тесты | `test/*.mjs` (56) + C# xUnit (55 `.cs`) | ~17 646 строк (8 473 JS + 9 173 C#) | 49 сьютов + 455 xUnit зелёные |
@@ -614,7 +614,8 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 2. **Мёртвый код и дубли** — по аудиту: knip для JS, неиспользуемые private/internal для C#; частично закрыто трещотками `knip`/`jscpd` в `check-discipline.mjs`.
 3. **Mixin'ы `view3d*` через прототип → функции-модули `fn(view, ...)`** (решение юзера 2026-12-27, вариант A; требуется и для TS). **Выполнено (2026-12-28):** все 15 модулей переведены пачками по 1–5; `Object.assign` в `view3d.js` удалён, legacy-`*Methods` нет; делегаты устанавливаются автоматически (`DELEGATE_MODULES` в `view3d.js`). Страж — `test/view3d_split.test.mjs`.
 4. **Source-contract тесты → поведенческие.** **Выполнено (2026-12-28):** добавлен `test/bridge_harness.mjs` (headless DOM/Canvas/window/localStorage + `dotnet`-мок, `bootBridge`/`cellDto`/`heroDto`, без `jsdom`); 9 сьютов переведены на живое исполнение ES-модулей (`bridge.js`, `ui.js`, `BoardView.prototype`). Регулярки по исходникам для проверки рантайма запрещены (правило в `AGENTS.md`); `readFileSync` остался для фикстур, структурных/импортных проверок и xUnit-контрактов.
-5. **Замены библиотеками** — только после согласия юзера по каждой (Clipper2 для полигонов, three-mesh-bvh для пикинга, cannon-es уже используется).
+5. **Разрез монолитов Core** — **выполнено (2026-12-28):** `World.cs` (1 327 строк) и `Combat.cs` (1 181 строка) разрезаны дословным переносом на `partial`-классы по доменам (`World.Fields/Props/Geometry/Navigation.cs`, `Combat.Cast/Ai.cs`), без изменения поведения и API; страж `DijkstraHeapParityTests` проверяет `World.Navigation.cs`.
+6. **Замены библиотеками** — только после согласия юзера по каждой (Clipper2 для полигонов, three-mesh-bvh для пикинга, cannon-es уже используется).
 
 Модуль типизируется (JSDoc + `@ts-check`) в тот момент, когда его чистят. Типизировать то, что будет удалено, не нужно.
 
