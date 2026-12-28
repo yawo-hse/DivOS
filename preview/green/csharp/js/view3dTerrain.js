@@ -12,14 +12,13 @@ import {
   LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isSceneObject } from './props.js';
-import { OVERLAY_ORDER, meshTop } from './boardGeom.js?v=dev-green-198';
+import { OVERLAY_ORDER, meshTop } from './boardGeom.js?v=dev-green-199';
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, getSmoothGrid,
-} from './terrainSmooth.js?v=dev-green-198';
+} from './terrainSmooth.js?v=dev-green-199';
 import { tileHeight, hexColor, disposeObject, createOverlayMesh, createBufferGeo, boardOffset } from './view3dShared.js';
 
 export function _buildEnvironment(view) {
-  // Скальный утёс под ареной, чтобы замок возвышался над водой
   view._cliff = createOverlayMesh(
     new THREE.BoxGeometry(1, 1.9, 1),
     new THREE.MeshLambertMaterial({ color: 0x3b424d }),
@@ -27,24 +26,15 @@ export function _buildEnvironment(view) {
   view._cliff.position.set(0, -0.95, 0);
   view._cliff.scale.set(20.7, 1, 14.7);
   view.env.add(view._cliff);
-
   if (typeof document === 'undefined') return;
 
-  const skyTex = view._makePanoramaTexture();
-  const waterTex = view._makeWaterTexture();
-
-  // Панорамный спрайт-цилиндр/сфера неба, гор, облаков и водных массивов
   view._skyMat = new THREE.MeshBasicMaterial({
-    map: skyTex,
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
+    map: view._makePanoramaTexture(), side: THREE.BackSide, depthWrite: false, fog: false,
   });
   const skyDome = createOverlayMesh(new THREE.SphereGeometry(96, 36, 22), view._skyMat);
   skyDome.position.set(0, 4, 0);
   view.env.add(skyDome);
 
-  // Равнина вокруг замка и одна река. Океан в виде сверху закрывал весь горизонт.
   const groundTex = view._makeGroundTexture();
   const ground = createOverlayMesh(
     new THREE.CircleGeometry(80, 64),
@@ -54,7 +44,7 @@ export function _buildEnvironment(view) {
   ground.position.y = 0.02;
   view.env.add(ground);
 
-  const riverMap = waterTex.clone();
+  const riverMap = view._makeWaterTexture().clone();
   riverMap.repeat.set(1.2, 14);
   riverMap.needsUpdate = true;
   const river = createOverlayMesh(
@@ -65,7 +55,6 @@ export function _buildEnvironment(view) {
   river.position.set(0, 0.05, -16.5);
   view.env.add(river);
 
-  // Горы (и объёмные, и плоские спрайты) в виде сверху прячем: сверху они мешают полю.
   view._overheadMountains = new THREE.Group();
   view._overheadMountains.visible = view.mode !== 'tactical';
   view.env.add(view._overheadMountains);
@@ -81,13 +70,11 @@ export function _buildEnvironment(view) {
       parent.add(sp);
     }
   };
-  // Ближние облака над хребтом — их видно и сверху, и из-за стены.
   addSprites(10, view.env, cloudTex, 0.82, (cl, i, ang) => {
     const dist = 15.5 + (i % 3) * 1.4;
     cl.scale.set(7 + (i % 3) * 2.2, 2.6, 1);
     cl.position.set(Math.cos(ang + 0.3) * dist, 6.2 + (i % 3) * 0.7, Math.sin(ang + 0.3) * dist * 0.82);
   });
-  // Дальний ряд гор и облаков — для вида от первого и третьего лица.
   addSprites(12, view._overheadMountains, ridgeTex, 0.9, (sp, i, ang) => {
     const dist = 28 + (i % 3) * 5;
     sp.scale.set(16 + (i % 3) * 4, 7 + (i % 2) * 2, 1);
@@ -318,12 +305,8 @@ export function _rebuildSlabs(view) {
   const grid = getSmoothGrid(view.world);
   const chGrid = grid ? grid.g : null;
   const CH = (cx, cy) => (chGrid ? cornerHeightAt(chGrid, w, h, cx, cy) : FLOOR_TOP_M);
-  const CN = (cx, cy) => {
-    if (!chGrid) return new THREE.Vector3(0, 1, 0);
-    const n = cornerNormalAt(chGrid, w, h, cx, cy);
-    return new THREE.Vector3(n.x, n.y, n.z);
-  };
-  const smoothCell = (x, y) => view._cellSmoothed(x, y); // единый источник истины с сэмплером земли
+  const CN = (cx, cy) => chGrid ? cornerNormalAt(chGrid, w, h, cx, cy) : new THREE.Vector3(0, 1, 0);
+  const smoothCell = (x, y) => view._cellSmoothed(x, y);
   const pushQuad4 = (g, vs, ns, uvs, reverse = false) => {
     const base = g.pos.length / 3;
     for (const v of vs) g.pos.push(v[0], v[1], v[2]);

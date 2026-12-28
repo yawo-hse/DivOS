@@ -9,11 +9,11 @@ import * as THREE from './vendor/three.module.js';
 import { actorHeightM, FLOOR_TOP_M } from './scale.js';
 import {
   OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET, platformSurfaceM, walkRibbonHeight,
-} from './boardGeom.js?v=dev-green-198';
+} from './boardGeom.js?v=dev-green-199';
 import {
   acceptsPropHoverFace, acceptsSlabHoverFace, boardPointFromWorld, faceCells, propHitMeta,
   slabPickMeta, slabStopsPointer,
-} from './hoverPick.js?v=dev-green-198';
+} from './hoverPick.js?v=dev-green-199';
 import { buildRayBvh } from './rayBvh.js';
 import { layoutLabel } from './labelLayout.js';
 import { TILE, tileHeight, boardOffset, createOverlayMesh, createBufferGeo } from './view3dShared.js';
@@ -396,21 +396,19 @@ export function _updateHoverRing(view, hit) {
   const canvasRings = [0.21, rIn, 0.39, rOut, 0.57];
   const lift = OVERLAY_LIFT.hoverNormal, epsN = 0.08, epsUp = 0.12;
   const foldH = tuneValue('visual.hover.foldHeight'), foldCos = tuneValue('visual.hover.foldCos');
-  const maxDist = tuneValue('visual.hover.maxDistFactor') * rMid; // анти-«хвост капли»
-  const diagFar = 0.9; // локальные рёбра (боковое огибание ~0.7); «усы» давит снап-проверка фолда (#224)
-  // Живые значения из панели тюнинга: шейдерные uniform-ы + прозрачность.
+  const maxDist = tuneValue('visual.hover.maxDistFactor') * rMid;
+  const diagFar = 0.9;
+  const tune = (k) => tuneValue('visual.hover.' + k);
   const syncMat = (m, opacity) => {
     if (!m) return;
     const u = m.uniforms;
     u.uInner.value = rIn; u.uOuter.value = rOut;
-    u.uAA.value = tuneValue('visual.hover.aa');
-    u.uFade0.value = tuneValue('visual.hover.fillFade0');
-    u.uFade1.value = tuneValue('visual.hover.fillFade1');
+    u.uAA.value = tune('aa'); u.uFade0.value = tune('fillFade0'); u.uFade1.value = tune('fillFade1');
     u.uOpacity.value = opacity;
   };
   if (view._hoverTerrainRingMat || view._hoverTerrainDiscMat) {
-    syncMat(view._hoverTerrainRingMat, tuneValue('visual.hover.ringOpacity'));
-    syncMat(view._hoverTerrainDiscMat, tuneValue('visual.hover.discOpacity'));
+    syncMat(view._hoverTerrainRingMat, tune('ringOpacity'));
+    syncMat(view._hoverTerrainDiscMat, tune('discOpacity'));
   }
   const N = hit.normal.clone().normalize();
   const C = hit.point.clone();

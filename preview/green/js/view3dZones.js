@@ -10,13 +10,13 @@ import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
 import {
   OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET, platformSurfaceM, walkRibbonHeight,
-} from './boardGeom.js?v=dev-green-198';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-198';
+} from './boardGeom.js?v=dev-green-199';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-green-199';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
   signedArea, pointInLoop,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-198';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-green-199';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
@@ -167,19 +167,17 @@ export function qFieldCornerMap(view, fieldVerts, corners) {
 
   /** Кадро-трекинг квадов на живых пропах: смещение за телом + полный кватернион. */
 export function _syncPropQuads(view) {
-  if (!view._propQuads || !view._propQuads.size) return;
-  if (!view._propQuadQ) view._propQuadQ = new THREE.Quaternion();
-  if (!view._propQuadV) view._propQuadV = new THREE.Vector3();
-  const quat = view._propQuadQ, v = view._propQuadV;
+  if (!view._propQuads?.size) return;
+  const quat = view._propQuadQ ?? (view._propQuadQ = new THREE.Quaternion());
+  const v = view._propQuadV ?? (view._propQuadV = new THREE.Vector3());
   const { offX, offY } = boardOffset(view.world);
   const hasTop = typeof view._propTopCorners === 'function';
+  const tiltMode = tuneValue('visual.propQuadTiltMode');
   for (const [oid, q] of view._propQuads) {
     const e = view._propBodies?.entryOf(oid);
     if (!e || !e.body) continue;
     const b = e.body, bq = b.quaternion;
     if (bq) quat.set(bq.x, bq.y, bq.z, bq.w); else quat.identity();
-    // Реестр настроек: flat отключает наклон по грани (режим отладки/тюнинга).
-    const tiltMode = tuneValue('visual.propQuadTiltMode');
     let useTop = q.isPropTop && tiltMode === 0;
     let tc = useTop && hasTop ? view._propTopCorners(e) : null;
     if (!useTop && bq && hasTop && tiltMode === 0) {
@@ -187,13 +185,9 @@ export function _syncPropQuads(view) {
       if (tc && tc.topDot >= 0.9) { useTop = true; q.isPropTop = true; }
     }
     const roof = tc ? tc.roof : b.position.y + e.half;
+    const pos = q.fill?.geometry?.attributes?.position;
     let pts3 = null;
     if (!useTop) {
-      // Грань не верхняя (проп стоит на ребре/наклонён круто): квад держим
-      // на поле у тела. Поворачиваем только ГОРИЗОНТАЛЬНОЕ смещение (yaw
-      // тела → тест Т4), а высоту не трогаем: в старом worldOf вертикаль
-      // roof+lift−b.position.y≈0.43 м смешивалась с горизонталью и давала
-      // зеркальный наклон квада против пропа.
       const c = view.cellPos(q.x, q.y, 0);
       const dxF = (b.position.x - c.x) / CELL_M, dyF = (b.position.z - c.z) / CELL_M;
       const worldOf = (fx, fy, z) => {
@@ -201,7 +195,6 @@ export function _syncPropQuads(view) {
         v.set(w.x - b.position.x, 0, w.z - b.position.z).applyQuaternion(quat);
         return { x: b.position.x + v.x, y: z, z: b.position.z + v.z };
       };
-      const pos = q.fill?.geometry?.attributes?.position;
       if (pos && q.fieldVerts) {
         for (let i = 0; i < q.fieldVerts.length; i++) {
           const p = q.fieldVerts[i];
@@ -213,20 +206,15 @@ export function _syncPropQuads(view) {
       }
       if (q.ribbon && q.baseLoop) pts3 = q.baseLoop.map((p) => worldOf(p[0] + dxF, p[1] + dyF, roof + q.fillLift + OVERLAY_LIFT.ribbonAboveFill));
     } else {
-      let cornerMap = q.cornerMap || null;
+      let cornerMap = q.cornerMap;
       if (!cornerMap && tc && q.fieldVerts) {
         cornerMap = view.qFieldCornerMap(q.fieldVerts, tc.corners);
         q.cornerMap = cornerMap;
       }
-      const pos = q.fill?.geometry?.attributes?.position;
       if (pos && q.fieldVerts && tc && cornerMap) {
-        // Каждый угол грани получает СВОЮ мировую высоту (наклон крышки):
-        // плоский квад по одному roof наклонялся бы не туда/оставался
-        // горизонтальным на склоне. world — координаты + offX/offY как в
-        // _propTopCorners (ширина/глубина карты), lift — только fillLift.
+        const lift = q.fillLift;
         for (let i = 0; i < q.fieldVerts.length; i++) {
           const c3 = tc.corners3D?.[cornerMap[i]];
-          const lift = q.fillLift;
           if (c3) pos.setXYZ(i, c3.x, c3.y + lift, c3.z);
           else {
             const [nfx, nfz] = tc.corners[cornerMap[i]];
