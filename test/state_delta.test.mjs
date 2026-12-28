@@ -1,11 +1,11 @@
 // =============================================================
 // Delta cells (js/cellDelta.js): тень после «полный + дельты» ≡ тень после
 // одного полного снимка финального состояния; неполная тень + дельта →
-// запрос полного; мета переразрешается у заполненных клеток; bridge.js
-// подключён к модулю (контракт по исходнику).
+// запрос полного; мета переразрешается у заполненных клеток; живой bridge
+// применяет дельты и шлёт RequestFullState.
 // =============================================================
-import { readFileSync } from 'node:fs';
 import { applyCells, applyCellDto, cellsComplete, relinkTileMeta } from '../js/cellDelta.js';
+import { bootBridge, cellDto } from './bridge_harness.mjs';
 
 let failed = 0;
 const check = (name, cond, note = '') => {
@@ -16,7 +16,6 @@ const check = (name, cond, note = '') => {
 const shadow = (w, h) => ({ w, h, tiles: Array.from({ length: h }, () => Array(w).fill(null)) });
 const META = { 0: { id: 0, name: 'Пол' }, 1: { id: 1, name: 'Камень', solid: true }, 5: { id: 5, name: 'Ящик' } };
 const W = 12, H = 8;
-const cellDto = (x, y, o = {}) => ({ x, y, id: 0, hp: 10, destroyed: false, oid: 0, elevM: 0, cut: false, field: null, ...o });
 const full = () => {
   const cells = [];
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) cells.push(cellDto(x, y, { id: (x === 0 || y === 0) ? 1 : 0 }));
@@ -73,16 +72,33 @@ console.log('3) мета переразрешается у заполненны�
   check('после меты — тайл из меты', w.tiles[0][0].tile.name === 'Ящик');
 }
 
-console.log('4) bridge.js подключён к cellDelta');
+console.log('4) живой bridge: дельты, RequestFullState и переразрешение меты');
 {
-  const bridge = readFileSync(new URL('../csharp/DivOS.Web/wwwroot/js/bridge.js', import.meta.url), 'utf8');
-  check('импорт ../js/cellDelta.js', /from '\.\.\/js\/cellDelta\.js'/.test(bridge));
-  check('клетки применяются через applyCells', /applyCells\(shadowWorld, s, mirror\.tiles\)/.test(bridge));
-  check('запрос полного снимка RequestFullState', /invokeMethodAsync\('RequestFullState'\)/.test(bridge));
-  check('meta() переразрешает тайлы', /relinkTileMeta\(shadowWorld, mirror\.tiles\)/.test(bridge));
-  check('нет старого цикла по s.cells', !/for \(const c of s\.cells/.test(bridge));
-  const razor = readFileSync(new URL('../csharp/DivOS.Web/Game.razor', import.meta.url), 'utf8');
-  check('Game.razor: [JSInvokable] RequestFullState', /\[JSInvokable\]\s*public Task RequestFullState\(/.test(razor));
+  const { bridge, ui, calls } = await bootBridge({
+    meta: { tiles: { 0: { id: 0, name: 'Пол' }, 5: { id: 5, name: 'Ящик' } }, spells: {}, elements: {}, className: '' },
+  });
+  calls.length = 0;
+  const origWarn = console.warn; console.warn = () => {};
+  // Дельта в неполную тень 20×14 → запрос полного снимка.
+  bridge.state({ W: 20, H: 14, cellsFull: false, cells: [cellDto(3, 3, { id: 5, hp: 30, oid: 7 })], actors: [], wind: [1, 0] });
+  const req = calls.filter((c) => c.name === 'RequestFullState');
+  check('неполная тень + дельта → RequestFullState', req.length === 1);
+  bridge.state({ W: 20, H: 14, cellsFull: false, cells: [cellDto(4, 3, { id: 5 })], actors: [], wind: [1, 0] });
+  check('повторный запрос до полного снимка не дублируется', calls.filter((c) => c.name === 'RequestFullState').length === 1);
+  // Полный снимок снимает запрет.
+  const cells = [];
+  for (let y = 0; y < 14; y++) for (let x = 0; x < 20; x++) cells.push(cellDto(x, y));
+  bridge.state({ W: 20, H: 14, cellsFull: true, cells, actors: [], wind: [1, 0] });
+  check('полный снимок заполнил тень', cells.filter((c) => ui.world.get(c.x, c.y)).length === cells.length);
+  // Дельта по заполненной тени: меняем клетку, запроса нет.
+  bridge.state({ W: 20, H: 14, cellsFull: false, cells: [cellDto(5, 5, { id: 5, hp: 30, oid: 9 })], actors: [], wind: [1, 0] });
+  check('дельта по полной тени без запроса', calls.filter((c) => c.name === 'RequestFullState').length === 1);
+  check('клетка получила тайл из меты', ui.world.get(5, 5)?.tile?.name === 'Ящик' && ui.world.get(5, 5)?.hp === 30);
+  check('остальные клетки тени на месте', ui.world.get(0, 0)?.id === 0 && ui.world.get(19, 13) !== null);
+  // Мета пришла позже: заполненная клетка переразрешается сразу.
+  bridge.meta({ tiles: { 0: { id: 0, name: 'Пол' }, 5: { id: 5, name: 'Новый ящик' } }, spells: {}, elements: {}, className: '' });
+  check('meta() переразрешил тайл заполненной клетки', ui.world.get(5, 5)?.tile?.name === 'Новый ящик');
+  console.warn = origWarn;
 }
 
 console.log(failed ? `\n✖ DELTA CELLS ПРОВАЛЕНЫ: ${failed}` : '\nDELTA CELLS ПРОЙДЕНЫ ✔');

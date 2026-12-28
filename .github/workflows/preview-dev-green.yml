@@ -6,6 +6,12 @@ on:
   push:
     branches: [dev]
   workflow_dispatch:
+    inputs:
+      run_js_tests:
+        description: 'Запускать ли JS-тесты (test/run-all.mjs)'
+        required: false
+        type: boolean
+        default: 'true'
 
 permissions:
   contents: write
@@ -36,6 +42,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Тесты ядра (node + xUnit)
+        if: github.event_name != 'workflow_dispatch' || inputs.run_js_tests == 'true'
         run: node test/run-all.mjs
 
       - name: Prod-корень на pages-site (если ещё нет)

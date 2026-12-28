@@ -1,19 +1,21 @@
 // =============================================================
-// Экстракция монолита js/view3d.js: mixin-модули js/view3d*.js.
-// Контракт:
-//  1) каждый модуль экспортирует объект `xMethods`, и все его методы
-//     подмешаны в BoardView.prototype (имена прежние);
-//  2) метод определён ровно в одном месте: класс ↔ модуль и модуль ↔ модуль
-//     (Object.assign молча перетирает — дубль = тихая подмена поведения);
-//  3) спецификаторы общих модулей (terrainSmooth/ragdoll/hoverPick/…) во всём
-//     семействе совпадают ДО query (?v=): иной query в браузере = второй
-//     экземпляр модуля (свой кэш сетки рельефа);
-//  4) храповики размера: ядро view3d.js и любой модуль — монолит не
-//     отрастает обратно ни в ядре, ни в отдельном модуле.
+// Экстракция монолита js/view3d.js: модули js/view3d*.js.
+// Контракт модуля (пункт 3: миксины → функции-модули, вариант A):
+//   функции-модуль: экспортирует функции fn(view, ...); делегаты с теми же
+//   именами устанавливаются на BoardView.prototype по экспортам
+//   (DELEGATE_MODULES в js/view3d.js); Object.assign нет.
+//   Legacy-миксин (*Methods) поддерживается стражем только для истории —
+//   после переписывания всех 15 модулей таких не осталось.
+// Инварианты:
+//  1) имя (метод/функция) определено ровно в одном модуле;
+//  2) спецификаторы общих модулей (?v=) совпадают по всему семейству;
+//  3) храповики размера: ядро ≤ 1000, модуль ≤ 900 строк.
 // =============================================================
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { BoardView } from '../js/view3d.js?v=m193';
-import { view3dFamilyFiles } from './view3d_source.mjs';
+
+const JS = new URL('../js/', import.meta.url);
+const view3dFamilyFiles = () => readdirSync(JS).filter((f) => /^view3d[A-Za-z]*\.js$/.test(f)).sort((a, b) => (a === 'view3d.js' ? -1 : b === 'view3d.js' ? 1 : a.localeCompare(b)));
 
 const CORE_MAX_LINES = 1000;
 const MODULE_MAX_LINES = 900;
@@ -27,18 +29,27 @@ const check = (name, cond, note = '') => {
 const read = (f) => readFileSync(new URL(`../js/${f}`, import.meta.url), 'utf8');
 const viewSrc = read('view3d.js');
 const NON_MIXIN = new Set(['view3d.js', 'view3dShared.js']);
-const mixinFiles = view3dFamilyFiles().filter((f) => !NON_MIXIN.has(f));
+const moduleFiles = view3dFamilyFiles().filter((f) => !NON_MIXIN.has(f));
 
-const MIXINS = {};
-for (const f of mixinFiles) {
+const MIXINS = {};   // legacy *Methods
+const MODULES = {};  // функции-модули: файл → { exports: Set }
+for (const f of moduleFiles) {
   const mod = await import(`../js/${f}`);
-  const keys = Object.keys(mod).filter((k) => /Methods$/.test(k));
-  check(`${f}: ровно один экспорт *Methods`, keys.length === 1, keys.join(','));
-  if (keys.length) MIXINS[f] = { name: keys[0], obj: mod[keys[0]] };
+  const keys = Object.keys(mod);
+  const methodsKey = keys.find((k) => /Methods$/.test(k));
+  if (methodsKey) {
+    MIXINS[f] = { name: methodsKey, obj: mod[methodsKey] };
+    check(`${f}: legacy-миксин ${methodsKey} (${Object.keys(mod[methodsKey]).length} методов)`, Object.keys(mod[methodsKey]).length > 0);
+  } else {
+    const fns = keys.filter((k) => typeof mod[k] === 'function');
+    MODULES[f] = { exports: fns };
+    check(`${f}: функции-модуль (${fns.length} функций)`, fns.length > 0);
+    check(`${f}: только функции в экспорте`, fns.length === keys.length, keys.join(','));
+  }
 }
-check(`модулей найдено: ${mixinFiles.length}`, mixinFiles.length >= 10);
+check(`модулей найдено: ${moduleFiles.length}`, moduleFiles.length >= 10);
 
-console.log('1) методы подмешаны в прототип');
+console.log('1) legacy-миксины (*Methods) подмешаны в прототип');
 for (const [file, { name, obj }] of Object.entries(MIXINS)) {
   const names = Object.keys(obj);
   check(`${file}: ${names.length} методов`, names.length > 0 && names.every((n) => BoardView.prototype[n] === obj[n]));
@@ -46,22 +57,31 @@ for (const [file, { name, obj }] of Object.entries(MIXINS)) {
     viewSrc.includes(`Object.assign(BoardView.prototype, ${name});`));
 }
 
-console.log('2) метод определён ровно в одном месте');
+console.log('2) функции-модули: делегаты на BoardView, без Object.assign');
+for (const [file, { exports }] of Object.entries(MODULES)) {
+  const missing = exports.filter((n) => typeof BoardView.prototype[n] !== 'function');
+  check(`${file}: все ${exports.length} функций имеют делегат в BoardView.prototype`, missing.length === 0, missing.join(', '));
+  check(`${file}: нет Object.assign(BoardView.prototype, …) в view3d.js`,
+    !new RegExp(`Object\\.assign\\(BoardView\\.prototype, [A-Za-z_$][\\w$]*\\);\\s*// ${file}`).test(viewSrc));
+}
+
+console.log('3) метод определён ровно в одном месте');
 {
   const owner = new Map();
-  const classDefs = new Set([...viewSrc.matchAll(/^  (?:async |get |set )?([A-Za-z_$][\w$]*)\(.*\) \{/gm)].map((m) => m[1]));
-  for (const n of classDefs) owner.set(n, 'view3d.js');
   const dups = [];
-  for (const [file, { obj }] of Object.entries(MIXINS)) {
-    for (const n of Object.keys(obj)) {
-      if (owner.has(n)) dups.push(`${n}: ${owner.get(n)} ↔ ${file}`);
-      else owner.set(n, file);
-    }
-  }
+  const claim = (n, file) => {
+    if (owner.has(n)) dups.push(`${n}: ${owner.get(n)} ↔ ${file}`);
+    else owner.set(n, file);
+  };
+  for (const [file, { obj }] of Object.entries(MIXINS)) for (const n of Object.keys(obj)) claim(n, file);
+  for (const [file, { exports }] of Object.entries(MODULES)) for (const n of exports) claim(n, file);
+  const delegated = new Set(Object.values(MODULES).flatMap((m) => m.exports));
+  const classDefs = new Set([...viewSrc.matchAll(/^  (?:async |get |set )?([A-Za-z_$][\w$]*)\(.*\) \{/gm)].map((m) => m[1]));
+  for (const n of classDefs) if (!delegated.has(n)) claim(n, 'view3d.js');
   check('нет дублей', dups.length === 0, dups.join('; '));
 }
 
-console.log('3) спецификаторы общих модулей совпадают по всему семейству (?v=)');
+console.log('4) спецификаторы общих модулей совпадают по всему семейству (?v=)');
 {
   const seen = new Map(); // path → { q, file }
   const bad = [];
@@ -76,7 +96,7 @@ console.log('3) спецификаторы общих модулей совпа�
   check('один query на модуль', bad.length === 0, bad.join('; '));
 }
 
-console.log('4) храповики размера');
+console.log('5) храповики размера');
 {
   const lines = viewSrc.split('\n').length;
   check(`view3d.js ≤ ${CORE_MAX_LINES} строк (сейчас ${lines})`, lines <= CORE_MAX_LINES);

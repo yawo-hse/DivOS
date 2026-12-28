@@ -6,7 +6,7 @@
 // =============================================================
 import { TILES } from '../js/config.js';
 import { propStaticHalf } from '../js/debris.js';
-import { meshTop } from '../js/world.js';
+import { meshTop } from '../js/boardGeom.js';
 import { TILE_TOPS } from '../js/scale.js';
 
 let failed = 0;

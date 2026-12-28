@@ -19,9 +19,10 @@ import * as THREE from './vendor/three.module.js';
 import { Engine, createFreeWorld, GROUND_EPS, FIXED_DT } from './physics3d.js';
 import { TILES } from './config.js';
 import { FLOOR_TOP_M, TILE_TOPS, CELL_M } from './scale.js';
+import { tuneValue } from './tuning.js';
 
 const WOOD_COLORS = [0xa0713f, 0x8a5a30, 0xb98a52];
-const MAX_STEPS_PER_TICK = 4;
+const MAX_STEPS_PER_TICK = () => tuneValue('physics.debrisMaxStepsPerTick');
 
 /** Габариты статик-коробки пропа (полуразмеры, м) по тайлу. Карточка
  * сущности (docs/entity-cards.md): размеры — ДАННЫЕ (staticHalf*);
@@ -262,7 +263,7 @@ export class DebrisSystem {
   update(dt, world, opts = {}) {
     if (world) this.syncStatics(world, opts);
     if (!this._world || this._chips.length === 0) return;
-    this._acc = Math.min(this._acc + Math.max(0, dt), FIXED_DT * MAX_STEPS_PER_TICK);
+    this._acc = Math.min(this._acc + Math.max(0, dt), FIXED_DT * MAX_STEPS_PER_TICK());
     while (this._acc >= FIXED_DT) {
       Engine.step(this._world, FIXED_DT);
       this._acc -= FIXED_DT;
