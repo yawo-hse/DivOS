@@ -46,7 +46,7 @@ Legacy JS-ядро (`js/world.js`, `js/actors.js`, `js/combat.js`, `js/physics.j
 - `Navigation.MicroZone` использует Дейкстру от точки стояния в метрах доски.
 - Единый валидатор: `MicroZone.CanLand(fx, fy, world, self)` проверяет диски полей минус дыры/радиус плюс вакантность целевой клетки.
 - Плагин `Navigation.NavDisc` поддерживает `Micro333` (3 подклетки/метр, ⅓ м) и `Dense025` (4 подклетки/метр, 0.25 м) под одной логикой.
-- Кэш зон в `World.cs` (`_zoneCache` по ключу «актёр, позиция, бюджет, discId») инвалидируется бампом `NavVersion`.
+- Кэш зон в `World.Navigation.cs` (`_zoneCache` по ключу «актёр, позиция, бюджет, discId») инвалидируется бампом `NavVersion`.
 
 ### Экологическая физика (Идеи 1–3, выполнены в Core)
 
@@ -133,8 +133,8 @@ node test/run-all.mjs
 ```
 csharp/
   DivOS.Core/              # Чистая игровая логика (netstandard2.1)
-    World.cs               # Карта, поля, тик погоды, распространение, CanClimb
-    Combat.cs              # АП, очередь, ИИ, DoClimb, ClickMoveOrAttack
+    World.cs               # Карта, актёры, занятость, CanClimb (partial: Fields/Props/Geometry/Navigation)
+    Combat.cs              # Клик, атака, движение, АП (partial: Cast, Ai)
     Actor.cs               # Актёры, PosFx/PosFy, инвентарь, статы
     Navigation.cs          # MicroZone, NavDisc, MicroGrid, CanLand
     Config.cs              # Тiles, комбо, существа, заклинания
