@@ -21,11 +21,14 @@ Workflows живут в **`main`**: превью срабатывают на п�
 - **Публичный номер прод-сборки** — `m<N>`, где `N` — номер pull request, смерженного в `main`
   (тот же номер, что в GitHub: «Merge pull request #N» или `(#N)` в squash).
 - **Превью dev** — метки `dev-fast-<run>` / `dev-green-<run>` (не `m<N>`).
-- В **исходниках репозитория** везде плейсхолдер **`dev`** (`RAGDOLL_BUILD`, `?v=dev` в import,
-  `meta divos-build`, `WebBuild` при локальном `dotnet run`).
-- **Не менять вручную** `m109` / номера в JS ради «новой сборки»: при деплое workflow
+- В **исходниках репозитория** для локальной сборки — `RAGDOLL_BUILD = 'dev'`, `WebBuild` = `dev`
+  при локальном `dotnet run`, `css/app.css?v=dev` в `index.html`; в импортах JS сейчас единый
+  `?v=m193` (одинаковый для всего семейства — его требует `test/view3d_split.test.mjs`).
+  При деплое `tools/ci/pages-assemble.sh` заменяет все `?v=<...>` на метку сборки (`m<N>`/`dev-*`),
+  поэтому руками номера в JS не менять.
+- **Не менять вручную** `m109`/`m193`/номера в JS ради «новой сборки»: при деплое workflow
   `deploy-pages.yml` подставляет `m<N>` из сообщения коммита в `main`, в `InformationalVersion`,
-  `build.json`, cache-bust и `RAGDOLL_BUILD` в артефакте Pages.
+  `build.json`, cache-bust (`?v=` во всех JS) и `RAGDOLL_BUILD` в артефакте Pages.
 - На **стартовом экране** Blazor показывается `сборка m<N>` (из `WebBuild.Label`) на проде; на превью — соответствующая метка fast/green.
 
 ## Сборки C#
@@ -82,17 +85,35 @@ Workflows живут в **`main`**: превью срабатывают на п�
 отладки в админке** — чекбокс `#tune<Feature>Debug` в секции «Вид»:
 
 - view: метод `set<Feature>Debug(on)` + живой отчёт `_featureReportText()`
-  в фиксированном div (обновление раз в ~20 кадров в `renderFrame`) — по
-  образцу «Отладки теней» (`setShadowDebug` / `_shadowReportText`);
+  в фиксированном div (обновление раз в ~20 кадров через `tickReport` в
+  `BoardView.sync()` / `_syncDebugReports()`; **не в `renderFrame`** — живой
+  цикл `ui.render()` его не вызывает) — по образцу «Отладки теней»
+  (`setShadowDebug` / `_shadowReportText`);
 - bridge.js: чекбокс в god-панели + проводка `ui.view?.set<Feature>Debug`.
 
 Зачем: живой отчёт рантайма позволяет находить проблемы без пересборки и
 гаданий — так были найдены причины пустых теней (вырожденный фрустум).
 
+## Тесты: поведение, а не регулярки по исходникам
+
+- Для проверки **рантайм-поведения** JS-модулей/моста/рендера **не пишите**
+  source-contract-тесты (`readFileSync` + RegExp по `.cs`/`.js`). Поднимайте
+  живой код headless: `test/bridge_harness.mjs` (`bootBridge({ id, meta })`,
+  `cellDto(x, y, o)`, `heroDto(o)`, `dotnet`-мок, DOM/Canvas/localStorage) —
+  и проверяйте состояние/DOM/вызовы. Для `BoardView` — живой
+  `BoardView.prototype` (как в `test/hp_bars.test.mjs`, `test/prop_quads.test.mjs`).
+- `readFileSync` в тестах допустим только для фикстур (`test/fixtures/golden-*.json`),
+  структурных/импортных проверок (`import_lint`, `view3d_split`, `config_generated`)
+  и явных xUnit-контрактов C#, недостижимых из JS.
+- Харнесс: `test/bridge_harness.mjs` + `test/strip-query.mjs`
+  (`?v=` срезается) + `test/strip-query-hook.mjs` (импорты из
+  `csharp/DivOS.Web/wwwroot/js/` резолвятся в корневые `js/`). Зависимостей
+  вроде `jsdom` не добавляем.
+
 ## Классы и наследование (решение юзера 2026-12-27)
 
 - В C# и JS/TS **классы и наследование разрешены**: если для обобщения логики (или для любой другой цели) агенту нужно их использовать — использовать смело. Это не запрещено; «композиция» — предпочтительный паттерн по умолчанию, а не табу.
-- **`view3d*` модули — функции-модули** (пункт 3, вариант A): `export function fn(view, ...)`, тонкие делегаты с прежними именами — методы `BoardView` в `js/view3d.js`. Новые подсистемы `view3d` пишутся так же; `Object.assign(BoardView.prototype, …)` не добавлять. Временный legacy-миксин `*Methods` допустим только для ещё не переписанных модулей.
+- **`view3d*` модули — функции-модули** (пункт 3, вариант A): `export function fn(view, ...)`, тонкие делегаты с прежними именами — методы `BoardView` в `js/view3d.js`. Все 15 модулей переведены (этап 3 завершён 2026-12-28), legacy-`*Methods` и `Object.assign(BoardView.prototype, …)` больше нет. Новые подсистемы `view3d` пишутся так же: экспорт `fn(view, ...)`, общие хелперы — в `js/view3dShared.js`.
 
 ## Реестр настроек (визуал и физика) и дисциплина кода
 

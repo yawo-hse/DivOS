@@ -1,8 +1,9 @@
 # Архитектура DivOS — справочник для ИИ-агентов
 
 > Назначение: быстро понять **кто за что отвечает, кто кого вызывает и где что ломается**,
-> не читая все ~29 тыс. строк кода подряд. Документ описывает актуальное состояние на
-> момент правок декабря 2026 (ветка `dev`, `DivOS.Core` — источник истины).
+> не читая все ~25,6 тыс. строк живого кода (плюс ~20 тыс. строк тестов и инструментов)
+> подряд. Документ описывает актуальное состояние на 2026-12-28 (ветка `dev`,
+> `DivOS.Core` — источник истины; этапы 3–4 саги «Сокращение» выполнены).
 >
 > Связанные документы: [game-logic.md](game-logic.md) (правила боя),
 > [development.md](development.md) (удаление legacy JS-ядра и план рефактора),
@@ -16,17 +17,20 @@
 ```
 csharp/
   DivOS.Core/        # Чистая игровая логика (netstandard2.1, C# 9) — ИСТОЧНИК ИСТИНЫ
-  DivOS.Web/         # Blazor WASM (net10.0): экраны, интероп C# ↔ JS
-    wwwroot/js/      # bridge.js — рукописный; остальные js копируются с корня (MaterializeLinkedWwwroot)
-  DivOS.Core.Tests/  # xUnit (net10.0), 52 файла тестов
-js/                  # JS-модули рендера/UI/физики-клиента (~53 файла: 48 своих + 5 vendor):
+                     #   34 .cs, ~8 425 строк
+  DivOS.Web/         # Blazor WASM (net10.0): экраны, интероп C# ↔ JS (8 .cs + 4 .razor, ~2 099 строк)
+    wwwroot/js/      # bridge.js — рукописный (1 426 строк); остальные js копируются с корня (MaterializeLinkedWwwroot)
+  DivOS.Core.Tests/  # xUnit (net10.0), 55 .cs: 54 класса тестов (455 [Fact]/[Theory]) + TestHelpers.cs, ~9 173 строки
+js/                  # 50 своих .js (~13 633 строки) + 5 vendor (55 файлов всего):
                      #   * рендер/UI/геометрия/физика-клиента (живые)
-                     #   * vendor/ — three.module.js, cannon-es.js, GLTFLoader и др.
+                     #   * vendor/ — three.module.js, cannon-es.js, GLTFLoader, BufferGeometryUtils, SkeletonUtils
                      #   * legacy JS-ядро (world/combat/actors/physics/dm/editor/neuralNet)
                      #     УДАЛЕНО на этапе 1 рефакторинга
 csharp/DivOS.Web/wwwroot/js/bridge.js  # Живой мост C# → UI/BoardView
-test/                # 58 .mjs: 52 теста (через test/run-all.mjs) + хелперы/хуки + fixtures
-tools/               # build-скрипты персонажей, CI, диагностика
+test/                # 56 .mjs: 50 тестов (49 в test/run-all.mjs; prop_poses.test.mjs — ручной)
+                     #   + 5 хелперов/хуков (run-all, strip-query*, bridge_harness, c2_stub_hook)
+                     #   + test/props/gravity_smoke.mjs (ручной смоук) + fixtures
+tools/               # 13 .mjs (~2 317 строк): build-скрипты/генераторы, CI-трещотки, диагностика, probes
 docs/                # эта документация и тематические доки
 assets/, audio/, css/
 index.html           # редирект на ./csharp/
@@ -126,8 +130,9 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 |---|---|---|
 | **`bridge.js`** | `init`, `meta`, `state`, `fx`, `shot`, `toast`, `ShadowWorld`, `ShadowActor`, `mirror`, `cb` | Мост C# → JS: строит DOM игры, **тень мира** (`ShadowWorld` — только клетки/актёры/погода, без правил), применяет delta-клетки, строит зоны из DTO ядра (`zoneOutline`/`zoneShapes`), передаёт ввод в C# (`OnClick`, `OnSpell`, …), принимает факты физики обратно. |
 | **`ui.js`** | `UI` | Ввод с канваса, камера (`panBy/zoomBy/orbitBy/rotate`), hover-пикинг (`screenToGrid`), подсветка/цель, панели (`renderHero/renderSpells/renderLog/renderWeather`), **единственный rAF-цикл** (`start` → `update(1/60)` + `render()`), `dispose()`. |
-| **`view3d.js`** | `BoardView` (ядро) | Three.js-сцена: `setWorld`, `sync(state)` (главный кадр), `renderFrame`, менеджмент ресурсов (`dispose`), инстансированные подсветки, баджи/отладка. |
-| **`view3d*.js`** | функции-модули `fn(view, ...)` (все 15 переведены; `Object.assign` нет) | Камера, ховер, текстуры, рельеф/стены/жидкости, пропы, поля, зоны хода, зона каста, relocate, тени, актёры/модели, эффекты, диагностика/отчёты. Реализация — в модулях, публичные методы `BoardView` — тонкие делегаты в `view3d.js`. **Нельзя дублировать имена**, лимит 900 строк на модуль и 1000 на `view3d.js` (`test/view3d_split.test.mjs`). |
+| **`view3d.js`** | `BoardView` (ядро, 950 строк) | Three.js-сцена: `setWorld`, `sync(state)` (главный кадр), `renderFrame`, менеджмент ресурсов (`dispose`), инстансированные подсветки, баджи/отладка, `_syncDebugReports()`. Тонкие делегаты на `BoardView.prototype` ставятся из `DELEGATE_MODULES`. |
+| **`view3d*.js`** (15 модулей) | функции-модули `fn(view, ...)` (все переведены; `Object.assign` нет) | `view3dCamera`, `view3dHover`, `view3dTerrain`, `view3dProps`, `view3dRelocate`, `view3dFields`, `view3dZones`, `view3dCastZone`, `view3dShadows`, `view3dActors`, `view3dActorModels`, `view3dFx`, `view3dTextures`, `view3dDebugReports`, `view3dZoneDiagnostics`. Реализация — в модулях, публичные методы `BoardView` — тонкие делегаты в `view3d.js`. **Нельзя дублировать имена**, лимит 900 строк на модуль и 1000 на `view3d.js` (`test/view3d_split.test.mjs`). |
+| **`view3dShared.js`** | `TILE`, `tileHeight`, `actorFootY`, `hexColor`, `r3`, `createOverlayMesh`, `tickReport`, `setDebugReport`, `createReportEl`, `makeCanvasTexture`, `boardOffset`, `disposeMaterial`, `disposeObject`, `storeGet/Set` | Общие хелперы семейства `view3d*` (без собственных делегатов на `BoardView`). |
 | **`propBodies.js`** | `PropBodySystem` | Постоянные тела Cannon-es для пропов/статики/прокси актёров; heightfield рельефа; зоны гравитации; полёт пропа с ручной детекцией попаданий; осадка → `RelocateSettle`. |
 | **`ragdoll.js`** | `Ragdoll` | Гибридная hit-reaction физика: костный риг героя/врага или `tumble`-фоллбэк, `syncActor`, `startSlam`, возврат в `restPos`. |
 | **`poseGuard.js`** | `capturePoseHome`, `enforceActorPose`, `POSE_RULES` | Стража позы: правила `finite/upright/above-floor/body-above-feet`; вызывается из `view3dActors.js`, сохраняет yaw и клетку. |
@@ -141,6 +146,10 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 | **`hoverShell.js` / `hoverPick.js` / `hoverPlacement.js`** | `HoverShell`, `faceCells`, `jumpHoverFromDirectPick` | Ховер-маркер и разбор граней/клеток. |
 | **`rayBvh.js`** | BVH-ускоритель лучей | Быстрый pick по сцене для ховера. |
 | **`liquidMesh.js` / `view3dFields.js`** | `liquidComponents`, `liquidField` | Жидкости (вода/нефть) как отдельные меши и поля. |
+| **`labelLayout.js`** | `layoutLabel` | Раскладка текстовой подписи (холст по ширине текста, перенос длинных строк) без обрезки; используется `view3dHover.js`, тест `test/label_layout.test.mjs`. |
+| **`zoneMarching.js`** | `gridLoops`, `chainSegments` | Общий marching squares для геометрии зон (без THREE/DOM); используется `zoneOutline.js`, `castZone.js`, `zoneShapes.js`. |
+| **`propFootprint.js`** | `footHoleSpec`, `platformSpecForTile`, `tileId` | Силуэты пропов у основания и на «крыше» по карточке тайла (совпадают с мешами `0.86 м` / `r 0.34–0.38`); используется `zoneShapes.js`. |
+| **`tuning.js`** | `TUNING`, `TUNING_BY_KEY`, `TUNING_VALUES`, `tuneValue`, `applyTuning`, `tuningOverrides`, `tuningClipboardText` | **Сгенерирован** `tools/gen-tuning.mjs` из `Tuning.cs` → `golden-tuning.json`; 78 параметров визуала и физики (только чтение в рантайме, запись через `applyTuning`). Руками не правят. |
 | **`config.js`** | `TILES`, `SPELLS`, `COMBOS`, `ELEMENTS`, `STATUSES`, ... | **Сгенерирован** `tools/gen-config.mjs` из `test/fixtures/golden-meta.json` + UI-таблиц (`WEATHER`, `CLASSES`, `CREATURES`, `STARTER_MAP`, `SLAM`); руками не правят. Fallback-копия для headless-тестов, parity-тест и `--check` сверяют актуальность. |
 | **`boardGeom.js`, `scale.js`, `castZone.js`, `cellDelta.js`, `props.js`, `jumpReach.js`, `microgrid.js`** | чистая геометрия/конвертации | Общие модули живого рендера; игровых правил не содержат. Legacy JS-ядро (`world.js`/`combat.js`/`actors.js`/`physics.js`/`dm.js`) удалено; `bridge.js` работает через `ShadowWorld`. |
 
@@ -148,7 +157,7 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 
 - **C#**: строгая композиция, без наследования игровых классов. Интерфейсы: `IUi`, `IAudio`, `IDirector`. Все остальные — классы/статические сервисы. Частичные/вложенные типы: `World.PropPose`, `World.DebrisPose`, `World.CutFact`, `Navigation.NavDisc`, `Navigation.MicroZone`, `Config.MapDef`.
 - **Классы и наследование**: в C# и JS/TS **разрешены** и используются смело, когда это обобщает логику или оправдано целями (решение юзера 2026-12-27). Композиция — предпочтительный паттерн по умолчанию, но не запрет.
-- **JS `BoardView`**: **один класс** (`view3d.js`) + подсистемы в `view3d*.js`. Все модули — **функции-модули** `fn(view, ...)` (пункт 3, вариант A), делегаты на `BoardView.prototype` устанавливаются по экспортам модулей (`DELEGATE_MODULES` в `view3d.js`). `Object.assign` не используется; новые модули пишутся так же. Имя метода **не** должно существовать в двух местах (тест).
+- **JS `BoardView`**: **один класс** (`view3d.js`) + подсистемы в `view3d*.js`. Все 15 модулей — **функции-модули** `fn(view, ...)` (пункт 3, вариант A); делегаты на `BoardView.prototype` устанавливаются по экспортам модулей (`DELEGATE_MODULES` в `view3d.js`). `Object.assign` и legacy-миксинов `*Methods` больше нет; новые модули пишутся так же. Имя метода **не** должно существовать в двух местах (тест). Общие хелперы — в `view3dShared.js`.
 - **JS UI**: `UI` владеет одним `BoardView`; `view` не знает о C# и DOM-панелях (кроме отладки/DOM-элементов).
 - **`ShadowWorld` / `ShadowActor`** — лёгкие DTO-модели, реализующие ровно тот интерфейс, который нуждается в `UI`/`BoardView` (`get`, `isSolid`, `canWalk`, `allActors`, `renderPos`).
 
@@ -463,7 +472,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 6. **Одноразовые факты** (`DrainExplosions/Cuts/Collisions/PropCommands`) дренатся ровно один
    раз в `BuildState`; повторы дедуплицируются на клиенте по `seq`.
 7. **Модули `view3d`**: один метод — одно место; одинаковый query `?v=`; лимиты строк
-   (`view3d.js ≤ 1000`, модуль ≤ 900); контракт — функции-модули `fn(view, ...)` + делегаты (legacy `*Methods` — только переходно).
+   (`view3d.js ≤ 1000`, модуль ≤ 900); контракт — функции-модули `fn(view, ...)` + автоматические делегаты (`DELEGATE_MODULES`), без `Object.assign` и `*Methods`.
 8. **Тесты обязательны**: `node test/run-all.mjs` (JS-контракты рендера/UI + `dotnet test csharp/DivOS.sln`).
    Запускать **вне песочницы** (`required_permissions:["all"]`), иначе MSBuild зависает.
 
@@ -489,10 +498,20 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 - **`CoreProbe.razor`/`CoreSnapshot.cs`**: отдельная Blazor-страница-смоук ядра (сейчас в
   роутинг не подключена — `App.razor` рендерит только `Game`): стартовая карта + огненный шар
   по нефти → комбо «Взрыв». `CoreSnapshot.Capture()` можно вызывать из тестов/инструментов.
-- **Тесты**: `test/run-all.mjs` гоняет JS-сьют (`node --import ./test/strip-query.mjs` снимает
-  `?v=`) и `dotnet test csharp/DivOS.sln -c Release`. `DivOS.Core.Tests` содержит золотые контракты
+- **Тесты**: `test/run-all.mjs` гоняет 49 JS-сьютов (`node --import ./test/strip-query.mjs` снимает
+  `?v=`; `test/strip-query-hook.mjs` направляет импорты из `csharp/DivOS.Web/wwwroot/js/` в корневые `js/`)
+  и `dotnet test csharp/DivOS.sln -c Release`. `DivOS.Core.Tests` содержит золотые контракты
   (`MetaGoldenTests`, `SurfaceTests`, `NavigationTests`, `ZoneActorHoleTests`, `CellDeltaTests`,
-  `RefactorTests`, `SpellGeoHitsTests`, `PropImpactTests` и др.).
+  `RefactorTests`, `SpellGeoHitsTests`, `PropImpactTests`, `TuningGoldenTests` и др.; 455 тестов
+  в 54 классах).
+- **Поведенческие тесты моста и рендера** (этап 4): `test/bridge_harness.mjs` — лёгкое headless-окружение
+  (DOM/Canvas/window/localStorage + `dotnet`-мок) с `bootBridge({ id, meta })`, `cellDto(x, y, o)`,
+  `heroDto(o)`. 9 сьютов (`boot_contract`, `bridge_ui_shell`, `cast_zone`, `free_world_infra`, `hp_bars`,
+  `nav_blazor_contract`, `session_lifecycle`, `spell_preview_contract`, `state_delta`) запускают живой
+  `bridge.js`/`ui.js`/`BoardView.prototype` и проверяют рантайм, а не регулярки по исходникам.
+  Для проверки поведения **не пишите** source-contract-тесты (`readFileSync` + RegExp по `.cs`/`.js`);
+  `readFileSync` допустим только для фикстур (`golden-*.json`), проверки импортов/структуры или
+  явных xUnit-контрактов, которых нельзя достичь из JS.
 
 ---
 
@@ -502,11 +521,13 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
   в `view3dZoneDiagnostics.js` — `_propTopCorners` падал на каждой клетке с пропом, из-за
   чего `_rebuildPlatformHighlights` срывался и все квады прыжков исчезали. Проверяйте, что
   метод/хелпер определён **в том модуле/скоупе**, где вызывается, а не «где-то рядом».
-- **Незакрытое `this.` в mixin-методах**: `qFieldCornerMap(...)` вместо `this.qFieldCornerMap(...)`
-  → `ReferenceError`. В тестах с моками это не видно, поэтому **прогоняйте реальный прототип
-  `BoardView`** или E2E-проверки, а не только юнит-моки.
+- **Потерянный `view` в функциях-модулях**: в `view3d*.js` методы получают `view` первым
+  аргументом; внутри модуля хелперы и вызовы делегатов должны явно идти через `view.*`
+  (`view.qFieldCornerMap(...)`, `view.cellPos(...)`). В тестах с моками это не видно,
+  поэтому **прогоняйте реальный прототип `BoardView`** или E2E-проверки.
 - **Моки скрывают падения**: `test/prop_quads.test.mjs` использовал заглушки, поэтому
-  `r3`/`this.` не ловились. Добавляйте интеграционный тест на живой `BoardView.prototype`.
+  потерянный `view`/`r3` не ловились. Добавляйте интеграционный тест на живой
+  `BoardView.prototype` (или headless `bridge_harness.mjs`).
 - **Импорт `?v=`**: новый импорт между `view3d*` без того же `?v=…` создаёт второй экземпляр
   модуля и таинственные «замороженные» кеши. Следите за `test/view3d_split.test.mjs`.
 - **Зона хода через JS**: нельзя возвращать локальный JS-расчёт зоны/прыжков в `ui.js`
@@ -525,7 +546,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
    `view3d*.js`/`ui.js`; ввод → `bridge.js` + `Game.razor`.
 2. Найдите текущий аналог (`grep` по имени фичи в Core и в `bridge.js`) — почти всё уже имеет
    паттерн (карточка/снапшот/событие).
-3. Сохраните invariants раздела 8 (мета, delta, `rule = visual`, mixin-лимиты, единый query).
+3. Сохраните invariants раздела 8 (мета, delta, `rule = visual`, лимиты `view3d`-модулей, единый query).
 4. Добавьте отладочный отчёт/чекбокс для сложной визуальной или расчётной фичи.
 5. Прогоните `node test/run-all.mjs` вне песочницы; при изменении C# — убедитесь, что
    xUnit-тесты зелёные.
@@ -534,15 +555,23 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 
 ## 12. Аудит кода, реестр настроек и план сокращения
 
-### 12.1 Аудит (статус: актуально на момент добавления раздела)
+### 12.1 Аудит (статус: актуально на 2026-12-28, после этапов 3–4)
 
-| Область | Модули | Примерный объём | Статус аудита |
+| Область | Модули | Объём исходников | Статус аудита |
 |---|---|---|---|
-| Core (правила) | `csharp/DivOS.Core/` | ~18 606 строк | Источник истины; аудит не требует |
-| Web (Blazor + bridge) | `csharp/DivOS.Web/` + `bridge.js` | ~2 100 строк | В работе |
-| JS-рендер | `js/*.js` (без vendor, wwwroot) | ~24 137 строк | Требует сокращения дублей |
-| Тесты | `test/*.mjs` + C# xUnit | ~17 000 строк | Зелёные на текущем коммите |
-| Tools/CI | `tools/`, `.github/` | ~2 000 строк | Требует добавления jscpd/knip/tsc |
+| Core (правила) | `csharp/DivOS.Core/` (34 `.cs`) | 8 425 строк | Источник истины; аудит не требует |
+| Web (Blazor + bridge) | `csharp/DivOS.Web/` (12 файлов: 8 `.cs` + 4 `.razor`) + `bridge.js` | 3 525 строк (2 099 Web + 1 426 bridge) | В работе |
+| JS-рендер | `js/*.js` (50 своих, без vendor) | 13 633 строки | Трещотка линий активна; дубли ≤ 0.29% |
+| Тесты | `test/*.mjs` (56) + C# xUnit (55 `.cs`) | ~17 646 строк (8 473 JS + 9 173 C#) | 49 сьютов + 455 xUnit зелёные |
+| Tools/CI | `tools/` (13 `.mjs`), `.github/` | 2 317 строк | `check-discipline` (budget/jscpd/tsc/knip) внедрён |
+
+Пороги `tools/ci/budget.json` (`js: 13633`, `core: 8477`, `web: 1426`, `tests-js: 8473`,
+`tests-cs: 9243`, `tools: 2317`) считают `web` как один `bridge.js`, а `core`/`tests-cs` —
+рекурсивным обходом (с `obj/`), поэтому для C#-областей они на десятки строк больше
+исходников; таблица выше — по исходным файлам без `bin/obj`.
+
+Итого своего кода: **~25,6 тыс. строк** рантайма (Core 8,4k + Web/bridge 3,5k + JS 13,6k) и
+**~20 тыс. строк** тестов/инструментов.
 
 **Двойная модель (JS считает то, что уже есть в Core):**
 - `ShadowWorld` / `zoneShapes.js` / `castZone.js` / `zoneOutline.js` против `ZoneShapes.cs` / `Navigation` — геометрия зон, дисков и дырок дублируется между JS и C#.
@@ -551,34 +580,25 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 
 ### 12.2 Реестр настроек (только визуал и физика, геймплейные константы не трогаем)
 
-Реестр объявляется в Core как единственный источник; JS-зеркало генерируется аналогично `js/config.js` через `tools/gen-config.mjs`. Ключ вида `group.name`, тип `float | int | bool | enum`, значение по умолчанию, min/max/шаг, группа, подсказка на русском, область действия (правило/визуал), флаг «задевает golden».
+**Реализовано полностью:** `csharp/DivOS.Core/Tuning.cs` — единственный источник; `js/tuning.js`
+генерируется через `test/fixtures/golden-tuning.json` и `tools/gen-tuning.mjs` (как `config.js`).
+Сейчас в реестре **78 параметров** в 11 группах: `OVERLAY_LIFT` (22), `Оверлеи` (2),
+`Ховер-маркер` (10), `Ховер shell` (5), `Камера` (6), `Свет и тени` (8), `Эффекты` (3),
+`Квады пропов` (1), `PropBodies` (15), `Ragdoll` (5), `Обломки` (1).
 
-Визуальные параметры тоже объявляются в реестре; при изменении правила — инвалидация кешей (`NavVersion` и т.п.); переопределения попадают в снапшот для GodRewind/отката; детерминизм боя не ломается.
+Ключ вида `группа.имя`, тип `float | int | bool | enum`, значение по умолчанию, min/max/шаг,
+группа, подсказка на русском, область действия (`visual | physics`), флаг `TouchesGolden`.
+Геймплейные константы (АП, урон и т.п.) в реестр намеренно не входят.
 
-Панель админки строится из реестра автоматически (группы, поиск, подсветка изменённых, сброс по одному/всё, localStorage, видна только в dev-превью). Кнопка «Скопировать для агента» кладёт в буфер markdown с сборкой, изменёнными параметрами (`ключ: дефолт → новое`) и полем комментария юзера.
-
-**Кандидаты в реестр (визуал + физика, приоритет по убыванию):**
-
-| Ключ | Тип | Дефолт | Группа | Область | Подсказка |
-|---|---|---|---|---|---|
-| `visual.overlay.fill` | float | 0.03 | OVERLAY_LIFT | Визуал | Заливка зоны над рельефом/крышей пропа |
-| `visual.overlay.ribbonAboveFill` | float | 0.02 | OVERLAY_LIFT | Визуал | Лента над заливкой квада |
-| `visual.overlay.outlineRibbon` | float | 0.12 | OVERLAY_LIFT | Визуал | Контур зоны хода над землёй |
-| `visual.overlay.flatWalkFill` | float | 0.11 | OVERLAY_LIFT | Визуал | Плоская заливка зоны хода над полом |
-| `visual.overlay.terrainOutlineDelta` | float | 0.108 | OVERLAY_LIFT | Визуал | Дельта ленты рельефа поверх fillLift |
-| `visual.overlay.terrainOutline` | float | 0.138 | OVERLAY_LIFT | Визуал | Итог ленты рельефа при fillLift=fill |
-| `visual.overlay.castZoneRibbon` | float | 0.08 | OVERLAY_LIFT | Визуал | Контур зоны каста и сферы перестановки |
-| `visual.overlay.aimGeoRibbon` | float | 0.10 | OVERLAY_LIFT | Визуал | Линия и лента прицела заклинаний |
-| `visual.overlay.hoverNormal` | float | 0.03 | OVERLAY_LIFT | Визуал | Отступ ховер-кольца вдоль нормали |
-| `visual.overlay.hoverRingGround` | float | 0.1 | OVERLAY_LIFT | Визуал | Кольцо ховера над землёй |
-| `visual.overlay.hoverRingPlatform` | float | 0.05 | OVERLAY_LIFT | Визуал | Кольцо ховера над платформой |
-| `physics.restMs` | int | 300 | PropBodies | Физика | Покой → репорт клетки |
-| `physics.settleReportMs` | int | 350 | PropBodies | Физика | Мс покоя до репорта клетки |
-| `physics.impactV` | float | 1.5 | PropBodies | Физика | Порог факта удара, м/с |
-| `physics.debounceMs` | int | 500 | PropBodies | Физика | Дебаунс на пару тело-цель |
-| `physics.proxyR` | float | 0.55 | PropBodies | Физика | Радиус сферы-прокси актёра |
-| `physics.proxyH` | float | 0.85 | PropBodies | Физика | Центр прокси над стопами |
-| `physics.gravity` | float | 9.82 | PropBodies | Физика | Ускорение свободного падения |
+- Код читает `tuneValue('группа.ключ')`; `OVERLAY_LIFT` в `boardGeom.js` — живые геттеры,
+  `propBodies.js`/`ragdoll.js`/`view3d*` берут значения через реестр.
+- Админка → «Тюнинг (визуал и физика)» строится из реестра автоматически (`initTuningPanel`
+  в `bridge.js`): группы, поиск, подсветка изменённых, сброс, `localStorage` (`divos_tuning`,
+  переопределения не трогают снапшоты/Core). Кнопка «Скопировать для агента» кладёт markdown
+  с параметрами (`ключ: дефолт → новое`), сборкой и комментарием.
+- Процесс фиксации: `Tuning.cs` → `DIVOS_WRITE_GOLDEN=1 dotnet test --filter TuningGoldenTests` →
+  `node tools/gen-tuning.mjs` → при `TouchesGolden` осознанное обновление golden → тесты.
+- Страж актуальности — `test/tuning.test.mjs` (`--check`), `test/config_generated.test.mjs`.
 
 ### 12.3 CI-трещотки (первым PR саги «Сокращение»)
 
@@ -589,10 +609,10 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 
 ### 12.4 План саги «Сокращение» (ориентир 26k → ~23k → ~20k своего кода)
 
-1. **Убрать двойную модель** — Core отдаёт готовую геометрию (полигоны зон, превью каста, затенение) в DTO, JS только рисует. Крупнейший резерв.
-2. **Мёртвый код и дубли** — по аудиту: knip для JS, неиспользуемые private/internal для C#.
-3. **Mixin'ы `view3d*` через прототип → функции-модули `fn(view, ...)`** (решение юзера 2026-12-27, вариант A; требуется и для TS). **Выполнено:** все 15 модулей переведены пачками по 1–5; `Object.assign` в `view3d.js` удалён, делегаты устанавливаются автоматически (`DELEGATE_MODULES`). Страж — `test/view3d_split.test.mjs`.
-4. **Source-contract тесты → поведенческие.**
+1. **Убрать двойную модель** — Core отдаёт готовую геометрию (полигоны зон, превью каста, затенение) в DTO, JS только рисует. Крупнейший резерв; **в очереди** (следующий этап).
+2. **Мёртвый код и дубли** — по аудиту: knip для JS, неиспользуемые private/internal для C#; частично закрыто трещотками `knip`/`jscpd` в `check-discipline.mjs`.
+3. **Mixin'ы `view3d*` через прототип → функции-модули `fn(view, ...)`** (решение юзера 2026-12-27, вариант A; требуется и для TS). **Выполнено (2026-12-28):** все 15 модулей переведены пачками по 1–5; `Object.assign` в `view3d.js` удалён, legacy-`*Methods` нет; делегаты устанавливаются автоматически (`DELEGATE_MODULES` в `view3d.js`). Страж — `test/view3d_split.test.mjs`.
+4. **Source-contract тесты → поведенческие.** **Выполнено (2026-12-28):** добавлен `test/bridge_harness.mjs` (headless DOM/Canvas/window/localStorage + `dotnet`-мок, `bootBridge`/`cellDto`/`heroDto`, без `jsdom`); 9 сьютов переведены на живое исполнение ES-модулей (`bridge.js`, `ui.js`, `BoardView.prototype`). Регулярки по исходникам для проверки рантайма запрещены (правило в `AGENTS.md`); `readFileSync` остался для фикстур, структурных/импортных проверок и xUnit-контрактов.
 5. **Замены библиотеками** — только после согласия юзера по каждой (Clipper2 для полигонов, three-mesh-bvh для пикинга, cannon-es уже используется).
 
 Модуль типизируется (JSDoc + `@ts-check`) в тот момент, когда его чистят. Типизировать то, что будет удалено, не нужно.

@@ -293,7 +293,7 @@
      props.js MOVABLE_PROP_IDS;
    - view3d — экстракция модулей ✅ (2026-12-25, два PR: #286 и следующий).
      `view3d.js` 6367 → 901 строка: ядро BoardView (конструктор, setWorld,
-     sync, renderFrame, сеттеры) + 15 mixin-модулей `js/view3d*.js`:
+     sync, renderFrame, сеттеры) + 15 модулей `js/view3d*.js` (сейчас — функции-модули):
      Camera, Hover (пик, кольцо, подпись), Terrain (плиты, жидкости, стены),
      Props, Relocate, Fields, Zones (зона хода), CastZone, Shadows, Actors,
      ActorModels, Fx, Textures, DebugReports, ZoneDiagnostics; общие хелперы
