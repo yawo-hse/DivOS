@@ -6,11 +6,10 @@
 // минус дырки + занятость клетки). В снапшот едут ТЕ ЖЕ диски (прореженные
 // PrunedDisks — объединение равно полному) и дырки; здесь из них:
 //   1) zoneAllows — точное зеркало C#-правила для hover-курсора;
-//   2) buildZoneOutline — белый контур тем же конвейером, что был в
-//      C# BuildOutline (softmin → бинаризация → открытие → blur →
-//      marching squares → сборка петель → фильтр обрывков → Chaikin ×2).
-// C#-растр из живого пути уходит: пересборка контура на новую позицию
-// стоит ~10 мс на JS (было 150–300 мс в WASM на основном потоке — источник
+//   2) buildZoneOutline — белый контур (softmin → бинаризация → открытие →
+//      blur → marching squares → сборка петель → фильтр обрывков → Chaikin ×2).
+// Контур — только визуальный слой клиента: C#-растр (бывший BuildOutline)
+// удалён, пересборка здесь стоит ~10 мс (было 150–300 мс в WASM — источник
 // «зависаний» и телепортов анимаций).
 //
 // Модуль ЧИСТЫЙ (без THREE/DOM) — тестируется в Node (test/zone_outline.test.mjs).
@@ -20,7 +19,7 @@
 import { DEFAULT_BLOCK_HOLE_R, holeField, holeInside, smoothClosedLoop } from './zoneShapes.js';
 import { gridLoops } from './zoneMarching.js';
 
-/** Шаг растра изолинии (метры на поле) — как в C# Navigation.Step. */
+/** Шаг растра изолинии (метры на поле). */
 export const STEP = 0.06;
 
 /** Радиус круглой дырки по умолчанию (C# Navigation.HoleR). */
@@ -73,7 +72,7 @@ export function normalizeHole(h, legacyR = DEFAULT_HOLE_R) {
 
 /**
  * Контур зоны из дисков и дырок: замкнутые полилинии [[x, y], ...]
- * (внешний контур + дырки). Конвейер идентичен C# Navigation.BuildOutline.
+ * (внешний контур + дырки). Визуальная геометрия клиента (в Core не дублируется).
  */
 export function buildZoneOutline(disks, holes, holeR = DEFAULT_HOLE_R) {
   if (!disks || !disks.length) return [];

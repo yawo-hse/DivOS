@@ -32,7 +32,7 @@ import { tuneValue } from './tuning.js';
 // Виден в HUD. Меняется вместе с правкой ragdoll: если в игре старая строка,
 // браузер держит закэшированный js/ragdoll.js.
 /** Плейсхолдер в репозитории; на Pages CI подставляет m{номер PR}. */
-export const RAGDOLL_BUILD = 'dev-fast-195';
+export const RAGDOLL_BUILD = 'dev-fast-196';
 
 const PHYSICS_BASE_S = () => tuneValue('physics.ragdollBaseS');
 const PHYSICS_PER_REMAINING_S = () => tuneValue('physics.ragdollPerRemainingS');
