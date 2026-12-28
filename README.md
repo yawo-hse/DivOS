@@ -34,7 +34,7 @@
 
 **Игровая логика живет в `csharp/DivOS.Core`** (`netstandard2.1`, C# 9) — чистый C# без зависимостей от Blazor, ASP.NET, браузера и `UnityEngine`. Это обеспечивает переносимость в Unity.
 
-JS-ядро (`js/world.js`, `js/actors.js`, `js/combat.js`, `js/microgrid.js`) **заморожено** и служит только для отладки/сравнения. Все новые механики реализуются в C# Core.
+Legacy JS-ядро (`js/world.js`, `js/actors.js`, `js/combat.js`, `js/physics.js`, `js/dm.js`, старый редактор и нейросеть) **удалено** на этапе 1 рефакторинга. Единственный источник игровых правил — C# Core; JS отвечает только за рендер, ввод и UI.
 
 **Blazor WASM** (`csharp/DivOS.Web`) компилирует Core в WASM для браузера. Статические ассеты (`js/`, `assets/`, `audio/`) материализуются в `wwwroot/` через MSBuild target `MaterializeLinkedWwwroot` перед сборкой.
 
@@ -113,8 +113,8 @@ python3 -m http.server 8000 --bind 0.0.0.0
 
 - **Core**: C# (`netstandard2.1`), xUnit тесты в `csharp/DivOS.Core.Tests`
 - **Web**: Blazor WASM (`net10.0`), `csharp/DivOS.Web`
-- **Frontend (legacy JS, frozen)**: Plain HTML + CSS + vanilla JS (ES-модули), Three.js в `js/vendor/three.module.js` (MIT)
-- **Тесты JS**: `node test/run-all.mjs` (проксирует Node-тесты и `test/smoke.mjs`)
+- **Frontend (JS)**: Plain HTML + CSS + vanilla JS (ES-модули), Three.js в `js/vendor/three.module.js` (MIT) — рендер/UI без игровых правил
+- **Тесты**: `node test/run-all.mjs` (JS-контракты рендера/UI + `dotnet test`)
 
 ## Тесты
 
@@ -122,7 +122,7 @@ python3 -m http.server 8000 --bind 0.0.0.0
 # C# тесты (Core + Web)
 dotnet test
 
-# JS тесты (legacy, для регрессии)
+# JS-тесты + dotnet test одной командой (49 сьютов, headless через test/bridge_harness.mjs)
 node test/run-all.mjs
 ```
 
@@ -149,10 +149,13 @@ csharp/
       assets/...           # Модели GLTF, текстуры
       audio/...            # Озвучка мастера
 
-js/                        # Клиент (Blazor тянет отсюда): ui, view3d, zoneOutline, …
-  ui.js, view3d.js, zoneOutline.js, bridge.js (в DivOS.Web/wwwroot)
-  world.js, combat.js, …   # зеркало для Node-smoke (не игровой клиент)
-  vendor/three.module.js
+js/                        # Клиент (Blazor тянет отсюда): 50 своих модулей + 5 vendor
+  ui.js, view3d.js (ядро BoardView), view3d*.js (15 функций-модулей, общие хелперы view3dShared.js)
+  zoneOutline.js, zoneShapes.js, zoneFill.js, zoneMarching.js, castZone.js  # геометрия зон
+  boardGeom.js, scale.js, propFootprint.js, terrainSmooth.js                 # чистая геометрия
+  config.js, tuning.js     # СГЕНЕРИРОВАНЫ tools/gen-config.mjs / gen-tuning.mjs
+  bridge.js — в csharp/DivOS.Web/wwwroot/js/ (рукописный)
+  vendor/three.module.js, cannon-es.js, GLTFLoader.js, …
 
 docs/
   ideas.md                 # Бэклог идей с приоритетами
@@ -169,8 +172,10 @@ docs/
   agent-styles.md          # Протокол работы агентов
 
 test/
-  smoke.mjs                # Smoke-тесты JS-ядра
-  run-all.mjs              # Запуск всех тестов
+  *.test.mjs               # 50 сьютов: поведенческие (живой bridge.js/BoardView через bridge_harness.mjs) + геометрия
+  bridge_harness.mjs       # Headless DOM/Canvas/window/localStorage + dotnet-мок (без jsdom)
+  strip-query*.mjs         # Node-хуки: снимают ?v= и резолвят wwwroot/js → js/
+  run-all.mjs              # Запуск всех тестов (49 сьютов + dotnet test)
 
 index.html, css/style.css  # Точка входа JS-версии
 audio/master/              # Озвучка мастера
@@ -179,6 +184,7 @@ assets/                    # Модели GLTF (тоже линкуются в w
 
 ## Документация
 
+- [Архитектура и руководство для агентов](docs/architecture.md) — карта кодовой базы, классы, циклы, потоки данных и фоллбэки
 - [Идеи и бэклог](docs/ideas.md) — приоритеты, статусы, оставшиеся фичи
 - [Следующая итерация](docs/next-iteration.md) — что делаем сейчас
 - [Правила боя](docs/game-logic.md) — актуальные правила (C# Core)

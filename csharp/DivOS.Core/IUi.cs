@@ -58,26 +58,26 @@ public class NoopUi : IUi
     public int RefreshCount;
     public bool ThrowOnCastEffect;
 
-    public void Toast(string msg) { }
-    public void AddDMMessage(string text, string source) { }
-    public void SetDMStatus(string status) { }
-    public void FlashActor(Actor actor, string el) { }
-    public void FloatDamage(Actor actor, int dmg, string el) { }
-    public void FloatDamageAt(int x, int y, int dmg, string el) { }
-    public void FlashCombo(int x, int y, string color) { }
-    public void FlashStatus(Actor actor, string status) { }
-    public void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles)
+    public virtual void Toast(string msg) { }
+    public virtual void AddDMMessage(string text, string source) { }
+    public virtual void SetDMStatus(string status) { }
+    public virtual void FlashActor(Actor actor, string el) { }
+    public virtual void FloatDamage(Actor actor, int dmg, string el) { }
+    public virtual void FloatDamageAt(int x, int y, int dmg, string el) { }
+    public virtual void FlashCombo(int x, int y, string color) { }
+    public virtual void FlashStatus(Actor actor, string status) { }
+    public virtual void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles)
     {
         if (ThrowOnCastEffect) throw new InvalidOperationException("эффект каста");
     }
-    public void OnActorDeath(Actor actor) { }
-    public void SetTargeting(Spell spell) { }
-    public void Refresh() { RefreshCount++; }
-    public void RenderLog() { }
-    public void RenderHero() { }
-    public void RenderSpells() { }
-    public void HighlightMove() { }
-    public void EndPlayerTurn() { }
+    public virtual void OnActorDeath(Actor actor) { }
+    public virtual void SetTargeting(Spell spell) { }
+    public virtual void Refresh() { RefreshCount++; }
+    public virtual void RenderLog() { }
+    public virtual void RenderHero() { }
+    public virtual void RenderSpells() { }
+    public virtual void HighlightMove() { }
+    public virtual void EndPlayerTurn() { }
 }
 
 public class NoopAudio : IAudio

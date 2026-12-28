@@ -2,11 +2,12 @@
 
 ## РЕШЕНИЕ (2026-12-04): C#-версия — основной путь, JS-ядро заморожено
 
-**C# (`csharp/DivOS.Core`) — источник истины по игровой логике и навигации.
-Новые механики делаются ТОЛЬКО там. Чистое JS-ядро (`js/world.js`,
-`js/actors.js`, `js/combat.js`, `js/microgrid.js` и их зеркала в
-`csharp/DivOS.Web/wwwroot/js/bridge.js`) — ЗАМОРОЖЕНО: только критические
-багфиксы, без новых фич.**
+**C# (`csharp/DivOS.Core`) — единственный источник истины по игровой логике
+и навигации. Новые механики делаются ТОЛЬКО там. Legacy JS-ядро (`js/world.js`,
+`js/actors.js`, `js/combat.js`, `js/physics.js`, `js/dm.js`), старый редактор
+(`js/mapEditor.js`, `js/editorUI.js`) и `js/neuralNet.js` УДАЛЕНЫ на этапе 1
+рефакторинга (2026-12-26); ключевые parity-тесты механик перенесены в xUnit
+(`MechanicsParityTests`). JS-клиент отвечает только за рендер/ввод/UI.**
 
 ### Мотивация
 
@@ -79,10 +80,9 @@
    + `js/zoneOutline.js`: `UI.highlightMove` ничего не считает (нет
    `jumpTargets`/`canEnter` по JS-миру), у `ShadowWorld` нет `moveZone`,
    `willUseCoreMoveZone` покрывает и `zoneOnObject`. Геометрия клетки живого
-   графа вынесена дословно в `js/boardGeom.js` (world.js её реэкспортирует,
-   API прежний) — живой граф bridge не грузит `world.js`/`physics.js`/
-   `combat.js`/`actors.js`. Контракт: `test/nav_blazor_contract.test.mjs`
-   §4–7 (нет теневого moveZone, граф импортов, тождество реэкспорта).
+   графа вынесена в `js/boardGeom.js`; legacy JS-ядро удалено. Контракт:
+   `test/nav_blazor_contract.test.mjs` §4–7 (нет теневого moveZone, граф
+   импортов, отсутствие legacy-файлов, standalone-экспорты boardGeom).
    Осталось за PR3: локальный `UI.setTargeting` (формы заклинаний по
    JS-миру) — в Blazor не вызывается, судьба зависит от решения по
    предпросмотру формы.
@@ -111,9 +111,8 @@
 | Мелкие белые точки | обрывки петель ≤ 2 узлов | Исправлено (фильтр петель < 10 точек / bbox < 0.25 м) |
 | До 1 плоского участка ≤ ~0.9 м на внешнем контуре | структурная плоская хорда сборки контура (не зависит от поля) | **Известный долг** — устраняется рефакторингом п.1 (контур в C# с честным планарным графом) |
 
-Регресс-тест: `test/mechanics.test.mjs`, секция «10) Контур зоны хода»
-(замкнутые петли, нет обрывков, герой внутри, враг — в дырке, покрытие
-правил-квадратов 210/210).
+Регресс-тест: теперь в C# (`DivOS.Core.Tests`: `NavigationTests`/`MechanicsParityTests`);
+legacy `test/mechanics.test.mjs` удалён на этапе 1.
 
 ## Ветки и GitHub Pages
 
@@ -255,6 +254,6 @@ SwiftShader-раннер CI, не GPU пользователя: fps — орие
 - **ShadowWorld без правил:** из тени в bridge.js удалены мёртвые
   `canEnter/actorAt/actorsAt/lastEnvEvents` (проходимость и занятость — только
   ядро); контракт — `nav_blazor_contract.test.mjs` §6 (живой граф импортов их
-  не вызывает).
+  не вызывает, legacy JS-файлы удалены).
 - Пакет масштабирования закрыт. `dotnet format` — только по отдельному
   согласованию объёма; hover tier не трогали.

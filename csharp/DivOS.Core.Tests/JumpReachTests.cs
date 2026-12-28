@@ -34,7 +34,7 @@ public class JumpReachTests
     [Fact]
     public void SegmentClear_Blocks_Crate_Between()
     {
-        var game = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+        var game = TestGame.NewGame();
         game.StartGame("warrior", new GameOptions());
         game.Hero.X = 2;
         game.Hero.Y = 2;
@@ -58,7 +58,7 @@ public class JumpReachTests
     public void JumpTargets_Cached_Until_Nearby_Move()
     {
         var game = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask,
-            combatFactory: (w, ui) => new JumpCommandTests.FastCombat(w, ui));
+            combatFactory: (w, ui) => new FastCombat(w, ui));
         game.StartGame("warrior", new GameOptions());
         game.Hero.X = 5;
         game.Hero.Y = 5;

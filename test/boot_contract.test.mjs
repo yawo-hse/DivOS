@@ -1,25 +1,20 @@
-// Boot-контракт CI (js/bootContract.js + bridge.js): флаги, которые ждёт
+// Boot-контракт CI (js/bootContract.js + живой bridge.js): флаги, которые ждёт
 // tools/ci/boot-probe.mjs в headless Chromium.
 //   __DIVOS_BOOTED     — после первого УСПЕШНОГО снапшота ядра (state()).
 //   __DIVOS_META_OK    — мета зеркала потреблена, tiles не пусты (meta()).
 //   __DIVOS_META_TILES — число тайлов; probe сверяет с golden-meta.json.
-// Симуляция: тела state()/meta() вырезаются из bridge.js и исполняются со
-// стабами (ui/shadowWorld/applyStateInner) — проверяется именно проводка моста.
 import { readFileSync } from 'fs';
 import { markBooted, markMeta } from '../js/bootContract.js';
+import { bootBridge, cellDto } from './bridge_harness.mjs';
 
-const BRIDGE = 'csharp/DivOS.Web/wwwroot/js/bridge.js';
-const GOLDEN = 'test/fixtures/golden-meta.json';
+const golden = JSON.parse(readFileSync('test/fixtures/golden-meta.json', 'utf8'));
+const goldenTiles = Object.keys(golden.tiles || {}).length;
 
 let failed = 0;
 function check(name, cond, extra = '') {
   if (cond) console.log(`  OK   ${name}`);
   else { failed++; console.error(`  FAIL ${name}${extra ? ' — ' + extra : ''}`); }
 }
-
-const bridge = readFileSync(BRIDGE, 'utf8');
-const golden = JSON.parse(readFileSync(GOLDEN, 'utf8'));
-const goldenTiles = Object.keys(golden.tiles || {}).length;
 
 console.log('1) bootContract: markBooted');
 {
@@ -47,73 +42,54 @@ console.log('2) bootContract: markMeta');
   check('golden-meta содержит тайлы (контракт probe)', goldenTiles > 0);
 }
 
-console.log('3) bridge.js: проводка');
-check('импорт ../js/bootContract.js', /import \{ markBooted, markMeta \} from '\.\.\/js\/bootContract\.js';/.test(bridge));
-
-function extractFn(src, header) {
-  const i = src.indexOf(header);
-  if (i < 0) return null;
-  const j = src.indexOf('\n}\n', i);
-  return j < 0 ? null : src.slice(i, j + 2);
-}
-const stateSrc = extractFn(bridge, 'export function state(s) {');
-const metaSrc = extractFn(bridge, 'export function meta(m) {');
-check('state() найден', !!stateSrc);
-check('meta() найден', !!metaSrc);
-check('markBooted после applyStateInner внутри try (не в catch)',
-  !!stateSrc && /try \{\s*applyStateInner\(s\);\s*markBooted\(\);[^\n]*\n\s*\} catch/.test(stateSrc));
-check('markMeta(mirror.tiles) в meta()', !!metaSrc && /markMeta\(mirror\.tiles\)/.test(metaSrc));
-
-console.log('4) симуляция boot: meta() → state() со стабами');
-function makeHarness({ applyThrows = false, initialized = true } = {}) {
-  const g = { performance: { now: () => 42 } };
+console.log('3) живой bridge: state() до init() и meta() → state()');
+delete globalThis.__DIVOS_BOOTED;
+delete globalThis.__DIVOS_META_OK;
+delete globalThis.__DIVOS_META_TILES;
+{
+  // Неинициализированный мост: state() до init() не поднимает флаг.
+  const bridge = await import('../csharp/DivOS.Web/wwwroot/js/bridge.js');
   const errors = [];
-  const fullRequests = [];
-  const env = {
-    ui: initialized ? {} : null,
-    shadowWorld: initialized ? { meta: null } : null,
-    mirror: { spells: {}, elements: {}, tiles: {}, className: '' },
-    applyStateInner: () => { if (applyThrows) throw new Error('boom'); },
-    markBooted: () => markBooted(g),
-    markMeta: (t) => markMeta(t, g),
-    console: { error: (...a) => errors.push(a.join(' ')) },
-    // delta cells (js/cellDelta.js): переразрешение меты и запрос полного снимка
-    relinkTileMeta: () => {},
-    requestFullCells: (reason) => { fullRequests.push(reason); },
-  };
-  const names = Object.keys(env);
-  const body = `${stateSrc.replace('export ', '')}\n${metaSrc.replace('export ', '')}\nreturn { state, meta };`;
-  // eslint-disable-next-line no-new-func
-  const fns = new Function(...names, body)(...names.map((k) => env[k]));
-  return { g, errors, fullRequests, ...fns };
+  const orig = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  bridge.state({ W: 20, H: 14, cellsFull: true, cells: [], actors: [], wind: [1, 0] });
+  console.error = orig;
+  check('мост не инициализирован → BOOTED НЕ выставлен', globalThis.__DIVOS_BOOTED === undefined);
+  check('…и ошибка ушла в console.error', errors.some((e) => e.includes('не инициализирован')));
+
+  const env = await bootBridge();
+  const { bridge: b, ui } = env;
+  check('до sync: BOOTED не выставлен', globalThis.__DIVOS_BOOTED === undefined);
+  b.meta({ tiles: golden.tiles, spells: {}, elements: {} });
+  check('meta(): META_OK true', globalThis.__DIVOS_META_OK === true);
+  check(`meta(): META_TILES === golden (${goldenTiles})`, globalThis.__DIVOS_META_TILES === goldenTiles);
+  check('meta() один — ещё не BOOTED', globalThis.__DIVOS_BOOTED === undefined);
+  b.state({ W: 20, H: 14, cellsFull: true, cells: [cellDto(0, 0)], actors: [], wind: [1, 0] });
+  check('первый state(): BOOTED true', globalThis.__DIVOS_BOOTED === true);
+  check('первый state(): BOOT_MS = performance.now()', globalThis.__DIVOS_BOOT_MS === 42);
+  check('state() применён к живому ui', ui.world?.tiles?.length === 14 && ui.world.get(0, 0)?.id === 0);
 }
-if (stateSrc && metaSrc) {
-  {
-    const h = makeHarness();
-    check('до sync: BOOTED не выставлен', h.g.__DIVOS_BOOTED === undefined);
-    h.meta({ tiles: golden.tiles, spells: {}, elements: {} });
-    check('meta(): META_OK true', h.g.__DIVOS_META_OK === true);
-    check(`meta(): META_TILES === golden (${goldenTiles})`, h.g.__DIVOS_META_TILES === goldenTiles);
-    check('meta() один — ещё не BOOTED', h.g.__DIVOS_BOOTED === undefined);
-    h.state({ cells: [], actors: [] });
-    check('первый state(): BOOTED true', h.g.__DIVOS_BOOTED === true);
-    check('первый state(): BOOT_MS', h.g.__DIVOS_BOOT_MS === 42);
-    check('без ошибок консоли', h.errors.length === 0, h.errors.join(' | '));
-  }
-  {
-    const h = makeHarness({ applyThrows: true });
-    h.meta({ tiles: {} });
-    check('пустая мета → META_OK false', h.g.__DIVOS_META_OK === false);
-    h.state({});
-    check('исключение в applyStateInner → BOOTED НЕ выставлен', h.g.__DIVOS_BOOTED === undefined);
-    check('исключение в applyStateInner → запрос полного снимка клеток', h.fullRequests.length === 1);
-    check('…и ошибка ушла в console.error (probe её увидит)', h.errors.length === 1);
-  }
-  {
-    const h = makeHarness({ initialized: false });
-    h.state({});
-    check('мост не инициализирован → BOOTED НЕ выставлен', h.g.__DIVOS_BOOTED === undefined);
-  }
+
+console.log('4) живой bridge: пустая мета и ошибка применения');
+{
+  delete globalThis.__DIVOS_BOOTED;
+  delete globalThis.__DIVOS_META_OK;
+  const { bridge, ui, calls } = await bootBridge();
+  bridge.meta({ tiles: {} });
+  check('пустая мета → META_OK false', globalThis.__DIVOS_META_OK === false && globalThis.__DIVOS_META_TILES === 0);
+  // Ошибка в состоянии: getPlayer бросает в refresh() → state() ловит,
+  // BOOTED НЕ выставлен, ошибка ушла в console.error, запрошен полный снимок.
+  const errors = [];
+  const orig = console.error, warn = console.warn;
+  console.error = (...a) => errors.push(a.join(' '));
+  console.warn = () => {};
+  calls.length = 0;
+  ui.cb.getPlayer = () => { throw new Error('boom'); };
+  bridge.state({ W: 20, H: 14, cellsFull: false, cells: [cellDto(0, 0, { id: 999 })], actors: [], wind: [1, 0] });
+  console.error = orig; console.warn = warn;
+  check('исключение в применении → BOOTED НЕ выставлен', globalThis.__DIVOS_BOOTED === undefined);
+  check('ошибка ушла в console.error (probe её увидит)', errors.some((e) => e.includes('ошибка применения')));
+  check('…и запрошен полный снимок клеток', calls.some((c) => c.name === 'RequestFullState'));
 }
 
 if (failed) {

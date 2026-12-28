@@ -14,20 +14,7 @@ namespace DivOS.Core.Tests;
 
 public class ClimbTests
 {
-    static GameLoop NewGame()
-    {
-        return new GameLoop(
-            new NoopUi(),
-            new NoopAudio(),
-            delay: _ => Task.CompletedTask,
-            combatFactory: (w, ui) => new FastCombat(w, ui));
-    }
-
-    class FastCombat : Combat
-    {
-        public FastCombat(World w, IUi ui) : base(w, ui) { }
-        public override Task Wait(int ms) => Task.CompletedTask;
-    }
+    static GameLoop NewGame() => TestGame.NewGame();
 
     // Герой со stickyGloves может залезть на каменную стену.
     [Fact]
@@ -269,5 +256,39 @@ public class ClimbTests
         Assert.NotNull(path);
         Assert.Equal(4, path[^1].X);
         Assert.Equal(2, path[^1].Y);
+    }
+
+    // Регрессия: в ряду стены/ящиков ClimbCells не должны уходить за
+    // предел бюджета (были лишние квады в 1–2 клетках, клик по которым
+    // отклонялся «Слишком далеко»).
+    [Fact]
+    public void MoveZone_WallRow_ClimbCells_Stay_Within_Budget()
+    {
+        var rows = new string[5];
+        for (int y = 0; y < rows.Length; y++)
+        {
+            var cs = new char[20];
+            for (int x = 0; x < cs.Length; x++) cs[x] = y == 1 ? 'L' : '.';
+            rows[y] = new string(cs);
+        }
+        var w = new World(rows);
+        var hero = new Actor(new ActorOpts
+        {
+            Name = "Герой", X = 2, Y = 3, MaxHp = 10, Team = "player", MoveSpeed = 4, IsPlayer = true,
+            Items = new Dictionary<string, int> { ["stickyGloves"] = 1 },
+        });
+        w.AddActor(hero);
+        hero.Z = World.FootLift(w.Get(2, 3));
+        hero.EnsureMicroAnchor();
+        var zone = w.MoveZoneMicro(2.0, 3.0, hero.MoveBudgetM, hero, withLoops: false);
+        Assert.NotEmpty(zone.ClimbCells);
+        foreach (var c in zone.ClimbCells)
+        {
+            bool hop = Math.Max(Math.Abs(c.X - hero.X), Math.Abs(c.Y - hero.Y)) <= 1;
+            Assert.True(hop || zone.CanLand(c.X, c.Y, w, hero),
+                $"клетка лазания ({c.X},{c.Y}) вне зоны (budget={hero.MoveBudgetM})");
+        }
+        // Дальние клетки ряда (x ≥ 7) за пределом бюджета 4 — не ClimbCells.
+        Assert.DoesNotContain(zone.ClimbCells, c => c.Y == 1 && c.X >= 7);
     }
 }

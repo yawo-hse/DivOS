@@ -81,7 +81,7 @@ public class FreeWorldInfraTests
     [Fact]
     public void BuildState_HeightGrid_Size_And_Corners_Match_Surface()
     {
-        var game = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+        var game = TestGame.NewGame();
         game.StartGame("warrior", new GameOptions());
         var interop = new UiInterop(new NoopJsObject(), () => game);
         var state = interop.BuildState(game);
@@ -100,7 +100,7 @@ public class FreeWorldInfraTests
     [Fact]
     public void BuildState_Grid_Rides_Only_On_Terrain_Change()
     {
-        var game = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+        var game = TestGame.NewGame();
         game.StartGame("warrior", new GameOptions());
         var interop = new UiInterop(new NoopJsObject(), () => game);
         var s1 = interop.BuildState(game);

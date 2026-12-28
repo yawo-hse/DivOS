@@ -304,6 +304,21 @@ public static class Physics
         return result;
     }
 
+    /// <summary>Единый канал отбрасывания актёра: knockback → посадка → слэм.
+    /// Используется и базовым действием «Толкнуть», и заклинаниями/взрывами.</summary>
+    public static (bool Moved, List<ComboHit> Hits, bool Slammed) ApplyKnockback(World world, Combat combat, Actor victim, int dx, int dy, int steps)
+    {
+        var kr = victim.KnockbackResult(dx, dy, steps);
+        if (kr.Moved)
+        {
+            victim.SetPos(kr.To.X, kr.To.Y, world, null);
+            world.BumpNavVersionMove(victim.X, victim.Y, victim.X, victim.Y);
+        }
+        var ctx = new SpellCtx { World = world, Combat = combat, Origin = new Point(0, 0) };
+        var hits = ResolveSlam(ctx, victim, kr);
+        return (kr.Moved, hits, hits.Count > 0);
+    }
+
     private static (int dx, int dy) PushVictims(SpellCtx ctx, Spell spell, Cell tile, IEnumerable<Actor> victims, SpellApplyResult result)
     {
         bool isOrigin(Actor a) => ctx.Origin != null && a.X == ctx.Origin.X && a.Y == ctx.Origin.Y;
@@ -312,9 +327,8 @@ public static class Physics
         foreach (var a in victims.ToList())
         {
             if (a.IsDead || isOrigin(a)) continue;
-            var kr = a.KnockbackResult(dx, dy, steps);
-            if (kr.Moved) result.Pushed.Add(a);
-            var hits = ResolveSlam(ctx, a, kr);
+            var (moved, hits, slammed) = ApplyKnockback(ctx.World, ctx.Combat, a, dx, dy, steps);
+            if (moved) result.Pushed.Add(a);
             if (hits.Count > 0) { result.Slammed = true; foreach (var h in hits) if (h.Actor != null) result.Damage.Add(h); }
         }
         return (dx, dy);

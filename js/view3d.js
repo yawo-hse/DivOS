@@ -9,28 +9,29 @@ import { ELEMENTS, TILES } from './config.js';
 import { FLOOR_TOP_M } from './scale.js';
 import { Ragdoll } from './ragdoll.js?v=m193';
 import { ENEMY_SPECS } from './enemyModels.js';
-import { hoverRingHeightM } from './boardGeom.js?v=m193';
+import { OVERLAY_LIFT, OVERLAY_ORDER, hoverRingHeightM } from './boardGeom.js?v=m193';
 import { hoverBoardPosition } from './hoverPlacement.js?v=m193';
 import { faceCells, jumpHoverFromDirectPick } from './hoverPick.js?v=m193';
 import { HERO_DEFAULT_MODEL, loadHeroGltf } from './heroModel.js';
 import { HoverShell } from './hoverShell.js';
 import { zoneDebugDisplayLines } from './zoneDebug.js';
-import { TILE, tileHeight } from './view3dShared.js';
-import { textureMethods } from './view3dTextures.js';
-import { zoneDiagnosticsMethods } from './view3dZoneDiagnostics.js';
-import { debugReportMethods } from './view3dDebugReports.js';
-import { cameraMethods } from './view3dCamera.js';
-import { hoverMethods } from './view3dHover.js';
-import { terrainMethods } from './view3dTerrain.js';
-import { propMethods } from './view3dProps.js';
-import { relocateMethods } from './view3dRelocate.js';
-import { fieldMethods } from './view3dFields.js';
-import { zoneMethods } from './view3dZones.js';
-import { castZoneMethods } from './view3dCastZone.js';
-import { shadowMethods } from './view3dShadows.js';
-import { actorMethods } from './view3dActors.js';
-import { actorModelMethods } from './view3dActorModels.js';
-import { fxMethods } from './view3dFx.js';
+import { TILE, tileHeight, storeGet, storeSet, tickReport, disposeObject, createOverlayMesh, boardOffset } from './view3dShared.js';
+import { tuneValue } from './tuning.js';
+import * as textureMod from './view3dTextures.js';
+import * as zoneDiagnosticsMod from './view3dZoneDiagnostics.js';
+import * as debugReportMod from './view3dDebugReports.js';
+import * as cameraMod from './view3dCamera.js';
+import * as hoverMod from './view3dHover.js';
+import * as terrainMod from './view3dTerrain.js';
+import * as propMod from './view3dProps.js';
+import * as relocateMod from './view3dRelocate.js';
+import * as fieldMod from './view3dFields.js';
+import * as zoneMod from './view3dZones.js';
+import * as castZoneMod from './view3dCastZone.js';
+import * as shadowMod from './view3dShadows.js';
+import * as actorMod from './view3dActors.js';
+import * as actorModelMod from './view3dActorModels.js';
+import * as fxMod from './view3dFx.js';
 
 export class BoardView {
   constructor(canvas) {
@@ -44,12 +45,12 @@ export class BoardView {
     this.yawDrag = 0;
     this.pitchDrag = 0;
     this.yaw0 = Math.PI / 4;
-    this.pitch0 = 0.92;
-    this.baseDistance = 22;
+    this.pitch0 = tuneValue('visual.camera.pitchTactical');
+    this.baseDistance = tuneValue('visual.camera.baseDistance');
     this.mode = 'tactical';
     this.follow = null;
-    this.followDist = 4.2;
-    this.fpFov = 68;
+    this.followDist = tuneValue('visual.camera.followDist');
+    this.fpFov = tuneValue('visual.camera.fovFirst');
     /** Страж позы (poseGuard.js); снимается в настройках «Использовать position guard». */
     this.poseGuardEnabled = true;
     // Сглаженный угол поворота камеры по направлению героя (facing). В 1-м/3-м
@@ -135,41 +136,40 @@ export class BoardView {
     // 46% после sRGB-конверсии выглядит на ~25% — washout от амбиента.
     // Новые значения держат общую освещённость той же (~2.1, см.
     // _scaleColorLit), но режут тени до ~0.375 шкалы (визуально −36%).
-    const hemi = new THREE.HemisphereLight(0xe8eeff, 0x3a342c, 0.62);
-    const sun = new THREE.DirectionalLight(0xfff6ea, 1.6);
-    sun.position.set(8, 14, 6);
+    const hemi = new THREE.HemisphereLight(0xe8eeff, 0x3a342c, tuneValue('visual.light.hemi'));
+    const sun = new THREE.DirectionalLight(0xfff6ea, tuneValue('visual.light.sun'));
+    sun.position.set(
+      tuneValue('visual.light.sunX'),
+      tuneValue('visual.light.sunY'),
+      tuneValue('visual.light.sunZ'),
+    );
+    this._hemi = hemi;
     // Тени от солнца (запрос юзера): карта теней на направленном свете;
     // границы фрустума — под размер доски (_fitSunToBoard в setWorld).
     this.sunShadows = true;
     // Полоски HP (актёры + пропы): включены по умолчанию; хоткей H, persist.
-    try { this._hpBars = localStorage.getItem('divosHpBars') !== '0'; } catch { this._hpBars = true; }
+    this._hpBars = storeGet('divosHpBars') !== '0';
     // Персист тумблера админки — сильнее дефолта настроек: если юзер
     // выключил тени галкой админки, настройки их не включат обратно.
-    try {
-      const v = localStorage.getItem('divosSunShadows');
-      if (v === '0') this.sunShadows = false;
-      else if (v === '1') this.sunShadows = true;
-    } catch { /* storage может быть закрыт */ }
+    const sunPref = storeGet('divosSunShadows');
+    if (sunPref === '0') this.sunShadows = false;
+    else if (sunPref === '1') this.sunShadows = true;
     sun.castShadow = this.sunShadows;
     // Подсветка зоны доходимости: персист админки, дефолт ВКЛ.
-    this.zoneHighlight = true;
-    try {
-      if (localStorage.getItem('divosZoneHighlight') === '0') this.zoneHighlight = false;
-    } catch { /* storage может быть закрыт */ }
+    this.zoneHighlight = storeGet('divosZoneHighlight') !== '0';
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.02;
+    sun.shadow.bias = tuneValue('visual.shadow.bias');
+    sun.shadow.normalBias = tuneValue('visual.shadow.normalBias');
     this.sun = sun;
     this._initSunShadowDefaults();
     // Видимое «условное солнце» (запрос юзера «источник света ты поставил?»):
     // яркий unlit-диск в положении источника — виден глазами и служит
     // проверкой свежести сборки; raycast выключен, теней не делает.
-    const sunDisc = new THREE.Mesh(
+    const sunDisc = createOverlayMesh(
       new THREE.SphereGeometry(0.55, 16, 12),
       new THREE.MeshBasicMaterial({ color: 0xfff3c4 }),
     );
     sunDisc.position.copy(sun.position);
-    sunDisc.raycast = () => {};
     this._sunDisc = sunDisc;
     this.scene.add(sunDisc);
     // Helper фрустума тени — в debug-режиме (setDebug).
@@ -187,8 +187,9 @@ export class BoardView {
     // проекции (top===bottom, #204), а не пасса. Свой depth-проход —
     // запасной режим (галка админки, setShadowCustomPass).
     this._shadowCustomPass = false;
-    const fill = new THREE.DirectionalLight(0x9db4ff, 0.16);
+    const fill = new THREE.DirectionalLight(0x9db4ff, tuneValue('visual.light.fill'));
     fill.position.set(-6, 8, -4);
+    this._fill = fill;
     this.scene.add(hemi, sun, fill);
     // Цель направленного света обязана быть в графе сцены (каноничное
     // требование three для DirectionalLight): у не-добавленной цели
@@ -229,26 +230,22 @@ export class BoardView {
     // кольцо (шейдер DoubleSide переворачивает нормаль → тёмная полусфера);
     // ховер = UI-маркер, цвет должен быть стабильным как у зоны (эталон).
     this._hover = new THREE.Group();
-    const hoverDisc = new THREE.Mesh(
+    const hoverDisc = createOverlayMesh(
       new THREE.CylinderGeometry(0.4, 0.4, 0.03, 24),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false }),
+      OVERLAY_ORDER.hoverMarker,
     );
-    const hoverRing = new THREE.Mesh(
+    const hoverRing = createOverlayMesh(
       new THREE.RingGeometry(0.36, 0.44, 32),
       // Курсор всегда виден: за гребнем холма/ящиком дуга кольца не тонет
       // (перекрытие «дальней» стороны — главный residual на склонах).
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, depthTest: false }),
+      OVERLAY_ORDER.hoverMarker,
     );
     hoverRing.rotation.x = -Math.PI / 2;
-    hoverDisc.renderOrder = 6;
-    hoverRing.renderOrder = 6;
-    hoverDisc.raycast = () => {};
-    hoverRing.raycast = () => {};
     this._hover.add(hoverDisc, hoverRing);
-    // renderOrder 8: выше квадов зоны (7), ленты контура (6) и заливки (5) —
-    // иначе полупрозрачные оверлеи зоны рисуются поверх кольца наведения.
-    hoverDisc.renderOrder = 8;
-    hoverRing.renderOrder = 8;
+    // hoverMarker: выше квадов зоны (flushQuad) и ленты контура (outline) —
+    // иначе оверлеи зоны рисуются поверх кольца наведения.
     this._hoverFlatParts = [hoverDisc, hoverRing]; // плоский вариант (карты без рельефа)
     this._hoverTerrain = this._makeTerrainHover(); // ЕДИНЫЙ ховер-кружок: живёт В СЦЕНЕ (мировые координаты)
     this.scene.add(this._hoverTerrain);
@@ -264,11 +261,9 @@ export class BoardView {
     // удаление — отдельный PR после обкатки дефолта.
     this._hoverShellMode = true;
     this.scene.add(this._hoverShell.mesh);
-    try {
-      if (localStorage.getItem('divosHoverShell') === '0') this._hoverShellMode = false;
-    } catch { /* storage может быть закрыт */ }
+    if (storeGet('divosHoverShell') === '0') this._hoverShellMode = false;
     this._hoverShell.setEnabled(this._hoverShellMode);
-    this._hover.renderOrder = 6;
+    this._hover.renderOrder = OVERLAY_ORDER.outline;
     this._hover.visible = false;
     this.scene.add(this._hover);
     // Вертикальный ховер как отдельный маркер упразднён (#222, вариант A):
@@ -303,9 +298,8 @@ export class BoardView {
     el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:40;font:11px/1.35 ui-monospace,monospace;color:#e8f6ff;background:rgba(8,16,28,.92);padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre;max-width:48vw;max-height:42vh;overflow:auto';
     document.body.appendChild(el);
     this._debugBadge = el;
-    this._debug = false;
+    this._debug = storeGet('divosDebug') === '1';
     this._debugLow = new Map();
-    try { this._debug = localStorage.getItem('divosDebug') === '1'; } catch { /* storage может быть закрыт */ }
     this._ac ??= new AbortController();
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'F8') return;
@@ -334,7 +328,7 @@ export class BoardView {
 
   setDebug(on) {
     this._debug = !!on;
-    try { localStorage.setItem('divosDebug', this._debug ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    storeSet('divosDebug', this._debug ? '1' : '0');
     this._refreshBuildBadge([]);
   }
 
@@ -374,7 +368,7 @@ export class BoardView {
     const mesh = new THREE.InstancedMesh(this._geos.hl, mat, 400);
     mesh.count = 0;
     mesh.frustumCulled = false;
-    mesh.renderOrder = 5;
+    mesh.renderOrder = OVERLAY_ORDER.fill;
     return mesh;
   }
 
@@ -470,11 +464,7 @@ export class BoardView {
   }
 
   _clearBoard() {
-    for (const mesh of this._slabs) {
-      this.board.remove(mesh);
-      mesh.geometry?.dispose?.();
-      mesh.material?.dispose?.();
-    }
+    for (const mesh of this._slabs) disposeObject(mesh, this.board);
     this._slabs = [];
     this._tileOf.clear();
     this._slabKey = '';
@@ -491,16 +481,7 @@ export class BoardView {
   }
 
   _clearObjects() {
-    for (const mesh of this._objMeshes.values()) {
-      this._objects.remove(mesh);
-      mesh.traverse((o) => {
-        if (o.isMesh) {
-          o.geometry?.dispose?.();
-          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
-          else o.material?.dispose?.();
-        }
-      });
-    }
+    for (const mesh of this._objMeshes.values()) disposeObject(mesh, this._objects);
     this._objMeshes.clear();
     this._propSlides.clear();
     this._clearLiquids();
@@ -516,29 +497,19 @@ export class BoardView {
     if (!this._wallDecor) return;
     this._decorVer++;
     this._pickDirty = true;
-    while (this._wallDecor.children.length) {
-      const child = this._wallDecor.children.pop();
-      child.geometry?.dispose?.();
-      child.material?.dispose?.();
-    }
+    while (this._wallDecor.children.length) disposeObject(this._wallDecor.children.pop());
   }
 
   cellPos(x, y, lift = 0) {
-    const w = this.world?.w || 1;
-    const h = this.world?.h || 1;
-    return new THREE.Vector3(
-      (x - (w - 1) / 2) * TILE,
-      lift,
-      (y - (h - 1) / 2) * TILE,
-    );
+    const { offX, offY } = boardOffset(this.world);
+    return new THREE.Vector3((x - offX) * TILE, lift, (y - offY) * TILE);
   }
 
   worldToCell(wx, wz) {
-    const w = this.world?.w || 1;
-    const h = this.world?.h || 1;
+    const { offX, offY } = boardOffset(this.world);
     return {
-      x: Math.round(wx / TILE + (w - 1) / 2),
-      y: Math.round(wz / TILE + (h - 1) / 2),
+      x: Math.round(wx / TILE + offX),
+      y: Math.round(wz / TILE + offY),
     };
   }
 
@@ -578,7 +549,7 @@ export class BoardView {
     this._hpBars = !!on;
     for (const group of this._actors?.values() || []) if (group.userData?.hp) group.userData.hp.visible = this._hpBars;
     for (const bar of this._propBars?.values() || []) bar.visible = this._hpBars;
-    try { localStorage.setItem('divosHpBars', this._hpBars ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    storeSet('divosHpBars', this._hpBars ? '1' : '0');
   }
 
   toggleHpBars() { this.setHpBars(!this._hpBars); return this._hpBars; }
@@ -591,7 +562,7 @@ export class BoardView {
    */
   setZoneHighlight(on = true) {
     this.zoneHighlight = !!on;
-    try { localStorage.setItem('divosZoneHighlight', this.zoneHighlight ? '1' : '0'); } catch { /* storage может быть закрыт */ }
+    storeSet('divosZoneHighlight', this.zoneHighlight ? '1' : '0');
     if (!on) {
       this._clearMoveHighlight();
       this._moveJumpHl.clear();
@@ -617,8 +588,36 @@ export class BoardView {
     inst.instanceMatrix.needsUpdate = true;
   }
 
+  /** Живые параметры света/теней из панели тюнинга (перечитываются в sync). */
+  _syncLightTuning() {
+    const seen = this._lightTune || (this._lightTune = {});
+    const num = (key, obj, prop) => {
+      const v = tuneValue(key);
+      if (seen[key] !== v) { seen[key] = v; if (obj) obj[prop] = v; }
+    };
+    num('visual.light.hemi', this._hemi, 'intensity');
+    num('visual.light.fill', this._fill, 'intensity');
+    num('visual.light.sun', this.sun, 'intensity');
+    const sx = tuneValue('visual.light.sunX'), sy = tuneValue('visual.light.sunY'), sz = tuneValue('visual.light.sunZ');
+    const sKey = `${sx}|${sy}|${sz}`;
+    if (seen.sunPos !== sKey) {
+      seen.sunPos = sKey;
+      if (this.sun) {
+        this.sun.position.set(sx, sy, sz);
+        if (this._sunDisc) this._sunDisc.position.copy(this.sun.position);
+      }
+    }
+    if (this.sun?.shadow) {
+      const b = tuneValue('visual.shadow.bias');
+      if (seen.bias !== b) { seen.bias = b; this.sun.shadow.bias = b; }
+      const nb = tuneValue('visual.shadow.normalBias');
+      if (seen.normalBias !== nb) { seen.normalBias = nb; this.sun.shadow.normalBias = nb; }
+    }
+  }
+
   sync(state) {
     if (!this.world) return;
+    this._syncLightTuning();
     const time = state.time || 0;
     this._rebuildSlabs();
     for (let y = 0; y < this.world.h; y++) {
@@ -630,7 +629,7 @@ export class BoardView {
         if (marker.userData.floating && marker.userData.cell) {
           const { x, y } = marker.userData.cell;
           const top = groundAt(x, y); // рельеф: tileHeight топил облако под холм
-          marker.position.y = top + 0.06 + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
+          marker.position.y = top + OVERLAY_LIFT.fieldMarker + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
         }
         if (marker.userData.gravPulse && marker.userData.cell) {
           // Пульс 3D-столба гравитации: лёгкое «дыхание» радиуса/прозрачности.
@@ -696,17 +695,17 @@ export class BoardView {
       }[state.weather] || '#ffffff';
       this._skyMat.color.set(tint);
     }
-    this._paintInstances(this._moveInst, [], 0.05, '#5dff9a');
+    this._paintInstances(this._moveInst, [], OVERLAY_LIFT.instMove, '#5dff9a');
     this._syncMoveHighlight(state.moveZone, state.moveHoverKeys, state.moveJumpKeys, state.moveClimbKeys, {
       externalZone: !!state.externalZone,
     });
-    this._paintInstances(this._spellInst, state.spellTiles || [], 0.07, state.aimColor || '#ffffff');
+    this._paintInstances(this._spellInst, state.spellTiles || [], OVERLAY_LIFT.instSpell, state.aimColor || '#ffffff');
     try { this._syncCastZone(state.castZone, state.aimColor || '#ffffff'); }
     catch (e) { console.warn('castZone', e); }
-    this._paintInstances(this._aoeInst, state.aoeTiles || [], 0.09, state.aoeColor || state.aimColor || '#ffb347');
+    this._paintInstances(this._aoeInst, state.aoeTiles || [], OVERLAY_LIFT.instAoe, state.aoeColor || state.aimColor || '#ffb347');
     try { this._syncAimGeo(state.aimGeo || null, state.aimColor || '#ffffff'); }
     catch (e) { console.warn('aimGeo', e); }
-    if (this._shadeInst) this._paintInstances(this._shadeInst, state.aimShade || [], 0.11, '#1a1a22');
+    if (this._shadeInst) this._paintInstances(this._shadeInst, state.aimShade || [], OVERLAY_LIFT.instShade, '#1a1a22');
 
     const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
     let hoverPlacement = null;
@@ -744,6 +743,19 @@ export class BoardView {
             && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
           const zl = z && z.loops;
           showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
+        } else if (!z) {
+          // Мирная карта (нет активной зоны хода): белый ховер, если можно дойти.
+          // В мирном режиме бесконечное расстояние ходьбы. Достаточно canWalk
+          // на самой клетке ИЛИ наличие проходящего соседа (можно дойти до
+          // основания стены/ящика и встать рядом).
+          const walkable = this.world.canWalk(hover.x, hover.y);
+          let reachable = walkable;
+          if (!walkable) {
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              if (this.world.canWalk(hover.x + dx, hover.y + dy)) { reachable = true; break; }
+            }
+          }
+          showHover = reachable && !(occupied && !ownCell);
         }
         if (occupied && !ownCell) showHover = false;
       }
@@ -841,6 +853,18 @@ export class BoardView {
           || (this._moveClimbKeys || []).includes(key2)
           || (this._moveJumpKeys || []).includes(keyB)
           || (this._moveClimbKeys || []).includes(keyB);
+        if (!zk2) {
+          // Мирная карта (нет зоны хода): белый, если можно дойти.
+          // Бесконечное расстояние ходьбы — достаточно canWalk или проходимого соседа.
+          const walkable = this.world.canWalk(hcell.x, hcell.y);
+          let reachable = walkable;
+          if (!walkable) {
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              if (this.world.canWalk(hcell.x + dx, hcell.y + dy)) { reachable = true; break; }
+            }
+          }
+          sv = reachable && !(occ2 && !own2);
+        }
         if (occ2 && !own2) sv = false;
         if (state.targeting) sv = true;
         hcol = sv ? 0xffffff : 0x9aa0a8;
@@ -875,31 +899,14 @@ export class BoardView {
     // 3D-зоны антигравитации: разбудить пропы в объёме зоны — переворот g
     // сразу поднимает спящие тела (cannon-es не просыпается от силы сам).
     if (this._propBodies) this.onGravityFieldTouched();
-    if (this._gravityDebug && this._gravityReportEl) {
-      this._gravityFrame = (this._gravityFrame || 0) + 1;
-      if (this._gravityFrame % 20 === 0) this._gravityReportEl.textContent = this._gravityReportText();
-    }
+    tickReport(this, '_gravityDebug', '_gravityReportEl', '_gravityFrame', '_gravityReportText');
     this._syncFx(state, time);
     this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
     if (this._shadowCustomPass && this.sunShadows !== false && this.sun?.castShadow) this._renderShadowDepth(); // запасной depth-проход
     if (this.renderer) this.renderer.render(this.scene, this.camera);
-    if (this._shadowDebug && this._shadowReportEl) {
-      this._shadowFrame = (this._shadowFrame || 0) + 1;
-      if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
-      this._drawShadowViewer();
-    }
-    // Живой отчёт отладки ховера — здесь, в sync (урок #215: живой цикл
-    // ui.render зовёт только sync; renderFrame не участвует — отчёт,
-    // обновляемый только в renderFrame, замирал на одном кадре).
-    if (this._hoverDebug && this._hoverReportEl) {
-      this._hoverFrame = (this._hoverFrame || 0) + 1;
-      if (this._hoverFrame % 20 === 0) this._hoverReportEl.textContent = this._hoverReportText();
-    }
-    if (this._visibilityDebug && this._visibilityReportEl) {
-      this._visibilityFrame = (this._visibilityFrame || 0) + 1;
-      if (this._visibilityFrame % 20 === 0) this._visibilityReportEl.textContent = this._visibilityReportText();
-    }
+    if (tickReport(this, '_shadowDebug', '_shadowReportEl', '_shadowFrame', '_shadowReportText')) this._drawShadowViewer();
+    this._syncDebugReports();
     // Бейдж: строка «ядро: …» приходит с первым state — проверяем раз в ~30 кадров.
     this._shadowFrame = (this._shadowFrame || 0) + 1;
     if (this._shadowFrame % 30 === 0) {
@@ -908,39 +915,36 @@ export class BoardView {
     }
   }
 
+  /** Живые отчёты отладки (ховер/видимость/квады) — раз в ~20 кадров. */
+  _syncDebugReports() {
+    // Урок #215: живой цикл ui.render зовёт только sync; renderFrame не участвует —
+    // отчёт, обновляемый только в renderFrame, замирал на одном кадре.
+    tickReport(this, '_hoverDebug', '_hoverReportEl', '_hoverFrame', '_hoverReportText');
+    tickReport(this, '_visibilityDebug', '_visibilityReportEl', '_visibilityFrame', '_visibilityReportText');
+    tickReport(this, '_propQuadDebug', '_propQuadReportEl', '_propQuadFrame', '_propQuadReportText');
+  }
+
   renderFrame() {
     if (this.renderer) this.renderer.render(this.scene, this.camera);
-    // Живой отчёт отладки теней — обновление раз в ~20 кадров.
-    if (this._shadowDebug && this._shadowReportEl) {
-      this._shadowFrame = (this._shadowFrame || 0) + 1;
-      if (this._shadowFrame % 20 === 0) this._shadowReportEl.textContent = this._shadowReportText();
-    }
-    // Живой отчёт отладки ховера (админка) — тот же ритм.
-    if (this._hoverDebug && this._hoverReportEl) {
-      this._hoverFrame = (this._hoverFrame || 0) + 1;
-      if (this._hoverFrame % 20 === 0) this._hoverReportEl.textContent = this._hoverReportText();
-    }
-    if (this._visibilityDebug && this._visibilityReportEl) {
-      this._visibilityFrame = (this._visibilityFrame || 0) + 1;
-      if (this._visibilityFrame % 20 === 0) this._visibilityReportEl.textContent = this._visibilityReportText();
-    }
+    // Живые отчёты отладки — обновление раз в ~20 кадров.
+    tickReport(this, '_shadowDebug', '_shadowReportEl', '_shadowFrame', '_shadowReportText');
+    this._syncDebugReports();
+  }
+
+}
+
+// Функции-модули (пункт 3, вариант A): экспорт — функции fn(view, ...).
+// Тонкие делегаты устанавливаются на BoardView.prototype по именам экспортов;
+// реализация остаётся в модуле, this-контекст и внешние вызовы прежние.
+const DELEGATE_MODULES = [textureMod, zoneDiagnosticsMod, castZoneMod, shadowMod, debugReportMod, relocateMod, fieldMod, fxMod, cameraMod, actorMod, actorModelMod, propMod, terrainMod, zoneMod, hoverMod];
+for (const mod of DELEGATE_MODULES) {
+  for (const [name, fn] of Object.entries(mod)) {
+    if (typeof fn !== 'function' || Object.prototype.hasOwnProperty.call(BoardView.prototype, name)) continue;
+    Object.defineProperty(BoardView.prototype, name, {
+      value: function (...args) { return fn(this, ...args); },
+      writable: true,
+      configurable: true,
+    });
   }
 }
 
-// Экстракция монолита: методы, вынесенные в модули, подмешиваются в прототип
-// (имена и this-контекст прежние; инстанс-стабы в тестах работают как раньше).
-Object.assign(BoardView.prototype, textureMethods);
-Object.assign(BoardView.prototype, zoneDiagnosticsMethods);
-Object.assign(BoardView.prototype, debugReportMethods);
-Object.assign(BoardView.prototype, cameraMethods);
-Object.assign(BoardView.prototype, hoverMethods);
-Object.assign(BoardView.prototype, terrainMethods);
-Object.assign(BoardView.prototype, propMethods);
-Object.assign(BoardView.prototype, relocateMethods);
-Object.assign(BoardView.prototype, fieldMethods);
-Object.assign(BoardView.prototype, zoneMethods);
-Object.assign(BoardView.prototype, castZoneMethods);
-Object.assign(BoardView.prototype, shadowMethods);
-Object.assign(BoardView.prototype, actorMethods);
-Object.assign(BoardView.prototype, actorModelMethods);
-Object.assign(BoardView.prototype, fxMethods);

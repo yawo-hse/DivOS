@@ -5,7 +5,11 @@ import {
 import { FLOOR_TOP_M, TILE_TOPS } from '../js/scale.js';
 import { holeForTile, platformSpec } from '../js/zoneShapes.js';
 import { hoverBoardPosition, shouldHighlightPlatform } from '../js/hoverPlacement.js';
-import { boardCellAt, hoverRingHeightM, platformSurfaceM, walkRibbonHeight } from '../js/world.js';
+import {
+  OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET,
+  HOVER_RING_ABOVE_GROUND_M, HOVER_RING_ABOVE_PLATFORM_M,
+  boardCellAt, hoverRingHeightM, platformSurfaceM, walkRibbonHeight,
+} from '../js/boardGeom.js';
 import { CRATE_MESH_BEVEL_M } from '../js/scale.js';
 import { TILES } from '../js/config.js';
 
@@ -109,36 +113,29 @@ console.log('5) externalZone не затирает зону');
 console.log('6) jump highlight meshes (как зона ходьбы)');
 {
   const { UI } = await import('../js/ui.js');
-  const { World } = await import('../js/world.js');
-  const { createHero } = await import('../js/actors.js');
-  const { STARTER_MAP } = await import('../js/config.js');
   const canvas = { clientWidth: 400, clientHeight: 300, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }), getContext: () => ({ setTransform() {} }) };
-  const w = new World(STARTER_MAP);
-  const hero = createHero('mage', 5, 6); // рядом с бочкой (6,5) на STARTER_MAP
-  w.addActor(hero);
+  const hero = { x: 5, y: 6 };
+  const tileAt = (x, y) => ((x === 4 && y === 2) ? TILES.CRATE : TILES.FLOOR);
+  const w = {
+    w: 20, h: 14,
+    get: (x, y) => {
+      const tile = tileAt(x, y);
+      return { x, y, id: tile.id, tile, destroyed: false, elevM: 0 };
+    },
+    canWalk: () => true,
+  };
   const u = new UI(canvas, {}, { getPlayer: () => hero, canMove: () => true });
   u.setWorld(w);
   // PR5: UI зону/прыжки сам не считает — без DTO ядра подсветки нет.
   u.highlightMove(hero);
   check('highlightMove без DTO — пусто (нет теневой зоны)', u.moveJumpKeys.length === 0 && u.moveZone == null);
-  // Прыжковые клетки — как их кладёт ядро (DTO moveJumpCells); здесь из
-  // JS-мира фикстуры: Chebyshev 1..2 + canEnter('jump').
-  for (let y = 0; y < w.h; y++) for (let x = 0; x < w.w; x++) {
-    const d = Math.max(Math.abs(x - hero.x), Math.abs(y - hero.y));
-    if (d >= 1 && d <= 2 && w.canEnter(x, y, 'jump')) u.moveJumpKeys.push(`${x},${y}`);
-  }
-  const nJump = u.moveJumpKeys.length;
-  check('есть прыжковые клетки (DTO)', nJump > 0);
+  // Прыжковые клетки — как их кладёт ядро (DTO moveJumpCells).
+  u.moveJumpKeys = ['4,2', '4,3', '5,4'];
   u.view._syncMoveHighlight(null, [], u.moveJumpKeys, []);
   check('view3d строит меши прыжка', u.view._moveJumpHl.children.length >= 2);
-  const barrelKey = u.moveJumpKeys.find((k) => {
-    const [x, y] = k.split(',').map(Number);
-    return w.get(x, y)?.tile?.jumpable;
-  }) || u.moveJumpKeys[0];
-  const [jx, jy] = barrelKey.split(',').map(Number);
-  const bid = w.get(jx, jy)?.tile?.id ?? 5;
-  u.view.world = { w: w.w, h: w.h, get: () => ({ id: bid, tile: null }) };
-  u.view._rebuildPlatformHighlights([barrelKey], []);
+  const crateKey = u.moveJumpKeys[0];
+  u.view.world = { w: w.w, h: w.h, get: () => ({ id: TILES.CRATE.id, tile: null, destroyed: false, elevM: 0 }) };
+  u.view._rebuildPlatformHighlights([crateKey], []);
   check('plain cell.id — подсветка без tile.jumpable', u.view._moveJumpHl.children.length >= 2);
 }
 
@@ -148,6 +145,26 @@ console.log('7) walkRibbonHeight');
   const crateCell = { destroyed: false, tile: TILES.CRATE };
   check('куст — пол', walkRibbonHeight(bushCell) === 0.05);
   check('ящик для ленты — пол', walkRibbonHeight(crateCell) === 0.05);
+}
+
+console.log('8) политика слоёв оверлеев (OVERLAY_LIFT / OVERLAY_ORDER / OVERLAY_POLYGON_OFFSET)');
+{
+  check('OVERLAY_LIFT.fill = 0.03', Math.abs(OVERLAY_LIFT.fill - 0.03) < 1e-9);
+  check('OVERLAY_LIFT.terrainOutline = fill + terrainOutlineDelta',
+    Math.abs(OVERLAY_LIFT.terrainOutline - (OVERLAY_LIFT.fill + OVERLAY_LIFT.terrainOutlineDelta)) < 1e-9);
+  check('HOVER_RING_ABOVE_PLATFORM_M ссылается на OVERLAY_LIFT.hoverRingPlatform',
+    HOVER_RING_ABOVE_PLATFORM_M === OVERLAY_LIFT.hoverRingPlatform && OVERLAY_LIFT.hoverRingPlatform === 0.05);
+  check('HOVER_RING_ABOVE_GROUND_M ссылается на OVERLAY_LIFT.hoverRingGround',
+    HOVER_RING_ABOVE_GROUND_M === OVERLAY_LIFT.hoverRingGround && OVERLAY_LIFT.hoverRingGround === 0.1);
+  check('OVERLAY_ORDER: fill < outline < flushQuad < hoverMarker < relocate < label',
+    OVERLAY_ORDER.fill < OVERLAY_ORDER.outline && OVERLAY_ORDER.outline < OVERLAY_ORDER.flushQuad
+    && OVERLAY_ORDER.flushQuad < OVERLAY_ORDER.hoverMarker && OVERLAY_ORDER.hoverMarker < OVERLAY_ORDER.relocate
+    && OVERLAY_ORDER.relocate < OVERLAY_ORDER.label);
+  check('OVERLAY_ORDER: fill=5 outline=6 flushQuad=7 hoverMarker=8 relocate=9 label=10',
+    OVERLAY_ORDER.fill === 5 && OVERLAY_ORDER.outline === 6 && OVERLAY_ORDER.flushQuad === 7
+    && OVERLAY_ORDER.hoverMarker === 8 && OVERLAY_ORDER.relocate === 9 && OVERLAY_ORDER.label === 10);
+  check('OVERLAY_POLYGON_OFFSET: factor=-2 units=-4',
+    OVERLAY_POLYGON_OFFSET.factor === -2 && OVERLAY_POLYGON_OFFSET.units === -4);
 }
 
 if (failed) {

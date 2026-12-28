@@ -23,7 +23,7 @@ public class OccupancyIndexTests
 {
     static GameLoop Game()
     {
-        var g = new GameLoop(new NoopUi(), new NoopAudio(), delay: _ => Task.CompletedTask);
+        var g = TestGame.NewGame();
         g.StartGame("warrior", new GameOptions());
         return g;
     }

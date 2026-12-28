@@ -17,19 +17,7 @@ namespace DivOS.Core.Tests
 {
     public class EnemyMicroStepTests
     {
-        private sealed class FastCombat : Combat
-        {
-            public FastCombat(World w, IUi ui) : base(w, ui) { }
-            public override Task Wait(int ms) => Task.CompletedTask;
-        }
-
-        private static string[] Open14()
-        {
-            var rows = new List<string> { "11111111111111" };
-            for (int y = 1; y < 13; y++) rows.Add("1............1");
-            rows.Add("11111111111111");
-            return rows.ToArray();
-        }
+        private static string[] Open14() => TestGame.Open14();
 
         // стена-перегородка x=7, y=4..10 (проход сверху и снизу)
         private static string[] WallColumn()

@@ -372,7 +372,8 @@ a { color: #9ec1ff; }
     pointer-events: auto;
     max-width: 330px;
     width: auto;
-    max-height: none;
+    max-height: 85vh;
+    overflow-y: auto;
     padding: 1rem 1.1rem;
 }
 .dadmin-head {
@@ -830,4 +831,28 @@ a { color: #9ec1ff; }
     .ds-start-card { max-width: calc(100vw - 1.2rem); }
     .ds-ed-body { flex-direction: column; }
     .ds-ed-palette { width: auto; flex-direction: row; flex-wrap: wrap; }
+}
+
+/* Тюнинг (визуал и физика): подсветка изменённых параметров */
+.tuning-row.tuning-changed {
+    color: #ffd98a;
+}
+.tuning-reset {
+    flex: 0 0 auto;
+    padding: 0.1rem 0.35rem !important;
+    min-height: 1.4rem !important;
+    line-height: 1.1;
+    opacity: 0.9;
+}
+.tuning-reset:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+.tuning-row select {
+    background: #2b3542;
+    border: 1px solid #3a4656;
+    border-radius: 6px;
+    color: #d8dce4;
+    font-size: 0.74rem;
+    padding: 0.15rem 0.3rem;
 }

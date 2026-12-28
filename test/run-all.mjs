@@ -6,24 +6,18 @@ import { existsSync } from 'fs';
 import { execFileSync } from 'child_process';
 
 const tests = [
-  // Регрессия: телекинез/слэм не должны запирать ход героя. Гоняется до остальных.
-  'test/telekinesis_turn.test.mjs',
   'test/microgrid.test.mjs',
-  'test/smoke.mjs',
   'test/bridge_syntax.test.mjs',
   'test/bridge_ui_shell.test.mjs',
   'test/blazor_dev_static.test.mjs',
   'test/game_boot_modules.test.mjs',
   'test/audio_master.test.mjs',
-  'test/mechanics.test.mjs',
   'test/jump_reach.test.mjs',
   'test/ragdoll_floor.test.mjs',
   'test/ragdoll_flip.test.mjs',
   'test/pose_guard.test.mjs',
   'test/hero_model.test.mjs',
   'test/enemy_models.test.mjs',
-  'test/neural_net.test.mjs',
-  'test/map_editor.test.mjs',
   'test/zone_outline.test.mjs',
   'test/zone_debug.test.mjs',
   'test/nav_blazor_contract.test.mjs',
@@ -65,6 +59,10 @@ const tests = [
   'test/cut_prop.test.mjs',
   'test/hp_bars.test.mjs',
   'test/meta_parity.test.mjs',
+  // Этап 4: js/config.js сгенерирован tools/gen-config.mjs (актуальность).
+  'test/config_generated.test.mjs',
+  // Реестр настроек (визуал + физика): Tuning.cs → js/tuning.js.
+  'test/tuning.test.mjs',
   'test/import_lint.test.mjs',
   'test/c2_meta_only.test.mjs',
   // CI-вертикаль: boot-контракт моста для tools/ci/boot-probe.mjs.

@@ -7,20 +7,7 @@ namespace DivOS.Core.Tests;
 
 public class JumpCommandTests
 {
-    static GameLoop NewGame()
-    {
-        return new GameLoop(
-            new NoopUi(),
-            new NoopAudio(),
-            delay: _ => Task.CompletedTask,
-            combatFactory: (w, ui) => new FastCombat(w, ui));
-    }
-
-    internal class FastCombat : Combat
-    {
-        public FastCombat(World w, IUi ui) : base(w, ui) { }
-        public override Task Wait(int ms) => Task.CompletedTask;
-    }
+    static GameLoop NewGame() => TestGame.NewGame();
 
     [Fact]
     public void Jump_Not_Active_Click_On_Crate_Does_Not_Jump()

@@ -11,24 +11,7 @@
 // =============================================================
 
 import * as THREE from './vendor/three.module.js';
-
-function signedArea(lp) {
-  let s = 0;
-  for (let i = 0; i < lp.length; i++) {
-    const a = lp[i], b = lp[(i + 1) % lp.length];
-    s += a[0] * b[1] - b[0] * a[1];
-  }
-  return s / 2;
-}
-
-function pointInLoop(p, lp) {
-  let inside = false;
-  for (let i = 0, j = lp.length - 1; i < lp.length; j = i++) {
-    const xi = lp[i][0], yi = lp[i][1], xj = lp[j][0], yj = lp[j][1];
-    if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
+import { signedArea, pointInLoop } from './zoneShapes.js';
 
 /**
  * Петли [[x, y], ...] → области [{ outer, holes: [...] }] по вложенности.

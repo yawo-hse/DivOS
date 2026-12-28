@@ -387,20 +387,10 @@ public class MicroGridTests
 
     // ---- Снимки бог-режима: микро-позиции —
 
-    class FastCombat : Combat
-    {
-        public FastCombat(World w, IUi ui) : base(w, ui) { }
-        public override Task Wait(int ms) => Task.CompletedTask;
-    }
-
     [Fact]
     public void GodRewind_RestoresMicroPosition()
     {
-        var game = new GameLoop(
-            new NoopUi(),
-            new NoopAudio(),
-            delay: _ => Task.CompletedTask,
-            combatFactory: (w, ui) => new FastCombat(w, ui));
+        var game = TestGame.NewGame();
         game.StartGame("warrior");
         var hero = game.Hero;
         // Сдвиг героя на микро-узел внутри своей клетки (уровень 2).

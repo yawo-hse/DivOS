@@ -1,0 +1,19 @@
+{
+  "name": "divos-dev-tools",
+  "private": true,
+  "description": "Dev/CI-инструменты дисциплины кодовой базы (jscpd, knip, tsc). Игра эти пакеты не грузит и в артефакт Pages они не попадают.",
+  "type": "module",
+  "scripts": {
+    "gen:config": "node tools/gen-config.mjs",
+    "gen:tuning": "node tools/gen-tuning.mjs",
+    "check:discipline": "node tools/ci/check-discipline.mjs",
+    "check:dup": "node tools/ci/check-discipline.mjs --only=duplication",
+    "check:types": "node tools/ci/check-discipline.mjs --only=types",
+    "check:dead": "node tools/ci/check-discipline.mjs --only=dead"
+  },
+  "devDependencies": {
+    "jscpd": "4.0.5",
+    "knip": "5.69.0",
+    "typescript": "5.9.3"
+  }
+}

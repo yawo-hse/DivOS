@@ -1,13 +1,14 @@
+// @ts-check
 // =============================================================
 // DivOS — геометрия клетки/поверхности для ЖИВОГО графа (Blazor bridge →
 // ui.js / view3d.js / hoverPick.js / zoneShapes.js).
 //
 // Чистые функции без состояния: высота меша/грунта/ленты зоны, крыша
-// площадки, клетка по координате поля. Вынесены из js/world.js дословно
-// (PR5 «JS tail»): живой мост больше не грузит замороженное JS-ядро
-// (World, physics.js). world.js реэкспортирует их — API не изменился.
+// площадки, клетка по координате поля. Единственный источник геометрии
+// живого графа; legacy js/world.js удалён на этапе 1 рефакторинга.
 // =============================================================
 import { FLOOR_TOP_M, STONE_TOP_M, TILE_TOPS } from './scale.js';
+import { tuneValue } from './tuning.js';
 
 export function meshTop(t) {
   if (!t || t.destroyed) return FLOOR_TOP_M;
@@ -64,9 +65,63 @@ export function walkRibbonHeight(t) {
  * Совпадает с верхом меша в view3d.js (_makeCrate / _makeBarrel / …).
  * По tile.id — plain-объекты из Blazor-mirror без ссылок на TILES.*.
  */
+/**
+ * Политика слоёв оверлеев: насколько оверлей поднят над базовой поверхностью.
+ * Базовая поверхность считается отдельно (groundLevel / walkRibbonHeight /
+ * platformSurfaceM / renderedSurfaceY / spellZ); здесь — только смещения слоя.
+ */
+export const OVERLAY_LIFT = {
+  // Значения по умолчанию — из реестра настроек (Tuning.cs → js/tuning.js);
+  // геттеры позволяют панели тюнинга менять их в рантайме без пересборки.
+  get fill() { return tuneValue('visual.overlay.fill'); },                               // заливка зоны над рельефом/платформой/крышей пропа
+  get ribbonAboveFill() { return tuneValue('visual.overlay.ribbonAboveFill'); },        // контурная лента над заливкой квада
+  get outlineRibbon() { return tuneValue('visual.overlay.outlineRibbon'); },            // контур зоны хода над землёй / fallback ленты
+  get flatWalkFill() { return tuneValue('visual.overlay.flatWalkFill'); },              // плоская заливка зоны хода над полом / диском
+  get terrainOutlineDelta() { return tuneValue('visual.overlay.terrainOutlineDelta'); },// дельта ленты рельефа поверх fillLift
+  get terrainOutline() { return this.fill + this.terrainOutlineDelta; },                // итог ленты рельефа при fillLift=fill
+  get castZoneRibbon() { return tuneValue('visual.overlay.castZoneRibbon'); },          // контур зоны каста и сферы перестановки
+  get aimGeoRibbon() { return tuneValue('visual.overlay.aimGeoRibbon'); },              // линия и лента прицела заклинаний
+  get hoverNormal() { return tuneValue('visual.overlay.hoverNormal'); },                // отступ ховер-кольца вдоль нормали
+  get hoverRingPlatform() { return tuneValue('visual.overlay.hoverRingPlatform'); },    // кольцо ховера над платформой
+  get hoverRingGround() { return tuneValue('visual.overlay.hoverRingGround'); },        // кольцо ховера над грунтом
+  get labelAboveRing() { return tuneValue('visual.overlay.labelAboveRing'); },          // подпись над кольцом курсора
+  get labelAboveProp() { return tuneValue('visual.overlay.labelAboveProp'); },          // подпись над пропом
+  get labelAboveActor() { return tuneValue('visual.overlay.labelAboveActor'); },        // подпись над актёром
+  get labelAboveWall() { return tuneValue('visual.overlay.labelAboveWall'); },          // подпись над стеной
+  get instMove() { return tuneValue('visual.overlay.instMove'); },                      // инстанс-подсветка клеток движения
+  get instSpell() { return tuneValue('visual.overlay.instSpell'); },                    // инстанс-подсветка клеток заклинания
+  get instAoe() { return tuneValue('visual.overlay.instAoe'); },                        // инстанс-подсветка клеток зоны поражения
+  get instShade() { return tuneValue('visual.overlay.instShade'); },                    // тень прицеливания
+  get fieldMarker() { return tuneValue('visual.overlay.fieldMarker'); },                // базовая высота маркера поля над грунтом
+  get gravityCylinder() { return tuneValue('visual.overlay.gravityCylinder'); },        // центр столба гравитации над полом
+  get gravityRing() { return tuneValue('visual.overlay.gravityRing'); },                // верхнее кольцо столба гравитации
+  get lavaSphere() { return tuneValue('visual.overlay.lavaSphere'); },                  // сфера лавы над декалью
+};
+
+/** Порядок рендера полупрозрачных оверлеев (чем больше — тем позже/поверх). */
+export const OVERLAY_ORDER = {
+  liquid: 1,
+  fill: 5,
+  outline: 6,
+  platformFill: 6,
+  flushQuad: 7,
+  aimGeo: 7,
+  platformRibbon: 8,
+  hoverMarker: 8,
+  relocate: 9,
+  hoverShell: 9,
+  label: 10,
+};
+
+/** Политика polygonOffset против z-fighting оверлея с собственной поверхностью. */
+export const OVERLAY_POLYGON_OFFSET = {
+  get factor() { return tuneValue('visual.overlay.polygonOffsetFactor'); },
+  get units() { return tuneValue('visual.overlay.polygonOffsetUnits'); },
+};
+
 /** Кольцо hover чуть выше заливки зоны прыжка (~+0.012 / лента ~+0.032). */
-export const HOVER_RING_ABOVE_PLATFORM_M = 0.05;
-export const HOVER_RING_ABOVE_GROUND_M = 0.1;
+export const HOVER_RING_ABOVE_PLATFORM_M = OVERLAY_LIFT.hoverRingPlatform;
+export const HOVER_RING_ABOVE_GROUND_M = OVERLAY_LIFT.hoverRingGround;
 
 export function platformSurfaceM(tile) {
   if (!tile) return FLOOR_TOP_M;

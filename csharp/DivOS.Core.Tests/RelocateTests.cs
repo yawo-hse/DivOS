@@ -170,7 +170,7 @@ public class RelocateTests
     {
         var w = W();
         var ui = new FloatRecordingUi();
-        var game = new GameLoop(ui, new NoopAudio());
+        var game = TestGame.WithUi(ui);
         game.World = w;
         game.Combat = new Combat(w, ui);
         var hero = ActorFactory.CreateHero("warrior", 5, 5);
@@ -194,7 +194,7 @@ public class RelocateTests
     {
         var w = W();
         var ui = new FloatRecordingUi();
-        var game = new GameLoop(ui, new NoopAudio());
+        var game = TestGame.WithUi(ui);
         game.World = w;
         game.Combat = new Combat(w, ui);
         var hero = ActorFactory.CreateHero("warrior", 5, 5);

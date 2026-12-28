@@ -123,6 +123,23 @@ namespace DivOS.Core
             }
         }
 
+        static double DiskValue((double X, double Y, double R) d, double px, double py)
+            => d.R - Math.Sqrt((px - d.X) * (px - d.X) + (py - d.Y) * (py - d.Y));
+
+        static double MaxDiskValue(List<(double X, double Y, double R)> disks, double px, double py)
+        {
+            double m = double.NegativeInfinity;
+            foreach (var d in disks)
+            {
+                double v = DiskValue(d, px, py);
+                if (v > m) m = v;
+            }
+            return m;
+        }
+
+        static double PointDist(double ax, double ay, double bx, double by)
+            => Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));
+
         /// <summary>Зона хода: правило и визуал из одного набора дисков.</summary>
         public sealed class MicroZone
         {
@@ -169,29 +186,14 @@ namespace DivOS.Core
             /// (те же дырки, по которым построен контур).</summary>
             public bool FieldAllows(double px, double py)
             {
-                double m = double.NegativeInfinity;
-                foreach (var d in Disks)
-                {
-                    double v = d.R - Math.Sqrt((px - d.X) * (px - d.X) + (py - d.Y) * (py - d.Y));
-                    if (v > m) m = v;
-                }
-                if (m <= 0) return false;
+                if (MaxDiskValue(Disks, px, py) <= 0) return false;
+                // Посадка на площадку — любым диском, накрывшим точку: узел
+                // решётки под центром площадки может быть закрыт телом пропа
+                // (истина позы), диски крыши сидят на покрытых узлах рядом.
                 foreach (var pad in LandingPads)
-                {
-                    if (pad.InsideField(px, py) <= 0) continue; // точка не на площадке
-                    // Посадка на площадку — любым диском, накрывшим точку: узел
-                    // решётки под центром площадки может быть закрыт телом пропа
-                    // (истина позы), диски крыши сидят на покрытых узлах рядом.
-                    foreach (var d in Disks)
-                    {
-                        if (d.R - Math.Sqrt((px - d.X) * (px - d.X) + (py - d.Y) * (py - d.Y)) > 0)
-                            return true;
-                    }
-                }
+                    if (pad.InsideField(px, py) > 0) return true;
                 foreach (var b in Holes)
-                {
                     if (b.InsideField(px, py) > 0) return false;
-                }
                 return true;
             }
 
@@ -248,8 +250,7 @@ namespace DivOS.Core
                     foreach (int j in kept)
                     {
                         var dj = Disks[j];
-                        double dist = Math.Sqrt((di.X - dj.X) * (di.X - dj.X) + (di.Y - dj.Y) * (di.Y - dj.Y));
-                        if (dist + di.R <= dj.R + 1e-9) { covered = true; break; }
+                        if (PointDist(di.X, di.Y, dj.X, dj.Y) + di.R <= dj.R + 1e-9) { covered = true; break; }
                     }
                     if (!covered) kept.Add(i);
                 }
@@ -347,13 +348,13 @@ namespace DivOS.Core
         {
             var (sx, sy) = self.StandingBoard();
             var zone = world.MoveZoneMicro(sx, sy, self.MoveBudgetM, self, withLoops: false);
-            double cur = Math.Sqrt((sx - tfx) * (sx - tfx) + (sy - tfy) * (sy - tfy));
+            double cur = PointDist(sx, sy, tfx, tfy);
             (double Fx, double Fy)? bestReach = null, bestNear = null;
             double reachCost = double.MaxValue, nearD = cur - minGain, nearCost = double.MaxValue;
             foreach (var kv in zone.Cost)
             {
                 var (px, py) = zone.NodeBoard(kv.Key);
-                double d = Math.Sqrt((px - tfx) * (px - tfx) + (py - tfy) * (py - tfy));
+                double d = PointDist(px, py, tfx, tfy);
                 if (d > cur - minGain + 1e-9) continue; // не приближает
                 int cx = World.CellOfBoard(px), cy = World.CellOfBoard(py);
                 bool inReach = stopM > 0 && d <= stopM + 1e-9;
@@ -403,16 +404,23 @@ namespace DivOS.Core
             var anchors = new HashSet<(int X, int Y)>();
             foreach (var kv in slack) anchors.Add((disc.CellOf(kv.Key.Kx), disc.CellOf(kv.Key.Ky)));
             var jumpSet = new HashSet<(int X, int Y)>(z.JumpCells);
-            // Этап B: верха объектов больше не walk-узлы (Z-домен ≤ 0.55), поэтому
-            // площадки лазания — solid+CanClimb клетки РЯДОМ с ходьбой-достижимым
-            // множеством (сама клетка или 8-сосед в якорях). Дырка у основания
-            // + площадка наверху — как у прыжка (CanLand).
+            // Квад/площадка лазания — только на клетках, куда клик реально
+            // пускает: центр клетки накрыт диском зоны (budget − cost + Pad,
+            // то же правило, что PointInZone/LandingRules) или клетка соседняя
+            // герою (прямой клик DoClimb, hop == 1). Якоря slack (budget + Pad
+            // + 0.3) давали 1–2 лишних квада за границей бюджета: клик по ним
+            // отклонялся «Слишком далеко».
             bool gloves = Combat.HasStickyGloves(self);
             bool NearReachable(int x, int y)
             {
-                for (int dy = -1; dy <= 1; dy++)
-                    for (int dx = -1; dx <= 1; dx++)
-                        if (anchors.Contains((x + dx, y + dy))) return true;
+                if (Math.Max(Math.Abs(x - self.X), Math.Abs(y - self.Y)) <= 1) return true;
+                foreach (var kv in z.Cost)
+                {
+                    double dx = x - disc.BoardOf(kv.Key.Kx);
+                    double dy = y - disc.BoardOf(kv.Key.Ky);
+                    double r = budget - kv.Value + Pad;
+                    if (dx * dx + dy * dy < r * r) return true;
+                }
                 return false;
             }
 
@@ -432,7 +440,7 @@ namespace DivOS.Core
                     // меш и центральный микро-узел. (bx+0.5, by+0.5) — угол тайла,
                     // из-за него вырез уезжал от модели на полклетки.
                     bool enemy = occ != null && !ReferenceEquals(occ, self);
-                    double eu = Math.Sqrt((bx - sfx) * (bx - sfx) + (by - sfy) * (by - sfy));
+                    double eu = PointDist(bx, by, sfx, sfy);
                     if (!blocked)
                     {
                         // Достижимая площадка лазания (этап B): дырка у основания
@@ -487,7 +495,7 @@ namespace DivOS.Core
                 // только если обломок блокирует УРОВЕНЬ СТАРТА — обломок на
                 // крыше не вырезает пол под собой (правило = визуал бит-в-бит).
                 if (Math.Abs((d.Roof - d.Half) - startZ) > World.PointOccZ + 1e-6) continue;
-                double dist = Math.Sqrt((d.Fx - sfx) * (d.Fx - sfx) + (d.Fy - sfy) * (d.Fy - sfy));
+                double dist = PointDist(d.Fx, d.Fy, sfx, sfy);
                 if (dist > budget + Pad + d.Half + 0.5) continue;
                 holes.Add(ZoneHole.Circle(d.Fx, d.Fy, Math.Max(d.Half, 0.3)));
                 circle = false;
@@ -540,6 +548,28 @@ namespace DivOS.Core
         /// сборка в замкнутые полилинии, фильтр выбросов, Chaikin ×2.
         /// Возвращает замкнутые полилинии в координатах поля.
         /// </summary>
+        /// <summary>Бинарная морфология 4-соседями: эрозия или дилатация за passes проходов.</summary>
+        static byte[] Morph(byte[] src, int nx, int ny, int passes, bool dilate)
+        {
+            var a = (byte[])src.Clone();
+            var tmp = new byte[src.Length];
+            for (int pass = 0; pass < passes; pass++)
+            {
+                for (int iy = 0; iy < ny; iy++)
+                    for (int ix = 0; ix < nx; ix++)
+                    {
+                        int i = iy * nx + ix;
+                        tmp[i] = dilate
+                            ? (a[i] != 0 || (ix > 0 && a[i - 1] != 0) || (ix < nx - 1 && a[i + 1] != 0)
+                                || (iy > 0 && a[i - nx] != 0) || (iy < ny - 1 && a[i + nx] != 0)) ? (byte)1 : (byte)0
+                            : (a[i] != 0 && (ix > 0 ? a[i - 1] : (byte)0) != 0 && (ix < nx - 1 ? a[i + 1] : (byte)0) != 0
+                                && (iy > 0 ? a[i - nx] : (byte)0) != 0 && (iy < ny - 1 ? a[i + nx] : (byte)0) != 0) ? (byte)1 : (byte)0;
+                    }
+                Array.Copy(tmp, a, tmp.Length);
+            }
+            return a;
+        }
+
         public static List<List<(double X, double Y)>> BuildOutline(List<(double X, double Y, double R)> disks, List<ZoneHole> holes, double sfx, double sfy)
         {
             var result = new List<List<(double X, double Y)>>();
@@ -564,12 +594,7 @@ namespace DivOS.Core
                 for (int ix = 0; ix < nx; ix++)
                 {
                     double px = minX + ix * Step;
-                    double m = double.NegativeInfinity;
-                    foreach (var d in disks)
-                    {
-                        double v = d.R - Math.Sqrt((px - d.X) * (px - d.X) + (py - d.Y) * (py - d.Y));
-                        if (v > m) m = v;
-                    }
+                    double m = MaxDiskValue(disks, px, py);
                     double hh = double.NegativeInfinity;
                     foreach (var b in holes)
                     {
@@ -587,37 +612,8 @@ namespace DivOS.Core
             // морфология: бинаризация → открытие (эрозия×2 + дилатация×2) → blur 3×3
             var IN = new byte[nx * ny];
             for (int i = 0; i < IN.Length; i++) IN[i] = F[i] > 0 ? (byte)1 : (byte)0;
-            var er = new byte[nx * ny];
-            var tmp = new byte[nx * ny];
-            er = (byte[])IN.Clone();
-            for (int pass = 0; pass < 2; pass++)
-            {
-                for (int iy = 0; iy < ny; iy++)
-                {
-                    for (int ix = 0; ix < nx; ix++)
-                    {
-                        int i = iy * nx + ix;
-                        tmp[i] = (er[i] != 0
-                            && (ix > 0 ? er[i - 1] : (byte)0) != 0 && (ix < nx - 1 ? er[i + 1] : (byte)0) != 0
-                            && (iy > 0 ? er[i - nx] : (byte)0) != 0 && (iy < ny - 1 ? er[i + nx] : (byte)0) != 0) ? (byte)1 : (byte)0;
-                    }
-                }
-                Array.Copy(tmp, er, tmp.Length);
-            }
-            for (int pass = 0; pass < 2; pass++)
-            {
-                for (int iy = 0; iy < ny; iy++)
-                {
-                    for (int ix = 0; ix < nx; ix++)
-                    {
-                        int i = iy * nx + ix;
-                        tmp[i] = (er[i] != 0
-                            || ((ix > 0 && er[i - 1] != 0) || (ix < nx - 1 && er[i + 1] != 0))
-                            || ((iy > 0 && er[i - nx] != 0) || (iy < ny - 1 && er[i + nx] != 0))) ? (byte)1 : (byte)0;
-                    }
-                }
-                Array.Copy(tmp, er, tmp.Length);
-            }
+            var er = Morph(IN, nx, ny, 2, dilate: false);
+            er = Morph(er, nx, ny, 2, dilate: true);
             var F2 = new double[nx * ny];
             for (int iy = 0; iy < ny; iy++)
             {
@@ -749,24 +745,26 @@ namespace DivOS.Core
             }
 
             // Chaikin ×2 — скругления всех углов
-            foreach (var pts in cleaned)
-            {
-                var cur = pts;
-                for (int it = 0; it < 2; it++)
-                {
-                    var outPts = new List<(double X, double Y)>(cur.Count * 2);
-                    for (int i = 0; i < cur.Count; i++)
-                    {
-                        var a = cur[i];
-                        var b = cur[(i + 1) % cur.Count];
-                        outPts.Add((a.X * 0.75 + b.X * 0.25, a.Y * 0.75 + b.Y * 0.25));
-                        outPts.Add((a.X * 0.25 + b.X * 0.75, a.Y * 0.25 + b.Y * 0.75));
-                    }
-                    cur = outPts;
-                }
-                result.Add(cur);
-            }
+            foreach (var pts in cleaned) result.Add(Chaikin(pts, 2));
             return result;
+        }
+
+        static List<(double X, double Y)> Chaikin(List<(double X, double Y)> pts, int iterations)
+        {
+            var cur = pts;
+            for (int it = 0; it < iterations; it++)
+            {
+                var outPts = new List<(double X, double Y)>(cur.Count * 2);
+                for (int i = 0; i < cur.Count; i++)
+                {
+                    var a = cur[i];
+                    var b = cur[(i + 1) % cur.Count];
+                    outPts.Add((a.X * 0.75 + b.X * 0.25, a.Y * 0.75 + b.Y * 0.25));
+                    outPts.Add((a.X * 0.25 + b.X * 0.75, a.Y * 0.25 + b.Y * 0.75));
+                }
+                cur = outPts;
+            }
+            return cur;
         }
     }
 }

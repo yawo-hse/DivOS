@@ -293,21 +293,29 @@
      props.js MOVABLE_PROP_IDS;
    - view3d — экстракция модулей ✅ (2026-12-25, два PR: #286 и следующий).
      `view3d.js` 6367 → 901 строка: ядро BoardView (конструктор, setWorld,
-     sync, renderFrame, сеттеры) + 15 mixin-модулей `js/view3d*.js`:
+     sync, renderFrame, сеттеры) + 15 модулей `js/view3d*.js` (сейчас — функции-модули):
      Camera, Hover (пик, кольцо, подпись), Terrain (плиты, жидкости, стены),
      Props, Relocate, Fields, Zones (зона хода), CastZone, Shadows, Actors,
      ActorModels, Fx, Textures, DebugReports, ZoneDiagnostics; общие хелперы
      (`TILE`, `tileHeight`, `actorFootY`, `hexColor`) — `view3dShared.js`.
      Перенос дословный (мультимножество строк кода до/после совпадает),
      eslint no-undef по семейству — 0 ошибок.
-     Схема: `export const xMethods = {…}` + `Object.assign(BoardView.prototype,
-     xMethods)` в конце view3d.js; импорты общих модулей — с тем же `?v=`.
-     Страж — `test/view3d_split.test.mjs`: модули находятся сами, метод
-     определён ровно в одном месте (класс/модуль/модуль), один `?v=` на путь
-     по всему семейству, храповики: ядро ≤ 1000, модуль ≤ 900 строк.
-     Source-контракты тестов читают всё семейство (`test/view3d_source.mjs`),
-     иначе отрицательные проверки («нет legacy X») проходили бы впустую.
-     Следующий кандидат при росте: `_updateHoverRing` (325 строк) в Hover.
+     Схема (пункт 3, вариант A, юзер 2026-12-27): **функции-модули**
+     `export function fn(view, ...)` + тонкие делегаты с прежними именами в
+     `BoardView`; `Object.assign` убирается пачками по 1–5 модулей.
+     Переписаны (пачка 1): `view3dCastZone`, `view3dShadows`, `view3dTextures`,
+     `view3dZoneDiagnostics`; (пачка 2): `view3dFields`, `view3dFx`,
+     `view3dRelocate`, `view3dDebugReports`; (пачка 3): `view3dCamera`,
+     `view3dActors`, `view3dActorModels`; (пачка 4): `view3dProps`,
+     `view3dTerrain`, `view3dZones`; (пачка 5): `view3dHover`.
+     Все 15 модулей переведены на функции-модули; `Object.assign` в
+     `view3d.js` не осталось. Делегаты устанавливаются на `BoardView.prototype`
+     автоматически по именам экспортов (`DELEGATE_MODULES` в `view3d.js`),
+     а не ручным списком.
+     Импорты общих модулей — с тем же `?v=`.
+     Страж — `test/view3d_split.test.mjs`: поддерживает оба контракта,
+     модули находятся сами, имя определено ровно в одном месте, один `?v=`
+     на путь по всему семейству, храповики: ядро ≤ 1000, модуль ≤ 900 строк.
 2f. **Этап 2, PR 1: LOS-сервис v1** (2026-12-24, юзер: «LOS первым PR,
    разрезы вторым; триггер разреза — добой уроном»). Семантика ЗАЖАТА ДО
    КОДА (замечание к этапу 2 выполнено) — csharp/DivOS.Core/Los.cs:

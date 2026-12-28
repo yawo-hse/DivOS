@@ -20,14 +20,7 @@ namespace DivOS.Core.Tests
     public class WalkZoneJumpDiskTests
     {
         // стены: (6,5), (7,5), (9,9) — как Wall14 в NavigationTests (poly-зона)
-        private static string[] Wall14()
-        {
-            var rows = new List<char[]> { "11111111111111".ToCharArray() };
-            for (int y = 1; y < 13; y++) rows.Add("1............1".ToCharArray());
-            rows.Add("11111111111111".ToCharArray());
-            rows[5][6] = '1'; rows[5][7] = '1'; rows[9][9] = '1';
-            return rows.Select(r => new string(r)).ToArray();
-        }
+        private static string[] Wall14() => TestGame.Wall14();
 
         private static (World w, Actor hero) Scene()
         {

@@ -21,21 +21,8 @@ namespace DivOS.Core.Tests
 {
     public class SpellShapeTests
     {
-        public class CastRecordingUi : NoopUiBase
-        {
-            public List<(int X, int Y, string Spell)> Casts = new();
-            public override void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles) { Casts.Add((tx, ty, spell.Id)); }
-        }
-
-        // Поле 20×14 без препятствий (рамка — стены); wall — доп. стены.
-        internal static string[] Open(params (int X, int Y)[] walls)
-        {
-            var rows = new List<char[]> { new string('1', 20).ToCharArray() };
-            for (int y = 1; y < 13; y++) rows.Add(("1" + new string('.', 18) + "1").ToCharArray());
-            rows.Add(new string('1', 20).ToCharArray());
-            foreach (var (x, y) in walls) rows[y][x] = '1';
-            return rows.Select(r => new string(r)).ToArray();
-        }
+        // Поле 20×14 без препятствий (рамка — стены); walls — доп. стены.
+        internal static string[] Open(params (int X, int Y)[] walls) => TestGame.Open20(walls);
 
         internal static (World w, Actor hero, Combat c, CastRecordingUi ui) Scene(params (int X, int Y)[] walls)
         {
@@ -238,28 +225,5 @@ namespace DivOS.Core.Tests
         }
     }
 
-    // База для тестовых UI с переопределяемыми методами.
-    public class NoopUiBase : IUi
-    {
-        public List<object> Effects { get; } = new();
-        public object View => null;
-        public List<string> Toasts = new();
-        public virtual void Toast(string msg) { Toasts.Add(msg); }
-        public void AddDMMessage(string text, string source) { }
-        public void SetDMStatus(string status) { }
-        public void FlashActor(Actor actor, string el) { }
-        public void FloatDamage(Actor actor, int dmg, string el) { }
-        public void FloatDamageAt(int x, int y, int dmg, string el) { }
-        public void FlashCombo(int x, int y, string color) { }
-        public void FlashStatus(Actor actor, string status) { }
-        public virtual void CastEffect(Actor actor, Spell spell, int tx, int ty, List<Cell> tiles) { }
-        public void OnActorDeath(Actor actor) { }
-        public void SetTargeting(Spell spell) { }
-        public void Refresh() { }
-        public void RenderLog() { }
-        public void RenderHero() { }
-        public void RenderSpells() { }
-        public void HighlightMove() { }
-        public void EndPlayerTurn() { }
-    }
+
 }

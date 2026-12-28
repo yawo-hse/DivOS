@@ -26,22 +26,13 @@ namespace DivOS.Core.Tests
     {
         // ---- сцены ----
 
-        static string[] Open(params (int X, int Y)[] walls)
-        {
-            var rows = new List<char[]> { new string('1', 20).ToCharArray() };
-            for (int y = 1; y < 13; y++) rows.Add(("1" + new string('.', 18) + "1").ToCharArray());
-            rows.Add(new string('1', 20).ToCharArray());
-            foreach (var (x, y) in walls) rows[y][x] = '1';
-            return rows.Select(r => new string(r)).ToArray();
-        }
-
         /// <summary>Сцена: герой-лучник в (6,6), враг в (10,6), стена между ними.</summary>
         static (World w, Actor hero, Combat c) ArcherScene(params (int X, int Y)[] walls)
         {
-            var w = new World(Open(walls));
+            var w = new World(TestGame.Open20(walls));
             var hero = w.AddActor(ActorFactory.CreateHero("trickster", 6, 6));
             hero.World = w; hero.Mp = 999; hero.Ap = 9; hero.Reach = 4;
-            var c = new Combat(w, new NoopUiBase());
+            var c = new Combat(w, new NoopUi());
             c.SetSeed(12345);
             return (w, hero, c);
         }
@@ -122,7 +113,7 @@ namespace DivOS.Core.Tests
             var w = new World(rows.Select(r => new string(r)).ToArray());
             var hero = w.AddActor(ActorFactory.CreateHero("trickster", 6, 6));
             hero.World = w; hero.Mp = 999; hero.Ap = 9;
-            var c = new Combat(w, new NoopUiBase());
+            var c = new Combat(w, new NoopUi());
             var foe = Foe(w, 10.0, 6.0);
 
             var vis = Visibility.Body(w, hero, foe);
@@ -184,7 +175,7 @@ namespace DivOS.Core.Tests
             var w = new World(rows.Select(r => new string(r)).ToArray());
             var hero = w.AddActor(ActorFactory.CreateHero("mage", 6, 6));
             hero.World = w; hero.Mp = 999; hero.Ap = 9;
-            var c = new Combat(w, new NoopUiBase());
+            var c = new Combat(w, new NoopUi());
             // Стрелок в (11,6), герой в (6,6): стена (9,6) между ними, 3 м — в Reach.
             var archer = w.AddActor(ActorFactory.CreateCreature("archer", 11, 6, new CreatureOpts { Team = "enemy" }));
             archer.World = w; archer.Hp = archer.MaxHp = 500;

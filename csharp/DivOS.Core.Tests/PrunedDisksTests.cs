@@ -22,28 +22,9 @@ namespace DivOS.Core.Tests
 {
     public class PrunedDisksTests
     {
-        private static string[] Open14()
-        {
-            var rows = new List<string> { "11111111111111" };
-            for (int y = 1; y < 13; y++) rows.Add("1............1");
-            rows.Add("11111111111111");
-            return rows.ToArray();
-        }
-
-        // стены: (6,5), (7,5), (9,9) — как Wall14 в NavigationTests
-        private static string[] Wall14()
-        {
-            var rows = Open14().Select(r => r.ToCharArray()).ToArray();
-            rows[5][6] = '1'; rows[5][7] = '1'; rows[9][9] = '1';
-            return rows.Select(r => new string(r)).ToArray();
-        }
-
-        private static string[] CrateAt(int cx, int cy)
-        {
-            var rows = Open14().Select(r => r.ToCharArray()).ToArray();
-            rows[cy][cx] = 'c';
-            return rows.Select(r => new string(r)).ToArray();
-        }
+        private static string[] Open14() => TestGame.Open14();
+        private static string[] Wall14() => TestGame.Wall14();
+        private static string[] CrateAt(int cx, int cy) => TestGame.Crate14(cx, cy);
 
         private static Navigation.MicroZone Zone(string[] map, double budget, bool foe = false)
         {

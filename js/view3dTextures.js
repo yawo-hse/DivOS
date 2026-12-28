@@ -1,21 +1,16 @@
 // =============================================================
 // DivOS — процедурные текстуры сцены (небо-панорама, вода, земля,
-// рельеф, горы, облака, камень, дерево, листва, нефть). Вынесено из
-// js/view3d.js (экстракция монолита): чистые генераторы canvas → THREE,
-// кэш — this._textures вида. Подмешиваются в BoardView.prototype
-// (Object.assign) — имена методов и вызовы this._makeXTexture() прежние.
+// рельеф, горы, облака, камень, дерево, листва, нефть).
+// Функции-модуль (пункт 3, вариант A): экспорт — функции (view, ...),
+// кэш — view._textures. Делегаты _makeXTexture — методы BoardView в js/view3d.js.
 // =============================================================
 
-import * as THREE from './vendor/three.module.js';
+import { makeCanvasTexture } from './view3dShared.js';
 
-export const textureMethods = {
-  _makePanoramaTexture() {
-    if (this._textures.sky) return this._textures.sky;
-    const c = document.createElement('canvas');
-    c.width = 1024;
-    c.height = 512;
-    const ctx = c.getContext('2d');
+const REPEAT = { wrap: true };
 
+export function _makePanoramaTexture(view) {
+  return view._textures.sky || (view._textures.sky = makeCanvasTexture(1024, 512, (ctx) => {
     // Небо: от глубокого сапфирового зенита к тёплому золотистому горизонту и водной глади
     const skyGrad = ctx.createLinearGradient(0, 0, 0, 512);
     skyGrad.addColorStop(0.0, '#1d4e86');
@@ -52,28 +47,26 @@ export const textureMethods = {
     }
 
     // Дальние горные хребты
+    const ridgeY = (x, baseY, amp) =>
+      baseY - Math.abs(Math.sin(x * 0.015 + baseY) * amp + Math.cos(x * 0.037) * amp * 0.45);
     const drawRange = (baseY, amp, step, fill, snow) => {
       ctx.beginPath();
       ctx.moveTo(0, baseY + 80);
-      for (let x = 0; x <= 1024; x += step) {
-        const y = baseY - Math.abs(Math.sin(x * 0.015 + baseY) * amp + Math.cos(x * 0.037) * amp * 0.45);
-        ctx.lineTo(x, y);
-      }
+      for (let x = 0; x <= 1024; x += step) ctx.lineTo(x, ridgeY(x, baseY, amp));
       ctx.lineTo(1024, baseY + 80);
       ctx.closePath();
       ctx.fillStyle = fill;
       ctx.fill();
-      if (snow) {
-        ctx.fillStyle = 'rgba(235, 244, 255, 0.55)';
-        for (let x = step; x < 1024; x += step * 2) {
-          const py = baseY - Math.abs(Math.sin(x * 0.015 + baseY) * amp + Math.cos(x * 0.037) * amp * 0.45);
-          ctx.beginPath();
-          ctx.moveTo(x, py);
-          ctx.lineTo(x - 14, py + 18);
-          ctx.lineTo(x + 14, py + 18);
-          ctx.closePath();
-          ctx.fill();
-        }
+      if (!snow) return;
+      ctx.fillStyle = 'rgba(235, 244, 255, 0.55)';
+      for (let x = step; x < 1024; x += step * 2) {
+        const py = ridgeY(x, baseY, amp);
+        ctx.beginPath();
+        ctx.moveTo(x, py);
+        ctx.lineTo(x - 14, py + 18);
+        ctx.lineTo(x + 14, py + 18);
+        ctx.closePath();
+        ctx.fill();
       }
     };
     drawRange(272, 52, 24, '#415b7c', true);
@@ -86,20 +79,11 @@ export const textureMethods = {
       ctx.fillStyle = 'rgba(195, 226, 255, 0.16)';
       ctx.fillRect(wx, wy, 28 + (i % 5) * 14, 2);
     }
+  }));
+}
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this._textures.sky = tex;
-    return tex;
-  },
-
-  _makeWaterTexture() {
-    if (this._textures.water) return this._textures.water;
-    if (typeof document === 'undefined') return null;
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
-    const ctx = c.getContext('2d');
+export function _makeWaterTexture(view) {
+  return view._textures.water || (view._textures.water = makeCanvasTexture(256, 256, (ctx) => {
     const g = ctx.createLinearGradient(0, 0, 256, 256);
     g.addColorStop(0, '#3f97c9');
     g.addColorStop(0.5, '#2f7eb4');
@@ -114,22 +98,11 @@ export const textureMethods = {
       ctx.ellipse(x, y, 22 + (i % 4) * 10, 3.5, i * 0.2, 0, Math.PI * 2);
       ctx.fill();
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(16, 16);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this._textures.water = tex;
-    return tex;
-  },
+  }, { ...REPEAT, repX: 16, repY: 16 }));
+}
 
-  _makeGroundTexture() {
-    if (this._textures.ground) return this._textures.ground;
-    if (typeof document === 'undefined') return null;
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
-    const ctx = c.getContext('2d');
+export function _makeGroundTexture(view) {
+  return view._textures.ground || (view._textures.ground = makeCanvasTexture(256, 256, (ctx) => {
     ctx.fillStyle = '#6d8a48';
     ctx.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 90; i++) {
@@ -140,30 +113,20 @@ export const textureMethods = {
       ctx.ellipse(x, y, 10 + (i % 5) * 6, 6 + (i % 3) * 3, i * 0.4, 0, Math.PI * 2);
       ctx.fill();
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(18, 18);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this._textures.ground = tex;
-    return tex;
-  },
+  }, { ...REPEAT, repX: 18, repY: 18 }));
+}
 
-  /** Мелкая трава и песок без крупных пятен — иначе они читаются как круги в лужах. */
-  _makeTerrainTexture() {
-    if (this._textures.terrain) return this._textures.terrain;
-    if (typeof document === 'undefined') return null;
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
-    const ctx = c.getContext('2d');
+/** Мелкая трава и песок без крупных пятен — иначе они читаются как круги в лужах. */
+export function _makeTerrainTexture(view) {
+  return view._textures.terrain || (view._textures.terrain = makeCanvasTexture(256, 256, (ctx) => {
     ctx.fillStyle = '#6a8448';
     ctx.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 900; i++) {
       const x = (i * 47) % 256;
       const y = (i * 83) % 256;
-      const sand = i % 11 === 0;
-      ctx.fillStyle = sand ? 'rgba(176, 148, 96, 0.35)' : `rgba(${70 + (i % 5) * 8}, ${110 + (i % 7) * 4}, 48, 0.28)`;
+      ctx.fillStyle = i % 11 === 0
+        ? 'rgba(176, 148, 96, 0.35)'
+        : `rgba(${70 + (i % 5) * 8}, ${110 + (i % 7) * 4}, 48, 0.28)`;
       ctx.fillRect(x, y, 2, 2);
     }
     for (let g = 0; g < 220; g++) {
@@ -176,20 +139,11 @@ export const textureMethods = {
       ctx.lineTo(px + Math.sin(g) * 3, py - 4);
       ctx.stroke();
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this._textures.terrain = tex;
-    return tex;
-  },
+  }, REPEAT));
+}
 
-  _makeMountainSpriteTexture() {
-    if (this._textures.ridge) return this._textures.ridge;
-    const c = document.createElement('canvas');
-    c.width = 512;
-    c.height = 256;
-    const ctx = c.getContext('2d');
+export function _makeMountainSpriteTexture(view) {
+  return view._textures.ridge || (view._textures.ridge = makeCanvasTexture(512, 256, (ctx) => {
     // Задний горный силуэт
     ctx.beginPath();
     ctx.moveTo(0, 210);
@@ -222,21 +176,12 @@ export const textureMethods = {
     waterG.addColorStop(1, 'rgba(40, 95, 140, 0)');
     ctx.fillStyle = waterG;
     ctx.fillRect(0, 198, 512, 58);
+  }));
+}
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this._textures.ridge = tex;
-    return tex;
-  },
-
-  _makeCloudSpriteTexture() {
-    if (this._textures.cloud) return this._textures.cloud;
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 128;
-    const ctx = c.getContext('2d');
-    const blobs = [[85, 68, 48], [130, 52, 56], [176, 68, 44], [125, 76, 62]];
-    for (const [bx, by, br] of blobs) {
+export function _makeCloudSpriteTexture(view) {
+  return view._textures.cloud || (view._textures.cloud = makeCanvasTexture(256, 128, (ctx) => {
+    for (const [bx, by, br] of [[85, 68, 48], [130, 52, 56], [176, 68, 44], [125, 76, 62]]) {
       const g = ctx.createRadialGradient(bx, by, 6, bx, by, br);
       g.addColorStop(0, 'rgba(244, 249, 255, 0.72)');
       g.addColorStop(1, 'rgba(244, 249, 255, 0)');
@@ -245,19 +190,11 @@ export const textureMethods = {
       ctx.arc(bx, by, br, 0, Math.PI * 2);
       ctx.fill();
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this._textures.cloud = tex;
-    return tex;
-  },
+  }));
+}
 
-  _makeStoneTexture() {
-    if (this._textures.stone) return this._textures.stone;
-    if (typeof document === 'undefined') return null;
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
-    const ctx = c.getContext('2d');
+export function _makeStoneTexture(view) {
+  return view._textures.stone || (view._textures.stone = makeCanvasTexture(128, 128, (ctx) => {
     ctx.fillStyle = '#4e5560';
     ctx.fillRect(0, 0, 128, 128);
     // Каменная кладка замка: светлые блоки и тёмный шов
@@ -285,22 +222,12 @@ export const textureMethods = {
       ctx.lineTo(128, r * rh);
       ctx.stroke();
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this._textures.stone = tex;
-    return tex;
-  },
+  }, REPEAT));
+}
 
-  // Дерево для ящиков и бочек: волокна, узлы, тёмные швы.
-  _makeWoodTexture() {
-    if (this._textures.wood) return this._textures.wood;
-    if (typeof document === 'undefined') return null;
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
-    const ctx = c.getContext('2d');
+// Дерево для ящиков и бочек: волокна, узлы, тёмные швы.
+export function _makeWoodTexture(view) {
+  return view._textures.wood || (view._textures.wood = makeCanvasTexture(128, 128, (ctx) => {
     ctx.fillStyle = '#8a5a30';
     ctx.fillRect(0, 0, 128, 128);
     // Волокна
@@ -318,13 +245,9 @@ export const textureMethods = {
     }
     // Доски: светлые полосы и тёмные швы
     ctx.fillStyle = 'rgba(150, 96, 50, 0.35)';
-    ctx.fillRect(0, 31, 128, 2);
-    ctx.fillRect(0, 64, 128, 2);
-    ctx.fillRect(0, 97, 128, 2);
+    for (const y of [31, 64, 97]) ctx.fillRect(0, y, 128, 2);
     ctx.fillStyle = 'rgba(50, 30, 14, 0.5)';
-    ctx.fillRect(0, 33, 128, 1);
-    ctx.fillRect(0, 66, 128, 1);
-    ctx.fillRect(0, 99, 128, 1);
+    for (const y of [33, 66, 99]) ctx.fillRect(0, y, 128, 1);
     // Узлы
     for (let i = 0; i < 4; i++) {
       const kx = 16 + Math.random() * 96;
@@ -337,30 +260,19 @@ export const textureMethods = {
       ctx.arc(kx, ky, 7, 0, Math.PI * 2);
       ctx.fill();
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this._textures.wood = tex;
-    return tex;
-  },
+  }, REPEAT));
+}
 
-  // Листва куста: зелёный шум с пятнами светлых и тёмных листьев.
-  _makeFoliageTexture() {
-    if (this._textures.foliage) return this._textures.foliage;
-    if (typeof document === 'undefined') return null;
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
-    const ctx = c.getContext('2d');
+// Листва куста: зелёный шум с пятнами светлых и тёмных листьев.
+export function _makeFoliageTexture(view) {
+  return view._textures.foliage || (view._textures.foliage = makeCanvasTexture(128, 128, (ctx) => {
     ctx.fillStyle = '#3c5a2a';
     ctx.fillRect(0, 0, 128, 128);
     for (let i = 0; i < 220; i++) {
       const x = Math.random() * 128;
       const y = Math.random() * 128;
       const r = 3 + Math.random() * 9;
-      const dark = Math.random() < 0.5;
-      ctx.fillStyle = dark
+      ctx.fillStyle = Math.random() < 0.5
         ? `rgba(${28 + Math.random() * 20}, ${60 + Math.random() * 30}, ${24 + Math.random() * 20}, 0.6)`
         : `rgba(${120 + Math.random() * 60}, ${170 + Math.random() * 50}, ${70 + Math.random() * 40}, 0.5)`;
       ctx.beginPath();
@@ -374,22 +286,12 @@ export const textureMethods = {
       ctx.ellipse(Math.random() * 128, Math.random() * 128, 8 + Math.random() * 10, 3, Math.random(), 0, Math.PI * 2);
       ctx.fill();
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this._textures.foliage = tex;
-    return tex;
-  },
+  }, REPEAT));
+}
 
-  // Нефть: тёмная гладкая поверхность с радужным блеском и разводами.
-  _makeOilTexture() {
-    if (this._textures.oil) return this._textures.oil;
-    if (typeof document === 'undefined') return null;
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
-    const ctx = c.getContext('2d');
+// Нефть: тёмная гладкая поверхность с радужным блеском и разводами.
+export function _makeOilTexture(view) {
+  return view._textures.oil || (view._textures.oil = makeCanvasTexture(128, 128, (ctx) => {
     ctx.fillStyle = '#1a1a22';
     ctx.fillRect(0, 0, 128, 128);
     // Радужные разводы
@@ -410,11 +312,5 @@ export const textureMethods = {
       ctx.arc(Math.random() * 128, Math.random() * 128, 10, 0, Math.PI * 2);
       ctx.fill();
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this._textures.oil = tex;
-    return tex;
-  },
-};
+  }, REPEAT));
+}

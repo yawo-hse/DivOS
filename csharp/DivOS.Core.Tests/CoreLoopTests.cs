@@ -236,20 +236,7 @@ public class TargetingTests
 
 public class GameLoopTests
 {
-    static GameLoop NewGame()
-    {
-        return new GameLoop(
-            new NoopUi(),
-            new NoopAudio(),
-            delay: _ => Task.CompletedTask,
-            combatFactory: (w, ui) => new FastCombat(w, ui));
-    }
-
-    class FastCombat : Combat
-    {
-        public FastCombat(World w, IUi ui) : base(w, ui) { }
-        public override Task Wait(int ms) => Task.CompletedTask;
-    }
+    static GameLoop NewGame() => TestGame.NewGame();
 
     // Стартовая расстановка совпадает с JS-версией: герой + 6 врагов
     [Fact]
@@ -405,7 +392,7 @@ public class GameLoopTests
     public void Telekinesis_Throwing_CastEffect_Does_Not_Lock_Turn()
     {
         var ui = new NoopUi { ThrowOnCastEffect = true };
-        var game = new GameLoop(ui, new NoopAudio(), _ => Task.CompletedTask);
+        var game = TestGame.WithUi(ui);
         game.StartGame("warrior");
         var foe = ActorFactory.CreateCreature("goblin", 12, 12);
         foe.World = game.World;

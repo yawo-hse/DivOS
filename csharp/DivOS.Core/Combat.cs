@@ -184,19 +184,9 @@ public class Combat
     /// <summary>Мирный полигон: любая достижимая клетка (без лимита АП и зоны).</summary>
     void ClickMoveExplore(Actor actor, int x, int y, double fx, double fy)
     {
-        if (World.HasTerrain)
-        {
-            var costs = PlatformZone.Costs(World, actor, 99);
-            var cell = costs.Find(c => c.X == x && c.Y == y);
-            if (cell == null) { Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Сюда не добраться"); return; }
-            if (cell.Mode == "climb") { DoClimb(actor, x, y, fx, fy); return; }
-            if (cell.Mode == "jump") { ClickJump(actor, x, y, fx, fy); return; }
-        }
-        else
-        {
-            var path = World.FindPath(actor.X, actor.Y, x, y, actor);
-            if (path == null) { Ui?.Toast("Сюда не добраться"); return; }
-        }
+        if (World.HasTerrain) { ApplyTerrainPlan(actor, x, y, fx, fy, 99); return; }
+        var path = World.FindPath(actor.X, actor.Y, x, y, actor);
+        if (path == null) { Ui?.Toast("Сюда не добраться"); return; }
         DoMove(actor, x, y, fx, fy);
     }
 
@@ -207,8 +197,13 @@ public class Combat
     {
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; } // микро-сдвиг
         // Бюджет = одно действие (паритет визуалу UiInterop: Costs(maxAp 1)).
-        var costs = PlatformZone.Costs(World, actor, 1);
-        var cell = costs.Find(c => c.X == x && c.Y == y);
+        ApplyTerrainPlan(actor, x, y, fx, fy, 1);
+    }
+
+    /// <summary>Исполняет план PlatformZone для клетки клика (walk/climb/jump).</summary>
+    void ApplyTerrainPlan(Actor actor, int x, int y, double fx, double fy, int maxAp)
+    {
+        var cell = PlatformZone.Costs(World, actor, maxAp).Find(c => c.X == x && c.Y == y);
         if (cell == null) { Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Сюда не добраться"); return; }
         if (cell.Mode == "climb") { DoClimb(actor, x, y, fx, fy); return; }
         if (cell.Mode == "jump") { ClickJump(actor, x, y, fx, fy); return; } // валидация внутри (SegmentClear + CanJumpTo)
@@ -238,17 +233,10 @@ public class Combat
         var victim = World.ActorAt(x, y);
         if (victim != null && !victim.IsDead && victim != actor)
         {
-            var kr = victim.KnockbackResult(dx, dy, 1);
-            if (kr.Moved)
-            {
-                victim.SetPos(kr.To.X, kr.To.Y, World, null);
-                World.BumpNavVersionMove(victim.X, victim.Y, victim.X, victim.Y);
-            }
-            var ctx = new SpellCtx { World = World, Combat = this, Origin = new Point(actor.X, actor.Y) };
-            var hits = Physics.ResolveSlam(ctx, victim, kr);
-            // ResolveSlam уже применил урон/стан самому актеру и 피해 по пути.
+            var (moved, hits, slammed) = Physics.ApplyKnockback(World, this, victim, dx, dy, 1);
+            // ApplyKnockback уже применил урон/стан через ResolveSlam.
             // Здесь только фиксируем урон в лог/float для отображения.
-            if (kr.Moved || hits.Count > 0)
+            if (moved || hits.Count > 0)
             {
                 foreach (var h in hits)
                 {
@@ -469,8 +457,7 @@ public class Combat
         var plan = new CastPlan { ImpactX = tx, ImpactY = ty };
         if (actor == null || spell == null || World == null) { plan.Reason = "Нет цели"; return plan; }
         if (World.Get(tx, ty) == null) { plan.Reason = "Вне поля"; return plan; }
-        bool frac0 = !double.IsNaN(fx) && !double.IsNaN(fy);
-        double px0 = frac0 ? ClampToCell(fx, tx) : tx, py0 = frac0 ? ClampToCell(fy, ty) : ty;
+        var (px0, py0) = TargetPoint(tx, ty, fx, fy);
         plan.AimZ = AimZ(tx, ty, px0, py0, fz);
         // Дальность в МЕТРАХ: евклид от точки стояния до точки клика (круг —
         // его рисует зона каста, CastZone). Клетка кастера — для «self».
@@ -480,8 +467,7 @@ public class Combat
         // Снаряд летит и взрывается о первую преграду — целиться за стену можно.
         if (spell.Delivery != "projectile" && spell.Shape != "self" && spell.Shape != "relocate")
         {
-            bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
-            double px = frac ? ClampToCell(fx, tx) : tx, py = frac ? ClampToCell(fy, ty) : ty;
+            var (px, py) = TargetPoint(tx, ty, fx, fy);
             // Цель — верх поверхности клетки (крыша ящика, а не пол под ним):
             // иначе луч к низкой точке сам упирается в клетку цели.
             var tc = World.Get(tx, ty);
@@ -533,8 +519,7 @@ public class Combat
     /// </summary>
     public double CastDistM(Actor actor, int tx, int ty, double fx = double.NaN, double fy = double.NaN, double fz = double.NaN)
     {
-        bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
-        double px = frac ? ClampToCell(fx, tx) : tx, py = frac ? ClampToCell(fy, ty) : ty;
+        var (px, py) = TargetPoint(tx, ty, fx, fy);
         var (ax, ay) = actor.StandingBoard();
         double az = World.SpellZOf(actor);
         if (double.IsNaN(fz)) return World.SpellDist(ax, ay, az, px, py);
@@ -638,11 +623,10 @@ public class Combat
         if (tx < 0) { tx = actor.X; ty = actor.Y; }
         impactX = tx; impactY = ty;
         tiles = (tiles ?? new List<Cell>()).Where(t => t != null).ToList();
-        bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
         var (ax, ay) = actor.StandingBoard();
         double feet = World.SpellZOf(actor);
         double az = feet + Scale.LaunchHeightM(actor);
-        double px = frac ? ClampToCell(fx, tx) : tx, py = frac ? ClampToCell(fy, ty) : ty;
+        var (px, py) = TargetPoint(tx, ty, fx, fy);
         double pz = AimZ(tx, ty, px, py, fz);
         double radius = spell.Radius != 0 ? spell.Radius : 1;
         double length = spell.Length != 0 ? spell.Length : 99;
@@ -734,22 +718,8 @@ public class Combat
             if (double.IsPositiveInfinity(u) || u >= best) continue;
             best = u; body = a; wall = null;
         }
-        int x0 = (int)Math.Floor(Math.Min(ax, ex)) - 1, x1 = (int)Math.Ceiling(Math.Max(ax, ex)) + 1;
-        int y0 = (int)Math.Floor(Math.Min(ay, ey)) - 1, y1 = (int)Math.Ceiling(Math.Max(ay, ey)) + 1;
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++)
-            {
-                if (x == actor.X && y == actor.Y) continue;
-                var c = World.Get(x, y); if (c == null) continue;
-                bool obscured = c.Obscured() && !spell.PierceObscure;
-                bool solid = !c.Destroyed && c.Tile?.Solid == true;
-                if (!obscured && !solid) continue;
-                var te = World.SegmentCellEntry(ax, ay, ex, ey, x, y, 1e-9);
-                if (te == null || te.Value >= best) continue;
-                double hitT = FirstBlockInCell(ax, ay, az, dx, dy, dz, c, te.Value, obscured && !solid);
-                if (double.IsNaN(hitT) || hitT >= best) continue;
-                best = hitT; wall = c; body = null;
-            }
+        double wallT = FirstBlockRay(actor, spell, ax, ay, az, ex, ey, ez, best, out var hitWall);
+        if (hitWall != null) { best = wallT; wall = hitWall; body = null; }
         return best;
     }
 
@@ -769,9 +739,13 @@ public class Combat
 
     /// <summary>Обрыв луча-полосы: первое препятствие выше 3D-отрезка.</summary>
     double BeamBreak(Actor actor, Spell spell, double ax, double ay, double az, double ex, double ey, double ez, out Cell wall)
+        => FirstBlockRay(actor, spell, ax, ay, az, ex, ey, ez, 1.0, out wall);
+
+    /// <summary>Первое препятствие на 3D-отрезке: вход в клетку-стену/завесу ниже верха.</summary>
+    double FirstBlockRay(Actor actor, Spell spell, double ax, double ay, double az, double ex, double ey, double ez, double maxT, out Cell wall)
     {
         wall = null;
-        double best = 1.0;
+        double best = maxT;
         double dx = ex - ax, dy = ey - ay, dz = ez - az;
         int x0 = (int)Math.Floor(Math.Min(ax, ex)) - 1, x1 = (int)Math.Ceiling(Math.Max(ax, ex)) + 1;
         int y0 = (int)Math.Floor(Math.Min(ay, ey)) - 1, y1 = (int)Math.Ceiling(Math.Max(ay, ey)) + 1;
@@ -873,6 +847,11 @@ public class Combat
     // Дробная точка клика всегда внутри кликнутой клетки (клетка — главная:
     // она прошла проверку дальности); промах точки hover-а за край клампится.
     static double ClampToCell(double f, int c) { return Math.Max(c - 0.5, Math.Min(c + 0.5 - 1e-9, f)); }
+    static (double X, double Y) TargetPoint(int tx, int ty, double fx, double fy)
+    {
+        bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
+        return frac ? (ClampToCell(fx, tx), ClampToCell(fy, ty)) : (tx, ty);
+    }
 
     // fx, fy — дробная точка клика (уровень 2): форма строится от точки
     // внутри клетки, а не от центра. PR3: line и cone — от точки стояния
@@ -882,8 +861,7 @@ public class Combat
     public List<Cell> ShapeTiles(Actor actor, Spell spell, int tx, int ty, double fx = double.NaN, double fy = double.NaN)
     {
         bool frac = !double.IsNaN(fx) && !double.IsNaN(fy);
-        double pfx = frac ? ClampToCell(fx, tx) : tx;
-        double pfy = frac ? ClampToCell(fy, ty) : ty;
+        var (pfx, pfy) = TargetPoint(tx, ty, fx, fy);
         var (ax, ay) = actor.StandingBoard();
         switch (spell.Shape)
         {
