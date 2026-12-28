@@ -10,13 +10,13 @@ import { CELL_M, FLOOR_TOP_M } from './scale.js';
 import { liquidKindAt } from './liquidMesh.js';
 import {
   OVERLAY_LIFT, OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET, platformSurfaceM, walkRibbonHeight,
-} from './boardGeom.js?v=dev-fast-202';
-import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-202';
+} from './boardGeom.js?v=dev-fast-203';
+import { shouldHighlightPlatform } from './hoverPlacement.js?v=dev-fast-203';
 import {
   platformLoop, platformSpec, regionLoops, lowPassClosedLoop, resampleClosedLoopN, drapeTriangle,
   signedArea, pointInLoop,
 } from './zoneShapes.js';
-import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-202';
+import { cornerHeightAt, getSmoothGrid } from './terrainSmooth.js?v=dev-fast-203';
 import { buildZoneOutline } from './zoneOutline.js';
 import { triangulateFill } from './zoneFill.js';
 import { zoneDebugPush } from './zoneDebug.js';
