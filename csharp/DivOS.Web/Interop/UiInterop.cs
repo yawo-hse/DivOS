@@ -207,10 +207,10 @@ public sealed class UiInterop : IUi
             // куда клик не пускает (валидация клика — то же одно действие).
             foreach (var pc in PlatformZone.Costs(world, pactor, 1))
                 state.PlatformCells.Add(new PlatformCellDto { X = pc.X, Y = pc.Y, Ap = pc.Ap, Mode = pc.Mode });
-            // withLoops: false — растр контура в Core больше не считается:
-            // клиент строит контур из тех же дисков+дырок (js/zoneOutline.js).
+            // Контур в Core не считается: клиент строит его из тех же
+            // дисков+дырок (js/zoneOutline.js) — визуальный слой, не правило.
             var (hbx, hby) = pactor.StandingBoard();
-            var zone = world.MoveZoneMicro(hbx, hby, pactor.MoveBudgetM, pactor, withLoops: false);
+            var zone = world.MoveZoneMicro(hbx, hby, pactor.MoveBudgetM, pactor);
             state.MoveZoneVersion = world.NavVersion;
             state.MoveZoneHoleR = Navigation.HoleR;
             var seen = new HashSet<Point>();

@@ -36,7 +36,7 @@ namespace DivOS.Core.Tests
         {
             hero.EnsureMicroAnchor();
             var (sbx, sby) = hero.StandingBoard();
-            return world.MoveZoneMicro(sbx, sby, hero.MovePerAp, hero, withLoops: false);
+            return world.MoveZoneMicro(sbx, sby, hero.MovePerAp, hero);
         }
 
         /// <summary>Точка внутри диска тела врага, но в СОСЕДНЕЙ клетке.</summary>

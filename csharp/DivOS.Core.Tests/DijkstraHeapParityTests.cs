@@ -150,7 +150,7 @@ public class DijkstraHeapParityTests
         // BuildZone (то, что видит игрок) — Cost из кучи ≡ эталону в пределах бюджета.
         var g = Starter(); var w = g.World; var hero = g.Hero;
         var (sx, sy) = hero.StandingBoard();
-        var zone = Navigation.BuildZone(w, hero, sx, sy, hero.MovePerAp, withLoops: false);
+        var zone = Navigation.BuildZone(w, hero, sx, sy, hero.MovePerAp);
         var exp = RefLinearDijkstra(w, hero, sx, sy, hero.MovePerAp + Pad + 0.3, w.NavDisc)
             .Where(kv => kv.Value <= hero.MovePerAp).ToDictionary(kv => kv.Key, kv => kv.Value);
         AssertSame(exp, zone.Cost, "BuildZone.Cost");

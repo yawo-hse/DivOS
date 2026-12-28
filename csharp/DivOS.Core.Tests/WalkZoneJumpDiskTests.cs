@@ -34,7 +34,7 @@ namespace DivOS.Core.Tests
         public void SmallBudget_PointOnlyInJumpDisk_IsOutOfZone()
         {
             var (w, hero) = Scene();
-            var z = w.MoveZoneMicro(7.0, 7.0, 2.0, hero, withLoops: false);
+            var z = w.MoveZoneMicro(7.0, 7.0, 2.0, hero);
             Assert.Equal("poly", z.Type);
             Assert.Contains(z.JumpCells, j => j.X == 5 && j.Y == 9);
             // (4.6, 9.4): 0.57 м от прыжковой клетки (5,9), 3.39 м от старта —
@@ -64,7 +64,7 @@ namespace DivOS.Core.Tests
             // При бюджете 4 м прыжковые клетки пола в 1–2 шагах по-прежнему
             // доступны пешком — их покрывают круги пути.
             var (w, hero) = Scene();
-            var z = w.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
+            var z = w.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             int n = 0;
             foreach (var j in z.JumpCells)
             {
@@ -79,7 +79,7 @@ namespace DivOS.Core.Tests
         public void Disks_AreOnlyPathDisks()
         {
             var (w, hero) = Scene();
-            var z = w.MoveZoneMicro(7.0, 7.0, 2.0, hero, withLoops: false);
+            var z = w.MoveZoneMicro(7.0, 7.0, 2.0, hero);
             Assert.Equal(z.Cost.Count, z.Disks.Count);
         }
     }

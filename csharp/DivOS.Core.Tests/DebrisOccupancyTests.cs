@@ -77,7 +77,7 @@ public class DebrisOccupancyTests
         var w = W();
         w.SetDebrisPoses(new[] { D(1, 10.5, 8.0, 0.25, 0.3) });
         var a = Hero(w);
-        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
+        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a);
         // Ни один достижимый узел не внутри диска крупного обломка.
         foreach (var kv in z.Cost)
         {
@@ -94,7 +94,7 @@ public class DebrisOccupancyTests
         var w2 = W();
         w2.SetDebrisPoses(new[] { D(2, 10.5, 8.0, 0.12, 0.12) });
         var a2 = Hero(w2);
-        var z2 = w2.MoveZoneMicro(8.0, 8.0, 4.0, a2, withLoops: false);
+        var z2 = w2.MoveZoneMicro(8.0, 8.0, 4.0, a2);
         Assert.True(z2.CanLand(10.5, 8.0, w2, a2), "мелкий обломок не блокирует посадку");
         Assert.DoesNotContain(z2.Holes, h => Math.Abs(h.X - 10.5) < 1e-9);
     }
@@ -105,7 +105,7 @@ public class DebrisOccupancyTests
         var w = W();
         w.SetDebrisPoses(new[] { D(1, 9.0, 6.0, 1.45, 0.35) }); // center 1.1 — вне шагового домена от пола
         var a = Hero(w); // герой на полу (8,8)
-        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
+        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a);
         // center 1.1 vs старт 0: > PointOccZ 0.55 — обломок НЕ блокирует уровень
         // старта → дырки нет (2D-дырка на полу не вырезает точки над обломком).
         Assert.DoesNotContain(z.Holes, h => Math.Abs(h.X - 9.0) < 1e-9 && Math.Abs(h.Y - 6.0) < 1e-9);

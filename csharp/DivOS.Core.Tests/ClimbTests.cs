@@ -235,7 +235,7 @@ public class ClimbTests
         game.Hero.Z = Scale.FLOOR_TOP_M + 0.85;
         game.Hero.EnsureMicroAnchor();
         var (bx, by) = game.Hero.StandingBoard();
-        var zone = game.World.MoveZoneMicro(bx, by, game.Hero.MovePerAp, game.Hero, withLoops: false);
+        var zone = game.World.MoveZoneMicro(bx, by, game.Hero.MovePerAp, game.Hero);
         Assert.Equal("poly", zone.Type);
     }
 
@@ -248,7 +248,7 @@ public class ClimbTests
         game.Hero.Z = 0;
         game.Hero.EnsureMicroAnchor();
         var (bx, by) = game.Hero.StandingBoard();
-        var zone = game.World.MoveZoneMicro(bx, by, game.Hero.MovePerAp, game.Hero, withLoops: false);
+        var zone = game.World.MoveZoneMicro(bx, by, game.Hero.MovePerAp, game.Hero);
         Assert.True(zone.CanLand(3.0, 2.0, game.World, game.Hero), "первый ящик в ряду"); // центры тайлов (единая сетка)
         Assert.True(zone.CanLand(4.0, 2.0, game.World, game.Hero), "второй ящик в ряду");
         Assert.Contains(zone.ClimbCells, c => c.X == 3 && c.Y == 2);
@@ -280,7 +280,7 @@ public class ClimbTests
         w.AddActor(hero);
         hero.Z = World.FootLift(w.Get(2, 3));
         hero.EnsureMicroAnchor();
-        var zone = w.MoveZoneMicro(2.0, 3.0, hero.MoveBudgetM, hero, withLoops: false);
+        var zone = w.MoveZoneMicro(2.0, 3.0, hero.MoveBudgetM, hero);
         Assert.NotEmpty(zone.ClimbCells);
         foreach (var c in zone.ClimbCells)
         {

@@ -91,7 +91,7 @@ namespace DivOS.Core.Tests
         {
             var (w, c, hero) = Scene(WallColumn(), 10, 7);
             var g = Spawn(w, "goblin", 5, 7);
-            var z0 = w.MoveZoneMicro(g.PosFx, g.PosFy, g.MovePerAp, g, withLoops: false);
+            var z0 = w.MoveZoneMicro(g.PosFx, g.PosFy, g.MovePerAp, g);
             double sx = g.PosFx, sy = g.PosFy;
             await c.EnemyTurn(g);
             Assert.True(g.PosFx != sx || g.PosFy != sy, "гоблин сдвинулся");
@@ -112,7 +112,7 @@ namespace DivOS.Core.Tests
             var pick = Navigation.PickMoveToward(w, g, hero.PosFx, hero.PosFy);
             Assert.NotNull(pick);
             var (px, py) = pick.Value;
-            var z = w.MoveZoneMicro(g.PosFx, g.PosFy, g.MovePerAp, g, withLoops: false);
+            var z = w.MoveZoneMicro(g.PosFx, g.PosFy, g.MovePerAp, g);
             Assert.True(z.CanLand(px, py, w, g), "точка проходит CanLand (LandingRules)");
             var occ = w.ActorAt(World.CellOfBoard(px), World.CellOfBoard(py));
             Assert.True(occ == null || occ == g, "не в клетке другого актёра");

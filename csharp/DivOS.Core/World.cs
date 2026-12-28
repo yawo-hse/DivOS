@@ -634,10 +634,14 @@ public class World
         return null;
     }
 
+    /// <summary>Радиус сферы достижимости «Перестановки», м (= Range спелла
+    /// Config.SPELLS["relocate"] — единственный источник для правила и клиента).</summary>
+    public static double RelocateReachM() => SPELLS.TryGetValue("relocate", out var sp) ? sp.Range : 9.0;
+
     /// <summary>Перестановка пропа в точку (fx, fy, fz) из точки взятия
-    /// (sx, sy, sz): сфера достижимости 9 м; клетка цели принимает предмет
-    /// (несолидная, либо солидная «на верх» — точка выше крыши). false —
-    /// отказ (проп не найден, вне сферы, клетка не принимает).</summary>
+    /// (sx, sy, sz): сфера достижимости Range спелла; клетка цели принимает
+    /// предмет (несолидная, либо солидная «на верх» — точка выше крыши).
+    /// false — отказ (проп не найден, вне сферы, клетка не принимает).</summary>
     public bool RelocateProp(int oid, double fx, double fy, double fz, double sx, double sy, double sz)
     {
         var from = _CellByOid(oid);
@@ -648,7 +652,7 @@ public class World
         var to = Get(tx, ty);
         if (to == null) return false;
         double dist = Math.Sqrt((fx - sx) * (fx - sx) + (fy - sy) * (fy - sy) + (fz - sz) * (fz - sz));
-        if (dist > RELOCATE_REACH_M + 0.05) return false;
+        if (dist > RelocateReachM() + 0.05) return false;
         // v1: solid-клетки не принимаем вообще (стек клеток — v2).
         if (to.Tile?.Solid == true) return false;
         if (ActorAt(tx, ty) != null) return false;
@@ -677,9 +681,6 @@ public class World
         if (to == null || (Props.IsMovableProp(to) && to.Oid != oid)) return false;
         return _RelocateDestructible(from.X, from.Y, tx, ty);
     }
-
-    /// <summary>Радиус сферы достижимости «Перестановки», м (= Range спелла).</summary>
-    public const double RELOCATE_REACH_M = 9.0;
 
     private bool _RelocateDestructible(int fx, int fy, int tx, int ty)
     {
@@ -1085,25 +1086,12 @@ public class World
     readonly Dictionary<(int actorId, double sfx, double sfy, double budget, string discId, int stand, int zCm), Navigation.MicroZone> _zoneCache
         = new Dictionary<(int, double, double, double, string, int, int), Navigation.MicroZone>();
 
-    public Navigation.MicroZone MoveZoneMicro(double sfx, double sfy, double budget, Actor self, bool withLoops = true)
+    public Navigation.MicroZone MoveZoneMicro(double sfx, double sfy, double budget, Actor self)
     {
         int stand = (self != null && CanWalk(self.X, self.Y)) ? 0 : 1;
         var key = (self?.Id ?? 0, sfx, sfy, budget, NavDisc.Id, stand, (int)Math.Round(self?.Z * 100 ?? 0));
-        if (_zoneCache.TryGetValue(key, out var cached))
-        {
-            if (withLoops && !cached.LoopsBuilt && cached.Type == "poly")
-            {
-                cached.Loops = Navigation.BuildOutline(cached.Disks, cached.Holes, sfx, sfy);
-                cached.LoopsBuilt = true;
-            }
-            return cached;
-        }
-        var z = Navigation.BuildZone(this, self, sfx, sfy, budget, withLoops: false, disc: NavDisc);
-        if (withLoops && z.Type == "poly")
-        {
-            z.Loops = Navigation.BuildOutline(z.Disks, z.Holes, sfx, sfy);
-            z.LoopsBuilt = true;
-        }
+        if (_zoneCache.TryGetValue(key, out var cached)) return cached;
+        var z = Navigation.BuildZone(this, self, sfx, sfy, budget, disc: NavDisc);
         // Дефенс-кеп: ключи включают дробную позицию актора — между мутациями
         // навигации их может накопиться много (WASM-память конечна, ~2 ГБ).
         if (_zoneCache.Count > 96) _zoneCache.Clear();

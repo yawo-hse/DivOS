@@ -117,7 +117,7 @@ public class OccupancyLazinessTests
         w.BumpNavVersion();
         long rb0 = w.DiagOccupancyRebuilds, calls0 = w.DiagActorAtCalls;
         var (hx, hy) = g.Hero.StandingBoard();
-        w.MoveZoneMicro(hx, hy, g.Hero.MovePerAp, g.Hero, withLoops: false);
+        w.MoveZoneMicro(hx, hy, g.Hero.MovePerAp, g.Hero);
         long calls = w.DiagActorAtCalls - calls0, rebuilds = w.DiagOccupancyRebuilds - rb0;
         Assert.True(calls > 100, $"вызовов ActorAt {calls}");
         Assert.True(rebuilds <= 1, $"перестроек индекса {rebuilds} на {calls} вызовов");

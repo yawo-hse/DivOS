@@ -98,7 +98,7 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 | **`Content`** | `Content.cs` | Контент кампании: `EncounterDef`, `SpawnDef`, `RewardDef`, `ItemDef`, `PerkDef`, `CampaignDef`, `ThreatOf`. |
 | **`DM`** | `DM.cs` | Мастер: `RunRound` (LLM → fallback на `ScriptedRound`), `RunDirectorRound`, `Parse` JSON, `ApplyActions`/`ApplyEvent`, `BuildMessages`, `StateSummary`, `ScriptReplies`. В WASM-сборке `CallLLM`/`Ping` заглушены → всегда скрипт. |
 | **`Director` (`IDirector`)** | `Director.cs` | Контур режиссёра: `ScriptedDirector`, `LlmDirector`, `FallbackDirector` (при ошибке/молчании уходит в скрипт). Пока `GameLoop` ведёт раунды через `DM.RunRound`; переключение запланировано на сагу «Кампания». |
-| **`Navigation`** | `Navigation.cs` | Микро-граф `Micro333`/`Dense025`, Дейкстра по метрам (`BuildZone`), диски+дырки, `MicroZone` (`FieldAllows`, `CanLand`), `NavDisc`, `BuildOutline` (marching squares + Chaikin). |
+| **`Navigation`** | `Navigation.cs` | Микро-граф `Micro333`/`Dense025`, Дейкстра по метрам (`BuildZone`), диски+дырки, `MicroZone` (`FieldAllows`, `CanLand`), `NavDisc`. Геометрия контура — только клиент (`js/zoneOutline.js`); Core отдаёт диски и дырки в DTO. |
 | **`JumpReach`** | `JumpReach.cs` | Бюджет импульса прыжка (`MaxImpulseM`, `ImpulseCost`), `CanJumpTo`, `Targets` (статический кеш с `_gate`), `SegmentClear`, `BuildArcPath`. |
 | **`LandingRules`** | `LandingRules.cs` | Единый валидатор посадки (`Check`/`TryLand`/`Toast`) и `BodyFree` (занятость точкой/телом актёра). |
 | **`PlatformZone`** | `PlatformZone.cs` | Цены достижения поверхностей/крыш (`Costs(world, actor, maxAp)`), для рельефных карт и карточек-платформ. |
@@ -205,7 +205,7 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 
 1. **Правило** — C# `World.MoveZoneMicro(sfx, sfy, budget, self)` → `Navigation.BuildZone`: Дейкстра по микро-решётке (`Micro333` по умолчанию; альтернатива `Dense025`), вес = евклид в метрах, угловое правило. Возвращает `MicroZone`: диски `(x,y,r)` (r = бюджет − стоимость + `Pad`), `Holes` (стены/объекты/враги), `LandingPads` (площадки прыжков/лазания), `ClimbCells`, `JumpCells`.
 2. **Кеш**: `World.MoveZoneMicro` кеширует по `(actorId, sfx, sfy, budget, discId, stand, zCm)`; инвалидация — `BumpNavVersion()` (есть точечные `BumpNavVersion(nearCell)`/`BumpNavVersionMove`). `NavVersion` едет в снапшот; клиент кеширует контур по `(version,type,budget,дырки,диски)`.
-3. **Снапшот**: `UiInterop` кладёт `MoveZoneDisks`, `MoveZoneHoles`, `MoveZoneLandingPads`, `MoveJumpCells`, `MoveClimbCells`, `PlatformCells`. Контур **не считается в C# на живом пути** (`withLoops:false`).
+3. **Снапшот**: `UiInterop` кладёт `MoveZoneDisks`, `MoveZoneHoles`, `MoveZoneLandingPads`, `MoveJumpCells`, `MoveClimbCells`, `PlatformCells`. Контур в C# не считается вообще: растр `BuildOutline` удалён (мёртвый код), Core отдаёт диски и дырки.
 4. **Клиент**: `bridge.js` вызывает `buildZoneOutline(disks, holes)` (`zoneOutline.js`, ~единицы мс), строит `zone` с `contains(px,py) = zoneAllows(zone, px, py)` (точное зеркало `FieldAllows`) и `ui.view._syncMoveHighlight(zone, hoverKeys, jumpKeys, climbKeys, {externalZone:true})`.
 5. **Визуал**: `view3dZones.js` → `_syncMoveHighlight` → `_rebuildMoveHighlight` / `_rebuildPlatformHighlights`:
    - заливка + белая лента контура по `loops` (или круг по `cx,cy,r`);
@@ -573,9 +573,10 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 Итого своего кода: **~25,6 тыс. строк** рантайма (Core 8,4k + Web/bridge 3,5k + JS 13,6k) и
 **~20 тыс. строк** тестов/инструментов.
 
-**Двойная модель (JS считает то, что уже есть в Core):**
-- `ShadowWorld` / `zoneShapes.js` / `castZone.js` / `zoneOutline.js` против `ZoneShapes.cs` / `Navigation` — геометрия зон, дисков и дырок дублируется между JS и C#.
-- Геометрия заклинаний (cones/lines/zones) считается в JS `view3d*` и в C# `Combat.PlanCast`.
+**Геометрия: правило в Core, рендер в JS:**
+- Правило посадки и прицела — только C# (`Navigation.MicroZone.FieldAllows`/`CanLand`, `LandingRules`, `Combat.PlanCast`). Это единственный источник вердикта клика.
+- Визуальная геометрия — только JS (`zoneShapes.js`, `castZone.js`, `zoneOutline.js`): контур зоны и превью каста рисуются на клиенте из дисков/дырок и параметров спелла. Это слой рендера, а не второе правило; точного паритета полигонов не обещаем (hover-гейт — приближение).
+- Мёртвый C#-растр `Navigation.BuildOutline`/`Morph`/`Chaikin` удалён: Core больше не строит полигоны.
 - Оверлеи (`OVERLAY_LIFT`, `OVERLAY_ORDER`) живут в JS `boardGeom.js` без зеркала в Core.
 
 ### 12.2 Реестр настроек (только визуал и физика, геймплейные константы не трогаем)
@@ -609,7 +610,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 
 ### 12.4 План саги «Сокращение» (ориентир 26k → ~23k → ~20k своего кода)
 
-1. **Убрать двойную модель** — Core отдаёт готовую геометрию (полигоны зон, превью каста, затенение) в DTO, JS только рисует. Крупнейший резерв; **в очереди** (следующий этап).
+1. **Геометрия остаётся в JS-рендере; Core-дубль удалён** (решение юзера 2026-12-28). В C# остаётся SSOT правил (`LandingRules`, `MicroZone.FieldAllows/CanLand`, `Combat.PlanCast`, `Combat.CastDistM`), а полигоны/контуры — клиентский визуальный слой (`zoneOutline.js`, `castZone.js`), поскольку в будущем Unity-переносе меш-геометрия всё равно уйдёт в движок, а не в headless Core. Мёртвый C#-растр `BuildOutline`/`Morph`/`Chaikin` и `MicroZone.Loops` удалены, `withLoops` убран из `BuildZone`/`MoveZoneMicro`. `World.RelocateReachM()` читает `Config.SPELLS["relocate"].Range` вместо хардкода `9.0`. **Выполнено (2026-12-28).**
 2. **Мёртвый код и дубли** — по аудиту: knip для JS, неиспользуемые private/internal для C#; частично закрыто трещотками `knip`/`jscpd` в `check-discipline.mjs`.
 3. **Mixin'ы `view3d*` через прототип → функции-модули `fn(view, ...)`** (решение юзера 2026-12-27, вариант A; требуется и для TS). **Выполнено (2026-12-28):** все 15 модулей переведены пачками по 1–5; `Object.assign` в `view3d.js` удалён, legacy-`*Methods` нет; делегаты устанавливаются автоматически (`DELEGATE_MODULES` в `view3d.js`). Страж — `test/view3d_split.test.mjs`.
 4. **Source-contract тесты → поведенческие.** **Выполнено (2026-12-28):** добавлен `test/bridge_harness.mjs` (headless DOM/Canvas/window/localStorage + `dotnet`-мок, `bootBridge`/`cellDto`/`heroDto`, без `jsdom`); 9 сьютов переведены на живое исполнение ES-модулей (`bridge.js`, `ui.js`, `BoardView.prototype`). Регулярки по исходникам для проверки рантайма запрещены (правило в `AGENTS.md`); `readFileSync` остался для фикстур, структурных/импортных проверок и xUnit-контрактов.

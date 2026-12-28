@@ -70,7 +70,7 @@ public class CutStateTests
         w.DamageTile(7, 7, 999);
         var a = Hero(w);
         // Посадка в точку культи: GroundZ = 0.4, NodeOpen/CanLand пускают.
-        var z = w.MoveZoneMicro(10.0, 8.0, 4.0, a, withLoops: false);
+        var z = w.MoveZoneMicro(10.0, 8.0, 4.0, a);
         Assert.True(z.CanLand(7.0, 7.0, w, a), "культя — коленная ступенька в walk-домене");
         a.SetPos(7.0, 7.0, w, null);
         Assert.Equal(0.4, a.Z, 9); // стоим на культе

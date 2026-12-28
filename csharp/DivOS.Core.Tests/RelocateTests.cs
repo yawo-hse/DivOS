@@ -219,5 +219,6 @@ public class RelocateTests
             Assert.Contains("relocate", kv.Value.Spells);
         Assert.Equal(9.0, Config.SPELLS["relocate"].Range);
         Assert.Equal("relocate", Config.SPELLS["relocate"].Shape);
+        Assert.Equal(Config.SPELLS["relocate"].Range, World.RelocateReachM());
     }
 }

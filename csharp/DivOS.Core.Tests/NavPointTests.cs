@@ -59,7 +59,7 @@ public class NavPointTests
         var w = W();
         w.SetPropPoses(new[] { Pose(5.6, 6.0, oid: CrateOid(w)) }); // тело осело на полклетки вбок
         var a = Hero(w, 7, 7);
-        var z = w.MoveZoneMicro(7.0, 7.0, 4.0, a, withLoops: false);
+        var z = w.MoveZoneMicro(7.0, 7.0, 4.0, a);
         // Точка тела = КРЫША (Z честный по точке): посадка пешком в
         // лазательном домене — как до этапа B, но без прохода «сквозь».
         Assert.True(z.CanLand(5.6, 6.0, w, a), "крыша тела — пешая посадка (реставрация)");
@@ -74,7 +74,7 @@ public class NavPointTests
         var a = Hero(w);
         a.SetPos(5.6, 5.6, w, null);
         Assert.Equal(0.85, a.Z, 9); // стоим на крыше
-        var z = w.MoveZoneMicro(5.6, 5.6, 4.0, a, withLoops: false);
+        var z = w.MoveZoneMicro(5.6, 5.6, 4.0, a);
         // Шаг по крыше — микросдвиг: Z не тонет (крыша 0.85, не клеточная 0.83).
         a.MoveToMicro(MicroGrid.MicroFromBoard(5.8), MicroGrid.MicroFromBoard(5.7), w, null);
         Assert.Equal(6, a.X); Assert.Equal(6, a.Y);
@@ -92,7 +92,7 @@ public class NavPointTests
         var a = Hero(w);
         var foe = ActorFactory.CreateCreature("goblin", 10, 8);
         w.AddActor(foe);
-        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
+        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a);
         Assert.False(z.CanLand(10.0, 8.0, w, a), "точка врага");
         Assert.False(z.CanLand(10.25, 8.1, w, a), "в диске врага");
         Assert.True(z.CanLand(10.4, 8.4, w, a), "угол клетки врага вне диска"); // тайл 10 = [9.5, 10.5)
@@ -113,7 +113,7 @@ public class NavPointTests
         var a = Hero(w);
         var buddy = ActorFactory.CreateHero("warrior", 11, 8);
         w.AddActor(buddy);
-        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
+        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a);
         // Союзник держит клетку целиком (kernel-инвариант «своих» для полей/АоЕ):
         // угол его клетки вне дырки-диска, в зоне — и всё равно посадки нет.
         Assert.False(z.CanLand(11.45, 8.45, w, a), "клетка союзника целиком"); // угол тайла [10.5, 11.5) — единая сетка
@@ -143,7 +143,7 @@ public class NavPointTests
         var w = W();
         w.SetPropPoses(new[] { Pose(5.6, 6.0, oid: CrateOid(w)) });
         var a = Hero(w);
-        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
+        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a);
         // Силуэт дырки и площадка — по позе тела (5.6, 6.0), не по центру клетки.
         Assert.Contains(z.Holes, h => Math.Abs(h.X - 5.6) < 1e-9 && Math.Abs(h.Y - 6.0) < 1e-9);
         Assert.Contains(z.LandingPads, p => Math.Abs(p.X - 5.6) < 1e-9 && Math.Abs(p.Y - 6.0) < 1e-9);
@@ -188,12 +188,12 @@ public class NavPointTests
     {
         var w = W(); // поз нет (headless/первые 350 мс)
         var a = Hero(w);
-        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a, withLoops: false);
+        var z = w.MoveZoneMicro(8.0, 8.0, 4.0, a);
         // Клеточная правда без поз: клетка ящика — узел по CanClimb (как до
         // этапа B), крыша 0.83 в лазательном домене.
         Assert.True(z.CanLand(6.3, 6.3, w, a), "крыша ящика с пола одним ходом (fallback)");
         a.SetPos(6.0, 6.0, w, null);
-        var z2 = w.MoveZoneMicro(6.0, 6.0, 4.0, a, withLoops: false);
+        var z2 = w.MoveZoneMicro(6.0, 6.0, 4.0, a);
         Assert.NotEmpty(z2.Cost);
         Assert.True(z2.CanLand(8.0, 8.0, w, a), "сход на пол пешком (fallback)");
     }

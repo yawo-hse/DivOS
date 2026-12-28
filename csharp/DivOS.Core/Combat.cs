@@ -175,7 +175,7 @@ public class Combat
         double pfx = double.IsNaN(fx) ? x : fx, pfy = double.IsNaN(fy) ? y : fy;
         actor.EnsureMicroAnchor();
         var (sbx, sby) = actor.StandingBoard();
-        var zone = World.MoveZoneMicro(sbx, sby, actor.MoveBudgetM, actor, withLoops: false);
+        var zone = World.MoveZoneMicro(sbx, sby, actor.MoveBudgetM, actor);
         // Причина отказа — из того же правила (LandingRules): клик в тело врага
         // в соседней клетке — «занято», а не «далеко»; другой уровень — подсказка.
         if (LandingRules.TryLandToast(World, actor, pfx, pfy, zone, Ui)) DoMove(actor, x, y, fx, fy);

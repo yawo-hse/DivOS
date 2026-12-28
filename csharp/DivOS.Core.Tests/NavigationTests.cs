@@ -18,21 +18,6 @@ namespace DivOS.Core.Tests
         // стены: (6,5), (7,5), (9,9); враги ставятся тестом
         private static string[] Wall14() => TestGame.Wall14();
 
-        private static bool PointInLoops(List<List<(double X, double Y)>> loops, double px, double py)
-        {
-            int cross = 0;
-            foreach (var pts in loops)
-            {
-                for (int i = 0; i < pts.Count; i++)
-                {
-                    var (x1, y1) = pts[i];
-                    var (x2, y2) = pts[(i + 1) % pts.Count];
-                    if ((y1 > py) != (y2 > py) && px < (x2 - x1) * (py - y1) / (y2 - y1) + x1) cross++;
-                }
-            }
-            return cross % 2 == 1;
-        }
-
         [Fact]
         public void OpenField_ZoneIsCircle_AtBudget()
         {
@@ -58,26 +43,15 @@ namespace DivOS.Core.Tests
             foe2.World = world;
             var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             Assert.Equal("poly", z.Type);
-            // внешний контур + дырки: стена (6,5)-(7,5) слитно, стена (9,9), враги (9,6), (5,8)
-            Assert.True(z.Loops.Count >= 4, $"контуров = {z.Loops.Count}");
-            // герой внутри своей зоны
+            // Правило (без контура): герой внутри зоны, стены и враги — дырки поля.
             Assert.True(z.PointInZone(7.4, 7.4), "герой внутри зоны");
-            // все замкнуты (начало ≈ конец)
-            foreach (var loop in z.Loops)
-            {
-                var a = loop[0];
-                var b = loop[loop.Count - 1];
-                Assert.True(Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2)) < 0.3,
-                    $"незамкнутый контур: {a} → {b} ({loop.Count} точек)");
-            }
-            // дырки сидят на центре тайла (целое), там же модель. Угол +0.5 — не центр.
-            Assert.False(PointInLoops(z.Loops, 6, 5), "стена (6,5) — дырка");
-            Assert.False(PointInLoops(z.Loops, 9, 9), "стена (9,9) — дырка");
-            Assert.False(PointInLoops(z.Loops, 9, 6), "враг (9,6) — дырка");
-            Assert.False(PointInLoops(z.Loops, 5, 8), "враг (5,8) — дырка");
+            Assert.False(z.FieldAllows(6.0, 5.0), "стена (6,5) — дырка");
+            Assert.False(z.FieldAllows(9.0, 9.0), "стена (9,9) — дырка");
+            Assert.False(z.FieldAllows(9.0, 6.0), "враг (9,6) — дырка");
+            Assert.False(z.FieldAllows(5.0, 8.0), "враг (5,8) — дырка");
             Assert.Contains(z.Holes, h => Near(h.X, foe1.X) && Near(h.Y, foe1.Y));
             Assert.Contains(z.Holes, h => Near(h.X, 6) && Near(h.Y, 5));
-            // правило = визуал: каждая клетка зоны (центр) внутри поля
+            // каждая клетка зоны (центр) внутри поля
             foreach (var kv in z.Cost)
             {
                 int cx = z.Disc.CellOf(kv.Key.Kx), cy = z.Disc.CellOf(kv.Key.Ky);
@@ -245,16 +219,14 @@ namespace DivOS.Core.Tests
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
             hero.World = world;
             var v0 = world.NavVersion;
-            var z1 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
-            var z2 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: true);
-            // кеш возвращает ТОТ ЖЕ объект: контур достроен лениво, не пересобран
+            var z1 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            var z2 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            // кеш возвращает ТОТ ЖЕ объект: правило и дырки не пересобираются
             Assert.Same(z1, z2);
-            Assert.True(z1.LoopsBuilt, "полигон достроен лениво");
-            Assert.True(z1.Loops.Count > 0, "на карте Wall14 зона — полигон");
-            var loopsRef = z1.Loops;
-            var z3 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: true);
+            Assert.Equal("poly", z1.Type);
+            Assert.True(z1.Disks.Count > 0 && z1.Holes.Count > 0, "на карте Wall14 зона — полигон с дырками");
+            var z3 = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             Assert.Same(z1, z3);
-            Assert.Same(loopsRef, z3.Loops); // растр не пересобирается
             Assert.Equal(v0, world.NavVersion); // чтения зоны мир не мутируют
         }
 
@@ -322,18 +294,17 @@ namespace DivOS.Core.Tests
         // ---- Шаг 2 (вторая половина): hover/контур из дисков, C#-растр из живого пути уходит ----
 
         [Fact]
-        public void Zone_NoRaster_RuleStillWorks()
+        public void Zone_RuleWorks_FromDisksAndHoles()
         {
             var world = new World(Wall14());
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
             hero.World = world;
             var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
             foe.World = world;
-            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
-            Assert.False(z.LoopsBuilt);
-            Assert.Empty(z.Loops);
-            // правило (CanLand) полностью работает без растра — на нём висят
-            // валидация клика и hover-паритет клиента
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
+            // Core отдаёт диски и дырки; контур строит клиент (js/zoneOutline.js).
+            Assert.NotEmpty(z.Disks);
+            Assert.NotEmpty(z.Holes);
             Assert.True(z.CanLand(7.4, 7.4, world, hero), "своя клетка");
             Assert.False(z.CanLand(9.0, 6.0, world, hero), "точка врага (тело — диск)");
             Assert.False(z.CanLand(9.25, 6.1, world, hero), "в диске врага");
@@ -349,7 +320,7 @@ namespace DivOS.Core.Tests
             hero.World = world;
             var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
             foe.World = world;
-            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             var pruned = z.PrunedDisks();
             Assert.True(pruned.Count > 0 && pruned.Count < z.Disks.Count, $"pruned {pruned.Count} < full {z.Disks.Count}");
             // выборка — все точки, где правило реально спрашивают: центры узлов
@@ -385,7 +356,7 @@ namespace DivOS.Core.Tests
             var world = new World(CrateAt(8, 7));
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
             hero.World = world;
-            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             Assert.Contains(z.JumpCells, j => j.X == 8 && j.Y == 7);
             Assert.NotEmpty(z.LandingPads);
             // Реставрация (2026-12-24): «подойти и забраться» одним ходом —
@@ -641,7 +612,7 @@ namespace DivOS.Core.Tests
                 foe.World = world;
             }
             var want = RefBuildZone(world, hero, sfx, sfy, budget);
-            var got = world.MoveZoneMicro(sfx, sfy, budget, hero, withLoops: false);
+            var got = world.MoveZoneMicro(sfx, sfy, budget, hero);
             Assert.Equal(Navigation.NavDisc.Micro333.Id, got.Disc.Id);
             AssertSameZone(want, got, $"{map}@({sfx},{sfy}) b={budget}");
         }
@@ -685,7 +656,7 @@ namespace DivOS.Core.Tests
             hero.World = world;
             var foe = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6));
             foe.World = world;
-            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero, withLoops: false);
+            var z = world.MoveZoneMicro(7.0, 7.0, 4.0, hero);
             Assert.Equal("poly", z.Type);
             // все узловые диски сидят на решётке 0.25 м
             foreach (var d in z.Disks)

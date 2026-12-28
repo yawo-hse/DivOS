@@ -32,7 +32,7 @@ namespace DivOS.Core.Tests
             var hero = world.AddActor(ActorFactory.CreateHero("mage", 7, 7));
             hero.World = world;
             if (foe) { var f = world.AddActor(ActorFactory.CreateCreature("goblin", 9, 6)); f.World = world; }
-            return world.MoveZoneMicro(7.0, 7.0, budget, hero, withLoops: false);
+            return world.MoveZoneMicro(7.0, 7.0, budget, hero);
         }
 
         /// <summary>Эталон: честная вложенность, O(n²), равные — первый по индексу.</summary>

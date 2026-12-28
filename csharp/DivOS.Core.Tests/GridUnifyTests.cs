@@ -104,7 +104,7 @@ public class GridUnifyTests
         var hero = Hero(w, 6.0, 7.0);
         foreach (var disc in Navigation.NavDisc.All)
         {
-            var zone = Navigation.BuildZone(w, hero, 6.0, 7.0, hero.MovePerAp, withLoops: false, disc: disc);
+            var zone = Navigation.BuildZone(w, hero, 6.0, 7.0, hero.MovePerAp, disc: disc);
             Assert.NotEmpty(zone.Cost);
             foreach (var k in zone.Cost.Keys)
             {

@@ -78,7 +78,7 @@ public class ScaleBaselineTests
         long before = world.DiagActorAtCalls, rb = world.DiagOccupancyRebuilds;
         var zsw = Stopwatch.StartNew();
         var (hbx, hby) = hero.StandingBoard();
-        var zone = world.MoveZoneMicro(hbx, hby, hero.MovePerAp, hero, withLoops: false);
+        var zone = world.MoveZoneMicro(hbx, hby, hero.MovePerAp, hero);
         zsw.Stop();
         return new Row
         {
