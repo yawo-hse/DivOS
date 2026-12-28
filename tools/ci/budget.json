@@ -1,9 +1,9 @@
 {
   "_comment": "Трещотки дисциплины кода DivOS. Обновление порогов — осознанная правка с комментарием в PR (как golden). Проверка: node tools/ci/check-discipline.mjs",
   "lines": {
-    "js": 13632,
-    "core": 8328,
-    "web": 1426,
+    "js": 14631,
+    "core": 8327,
+    "web": 610,
     "tests-js": 8473,
     "tests-cs": 9215,
     "tools": 2317
@@ -11,6 +11,13 @@
   "duplicationPct": 0.29,
   "strictFiles": [
     "js/boardGeom.js",
+    "js/bridgeAdmin.js",
+    "js/bridgeFx.js",
+    "js/bridgeHotkeys.js",
+    "js/bridgeSettings.js",
+    "js/bridgeShadow.js",
+    "js/bridgeTemplate.js",
+    "js/bridgeZones.js",
     "js/tuning.js"
   ],
   "legacyUntyped": [

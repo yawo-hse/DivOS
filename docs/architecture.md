@@ -19,9 +19,9 @@ csharp/
   DivOS.Core/        # Чистая игровая логика (netstandard2.1, C# 9) — ИСТОЧНИК ИСТИНЫ
                      #   40 .cs, ~8 328 строк
   DivOS.Web/         # Blazor WASM (net10.0): экраны, интероп C# ↔ JS (8 .cs + 4 .razor, ~2 099 строк)
-    wwwroot/js/      # bridge.js — рукописный (1 426 строк); остальные js копируются с корня (MaterializeLinkedWwwroot)
+    wwwroot/js/      # bridge.js — рукописный координатор (610 строк); подсистемы — js/bridge*.js; остальные js копируются с корня (MaterializeLinkedWwwroot)
   DivOS.Core.Tests/  # xUnit (net10.0), 55 .cs: 54 класса тестов (455 [Fact]/[Theory]) + TestHelpers.cs, ~9 173 строки
-js/                  # 50 своих .js (~13 633 строки) + 5 vendor (55 файлов всего):
+js/                  # 57 своих .js (~14 631 строка, включая 7 bridge*.js) + 5 vendor (62 файла всего):
                      #   * рендер/UI/геометрия/физика-клиента (живые)
                      #   * vendor/ — three.module.js, cannon-es.js, GLTFLoader, BufferGeometryUtils, SkeletonUtils
                      #   * legacy JS-ядро (world/combat/actors/physics/dm/editor/neuralNet)
@@ -62,7 +62,7 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
                 │                              ▼
 ┌───────────────┴──────────┐      ┌───────────────────────────────────┐
 │ DivOS.Core (чистый C#)   │      │ csharp/DivOS.Web/wwwroot/js/      │
-│  GameLoop                │      │  bridge.js  (мост + Shadow*)     │
+│  GameLoop                │      │  bridge.js  (+ js/bridge*.js)    │
 │   ├─ World               │      │  ui.js      (UI + rAF-цикл)      │
 │   ├─ Combat              │      │  view3d.js  (Three.js BoardView) │
 │   ├─ Actor               │      │  propBodies/ragdoll/debris       │
@@ -128,7 +128,8 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 
 | Модуль | Ключевые сущности | Роль |
 |---|---|---|
-| **`bridge.js`** | `init`, `meta`, `state`, `fx`, `shot`, `toast`, `ShadowWorld`, `ShadowActor`, `mirror`, `cb` | Мост C# → JS: строит DOM игры, **тень мира** (`ShadowWorld` — только клетки/актёры/погода, без правил), применяет delta-клетки, строит зоны из DTO ядра (`zoneOutline`/`zoneShapes`), передаёт ввод в C# (`OnClick`, `OnSpell`, …), принимает факты физики обратно. |
+| **`bridge.js`** | `init`, `meta`, `state`, `fx`, `shot`, `toast`, `mirror`, `cb` | Мост C# → JS (координатор, 610 строк): применяет delta-клетки, обновляет `mirror`/тень, передаёт ввод в C# (`OnClick`, `OnSpell`, …), принимает факты физики обратно. Подсистемы вынесены в `js/bridge*.js` (все под `// @ts-check`). |
+| **`js/bridge*.js`** (7 модулей) | `bridgeShadow`, `bridgeZones`, `bridgeFx`, `bridgeAdmin`, `bridgeHotkeys`, `bridgeSettings`, `bridgeTemplate` | Подсистемы моста: `ShadowWorld`/`ShadowActor` (тень мира/актёров без правил); DTO зон хода → геометрия (`zoneOutline`/`zoneShapes`); `fx/combo/float/shot` + звук; god-панель/слайдеры/чекбоксы «Вид»; хоткеи/Escape/цифры; localStorage-настройки, тюнинг, модалки, fullscreen; разметка `#game-host`. |
 | **`ui.js`** | `UI` | Ввод с канваса, камера (`panBy/zoomBy/orbitBy/rotate`), hover-пикинг (`screenToGrid`), подсветка/цель, панели (`renderHero/renderSpells/renderLog/renderWeather`), **единственный rAF-цикл** (`start` → `update(1/60)` + `render()`), `dispose()`. |
 | **`view3d.js`** | `BoardView` (ядро, 950 строк) | Three.js-сцена: `setWorld`, `sync(state)` (главный кадр), `renderFrame`, менеджмент ресурсов (`dispose`), инстансированные подсветки, баджи/отладка, `_syncDebugReports()`. Тонкие делегаты на `BoardView.prototype` ставятся из `DELEGATE_MODULES`. |
 | **`view3d*.js`** (15 модулей) | функции-модули `fn(view, ...)` (все переведены; `Object.assign` нет) | `view3dCamera`, `view3dHover`, `view3dTerrain`, `view3dProps`, `view3dRelocate`, `view3dFields`, `view3dZones`, `view3dCastZone`, `view3dShadows`, `view3dActors`, `view3dActorModels`, `view3dFx`, `view3dTextures`, `view3dDebugReports`, `view3dZoneDiagnostics`. Реализация — в модулях, публичные методы `BoardView` — тонкие делегаты в `view3d.js`. **Нельзя дублировать имена**, лимит 900 строк на модуль и 1000 на `view3d.js` (`test/view3d_split.test.mjs`). |
@@ -176,7 +177,7 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 
 ### 4.2 Тени мира (Who is who в JS)
 
-- `ShadowWorld` (`bridge.js`): `w`, `h`, `tiles[y][x]` (лёгкие клетки `{x,y,id,tile,hp,destroyed,oid,elevM,cut,fields}`), `actors` (`ShadowActor[]`), `weather/nextWeather/wind`, `_coreHeightGrid` (сетка высот C#), `meta`, `explosions`/`cuts`, `_collisionFacts`.
+- `ShadowWorld` (`js/bridgeShadow.js`): `w`, `h`, `tiles[y][x]` (лёгкие клетки `{x,y,id,tile,hp,destroyed,oid,elevM,cut,fields}`), `actors` (`ShadowActor[]`), `weather/nextWeather/wind`, `_coreHeightGrid` (сетка высот C#), `meta`, `explosions`/`cuts`, `_collisionFacts`.
 - `ShadowActor`: поля DTO актёра + `renderPos()` (интерполяция по `_movePath`), `standPoint`, `anim`, `crouched`, `spells`, `heightM`.
 - `mirror`: `spells`, `elements`, `tiles`, `className`, `log`, `canMove`, `selectedSpell`, `jumpMode`, `pushMode`, `stateSeq`, `turn`, `controlledId`, `peaceful`.
 - **Delta-клетки** (`cellDelta.js` + `UiInterop._sentCells`): первый пуш и смена мира/размера/`RequestFullState` — полный массив (`cellsFull=true`); далее только изменившиеся клетки. Несинхронизированный клиент просит полный снимок (`RequestFullState`).
@@ -348,7 +349,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 | Новый ховер-пик/разбор грани | `hoverPick.js`, `view3dHover.js` |
 | Новая зона/подсветка | `zoneOutline.js`/`zoneShapes.js` (чистая геометрия) + `view3dZones.js` |
 | Новый эффект/снаряд | `view3dFx.js` + `UiInterop.CastEffectPlan`/`FxDto` |
-| Отладочный отчёт в админке | `view3dDebugReports.js` (`set<Feature>Debug`/`_<feature>ReportText`) + чекбокс в `bridge.js` (секция «Вид») |
+| Отладочный отчёт в админке | `view3dDebugReports.js` (`set<Feature>Debug`/`_<feature>ReportText`) + чекбокс в `js/bridgeAdmin.js` (секция «Вид») |
 
 ---
 
@@ -483,7 +484,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 - **Админка** (кнопка «Админ» / `P`): режимы спавна/удаления/управления врагом/взрыва, откат
   на N ходов (`GameLoop.GodRewind`), ручной конец хода, слайдеры `TuneJump/TuneMove/TuneAp`,
   галки «Вид» (подсветка зоны, тени, отладки).
-- **Чекбоксы отладки** (`tune<Feature>Debug` в `bridge.js`, секция «Вид»): `ShadowDebug`,
+- **Чекбоксы отладки** (`tune<Feature>Debug` в `js/bridgeAdmin.js`, секция «Вид»): `ShadowDebug`,
   `GravityDebug`, `HoverDebug`, `PropQuadDebug`, `VisibilityDebug`; отчёты обновляются в
   `view3d.sync` каждые ~20 кадров. Для новой сложной фичи — **обязательно** добавить
   `set<Feature>Debug` + `_<feature>ReportText` по правилу `AGENTS.md`.
@@ -560,13 +561,14 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 | Область | Модули | Объём исходников | Статус аудита |
 |---|---|---|---|
 | Core (правила) | `csharp/DivOS.Core/` (40 `.cs`) | ~8 328 строк | Источник истины; аудит не требует |
-| Web (Blazor + bridge) | `csharp/DivOS.Web/` (12 файлов: 8 `.cs` + 4 `.razor`) + `bridge.js` | 3 525 строк (2 099 Web + 1 426 bridge) | В работе |
-| JS-рендер | `js/*.js` (50 своих, без vendor) | 13 633 строки | Трещотка линий активна; дубли ≤ 0.29% |
+| Web (Blazor + bridge) | `csharp/DivOS.Web/` (12 файлов: 8 `.cs` + 4 `.razor`) + `bridge.js` | 2 709 строк (2 099 Web + 610 bridge) | В работе |
+| JS-рендер | `js/*.js` (57 своих, без vendor) | 14 631 строка | Трещотка линий активна; дубли ≤ 0.29% |
 | Тесты | `test/*.mjs` (56) + C# xUnit (55 `.cs`) | ~17 646 строк (8 473 JS + 9 173 C#) | 49 сьютов + 455 xUnit зелёные |
 | Tools/CI | `tools/` (13 `.mjs`), `.github/` | 2 317 строк | `check-discipline` (budget/jscpd/tsc/knip) внедрён |
 
-Пороги `tools/ci/budget.json` (`js: 13633`, `core: 8477`, `web: 1426`, `tests-js: 8473`,
-`tests-cs: 9243`, `tools: 2317`) считают `web` как один `bridge.js`, а `core`/`tests-cs` —
+Пороги `tools/ci/budget.json` (`js: 14631`, `core: 8327`, `web: 610`, `tests-js: 8473`,
+`tests-cs: 9215`, `tools: 2317`) считают `web` как один `bridge.js`, подсистемы моста (`js/bridge*.js`)
+входят в `js`, а `core`/`tests-cs` —
 рекурсивным обходом (с `obj/`), поэтому для C#-областей они на десятки строк больше
 исходников; таблица выше — по исходным файлам без `bin/obj`.
 
@@ -594,7 +596,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 - Код читает `tuneValue('группа.ключ')`; `OVERLAY_LIFT` в `boardGeom.js` — живые геттеры,
   `propBodies.js`/`ragdoll.js`/`view3d*` берут значения через реестр.
 - Админка → «Тюнинг (визуал и физика)» строится из реестра автоматически (`initTuningPanel`
-  в `bridge.js`): группы, поиск, подсветка изменённых, сброс, `localStorage` (`divos_tuning`,
+  в `js/bridgeSettings.js`): группы, поиск, подсветка изменённых, сброс, `localStorage` (`divos_tuning`,
   переопределения не трогают снапшоты/Core). Кнопка «Скопировать для агента» кладёт markdown
   с параметрами (`ключ: дефолт → новое`), сборкой и комментарием.
 - Процесс фиксации: `Tuning.cs` → `DIVOS_WRITE_GOLDEN=1 dotnet test --filter TuningGoldenTests` →
@@ -617,7 +619,8 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 5. **Разрез монолитов Core** — **выполнено (2026-12-28):** `World.cs` (1 327 строк) и `Combat.cs` (1 181 строка) разрезаны дословным переносом на `partial`-классы по доменам (`World.Fields/Props/Geometry/Navigation.cs`, `Combat.Cast/Ai.cs`), без изменения поведения и API; страж `DijkstraHeapParityTests` проверяет `World.Navigation.cs`.
 6. **Вынос мирного режима из `Combat.cs`** — не выполнять в текущем PR; зафиксирован техдолг. Мирный полигон (`World.ExplorePeaceful`, ветки в `Combat.HandleClick`/`ClickMoveOrAttack`/`ClickMoveExplore`/`ClickJump`/`ClickPush`/`SpendAp`/`AfterAction`) должен быть вынесен в отдельный класс `PeacefulMode.cs` (или `ExplorationController.cs`) в одном из ближайших PR этапа «Сокращения», когда класс начнёт расти из-за кампании. `Combat.cs` останется только за боем; переименование `Combat` в обобщённое имя пока не планируется (большой рефакторинг `GameLoop`/`Game.razor`/тестов, выходит за рамки «Сокращения»).
 
-7. **Замены библиотеками** — только после согласия юзера по каждой (Clipper2 для полигонов, three-mesh-bvh для пикинга, cannon-es уже используется).
+7. **Модуляризация `bridge.js`** — **выполнено (2026-12-28):** монолит (1 426 строк) разбит на координатор `bridge.js` (610 строк: `init`/`meta`/`state`, `mirror`/`cb`, батч-факты физики, `applyActor`) и 7 подсистем `js/bridge*.js` под `// @ts-check` (`bridgeShadow`, `bridgeZones`, `bridgeFx`, `bridgeAdmin`, `bridgeHotkeys`, `bridgeSettings`, `bridgeTemplate`). Все экспорты моста и контракты C#/тестов сохранены; интероп C# → JS не менялся.
+8. **Замены библиотеками** — только после согласия юзера по каждой (Clipper2 для полигонов, three-mesh-bvh для пикинга, cannon-es уже используется).
 
 Модуль типизируется (JSDoc + `@ts-check`) в тот момент, когда его чистят. Типизировать то, что будет удалено, не нужно.
 

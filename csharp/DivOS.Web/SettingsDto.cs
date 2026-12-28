@@ -32,7 +32,7 @@ namespace DivOS.Web
 
         /// <summary>
         /// Горячие клавиши: действие → e.code (Settings UI). Отсутствующее
-        /// действие значит «дефолт моста» (HOTKEY_DEFAULTS в bridge.js).
+        /// действие значит «дефолт моста» (HOTKEY_DEFAULTS в js/bridgeHotkeys.js).
         /// </summary>
         public Dictionary<string, string> Hotkeys { get; set; } = new();
 

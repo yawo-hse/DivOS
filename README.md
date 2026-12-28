@@ -143,14 +143,15 @@ csharp/
   DivOS.Core.Tests/        # xUnit тесты (net10.0)
   DivOS.Web/               # Blazor WASM (net10.0)
     wwwroot/
-      js/bridge.js         # П мост Core → view3d.js/ui.js
+      js/bridge.js         # Координатор моста Core → view3d.js/ui.js (подсистемы — js/bridge*.js)
       js/view3d.js         # Three.js рендер
       js/ui.js             # UI, подсветка хода, панели
       assets/...           # Модели GLTF, текстуры
       audio/...            # Озвучка мастера
 
-js/                        # Клиент (Blazor тянет отсюда): 50 своих модулей + 5 vendor
+js/                        # Клиент (Blazor тянет отсюда): 57 своих модулей + 5 vendor
   ui.js, view3d.js (ядро BoardView), view3d*.js (15 функций-модулей, общие хелперы view3dShared.js)
+  bridge*.js (7 подсистем моста: shadow, zones, fx, admin, hotkeys, settings, template)
   zoneOutline.js, zoneShapes.js, zoneFill.js, zoneMarching.js, castZone.js  # геометрия зон
   boardGeom.js, scale.js, propFootprint.js, terrainSmooth.js                 # чистая геометрия
   config.js, tuning.js     # СГЕНЕРИРОВАНЫ tools/gen-config.mjs / gen-tuning.mjs

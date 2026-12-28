@@ -110,7 +110,7 @@ SDF-холст, окна перехода `proj ≤ rho+0.20`, back-снапы, 
 - `js/hoverShell.js` — модуль (~250 строк), класс HoverShell.
 - `js/view3d.js` — импорт, конструктор (_hoverShell), диспетчер sync,
   цвет по клетке → uniform shell, тумблер setHoverShell.
-- `csharp/DivOS.Web/wwwroot/js/bridge.js` — чекбокс админки
+- `js/bridgeAdmin.js` (DOM — `js/bridgeTemplate.js`) — чекбокс админки
   «Ховер: shell-сэмплер (эксперимент #224)» + персист localStorage.
 - `test/hover5.test.mjs` — тест 20; `test/run-all.mjs` — подключён.
 - `tools/lib/hover-cases.mjs` — кейсы галереи выделены в общую библиотеку

@@ -494,7 +494,7 @@
         ("god", "Бог-режим"), ("admin", "Админка"), ("model", "Модель героя"),
         ("fullscreen", "Полный экран"), ("jump", "Прыжок"), ("crouch", "Присесть"), ("rest", "Отдых"),
     };
-    // Должно совпадать с HOTKEY_DEFAULTS в bridge.js (не переназначенное действие — дефолт).
+    // Должно совпадать с HOTKEY_DEFAULTS в js/bridgeHotkeys.js (не переназначенное действие — дефолт).
     static readonly Dictionary<string, string> HotkeyDefaults = new()
     { ["god"] = "KeyG", ["admin"] = "KeyP", ["model"] = "KeyM", ["fullscreen"] = "KeyF", ["jump"] = "KeyJ", ["crouch"] = "KeyC", ["rest"] = "Space" };
     string? _hotkeyCapture;
