@@ -17,11 +17,11 @@
 ```
 csharp/
   DivOS.Core/        # Чистая игровая логика (netstandard2.1, C# 9) — ИСТОЧНИК ИСТИНЫ
-                     #   40 .cs, ~8 328 строк
+                     #   45 .cs, ~8 331 строка
   DivOS.Web/         # Blazor WASM (net10.0): экраны, интероп C# ↔ JS (8 .cs + 4 .razor, ~2 099 строк)
     wwwroot/js/      # bridge.js — рукописный координатор (610 строк); подсистемы — js/bridge*.js; остальные js копируются с корня (MaterializeLinkedWwwroot)
   DivOS.Core.Tests/  # xUnit (net10.0), 55 .cs: 54 класса тестов (455 [Fact]/[Theory]) + TestHelpers.cs, ~9 173 строки
-js/                  # 57 своих .js (~14 631 строка, включая 7 bridge*.js) + 5 vendor (62 файла всего):
+js/                  # 57 своих .js (~14 848 строк, включая 7 bridge*.js) + 5 vendor (62 файла всего):
                      #   * рендер/UI/геометрия/физика-клиента (живые)
                      #   * vendor/ — three.module.js, cannon-es.js, GLTFLoader, BufferGeometryUtils, SkeletonUtils
                      #   * legacy JS-ядро (world/combat/actors/physics/dm/editor/neuralNet)
@@ -98,7 +98,7 @@ JS-рендер (`view3d*.js`, `ui.js`, `propBodies.js`, `ragdoll.js`, `debris.j
 | **`Content`** | `Content.cs` | Контент кампании: `EncounterDef`, `SpawnDef`, `RewardDef`, `ItemDef`, `PerkDef`, `CampaignDef`, `ThreatOf`. |
 | **`DM`** | `DM.cs` | Мастер: `RunRound` (LLM → fallback на `ScriptedRound`), `RunDirectorRound`, `Parse` JSON, `ApplyActions`/`ApplyEvent`, `BuildMessages`, `StateSummary`, `ScriptReplies`. В WASM-сборке `CallLLM`/`Ping` заглушены → всегда скрипт. |
 | **`Director` (`IDirector`)** | `Director.cs` | Контур режиссёра: `ScriptedDirector`, `LlmDirector`, `FallbackDirector` (при ошибке/молчании уходит в скрипт). Пока `GameLoop` ведёт раунды через `DM.RunRound`; переключение запланировано на сагу «Кампания». |
-| **`Navigation`** | `Navigation.cs` | Микро-граф `Micro333`/`Dense025`, Дейкстра по метрам (`BuildZone`), диски+дырки, `MicroZone` (`FieldAllows`, `CanLand`), `NavDisc`. Геометрия контура — только клиент (`js/zoneOutline.js`); Core отдаёт диски и дырки в DTO. |
+| **`Navigation`** | `Navigation.cs` + `Navigation.Disc.cs` + `Navigation.Zone.cs` + `Navigation.Dijkstra.cs` + `Navigation.Ai.cs` + `Navigation.Build.cs` (partial) | Навигация по микро-графу: `NavDisc` (`Micro333`/`Dense025`), диски/дырки и `MicroZone` (`FieldAllows`, `CanLand`, `PrunedDisks`), Дейкстра по метрам, выбор шага ИИ (`PickMoveToward`), сборка зоны хода (`BuildZone`). Геометрия контура — только клиент (`js/zoneOutline.js`); Core отдаёт диски и дырки в DTO. |
 | **`JumpReach`** | `JumpReach.cs` | Бюджет импульса прыжка (`MaxImpulseM`, `ImpulseCost`), `CanJumpTo`, `Targets` (статический кеш с `_gate`), `SegmentClear`, `BuildArcPath`. |
 | **`LandingRules`** | `LandingRules.cs` | Единый валидатор посадки (`Check`/`TryLand`/`Toast`) и `BodyFree` (занятость точкой/телом актёра). |
 | **`PlatformZone`** | `PlatformZone.cs` | Цены достижения поверхностей/крыш (`Costs(world, actor, maxAp)`), для рельефных карт и карточек-платформ. |
@@ -560,13 +560,13 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 
 | Область | Модули | Объём исходников | Статус аудита |
 |---|---|---|---|
-| Core (правила) | `csharp/DivOS.Core/` (40 `.cs`) | ~8 328 строк | Источник истины; аудит не требует |
+| Core (правила) | `csharp/DivOS.Core/` (45 `.cs`) | ~8 331 строка | Источник истины; аудит не требует |
 | Web (Blazor + bridge) | `csharp/DivOS.Web/` (12 файлов: 8 `.cs` + 4 `.razor`) + `bridge.js` | 2 709 строк (2 099 Web + 610 bridge) | В работе |
-| JS-рендер | `js/*.js` (57 своих, без vendor) | 14 631 строка | Трещотка линий активна; дубли ≤ 0.29% |
+| JS-рендер | `js/*.js` (57 своих, без vendor) | 14 848 строк | Трещотка линий активна; дубли ≤ 0.29% |
 | Тесты | `test/*.mjs` (56) + C# xUnit (55 `.cs`) | ~17 646 строк (8 473 JS + 9 173 C#) | 49 сьютов + 455 xUnit зелёные |
 | Tools/CI | `tools/` (13 `.mjs`), `.github/` | 2 317 строк | `check-discipline` (budget/jscpd/tsc/knip) внедрён |
 
-Пороги `tools/ci/budget.json` (`js: 14631`, `core: 8327`, `web: 610`, `tests-js: 8473`,
+Пороги `tools/ci/budget.json` (`js: 14848`, `core: 8383`, `web: 610`, `tests-js: 8473`,
 `tests-cs: 9215`, `tools: 2317`) считают `web` как один `bridge.js`, подсистемы моста (`js/bridge*.js`)
 входят в `js`, а `core`/`tests-cs` —
 рекурсивным обходом (с `obj/`), поэтому для C#-областей они на десятки строк больше
@@ -616,13 +616,14 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 2. **Мёртвый код и дубли** — по аудиту: knip для JS, неиспользуемые private/internal для C#; частично закрыто трещотками `knip`/`jscpd` в `check-discipline.mjs`.
 3. **Mixin'ы `view3d*` через прототип → функции-модули `fn(view, ...)`** (решение юзера 2026-12-27, вариант A; требуется и для TS). **Выполнено (2026-12-28):** все 15 модулей переведены пачками по 1–5; `Object.assign` в `view3d.js` удалён, legacy-`*Methods` нет; делегаты устанавливаются автоматически (`DELEGATE_MODULES` в `view3d.js`). Страж — `test/view3d_split.test.mjs`.
 4. **Source-contract тесты → поведенческие.** **Выполнено (2026-12-28):** добавлен `test/bridge_harness.mjs` (headless DOM/Canvas/window/localStorage + `dotnet`-мок, `bootBridge`/`cellDto`/`heroDto`, без `jsdom`); 9 сьютов переведены на живое исполнение ES-модулей (`bridge.js`, `ui.js`, `BoardView.prototype`). Регулярки по исходникам для проверки рантайма запрещены (правило в `AGENTS.md`); `readFileSync` остался для фикстур, структурных/импортных проверок и xUnit-контрактов.
-5. **Разрез монолитов Core** — **выполнено (2026-12-28):** `World.cs` (1 327 строк) и `Combat.cs` (1 181 строка) разрезаны дословным переносом на `partial`-классы по доменам (`World.Fields/Props/Geometry/Navigation.cs`, `Combat.Cast/Ai.cs`), без изменения поведения и API; страж `DijkstraHeapParityTests` проверяет `World.Navigation.cs`.
+5. **Разрез монолитов Core** — **выполнено (2026-12-28):** `World.cs` (1 327 строк) и `Combat.cs` (1 181 строка) разрезаны дословным переносом на `partial`-классы по доменам (`World.Fields/Props/Geometry/Navigation.cs`, `Combat.Cast/Ai.cs`); `Navigation.cs` (529 строк) — на `Navigation.Disc/Zone/Dijkstra/Ai/Build.cs`. Поведение и API не менялись; страж `DijkstraHeapParityTests` проверяет `World.Navigation.cs` и `Navigation.Dijkstra.cs`.
 6. **Вынос мирного режима из `Combat.cs`** — не выполнять в текущем PR; зафиксирован техдолг. Мирный полигон (`World.ExplorePeaceful`, ветки в `Combat.HandleClick`/`ClickMoveOrAttack`/`ClickMoveExplore`/`ClickJump`/`ClickPush`/`SpendAp`/`AfterAction`) должен быть вынесен в отдельный класс `PeacefulMode.cs` (или `ExplorationController.cs`) в одном из ближайших PR этапа «Сокращения», когда класс начнёт расти из-за кампании. `Combat.cs` останется только за боем; переименование `Combat` в обобщённое имя пока не планируется (большой рефакторинг `GameLoop`/`Game.razor`/тестов, выходит за рамки «Сокращения»).
 
 7. **Модуляризация `bridge.js`** — **выполнено (2026-12-28):** монолит (1 426 строк) разбит на координатор `bridge.js` (610 строк: `init`/`meta`/`state`, `mirror`/`cb`, батч-факты физики, `applyActor`) и 7 подсистем `js/bridge*.js` под `// @ts-check` (`bridgeShadow`, `bridgeZones`, `bridgeFx`, `bridgeAdmin`, `bridgeHotkeys`, `bridgeSettings`, `bridgeTemplate`). Все экспорты моста и контракты C#/тестов сохранены; интероп C# → JS не менялся.
 8. **Замены библиотеками** — только после согласия юзера по каждой (Clipper2 для полигонов, three-mesh-bvh для пикинга, cannon-es уже используется).
+9. **Типизация JS-ядра (`hoverPick`, `cellDelta`, `castZone`, `jumpReach`)** — **выполнено (2026-12-28):** четыре модуля логики переведены под `// @ts-check` с JSDoc-типами (`tsc --noEmit` зелёный); трещотка строгих JS-файлов поднята с 9 до 13.
 
-9. **Этап 5 (C# Core `Combat`/`Navigation` + общие test helpers)** — **выполнено (2026-12-27, коммит `4f843d4`):** в `Combat.cs` выделены общие хелперы (`TargetPoint`, `ApplyTerrainPlan`, `FirstBlockRay`), в `Navigation.cs` убраны дубли «минус-дисков»/точек, в `NoopUi` методы сделаны `virtual` (для записывающих заглушек), добавлен `TestHelpers.cs` (111 строк: `FastCombat`, `ToastRecordingUi`, `FloatRecordingUi`, `CastRecordingUi`, `TestGame.Open14/Wall14/Crate14/Open20/Open20Props`) — 32 тестовых файла используют общие хелперы; 469/469 xUnit и JS-тесты зелёные, поведение/API не менялись.
+10. **Этап 5 (C# Core `Combat`/`Navigation` + общие test helpers)** — **выполнено (2026-12-27, коммит `4f843d4`):** в `Combat.cs` выделены общие хелперы (`TargetPoint`, `ApplyTerrainPlan`, `FirstBlockRay`), в `Navigation.cs` убраны дубли «минус-дисков»/точек, в `NoopUi` методы сделаны `virtual` (для записывающих заглушек), добавлен `TestHelpers.cs` (111 строк: `FastCombat`, `ToastRecordingUi`, `FloatRecordingUi`, `CastRecordingUi`, `TestGame.Open14/Wall14/Crate14/Open20/Open20Props`) — 32 тестовых файла используют общие хелперы; 469/469 xUnit и JS-тесты зелёные, поведение/API не менялись.
 
 Модуль типизируется (JSDoc + `@ts-check`) в тот момент, когда его чистят. Типизировать то, что будет удалено, не нужно.
 

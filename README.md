@@ -136,7 +136,7 @@ csharp/
     World.cs               # Карта, актёры, занятость, CanClimb (partial: Fields/Props/Geometry/Navigation)
     Combat.cs              # Клик, атака, движение, АП (partial: Cast, Ai)
     Actor.cs               # Актёры, PosFx/PosFy, инвентарь, статы
-    Navigation.cs          # MicroZone, NavDisc, MicroGrid, CanLand
+    Navigation.cs          # MicroZone, NavDisc, MicroGrid, CanLand (partial: Disc/Zone/Dijkstra/Ai/Build)
     Config.cs              # Тiles, комбо, существа, заклинания
     Physics.cs             # Комбо, урон, статусы
     GameLoop.cs            # Раунд, EndPlayerTurnAsync, DM hook
