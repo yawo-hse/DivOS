@@ -7,8 +7,8 @@
 // второй экземпляр модуля в браузере (свой кэш сетки).
 // =============================================================
 import { CELL_M } from './scale.js';
-import { Ragdoll } from './ragdoll.js?v=dev-fast-200';
-import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-fast-200';
+import { Ragdoll } from './ragdoll.js?v=dev-fast-201';
+import { getSmoothGrid, renderedSurfaceY } from './terrainSmooth.js?v=dev-fast-201';
 import { r3, boardOffset } from './view3dShared.js';
 
 /**
