@@ -135,6 +135,7 @@ csharp/
   DivOS.Core/              # Чистая игровая логика (netstandard2.1)
     World.cs               # Карта, актёры, занятость, CanClimb (partial: Fields/Props/Geometry/Navigation)
     Combat.cs              # Клик, атака, движение, АП (partial: Cast, Ai)
+    PeacefulMode.cs        # Мирный полигон: ходьба/лазание/прыжок без АП (вынесено из Combat)
     Actor.cs               # Актёры, PosFx/PosFy, инвентарь, статы
     Navigation.cs          # MicroZone, NavDisc, MicroGrid, CanLand (partial: Disc/Zone/Dijkstra/Ai/Build)
     Config.cs              # Тiles, комбо, существа, заклинания
