@@ -14,8 +14,9 @@ namespace DivOS.Core
 
 public partial class Combat
 {
-    public World World; public IUi Ui; public IAudio Audio;
-    public int Turn = 0; public string SelectedSpell = null;
+public World World; public IUi Ui; public IAudio Audio;
+public PeacefulMode Peaceful;
+public int Turn = 0; public string SelectedSpell = null;
     /// <summary>Режим прыжка: клик по карте — только DoJump (не ходьба).</summary>
     public bool JumpMode = false;
     /// <summary>Режим толчка: клик по клетке с пропом/актёром — толкает его
@@ -31,7 +32,7 @@ public partial class Combat
     public int RngSeed { get; private set; } = 1;
     public Combat Rng => this;
 
-    public Combat(World world, IUi ui) { World = world; Ui = ui; SetSeed(Environment.TickCount); }
+    public Combat(World world, IUi ui) { World = world; Ui = ui; SetSeed(Environment.TickCount); Peaceful = new PeacefulMode(ui, this); }
 
     public void SetSeed(int seed) { RngSeed = seed == 0 ? 1 : seed; }
 
@@ -133,8 +134,6 @@ public partial class Combat
         return Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)) * Scale.CELL_M <= a.Reach + 1e-9;
     }
 
-    bool ExplorePeaceful => World?.ExplorePeaceful == true;
-
     public void ClickMoveOrAttack(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN, bool shift = false)
     {
         var target = World.ActorAt(x, y);
@@ -163,7 +162,7 @@ public partial class Combat
             if (World.GroundZ(dfx, dfy) < actor.Z - Navigation.ClimbDomainMax(actor) - 1e-6) { DoClimb(actor, x, y, fx, fy); return; }
         }
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; }
-        if (ExplorePeaceful) { ClickMoveExplore(actor, x, y, fx, fy); return; }
+        if (Peaceful.Enabled) { Peaceful.ClickMoveExplore(actor, x, y, fx, fy); return; }
         // Карта с рельефом: ходьба/лазание/прыжок маршрутизирует PlatformZone
         // (честные цены в АП по поверхностям; шаг на холм 0.3 м — это walk).
         if (World.HasTerrain) { ClickMoveTerrain(actor, x, y, fx, fy); return; }
@@ -182,19 +181,10 @@ public partial class Combat
         if (LandingRules.TryLandToast(World, actor, pfx, pfy, zone, Ui)) DoMove(actor, x, y, fx, fy);
     }
 
-    /// <summary>Мирный полигон: любая достижимая клетка (без лимита АП и зоны).</summary>
-    void ClickMoveExplore(Actor actor, int x, int y, double fx, double fy)
-    {
-        if (World.HasTerrain) { ApplyTerrainPlan(actor, x, y, fx, fy, 99); return; }
-        var path = World.FindPath(actor.X, actor.Y, x, y, actor);
-        if (path == null) { Ui?.Toast("Сюда не добраться"); return; }
-        DoMove(actor, x, y, fx, fy);
-    }
-
     /// <summary>Клик на карте с рельефом: PlatformZone решает действие —
     /// walk (шаг по холму/ям, ≤0.55 м перепада) / climb (уступ ≤1.85 м,
     /// с перчатками ≤2.85) / jump (дальше или через разрыв — нужен режим J).</summary>
-    void ClickMoveTerrain(Actor actor, int x, int y, double fx, double fy)
+    internal void ClickMoveTerrain(Actor actor, int x, int y, double fx, double fy)
     {
         if (x == actor.X && y == actor.Y) { DoMove(actor, x, y, fx, fy); return; } // микро-сдвиг
         // Бюджет = одно действие (паритет визуалу UiInterop: Costs(maxAp 1)).
@@ -202,7 +192,7 @@ public partial class Combat
     }
 
     /// <summary>Исполняет план PlatformZone для клетки клика (walk/climb/jump).</summary>
-    void ApplyTerrainPlan(Actor actor, int x, int y, double fx, double fy, int maxAp)
+    internal void ApplyTerrainPlan(Actor actor, int x, int y, double fx, double fy, int maxAp)
     {
         var cell = PlatformZone.Costs(World, actor, maxAp).Find(c => c.X == x && c.Y == y);
         if (cell == null) { Ui?.Toast(World.ActorAt(x, y) != null ? "Клетка занята" : "Сюда не добраться"); return; }
@@ -213,7 +203,7 @@ public partial class Combat
 
     public void ClickJump(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
-        if (!ExplorePeaceful && actor.Ap <= 0 && actor != PlayerActorOverride) { Ui?.Toast("Нет действий"); return; } // управляемый — песочница
+        if (!Peaceful.CanActWithoutAp(actor) && actor.Ap <= 0 && actor != PlayerActorOverride) { Ui?.Toast("Нет действий"); return; } // управляемый — песочница
         if (!JumpReach.SegmentClear(World, actor, x, y)) { Ui?.Toast("На пути препятствие"); return; }
         if (!World.CanJumpTo(actor, x, y)) { Ui?.Toast("Сюда нельзя прыгнуть"); return; }
         DoJump(actor, x, y, fx, fy);
@@ -223,7 +213,7 @@ public partial class Combat
     /// клетки в направлении от актёра к цели (1 АП).</summary>
     public void ClickPush(Actor actor, int x, int y, double fx = double.NaN, double fy = double.NaN)
     {
-        if (!ExplorePeaceful && actor.Ap <= 0 && actor != PlayerActorOverride) { Ui?.Toast("Нет действий"); return; }
+        if (!Peaceful.CanActWithoutAp(actor) && actor.Ap <= 0 && actor != PlayerActorOverride) { Ui?.Toast("Нет действий"); return; }
         var dx = Math.Sign(x - actor.X);
         var dy = Math.Sign(y - actor.Y);
         if (dx == 0 && dy == 0) { Ui?.Toast("Себя не толкнуть"); return; } // 자신의 клетка — не цель
@@ -448,7 +438,7 @@ public partial class Combat
 
     public void SpendAp(Actor actor, int amount)
     {
-        if (ExplorePeaceful && actor.IsPlayer) { actor.LastAction = "action"; return; }
+        if (Peaceful.CanActWithoutAp(actor)) { actor.LastAction = "action"; return; }
         if (actor == PlayerActorOverride) { actor.LastAction = "action"; return; } // под управлением игрока действия бесплатны (god-инструмент)
         actor.Ap = Math.Max(0, actor.Ap - amount); actor.LastAction = "action";
     }
@@ -456,7 +446,7 @@ public partial class Combat
     {
         if (SuppressTurnEnd) return;
         if (Busy) return;
-        if (ExplorePeaceful && actor.IsPlayer) { Ui?.Refresh(); return; }
+        if (Peaceful.CanActWithoutAp(actor)) { Ui?.Refresh(); return; }
         if (actor == PlayerActorOverride) { Ui?.Refresh(); return; } // управляемый не завершает ход — только «Завершить ход» в админке
         if (actor.Ap <= 0 || actor.SkipTurn) { actor.SkipTurn = false; Ui?.EndPlayerTurn(); return; }
         Ui?.Refresh();

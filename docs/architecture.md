@@ -17,7 +17,7 @@
 ```
 csharp/
   DivOS.Core/        # Чистая игровая логика (netstandard2.1, C# 9) — ИСТОЧНИК ИСТИНЫ
-                     #   45 .cs, ~8 331 строка
+                     #   46 .cs, ~8 372 строки (исходники без bin/obj; с obj/ — ~8 424)
   DivOS.Web/         # Blazor WASM (net10.0): экраны, интероп C# ↔ JS (8 .cs + 4 .razor, ~2 099 строк)
     wwwroot/js/      # bridge.js — рукописный координатор (610 строк); подсистемы — js/bridge*.js; остальные js копируются с корня (MaterializeLinkedWwwroot)
   DivOS.Core.Tests/  # xUnit (net10.0), 55 .cs: 54 класса тестов (455 [Fact]/[Theory]) + TestHelpers.cs, ~9 173 строки
@@ -560,7 +560,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 
 | Область | Модули | Объём исходников | Статус аудита |
 |---|---|---|---|
-| Core (правила) | `csharp/DivOS.Core/` (45 `.cs`) | ~8 331 строка | Источник истины; аудит не требует |
+| Core (правила) | `csharp/DivOS.Core/` (46 `.cs`) | ~8 372 строки | Источник истины; аудит не требует |
 | Web (Blazor + bridge) | `csharp/DivOS.Web/` (12 файлов: 8 `.cs` + 4 `.razor`) + `bridge.js` | 2 709 строк (2 099 Web + 610 bridge) | В работе |
 | JS-рендер | `js/*.js` (57 своих, без vendor) | 14 848 строк | Трещотка линий активна; дубли ≤ 0.29% |
 | Тесты | `test/*.mjs` (56) + C# xUnit (55 `.cs`) | ~17 646 строк (8 473 JS + 9 173 C#) | 49 сьютов + 455 xUnit зелёные |
@@ -617,7 +617,7 @@ UI.start() → requestAnimationFrame(loop)  (js/ui.js)
 3. **Mixin'ы `view3d*` через прототип → функции-модули `fn(view, ...)`** (решение юзера 2026-12-27, вариант A; требуется и для TS). **Выполнено (2026-12-28):** все 15 модулей переведены пачками по 1–5; `Object.assign` в `view3d.js` удалён, legacy-`*Methods` нет; делегаты устанавливаются автоматически (`DELEGATE_MODULES` в `view3d.js`). Страж — `test/view3d_split.test.mjs`.
 4. **Source-contract тесты → поведенческие.** **Выполнено (2026-12-28):** добавлен `test/bridge_harness.mjs` (headless DOM/Canvas/window/localStorage + `dotnet`-мок, `bootBridge`/`cellDto`/`heroDto`, без `jsdom`); 9 сьютов переведены на живое исполнение ES-модулей (`bridge.js`, `ui.js`, `BoardView.prototype`). Регулярки по исходникам для проверки рантайма запрещены (правило в `AGENTS.md`); `readFileSync` остался для фикстур, структурных/импортных проверок и xUnit-контрактов.
 5. **Разрез монолитов Core** — **выполнено (2026-12-28):** `World.cs` (1 327 строк) и `Combat.cs` (1 181 строка) разрезаны дословным переносом на `partial`-классы по доменам (`World.Fields/Props/Geometry/Navigation.cs`, `Combat.Cast/Ai.cs`); `Navigation.cs` (529 строк) — на `Navigation.Disc/Zone/Dijkstra/Ai/Build.cs`. Поведение и API не менялись; страж `DijkstraHeapParityTests` проверяет `World.Navigation.cs` и `Navigation.Dijkstra.cs`.
-6. **Вынос мирного режима из `Combat.cs`** — не выполнять в текущем PR; зафиксирован техдолг. Мирный полигон (`World.ExplorePeaceful`, ветки в `Combat.HandleClick`/`ClickMoveOrAttack`/`ClickMoveExplore`/`ClickJump`/`ClickPush`/`SpendAp`/`AfterAction`) должен быть вынесен в отдельный класс `PeacefulMode.cs` (или `ExplorationController.cs`) в одном из ближайших PR этапа «Сокращения», когда класс начнёт расти из-за кампании. `Combat.cs` останется только за боем; переименование `Combat` в обобщённое имя пока не планируется (большой рефакторинг `GameLoop`/`Game.razor`/тестов, выходит за рамки «Сокращения»).
+6. **Вынос мирного режима из `Combat.cs`** — **выполнено (2026-12-28):** мирный полигон (`World.ExplorePeaceful`, ветки в `ClickMoveOrAttack`/`ClickJump`/`ClickPush`/`SpendAp`/`AfterAction`) вынесен в `PeacefulMode.cs` (комната `PeacefulMode`, делегат `Peaceful.Enabled`, бесплатные действия без АП, без `EndPlayerTurn`). `Combat.cs` остаётся только за боем; `ClickMoveTerrain`/`ApplyTerrainPlan` сделаны `internal` для вызова из `PeacefulMode`. Переименование `Combat` в обобщённое имя не планируется (большой рефакторинг `GameLoop`/`Game.razor`/тестов, выходит за рамки «Сокращения»).
 
 7. **Модуляризация `bridge.js`** — **выполнено (2026-12-28):** монолит (1 426 строк) разбит на координатор `bridge.js` (610 строк: `init`/`meta`/`state`, `mirror`/`cb`, батч-факты физики, `applyActor`) и 7 подсистем `js/bridge*.js` под `// @ts-check` (`bridgeShadow`, `bridgeZones`, `bridgeFx`, `bridgeAdmin`, `bridgeHotkeys`, `bridgeSettings`, `bridgeTemplate`). Все экспорты моста и контракты C#/тестов сохранены; интероп C# → JS не менялся.
 8. **Замены библиотеками** — только после согласия юзера по каждой (Clipper2 для полигонов, three-mesh-bvh для пикинга, cannon-es уже используется).
