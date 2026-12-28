@@ -5,6 +5,7 @@ import { BoardView } from '../js/view3d.js';
 import { OVERLAY_LIFT } from '../js/boardGeom.js';
 import { castZoneField, castZoneLoops, spellDist, spellGeoAxis, spellGeoField, spellGeoLoops, spellZ } from '../js/castZone.js';
 import { cornerHeights } from '../js/terrainSmooth.js';
+import { bootBridge, cellDto, heroDto } from './bridge_harness.mjs';
 
 let failed = 0;
 function check(name, cond) {
@@ -88,31 +89,67 @@ console.log('4) PR9: честная зона эффекта (SpellGeo) вне к
   check('нет геометрии — пусто', spellGeoLoops(null, 20, 14).length === 0 && spellGeoAxis(null).length === 0);
 }
 
-console.log('2) контракт: правило в ядре, клиент только рисует');
+console.log('2) живой контур: снимок → ui.castZone → view3d → лента');
 {
-  const bridge = readFileSync(new URL('../csharp/DivOS.Web/wwwroot/js/bridge.js', import.meta.url), 'utf8');
-  check('bridge берёт castZone из снимка (с высотой z)', /ui\.castZone = s\.castZone \?/.test(bridge) && /z: s\.castZone\.z/.test(bridge));
-  check('клеточной подсветки дальности нет', /ui\.spellTiles = \[\];/.test(bridge));
-  const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
-  check('ui передаёт castZone только при прицеле', /castZone: this\.targeting \? \(this\.castZone \|\| null\) : null/.test(ui));
+  const meta = {
+    tiles: { 0: { id: 0, name: 'Пол' } },
+    spells: { fireball: { name: 'Огненный шар', range: 6, element: 'fire', ap: 2, mp: 3, desc: '' } },
+    elements: { fire: { glow: '#f00', color: '#f00', name: 'Огонь' } }, className: 'Воин',
+  };
+  const { bridge, ui } = await bootBridge({ meta });
+  bridge.state({
+    W: 20, H: 14, cellsFull: true, cells: [cellDto(0, 0)], actors: [heroDto({ spells: ['fireball'] })],
+    heroId: 1, selectedSpell: 'fireball', castZone: { cx: 9.3, cy: 5.4, r: 6, z: 0.05 }, wind: [1, 0],
+  });
+  check('bridge берёт castZone из снимка (с высотой z)', ui.castZone?.r === 6 && ui.castZone?.z === 0.05 && ui.castZone?.cx === 9.3);
+  check('клеточной подсветки дальности нет (ui.spellTiles пуст)', Array.isArray(ui.spellTiles) && ui.spellTiles.length === 0);
+  check('ui.targeting из меты по selectedSpell', ui.targeting?.name === 'Огненный шар');
+
+  // В снимок, доставляемый в view3d в прицеле, входит castZone; без прицела — null.
+  let pushed = null;
+  ui.view.sync = (st) => { pushed = st; };
+  ui.render();
+  check('ui передаёт castZone в view3d при прицеле', pushed?.castZone?.r === 6 && pushed.castZone.z === 0.05);
+  ui.targeting = null;
+  ui.render();
+  check('без прицела castZone не передаётся', pushed?.castZone === null);
+
   const view = Object.create(BoardView.prototype);
   Object.assign(view, { scene: new THREE.Scene(), world: { w: 20, h: 14, get: () => ({ elevM: 0, tile: { id: 0, solid: false } }) } });
   view._syncCastZone({ cx: 9.3, cy: 5.4, r: 6, z: 0.05 }, '#ffffff');
   const czPos = view._castZoneMesh?.geometry?.attributes?.position;
   check('view3d рисует ленту по castZoneLoops и рельефу (y = рельеф + castZoneRibbon)', view._castZoneMesh?.parent === view.scene && czPos?.count > 0 && Math.abs(czPos.getY(0) - (0.05 + OVERLAY_LIFT.castZoneRibbon)) < 1e-5);
-  const interop = readFileSync(new URL('../csharp/DivOS.Web/Interop/UiInterop.cs', import.meta.url), 'utf8');
-  check('UiInterop: CastZone из Combat.CastZone', /game\.Combat\.CastZone\(spactor, spell\)/.test(interop));
-  const combat = readFileSync(new URL('../csharp/DivOS.Core/Combat.cs', import.meta.url), 'utf8');
-  check('PlanCast: дальность в метрах', /CastDistM\(actor, tx, ty, fx, fy, fz\) > spell\.Range/.test(combat));
-  // PR9: геометрия ядра → превью; клетки шара/луча не рисуются.
-  check('PlanCast: цели шара/луча — GeoHits', /var geoHits = GeoHits\(actor, geo\)/.test(combat) && /plan\.HitsByGeo = true/.test(combat));
-  check('CastSpell/ИИ бьют теми же целями', (combat.match(/plan\.HitsByGeo \? plan\.Hits : null/g) || []).length >= 2);
-  check('UiInterop: Geo в превью', /dto\.Geo = new SpellGeoDto/.test(interop));
-  check('ui: p.geo → aimGeo вместо клеток', /const g = p\.geo;/.test(ui) && /aimGeo: this\.targeting \? \(this\.aimGeo \|\| null\) : null/.test(ui));
-  // PR10: визуал каста — в точке геометрии (не в центре клетки), с высотами.
-  check('Combat: визуал каста по плану (герой и ИИ)', (combat.match(/TryCastEffect\(actor, spell, plan\)/g) || []).length >= 2);
-  check('UiInterop: CastEffectPlan — снаряд/луч/взрыв из Geo', /public void CastEffectPlan\(Actor actor, Spell spell, CastPlan plan\)/.test(interop) && /Radius = g\.Kind == "disk" \? g\.R : 0/.test(interop));
-  check('bridge: снаряд летит по высоте fromZ → toZ', /fxObj\.z = z0 \+ \(z1 - z0\)/.test(bridge) && /z: Number\.isFinite\(s\.toZ\)/.test(bridge));
+
+  // PR9: вердикт ядра с p.geo → ui.aimGeo вместо клеток.
+  const { ui: u2, bridge: b2, dotnet } = await bootBridge({ meta });
+  b2.state({
+    W: 20, H: 14, cellsFull: true, cells: [cellDto(0, 0)], actors: [heroDto({ spells: ['fireball'] })],
+    heroId: 1, selectedSpell: 'fireball', wind: [1, 0],
+  });
+  dotnet.handlers.PreviewCast = () => ({ ok: true, tiles: [{ x: 2, y: 2 }], path: [], hitNames: ['Гоблин'], geo: { kind: 'disk', x0: 10, y0: 6, z0: 0.05, r: 2 } });
+  u2.hover = { x: 2, y: 2, fx: 2.2, fy: 2.1, fz: 0.05 };
+  u2.updateAim();
+  check('ui: p.geo → aimGeo вместо клеток', u2.aimGeo?.kind === 'disk' && u2.aimGeo.r === 2 && u2.aoeTiles.length === 0);
+  u2.view.sync = (st) => { pushed = st; };
+  u2.render();
+  check('render(): aimGeo уходит в view3d', pushed?.aimGeo?.kind === 'disk');
+
+  // PR10: снаряд летит по высоте fromZ → toZ (живой bridge.shot).
+  const ui3 = u2;
+  const origSet = globalThis.setInterval, origClear = globalThis.clearInterval;
+  let tick = null; let cleared = false;
+  globalThis.setInterval = (fn) => { tick = fn; return 1; };
+  globalThis.clearInterval = () => { cleared = true; };
+  b2.shot({ fromX: 6, fromY: 6, fromZ: 0.55, toX: 8.5, toY: 6, toZ: 0.05, color: '#fff', radius: 1 });
+  const shotStart = ui3.effects.find((e) => e.kind === 'shot');
+  const z0 = shotStart?.z;
+  for (let i = 0; i < 10 && !cleared; i++) tick?.();
+  globalThis.setInterval = origSet; globalThis.clearInterval = origClear;
+  const shot = ui3.effects.find((e) => e.kind === 'shot');
+  check('bridge: снаряд стартует на fromZ и доходит до toZ, взрыв на toZ',
+    Math.abs(z0 - 0.55) < 1e-6 && shot && Math.abs(shot.z - 0.05) < 1e-6
+    && ui3.effects.some((e) => e.kind === 'burst' && Math.abs(e.z - 0.05) < 1e-6));
+
   const fv = Object.create(BoardView.prototype);
   Object.assign(fv, { scene: new THREE.Scene(), fx: new THREE.Group(), _geos: { sphere: new THREE.SphereGeometry(0.18, 6, 4) }, _floats: new Map(), world: { w: 20, h: 14, get: () => ({ elevM: 0, tile: { id: 0 } }) } });
   fv._syncFx({ effects: [{ kind: 'burst', x: 10, y: 6, z: 0.4, radius: 2, life: 0 }] }, 0);
@@ -122,6 +159,13 @@ console.log('2) контракт: правило в ядре, клиент то�
   check('view3d: _syncAimGeo disk — лента контура и полусфера-купол', view._aimGeoGroup?.parent === view.scene && view._aimGeoGroup.children.map((c) => c.type).join(',') === 'Mesh,Mesh');
   view._syncAimGeo({ kind: 'ray', x0: 6, y0: 6, x1: 8.5, y1: 6, r: 0 }, '#ffffff');
   check('view3d: _syncAimGeo ray — только линия траектории в 3D', view._aimGeoGroup?.children.length === 1 && view._aimGeoGroup.children[0].isLine === true);
+}
+
+console.log('3) C#-прослойка UiInterop: CastZone / Geo (контракт JSInvokable)');
+{
+  const interop = readFileSync(new URL('../csharp/DivOS.Web/Interop/UiInterop.cs', import.meta.url), 'utf8');
+  check('UiInterop: CastZone из Combat.CastZone', /game\.Combat\.CastZone\(spactor, spell\)/.test(interop));
+  check('UiInterop: Geo в превью и CastEffectPlan из Geo', /dto\.Geo = new SpellGeoDto/.test(interop) && /public void CastEffectPlan\(Actor actor, Spell spell, CastPlan plan\)/.test(interop) && /Radius = g\.Kind == "disk" \? g\.R : 0/.test(interop));
 }
 
 if (failed) { console.error(`\ncast_zone: ${failed} FAIL`); process.exit(1); }

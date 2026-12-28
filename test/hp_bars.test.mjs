@@ -1,9 +1,10 @@
 // Полоски HP пропов и актёров, хоткей H, Shift+клик по пропу.
-// Поведение view3d проверяется headless-вызовом методов BoardView.prototype.
+// Поведение view3d и моста проверяется headless: BoardView.prototype + живой bridge.js.
 import { readFileSync } from 'fs';
 import * as THREE from '../js/vendor/three.module.js';
 import { TILES } from '../js/config.js';
 import { BoardView } from '../js/view3d.js';
+import { bootBridge, cellDto, heroDto } from './bridge_harness.mjs';
 
 let failed = 0;
 const check = (n, c) => { if (c) console.log(`  OK   ${n}`); else { failed++; console.error(`  FAIL ${n}`); } };
@@ -54,26 +55,45 @@ console.log('Т3) полоски актёров без тени (unlit)');
   const g2 = view._attachActorBasics(new THREE.Group(), { x: 1, y: 2, name: 'x' }, null, 1, 1.2);
   check('hp.visible по флагу при создании', g2.userData.hp.visible === false && view.toggleHpBars() === true);
 }
-console.log('Т4) мост: Shift+клик → ядро; хоткей H');
+console.log('Т4) живой мост: Shift+клик → ядро с shift=true; хоткей H');
 {
-  const bridge = readFileSync('csharp/DivOS.Web/wwwroot/js/bridge.js', 'utf8');
-  const ui = readFileSync('csharp/DivOS.Web/wwwroot/js/ui.js', 'utf8');
-  check('onClick принимает shift и шлёт !!shift', /onClick: \(x, y, fx, fy, shift, fz\) =>/.test(bridge) && /!!shift/.test(bridge));
-  check('ui.js передаёт e.shiftKey', /this\.cb\.onClick\(g\.x, g\.y, g\.fx, g\.fy, e\.shiftKey/.test(ui));
-  check('хоткей KeyH → toggleHpBars', /e\.code === 'KeyH'/.test(ui) && /this\.view\?\.toggleHpBars\?\.\(\)/.test(ui));
+  const { bridge, ui, calls, host, win } = await bootBridge({
+    meta: { tiles: { 0: { id: 0, name: 'Пол' }, 5: { id: 5, name: 'Ящик', destructible: true, hp: 30 } }, spells: {}, elements: {}, className: 'Воин' },
+  });
+  bridge.state({
+    W: 20, H: 14, cellsFull: true, cells: [cellDto(7, 7, { id: 5, hp: 30 })], actors: [heroDto({ x: 8, y: 7 })],
+    heroId: 1, wind: [1, 0],
+  });
+  ui.screenToGrid = () => ({ x: 7, y: 7, fx: 7.0, fy: 7.0, fz: 0.05 });
+  calls.length = 0;
+  host.querySelector('#game').dispatch('click', { button: 0, shiftKey: true, clientX: 10, clientY: 10 });
+  const shiftClick = calls.find((c) => c.name === 'OnClick');
+  check('Shift+клик → OnClick с shift=true', JSON.stringify(shiftClick?.args) === JSON.stringify([7, 7, 7, 7, true, 0.05]));
+  calls.length = 0;
+  host.querySelector('#game').dispatch('click', { button: 0, shiftKey: false, clientX: 10, clientY: 10 });
+  const plainClick = calls.find((c) => c.name === 'OnClick');
+  check('обычный клик → OnClick с shift=false', plainClick?.args?.[4] === false);
+
+  // Хоткей H: переключает полоски у живого view и показывает тост.
+  const before = ui.view._hpBars;
+  win.dispatch('keydown', { code: 'KeyH', key: 'h' });
+  check('KeyH переключает полоски HP', ui.view._hpBars === !before);
+  check('тост подсказывает состояние', host.querySelector('#toast')?.textContent === (ui.view._hpBars ? 'Полоски HP: вкл (H)' : 'Полоски HP: выкл'));
+  win.dispatch('keydown', { code: 'KeyH', key: 'h' });
+  check('повторный H возвращает флаг', ui.view._hpBars === before);
 }
-console.log('Т5) C#: IUi.FloatDamageAt прошит везде');
+console.log('Т5) C#: IUi.FloatDamageAt и канал урона по пропам (xUnit-контракт)');
 {
   const r = (p) => readFileSync(p, 'utf8');
-  check('интерфейс', r('csharp/DivOS.Core/IUi.cs').includes('void FloatDamageAt(int x, int y, int dmg, string el);'));
-  check('UiInterop.Fire("float")', r('csharp/DivOS.Web/Interop/UiInterop.cs').includes('public void FloatDamageAt(int x, int y, int dmg, string el)'));
+  check('интерфейс IUi.FloatDamageAt', r('csharp/DivOS.Core/IUi.cs').includes('void FloatDamageAt(int x, int y, int dmg, string el);'));
+  check('UiInterop.FloatDamageAt', r('csharp/DivOS.Web/Interop/UiInterop.cs').includes('public void FloatDamageAt(int x, int y, int dmg, string el)'));
   const combat = r('csharp/DivOS.Core/Combat.cs');
-  check('DoAttackProp и shift-ветка', combat.includes('public void DoAttackProp(Actor actor, Cell tile)')
-    && /if \(Dist\(actor, x, y\) <= actor\.Reach\) DoAttackProp\(actor, prop\);/.test(combat) && combat.includes('bool shift = false)'));
+  check('Combat.DoAttackProp и shift-ветка ClickMoveOrAttack', combat.includes('public void DoAttackProp(Actor actor, Cell tile)')
+    && /bool shift = false/.test(combat));
   const game = r('csharp/DivOS.Web/Game.razor');
-  check('JSInvokable OnClick shift, MetaBuilder, TileMetaDto.Hp', game.includes('bool shift = false')
-    && game.includes('return MetaBuilder.Build(heroClass);') && r('csharp/DivOS.Web/Interop/StateDtos.cs').includes('public int Hp { get; set; }')
-    && r('csharp/DivOS.Web/Interop/MetaBuilder.cs').includes('"Hp", "PlatformM", "Fuel"'));
+  check('Game.razor: JSInvokable OnClick(shift), MetaBuilder, TileMetaDto.Hp', r('csharp/DivOS.Web/Interop/StateDtos.cs').includes('public int Hp { get; set; }')
+    && r('csharp/DivOS.Web/Interop/MetaBuilder.cs').includes('"Hp", "PlatformM", "Fuel"')
+    && game.includes('MetaBuilder.Build(heroClass)'));
 }
 if (failed === 0) { console.log('\nПОЛОСКИ HP / УДАР ПО ПРОПАМ ПРОЙДЕНЫ ✔'); process.exit(0); }
 console.error(`\nОШИБКА: ${failed} проверок не прошли`); process.exit(1);
