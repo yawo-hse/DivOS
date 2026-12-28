@@ -530,6 +530,16 @@ export class BoardView {
     return null;
   }
 
+  /** Мирная карта (нет зоны хода): бесконечное расстояние ходьбы — достаточно canWalk на клетке или проходимого соседа. */
+  _peacefulReachable(x, y) {
+    const walkable = this.world.canWalk(x, y);
+    if (walkable) return true;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (this.world.canWalk(x + dx, y + dy)) return true;
+    }
+    return false;
+  }
+
   /**
    * Цвет заливки для ОСВЕЩАЕМОГО материала: суммарный свет сцены на
    * горизонтальной поверхности (солнце ~1.0 + hemi ~0.9 + fill ~0.26)
@@ -615,6 +625,71 @@ export class BoardView {
     }
   }
 
+  /** Маркеры полей (огонь/лужи/туман): стоят на отрисованной поверхности. */
+  _syncMarkers(time) {
+    if (![...this._markers.values()].some((m) => m.userData.floating)) return;
+    const groundAt = this._makeGroundSampler();
+    for (const marker of this._markers.values()) {
+      if (!marker.userData.floating || !marker.userData.cell) continue;
+      const { x, y } = marker.userData.cell;
+      const top = groundAt(x, y);
+      marker.position.y = top + OVERLAY_LIFT.fieldMarker + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
+      if (marker.userData.gravPulse && marker.userData.cell) {
+        const gp = marker.userData.gravPulse;
+        const pulse = Math.sin(time * 2.4 + gp.phase) * 0.5 + 0.5;
+        const cyl = marker.children.find((c) => c.geometry?.type === 'CylinderGeometry');
+        if (cyl) {
+          cyl.material.opacity = 0.12 + pulse * 0.1;
+          cyl.scale.x = cyl.scale.z = 1 + pulse * 0.06;
+        }
+      }
+    }
+  }
+
+  /** Небо по погоде. */
+  _syncSky(weather) {
+    const tint = {
+      clear: '#ffffff', rain: '#9cb8d6', storm: '#6d7fa3',
+      drought: '#ffd6ad', fog: '#cfdbe6', snow: '#e3f0ff',
+    }[weather] || '#ffffff';
+    this._skyMat.color.set(tint);
+  }
+
+  /** Волна воды + антигравитация: подъём поверхности к потолку зоны. */
+  _syncWater(time) {
+    if (!this._waterMeshes.length) return;
+    const floorClear = FLOOR_TOP_M + 0.012;
+    const gcells = this._waterGravCells(time);
+    for (const m of this._waterMeshes) {
+      const geo = m.geometry;
+      const arr = geo.attributes.position.array;
+      const base = m.userData.basePos;
+      const cx = m.position.x;
+      const cz = m.position.z;
+      for (let i = 0; i < arr.length; i += 3) {
+        const dx = base[i] + cx;
+        const dz = base[i + 2] + cz;
+        const ripple = Math.sin(time * 2.2 + dx * 3 + dz * 3) * 0.008
+          + Math.sin(time * 1.4 + dx * 5 - dz * 4) * 0.004;
+        arr[i + 1] = Math.max(floorClear, base[i + 1] + ripple);
+        if (gcells) {
+          let near = null;
+          for (const gc of gcells) {
+            const d2 = (dx - gc.mx) ** 2 + (dz - gc.mz) ** 2;
+            if (!near || d2 < near.d2) near = { d2, gc };
+          }
+          if (near && near.d2 < 1.2) {
+            const fall = Math.max(0, 1 - Math.sqrt(near.d2) / 1.1); // тает к краю зоны
+            const surge = near.gc.k * fall;
+            arr[i + 1] += (near.gc.ceil - 0.1 - arr[i + 1]) * surge * 0.04; // взлетает к потолку
+            arr[i + 1] += Math.sin(time * 3 + dx * 4 + dz * 4) * 0.05 * surge; // живая рябь подъёма
+          }
+        }
+      }
+      geo.attributes.position.needsUpdate = true;
+    }
+  }
+
   sync(state) {
     if (!this.world) return;
     this._syncLightTuning();
@@ -623,78 +698,9 @@ export class BoardView {
     for (let y = 0; y < this.world.h; y++) {
       for (let x = 0; x < this.world.w; x++) this._ensureTile(x, y, false);
     }
-    if ([...this._markers.values()].some((m) => m.userData.floating)) {
-      const groundAt = this._makeGroundSampler();
-      for (const marker of this._markers.values()) {
-        if (marker.userData.floating && marker.userData.cell) {
-          const { x, y } = marker.userData.cell;
-          const top = groundAt(x, y); // рельеф: tileHeight топил облако под холм
-          marker.position.y = top + OVERLAY_LIFT.fieldMarker + Math.sin(time * 1.8 + x * 0.7 + y * 0.5) * 0.05;
-        }
-        if (marker.userData.gravPulse && marker.userData.cell) {
-          // Пульс 3D-столба гравитации: лёгкое «дыхание» радиуса/прозрачности.
-          const gp = marker.userData.gravPulse;
-          const pulse = Math.sin(time * 2.4 + gp.phase) * 0.5 + 0.5;
-          const cyl = marker.children.find((c) => c.geometry?.type === 'CylinderGeometry');
-          if (cyl) {
-            cyl.material.opacity = 0.12 + pulse * 0.1;
-            cyl.scale.x = cyl.scale.z = 1 + pulse * 0.06;
-          }
-        }
-      }
-    }
-    if (this._textures.water) {
-      this._textures.water.offset.x = (time * 0.015) % 1;
-      this._textures.water.offset.y = (time * 0.008) % 1;
-    }
-    // Волна только вверх-вниз в пределах зазора над полом.
-    // Пол на FLOOR_TOP_M (0.05), вода на 0.08: амплитуда больше ~0.02
-    // уводит вершины под землю, и в луже появляются дыры. У нефти волны нет.
-    // Антигравитация над водой поднимает поверхность столбом к потолку зоны
-    // («вода взлетела»): подъём тает к краям зоны и по высоте клетки.
-    if (this._waterMeshes.length) {
-      const floorClear = FLOOR_TOP_M + 0.012;
-      const gcells = this._waterGravCells(time);
-      for (const m of this._waterMeshes) {
-        const geo = m.geometry;
-        const arr = geo.attributes.position.array;
-        const base = m.userData.basePos;
-        const cx = m.position.x;
-        const cz = m.position.z;
-        for (let i = 0; i < arr.length; i += 3) {
-          const dx = base[i] + cx;
-          const dz = base[i + 2] + cz;
-          const ripple = Math.sin(time * 2.2 + dx * 3 + dz * 3) * 0.008
-            + Math.sin(time * 1.4 + dx * 5 - dz * 4) * 0.004;
-          arr[i + 1] = Math.max(floorClear, base[i + 1] + ripple);
-          if (gcells) {
-            let near = null;
-            for (const gc of gcells) {
-              const d2 = (dx - gc.mx) ** 2 + (dz - gc.mz) ** 2;
-              if (!near || d2 < near.d2) near = { d2, gc };
-            }
-            if (near && near.d2 < 1.2) {
-              const fall = Math.max(0, 1 - Math.sqrt(near.d2) / 1.1); // тает к краю зоны
-              const surge = near.gc.k * fall;
-              arr[i + 1] += (near.gc.ceil - 0.1 - arr[i + 1]) * surge * 0.04; // взлетает к потолку
-              arr[i + 1] += Math.sin(time * 3 + dx * 4 + dz * 4) * 0.05 * surge; // живая рябь подъёма
-            }
-          }
-        }
-        geo.attributes.position.needsUpdate = true;
-      }
-    }
-    if (this._skyMat && state.weather) {
-      const tint = {
-        clear: '#ffffff',
-        rain: '#9cb8d6',
-        storm: '#6d7fa3',
-        drought: '#ffd6ad',
-        fog: '#cfdbe6',
-        snow: '#e3f0ff',
-      }[state.weather] || '#ffffff';
-      this._skyMat.color.set(tint);
-    }
+    this._syncMarkers(time);
+    this._syncWater(time);
+    if (this._skyMat && state.weather) this._syncSky(state.weather);
     this._paintInstances(this._moveInst, [], OVERLAY_LIFT.instMove, '#5dff9a');
     this._syncMoveHighlight(state.moveZone, state.moveHoverKeys, state.moveJumpKeys, state.moveClimbKeys, {
       externalZone: !!state.externalZone,
@@ -705,178 +711,9 @@ export class BoardView {
     this._paintInstances(this._aoeInst, state.aoeTiles || [], OVERLAY_LIFT.instAoe, state.aoeColor || state.aimColor || '#ffb347');
     try { this._syncAimGeo(state.aimGeo || null, state.aimColor || '#ffffff'); }
     catch (e) { console.warn('aimGeo', e); }
-    if (this._shadeInst) this._paintInstances(this._shadeInst, state.aimShade || [], OVERLAY_LIFT.instShade, '#1a1a22');
+    if (    this._shadeInst) this._paintInstances(this._shadeInst, state.aimShade || [], OVERLAY_LIFT.instShade, '#1a1a22');
 
-    const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
-    let hoverPlacement = null;
-    let hoverRingY = null;
-    // СТРАХОВКА КАДРА (урок #210–#212: скрытый TypeError в ховере дважды
-    // «убивал» кольцо). Ховер не имеет права ломать кадр: ошибка ловится
-    // и попадает в отчёт отладки (режим «ошибка»).
-    try {
-      // Валидность (ЦВЕТ кольца): прежние правила посадки (CanLand-паритет).
-      let showHover = !!hover;
-      if (showHover && !state.targeting) {
-        const z = state.moveZone;
-        const hx0 = Number.isFinite(hover.fx) ? hover.fx : hover.x;
-        const hy0 = Number.isFinite(hover.fy) ? hover.fy : hover.y;
-        const heroA = (state.actors || []).find((a) => a.isPlayer);
-        const ownCell = !!heroA && heroA.x === hover.x && heroA.y === hover.y;
-        const occupied = (state.actors || []).some((a) =>
-          (!heroA || a !== heroA) && a.x === hover.x && a.y === hover.y);
-        const directJump = jumpHoverFromDirectPick({
-          pickDirect: !!hover.pickDirect,
-          x: hover.x,
-          y: hover.y,
-          jumpKeys: this._moveJumpKeys || [],
-          climbKeys: this._moveClimbKeys || [],
-          occupied,
-          ownCell,
-        });
-        if (directJump === true) {
-          showHover = true;
-        } else if (directJump === false) {
-          showHover = false;
-        } else if (z && z.ruleCore) {
-          showHover = ownCell || (!occupied && typeof z.contains === 'function' && z.contains(hx0, hy0));
-        } else if (this._moveHlSet && this._moveHlSet.size > 0
-            && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
-          const zl = z && z.loops;
-          showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
-        } else if (!z) {
-          // Мирная карта (нет активной зоны хода): белый ховер, если можно дойти.
-          // В мирном режиме бесконечное расстояние ходьбы. Достаточно canWalk
-          // на самой клетке ИЛИ наличие проходящего соседа (можно дойти до
-          // основания стены/ящика и встать рядом).
-          const walkable = this.world.canWalk(hover.x, hover.y);
-          let reachable = walkable;
-          if (!walkable) {
-            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-              if (this.world.canWalk(hover.x + dx, hover.y + dy)) { reachable = true; break; }
-            }
-          }
-          showHover = reachable && !(occupied && !ownCell);
-        }
-        if (occupied && !ownCell) showHover = false;
-      }
-      this._hoverValid = showHover;
-      // Данные для подписи (клеточные, без визуальных эффектов).
-      if (hover) {
-        const ht = this.world.get(hover.x, hover.y);
-        const tile = this._tileAtCell(hover.x, hover.y) ?? ht?.tile;
-        hoverPlacement = hoverBoardPosition({
-          hover,
-          tile,
-          jumpKeys: this._moveJumpKeys,
-          climbKeys: this._moveClimbKeys,
-        });
-        hoverRingY = hoverRingHeightM(ht, tile, hoverPlacement.onPlatform);
-      }
-      // ═══ ЕДИНЫЙ ХОВЕР ОТ ЛУЧА (переписано с нуля, #220, спека юзера) ═══
-      // Кольцо ВСЕГДА у указателя, на БЛИЖАЙШЕЙ поверхности под курсором:
-      // - горизонтальная (пол, холм, крыша объекта/плато, верх стены) →
-      //   горизонтальный драп-кружок (мировые координаты); у стены прижат
-      //   к основанию, БЕЗ заползания на стену;
-      // - вертикальная грань (стена, борт ящика/бочки) → ровный кружок в
-      //   плоскости грани, зажат в перепад пол..верх;
-      // - переход пол↔стена непрерывен («перелазит»): луч переезжает с
-      //   поверхности на поверхность, кружок следует за ним.
-      // Скрытие: ТОЛЬКО на актёрах и когда курсор покинул канвас. За краем
-      // карты луч ловит плоскость земли — кружок есть всегда.
-      const actorHover = !!(hover?.pickDirect && hover.kind === 'actor');
-      const onCanvas = this._pointerOnCanvas !== false;
-      const hit = (!actorHover && onCanvas) ? this._hoverRayHit() : null;
-      // ЕДИНЫЙ ОБТЕКАЮЩИЙ МАРКЕР (вариант A, #222): одна геометрия на все
-      // ориентации — станции кольца проецируются на фактические поверхности
-      // и перетекают через рёбра (пол↔стена↔крышка) без перескоков.
-      this._hoverTerrain.visible = false;
-      this._hover.visible = false; // плоский курсор-заглушка заменён лучом
-      this._hoverShell?.hide();
-      if (hit) {
-        if (this._hoverShellMode && this._hoverShell) {
-          // SHELL-режим: сплэт-ковёр видимой поверхности в оболочке r1..r2.
-          this._hoverShell.update(hit);
-        } else {
-          this._hoverTerrain.visible = true;
-          this._updateHoverRing(hit);
-        }
-      }
-      // Клетки грани: точка фасада лежит РОВНО на границе клеток — round по
-      // ней флуктуировал с точностью BVH (±1e-4) → мерцание белый/серый
-      // вдоль одной стены. faceCells разрешает ОБЕ стороны детерминированно:
-      // front — основание (валидность = зона хода клетки перед стеной),
-      // back — тело (цель прыжка/лазания). Горизонтальные грани — как было.
-      const fc = hit ? faceCells({
-        px: hit.point.x, pz: hit.point.z,
-        ny: hit.normal.y, nx: hit.normal.x, nz: hit.normal.z,
-        toCell: (x, z) => this.worldToCell(x, z),
-      }) : null;
-      let hcell = fc ? fc.point : null;
-      const hcellBack = fc ? fc.back : null;
-      // Фасад СПЛОШНОЙ НЕРАЗРУШИМОЙ плиты (каменная стена) — основание
-      // (front): герой ходит к подножию. Ящики/бочки/невысокие стены
-      // (destructible) — прыгаемые/ломаемые цели: клетка точки, как раньше;
-      // юбки холмов (не solid) — тоже.
-      if (hit && !fc.horizontal) {
-        const bt = this._tileAtCell(hcellBack.x, hcellBack.y);
-        if (bt?.solid && !bt.destructible) hcell = fc.front;
-      }
-      this._hoverSurfInfo = hit ? {
-        mode: hit.normal.y >= 0.55 ? 'поверхность' : 'грань',
-        point: hit.point, normal: hit.normal,
-        cell: hcell,
-        bodyCell: hcellBack,
-        tile: hcell ? (this._tileAtCell(hcell.x, hcell.y)?.name || '—') : '—',
-        plane: !!hit.plane,
-        center: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.center : this._hoverRingInfo?.center) ?? null,
-        yMin: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMin : this._hoverRingInfo?.yMin) ?? null,
-        yMax: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMax : this._hoverRingInfo?.yMax) ?? null,
-      } : { mode: actorHover ? 'актор' : 'нет' };
-      // Цвет БЕЛЫЙ/СЕРЫЙ. SHELL (#224, дев-фидбек 87): маркер рисуется
-      // ВСЕГДА (и вне зоны доходимости — серым). Фасад стены раскрашивается
-      // по клетке ОСНОВАНИЯ (hcell = front): герой ходит к подножию, поэтому
-      // цвет = «дойти до основания стены здесь можно» (отзыв юзера: вдоль
-      // доходимой стены ховер обязан быть одного цвета). Прыжок/лазание
-      // проверяются ещё и по клетке тела (back: верх стены/объекта).
-      let hcol = this._hoverValid === false ? 0x9aa0a8 : 0xffffff;
-      if (this._hoverShellMode && hit && hcell) {
-        const zk2 = state.moveZone;
-        const heroA2 = (state.actors || []).find((a) => a.isPlayer);
-        const own2 = !!heroA2 && heroA2.x === hcell.x && heroA2.y === hcell.y;
-        const occ2 = (state.actors || []).some((a) =>
-          (!heroA2 || a !== heroA2) && a.x === hcell.x && a.y === hcell.y);
-        const key2 = `${hcell.x},${hcell.y}`;
-        const keyB = hcellBack ? `${hcellBack.x},${hcellBack.y}` : key2;
-        let sv = own2
-          || (!occ2 && !!zk2 && typeof zk2.contains === 'function' && zk2.contains(hcell.x, hcell.y))
-          || (this._moveJumpKeys || []).includes(key2)
-          || (this._moveClimbKeys || []).includes(key2)
-          || (this._moveJumpKeys || []).includes(keyB)
-          || (this._moveClimbKeys || []).includes(keyB);
-        if (!zk2) {
-          // Мирная карта (нет зоны хода): белый, если можно дойти.
-          // Бесконечное расстояние ходьбы — достаточно canWalk или проходимого соседа.
-          const walkable = this.world.canWalk(hcell.x, hcell.y);
-          let reachable = walkable;
-          if (!walkable) {
-            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-              if (this.world.canWalk(hcell.x + dx, hcell.y + dy)) { reachable = true; break; }
-            }
-          }
-          sv = reachable && !(occ2 && !own2);
-        }
-        if (occ2 && !own2) sv = false;
-        if (state.targeting) sv = true;
-        hcol = sv ? 0xffffff : 0x9aa0a8;
-      }
-      this._hoverTerrainRingMat.uniforms.uColor.value.setHex(hcol);
-      this._hoverTerrainDiscMat.uniforms.uColor.value.setHex(hcol);
-      if (this._hoverShell) this._hoverShell.setColor(hcol);
-      if (this._hoverSurfInfo) this._hoverSurfInfo.gray = hcol !== 0xffffff;
-    } catch (e) {
-      this._hoverLastError = String(e?.message || e);
-      this._hoverSurfInfo = { mode: 'ошибка', error: this._hoverLastError };
-    }
+    this._syncHover(state);
     // Подпись клетки — независимо от исхода ховера (метки не зависят от кружка);
     // вызов _syncLabel ниже (после _syncFx) сохранён: placement/ringY = null
     // (старое «кольцо посадки» заменено единым декалем от луча).
@@ -901,7 +738,7 @@ export class BoardView {
     if (this._propBodies) this.onGravityFieldTouched();
     tickReport(this, '_gravityDebug', '_gravityReportEl', '_gravityFrame', '_gravityReportText');
     this._syncFx(state, time);
-    this._syncLabel(state.label, hover, hoverPlacement, hoverRingY, state.actors || []);
+    this._syncLabel(state.label, state.hover, this._hoverPlacement, this._hoverRingY, state.actors || []);
     this._applyShadowFlags(); // новые мешы (актёры/объекты/жидкости) получают флаги
     if (this._shadowCustomPass && this.sunShadows !== false && this.sun?.castShadow) this._renderShadowDepth(); // запасной depth-проход
     if (this.renderer) this.renderer.render(this.scene, this.camera);
@@ -912,6 +749,106 @@ export class BoardView {
     if (this._shadowFrame % 30 === 0) {
       const core = (typeof window !== 'undefined' && window.__divos?.coreBuild) || null;
       if (core !== this._badgeCore) { this._badgeCore = core; this._refreshBuildBadge([]); }
+    }
+  }
+
+  /** Ховер: валидность кольца, луч поверхности, цвет, отчёт. Вынесено из sync для сжатия. */
+  _syncHover(state) {
+    const hover = state.hover && this.world.get(state.hover.x, state.hover.y) ? state.hover : null;
+    this._hoverPlacement = null;
+    this._hoverRingY = null;
+    try {
+      let showHover = !!hover;
+      if (showHover && !state.targeting) {
+        const z = state.moveZone;
+        const hx0 = Number.isFinite(hover.fx) ? hover.fx : hover.x;
+        const hy0 = Number.isFinite(hover.fy) ? hover.fy : hover.y;
+        const heroA = (state.actors || []).find((a) => a.isPlayer);
+        const ownCell = !!heroA && heroA.x === hover.x && heroA.y === hover.y;
+        const occupied = (state.actors || []).some((a) =>
+          (!heroA || a !== heroA) && a.x === hover.x && a.y === hover.y);
+        const directJump = jumpHoverFromDirectPick({
+          pickDirect: !!hover.pickDirect, x: hover.x, y: hover.y,
+          jumpKeys: this._moveJumpKeys || [], climbKeys: this._moveClimbKeys || [],
+          occupied, ownCell,
+        });
+        if (directJump === true) showHover = true;
+        else if (directJump === false) showHover = false;
+        else if (z && z.ruleCore) showHover = ownCell || (!occupied && typeof z.contains === 'function' && z.contains(hx0, hy0));
+        else if (this._moveHlSet && this._moveHlSet.size > 0 && !this._moveHlSet.has(`${hover.x},${hover.y}`)) {
+          const zl = z && z.loops;
+          showHover = !!(zl && zl.length && this._pointInLoops(hx0, hy0, zl));
+        } else if (!z) {
+          showHover = this._peacefulReachable(hover.x, hover.y) && !(occupied && !ownCell);
+        }
+        if (occupied && !ownCell) showHover = false;
+      }
+      this._hoverValid = showHover;
+      if (hover) {
+        const ht = this.world.get(hover.x, hover.y);
+        const tile = this._tileAtCell(hover.x, hover.y) ?? ht?.tile;
+        this._hoverPlacement = hoverBoardPosition({
+          hover, tile, jumpKeys: this._moveJumpKeys, climbKeys: this._moveClimbKeys,
+        });
+        this._hoverRingY = hoverRingHeightM(ht, tile, this._hoverPlacement.onPlatform);
+      }
+      const actorHover = !!(hover?.pickDirect && hover.kind === 'actor');
+      const onCanvas = this._pointerOnCanvas !== false;
+      const hit = (!actorHover && onCanvas) ? this._hoverRayHit() : null;
+      this._hoverTerrain.visible = false;
+      this._hover.visible = false;
+      this._hoverShell?.hide();
+      if (hit) {
+        if (this._hoverShellMode && this._hoverShell) this._hoverShell.update(hit);
+        else { this._hoverTerrain.visible = true; this._updateHoverRing(hit); }
+      }
+      const fc = hit ? faceCells({
+        px: hit.point.x, pz: hit.point.z,
+        ny: hit.normal.y, nx: hit.normal.x, nz: hit.normal.z,
+        toCell: (x, z) => this.worldToCell(x, z),
+      }) : null;
+      let hcell = fc ? fc.point : null;
+      const hcellBack = fc ? fc.back : null;
+      if (hit && !fc.horizontal) {
+        const bt = this._tileAtCell(hcellBack.x, hcellBack.y);
+        if (bt?.solid && !bt.destructible) hcell = fc.front;
+      }
+      this._hoverSurfInfo = hit ? {
+        mode: hit.normal.y >= 0.55 ? 'поверхность' : 'грань',
+        point: hit.point, normal: hit.normal, cell: hcell, bodyCell: hcellBack,
+        tile: hcell ? (this._tileAtCell(hcell.x, hcell.y)?.name || '—') : '—',
+        plane: !!hit.plane,
+        center: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.center : this._hoverRingInfo?.center) ?? null,
+        yMin: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMin : this._hoverRingInfo?.yMin) ?? null,
+        yMax: (this._hoverShellMode && this._hoverShell ? this._hoverShell.info?.yMax : this._hoverRingInfo?.yMax) ?? null,
+      } : { mode: actorHover ? 'актор' : 'нет' };
+      let hcol = this._hoverValid === false ? 0x9aa0a8 : 0xffffff;
+      if (this._hoverShellMode && hit && hcell) {
+        const zk2 = state.moveZone;
+        const heroA2 = (state.actors || []).find((a) => a.isPlayer);
+        const own2 = !!heroA2 && heroA2.x === hcell.x && heroA2.y === hcell.y;
+        const occ2 = (state.actors || []).some((a) =>
+          (!heroA2 || a !== heroA2) && a.x === hcell.x && a.y === hcell.y);
+        const key2 = `${hcell.x},${hcell.y}`;
+        const keyB = hcellBack ? `${hcellBack.x},${hcellBack.y}` : key2;
+        let sv = own2
+          || (!occ2 && !!zk2 && typeof zk2.contains === 'function' && zk2.contains(hcell.x, hcell.y))
+          || (this._moveJumpKeys || []).includes(key2)
+          || (this._moveClimbKeys || []).includes(key2)
+          || (this._moveJumpKeys || []).includes(keyB)
+          || (this._moveClimbKeys || []).includes(keyB);
+        if (!zk2) sv = this._peacefulReachable(hcell.x, hcell.y) && !(occ2 && !own2);
+        if (occ2 && !own2) sv = false;
+        if (state.targeting) sv = true;
+        hcol = sv ? 0xffffff : 0x9aa0a8;
+      }
+      this._hoverTerrainRingMat.uniforms.uColor.value.setHex(hcol);
+      this._hoverTerrainDiscMat.uniforms.uColor.value.setHex(hcol);
+      if (this._hoverShell) this._hoverShell.setColor(hcol);
+      if (this._hoverSurfInfo) this._hoverSurfInfo.gray = hcol !== 0xffffff;
+    } catch (e) {
+      this._hoverLastError = String(e?.message || e);
+      this._hoverSurfInfo = { mode: 'ошибка', error: this._hoverLastError };
     }
   }
 
