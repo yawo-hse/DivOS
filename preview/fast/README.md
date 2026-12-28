@@ -122,7 +122,7 @@ python3 -m http.server 8000 --bind 0.0.0.0
 # C# тесты (Core + Web)
 dotnet test
 
-# JS тесты (legacy, для регрессии)
+# JS-тесты + dotnet test одной командой (49 сьютов, headless через test/bridge_harness.mjs)
 node test/run-all.mjs
 ```
 
@@ -149,10 +149,13 @@ csharp/
       assets/...           # Модели GLTF, текстуры
       audio/...            # Озвучка мастера
 
-js/                        # Клиент (Blazor тянет отсюда): ui, view3d, zoneOutline, …
-  ui.js, view3d.js, zoneOutline.js, bridge.js (в DivOS.Web/wwwroot)
-  boardGeom.js, scale.js   # чистая геометрия доски (общая для рендера/тестов)
-  vendor/three.module.js
+js/                        # Клиент (Blazor тянет отсюда): 50 своих модулей + 5 vendor
+  ui.js, view3d.js (ядро BoardView), view3d*.js (15 функций-модулей, общие хелперы view3dShared.js)
+  zoneOutline.js, zoneShapes.js, zoneFill.js, zoneMarching.js, castZone.js  # геометрия зон
+  boardGeom.js, scale.js, propFootprint.js, terrainSmooth.js                 # чистая геометрия
+  config.js, tuning.js     # СГЕНЕРИРОВАНЫ tools/gen-config.mjs / gen-tuning.mjs
+  bridge.js — в csharp/DivOS.Web/wwwroot/js/ (рукописный)
+  vendor/three.module.js, cannon-es.js, GLTFLoader.js, …
 
 docs/
   ideas.md                 # Бэклог идей с приоритетами
@@ -169,8 +172,10 @@ docs/
   agent-styles.md          # Протокол работы агентов
 
 test/
-  *.test.mjs               # Контракты JS-рендера/UI и геометрии
-  run-all.mjs              # Запуск всех тестов (JS + dotnet test)
+  *.test.mjs               # 50 сьютов: поведенческие (живой bridge.js/BoardView через bridge_harness.mjs) + геометрия
+  bridge_harness.mjs       # Headless DOM/Canvas/window/localStorage + dotnet-мок (без jsdom)
+  strip-query*.mjs         # Node-хуки: снимают ?v= и резолвят wwwroot/js → js/
+  run-all.mjs              # Запуск всех тестов (49 сьютов + dotnet test)
 
 index.html, css/style.css  # Точка входа JS-версии
 audio/master/              # Озвучка мастера
