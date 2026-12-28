@@ -1,3 +1,4 @@
+// @ts-check
 // =============================================================
 // DivOS — слияние клеток снимка ядра в тень мира (bridge.js).
 // Delta cells (план «большие карты», шаг 2): ядро шлёт ВСЕ клетки только
@@ -9,13 +10,32 @@
 // Чистый модуль (без DOM) — тестируется в node (test/state_delta.test.mjs).
 // =============================================================
 
+/** @typedef {{ el?: string, turns?: number, power?: number, obscure?: boolean, fireBoost?: boolean, slow?: boolean, dot?: string | null, lava?: boolean, gravityScale?: number }} CellField */
+/** @typedef {{ id: number, name: string, color?: string, solid?: boolean, topM?: number }} TileMeta */
+/** @typedef {{ [key: string]: TileMeta } | null | undefined} TilesMeta */
+/** @typedef {{ x: number, y: number, id?: number, hp?: number, destroyed?: boolean, oid?: number, elevM?: number, cut?: boolean, field?: CellField | null, fields?: CellField[] | null }} CellDto */
+/** @typedef {{ cellsFull?: boolean, cells?: CellDto[] }} DeltaSnapshot */
+/** @typedef {{ x: number, y: number, flash?: number, elevation?: number, id?: number, elevM?: number, tile?: TileMeta, hp?: number, destroyed?: boolean, cut?: boolean | undefined, oid?: number | undefined, fields?: CellField[] | null, field?: CellField | null }} ShadowCell */
+/** @typedef {{ w: number, h: number, tiles: (ShadowCell | null)[][], _cellsFilled?: number }} DeltaWorld */
+
+/** @param {number} id @returns {TileMeta} */
 const FALLBACK_TILE = (id) => ({ id, name: '?', color: '#5d6b47', solid: false, topM: 0.05 });
 
+/**
+ * @param {TilesMeta} tilesMeta
+ * @param {number} id
+ * @returns {TileMeta}
+ */
 export function tileMetaOf(tilesMeta, id) {
   return tilesMeta?.[id] ?? tilesMeta?.[String(id)] ?? FALLBACK_TILE(id);
 }
 
-/** Применить DTO клетки к тени (на месте). true — клетка создана впервые. */
+/** Применить DTO клетки к тени (на месте). true — клетка создана впервые.
+ * @param {DeltaWorld} world
+ * @param {CellDto} c
+ * @param {TilesMeta} tilesMeta
+ * @returns {boolean}
+ */
 export function applyCellDto(world, c, tilesMeta) {
   let cell = world.tiles[c.y][c.x];
   let created = false;
@@ -50,7 +70,10 @@ export function applyCellDto(world, c, tilesMeta) {
   return created;
 }
 
-/** Все клетки тени заполнены (дельта применима). */
+/** Все клетки тени заполнены (дельта применима).
+ * @param {DeltaWorld} world
+ * @returns {boolean}
+ */
 export function cellsComplete(world) {
   return (world._cellsFilled || 0) === world.w * world.h;
 }
@@ -59,6 +82,10 @@ export function cellsComplete(world) {
  * Применить клетки снимка. Возвращает true, если клиенту нужен полный
  * снимок: пришла дельта (cellsFull === false), а тень неполная.
  * Снимок без поля cellsFull (старое ядро) — всегда полный: как раньше.
+ * @param {DeltaWorld} world
+ * @param {DeltaSnapshot} s
+ * @param {TilesMeta} tilesMeta
+ * @returns {boolean}
  */
 export function applyCells(world, s, tilesMeta) {
   for (const c of s.cells || []) applyCellDto(world, c, tilesMeta);
@@ -66,7 +93,10 @@ export function applyCells(world, s, tilesMeta) {
 }
 
 /** Мета тайлов пришла/сменилась — переразрешить tile у уже заполненных клеток
- *  (раньше это делал следующий полный пуш; с дельтой клетка может не прийти). */
+ *  (раньше это делал следующий полный пуш; с дельтой клетка может не прийти).
+ * @param {DeltaWorld | null | undefined} world
+ * @param {TilesMeta} tilesMeta
+ */
 export function relinkTileMeta(world, tilesMeta) {
   if (!world?.tiles) return;
   for (const row of world.tiles) for (const cell of row) if (cell) cell.tile = tileMetaOf(tilesMeta, cell.id);

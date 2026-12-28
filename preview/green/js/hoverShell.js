@@ -25,7 +25,7 @@
 // Честная видимость (решение юзера): за гребнем/объектом разрыв.
 // Приёмка: test/hover5.test.mjs (46+), tools/hover-bug-gallery-shell.mjs.
 import * as THREE from './vendor/three.module.js';
-import { OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET } from './boardGeom.js?v=dev-green-201';
+import { OVERLAY_ORDER, OVERLAY_POLYGON_OFFSET } from './boardGeom.js?v=dev-green-202';
 import { tuneValue } from './tuning.js';
 
 const K = 26;                    // лучей по стороне экранной сетки (676 ≤ 700)
