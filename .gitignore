@@ -15,3 +15,6 @@ csharp/DivOS.Web/wwwroot/audio/
 
 # Временные отчёты tools/ci/check-discipline.mjs
 .ci-tmp/
+
+# macOS
+.DS_Store
