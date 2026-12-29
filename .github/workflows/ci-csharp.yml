@@ -75,6 +75,15 @@ jobs:
       - name: Test
         run: set -o pipefail && dotnet test csharp/DivOS.sln -c Release --no-build --no-restore --verbosity normal 2>&1 | tee /tmp/test.log
 
+      # Аудит уязвимостей NuGet — пока report-only (НЕ валит CI): NU1903/NU1902
+      # транзитивны (подтягиваются через AspNetCore.Components), не из наших
+      # прямых зависимостей. При первом чистом прогоне переключить на --fail-on.
+      - name: NuGet audit (report-only)
+        run: |
+          set -o pipefail
+          dotnet list csharp/DivOS.Web/DivOS.Web.csproj package --vulnerable --include-transitive || true
+          echo "report-only: CI не прерываем (транзитивные уязвимости в AspNetCore)."
+
       # Диагностика НЕ удаляется: без неё разбор падений через API занимает
       # полчаса (steps[] пуст, аннотаций нет, логи EOF). Шаг сам раскладывает
       # ошибки в аннотации ::error:: — видно прямо в UI рана.
