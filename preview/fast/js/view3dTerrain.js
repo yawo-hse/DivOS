@@ -12,10 +12,10 @@ import {
   LIQUID_KINDS,
 } from './liquidMesh.js';
 import { isSceneObject } from './props.js';
-import { OVERLAY_ORDER, meshTop } from './boardGeom.js?v=dev-fast-203';
+import { OVERLAY_ORDER, meshTop } from './boardGeom.js?v=dev-fast-204';
 import {
   cornerHeightAt, cornerNormalAt, nearTerrain, renderedSurfaceY, getSmoothGrid,
-} from './terrainSmooth.js?v=dev-fast-203';
+} from './terrainSmooth.js?v=dev-fast-204';
 import { tileHeight, hexColor, disposeObject, createOverlayMesh, createBufferGeo, boardOffset } from './view3dShared.js';
 
 export function _buildEnvironment(view) {
