@@ -3,9 +3,9 @@
 // подсветка хода и панели. Боевые правила сюда не входят.
 // =============================================================
 import { ELEMENTS, WEATHER } from './config.js';
-import { boardCellAt } from './boardGeom.js?v=dev-green-203';
-import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-green-203';
-import { BoardView } from './view3d.js?v=dev-green-203';
+import { boardCellAt } from './boardGeom.js?v=dev-green-204';
+import { hoverLabelText, wallFoot } from './hoverPick.js?v=dev-green-204';
+import { BoardView } from './view3d.js?v=dev-green-204';
 
 export class UI {
   constructor(canvas, els, callbacks) {

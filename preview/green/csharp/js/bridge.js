@@ -14,10 +14,10 @@
 // Модули грузятся по ../js/… — на GitHub Pages это исходный корень
 // сайта (без копирования), локально — копия в wwwroot/js.
 // =============================================================
-import { UI } from '../js/ui.js?v=dev-green-203';
+import { UI } from '../js/ui.js?v=dev-green-204';
 import { SoundEngine } from '../js/sound.js';
 import { decorateHumanoid, decorateSlime } from '../js/enemyAccessories.js';
-import { installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-203';
+import { installZoneDebugGlobal } from '../js/zoneDebug.js?v=dev-green-204';
 // Boot-контракт CI (tools/ci/boot-probe.mjs): window.__DIVOS_BOOTED / __DIVOS_META_OK.
 import { markBooted, markMeta } from '../js/bootContract.js';
 import { applyCells, relinkTileMeta } from '../js/cellDelta.js';
